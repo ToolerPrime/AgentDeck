@@ -19,14 +19,14 @@ public partial class MainWindow
     private string tool = "Activity";
     private TextBox? lastText;
     private TreeView? fileTree;
-    private TextBox? fileView, changeView, terminalOut;
+    private TextBox? fileView, changeView;
     private TextBlock? fileTitle, changeTitle;
     private ListBox? changeList;
     private FileSystemWatcher? fileWatch;
     private StackPanel? fileTabs;
     private string? activeFile;
     private readonly Dictionary<string, (StackPanel Chip, Button Label)> openFiles = new(StringComparer.OrdinalIgnoreCase);
-    private Process? terminal;
+    private PseudoTerminal? terminal;
     private string? terminalRoot;
 
     private void InitWorkspace()
@@ -34,6 +34,8 @@ public partial class MainWindow
         Motion.Install();
         PreviewGotKeyboardFocus += (_, e) => { if (e.NewFocus is TextBox box) lastText = box; };
         PreviewKeyDown += WorkspaceKeys;
+        // WebView2 is a native child window drawn above WPF, so the Settings overlay would sit under it.
+        SettingsPanel.IsVisibleChanged += (_, _) => ToolHost.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : Visibility.Visible;
         // Projects keep at least ~3 rows; tools, agents and models scroll below them.
         ProjectsPanel.SizeChanged += (_, _) => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 330);
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
@@ -58,7 +60,7 @@ public partial class MainWindow
         switch (e.Key)
         {
             case Key.B: ToggleProjects(this, new RoutedEventArgs()); break;
-            case Key.Oem3: ShowTool("Terminal", false); terminalInput?.Focus(); break;
+            case Key.Oem3: ShowTool("Terminal", false); terminalWeb?.Focus(); break;
             case Key.OemComma: ShowSettings(this, new RoutedEventArgs()); break;
             default: return;
         }
@@ -169,9 +171,8 @@ public partial class MainWindow
         if (terminal is { HasExited: false } && terminalRoot != Root)
         {
             terminalRoot = Root;
-            terminal.StandardInput.WriteLine($"Set-Location -LiteralPath '{Root.Replace("'", "''")}'");
-            terminal.StandardInput.WriteLine();
-            TerminalWrite($"\n— now in {Root}");
+            terminal.Write($"Set-Location -LiteralPath '{Root.Replace("'", "''")}'\r");
+            TerminalWrite($"now in {Root}");
         }
     }
 
@@ -400,8 +401,8 @@ public partial class MainWindow
         catch (System.ComponentModel.Win32Exception) { return "git is not installed or not on PATH."; }
     }
 
-    private readonly List<WebView2CompositionControl> browserPages = [];
-    private WebView2CompositionControl? activeBrowserPage;
+    private readonly List<WebView2> browserPages = [];
+    private WebView2? activeBrowserPage;
     private CancellationTokenSource? browserMcpLifetime;
 
     private void UpdateEmbeddedBrowserAccess()
@@ -472,7 +473,7 @@ public partial class MainWindow
         panel.Children.Add(bar);
         var body = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
         panel.Children.Add(body);
-        var pages = new List<(Button Header, FrameworkElement View, WebView2CompositionControl Web)>();
+        var pages = new List<(Button Header, FrameworkElement View, WebView2 Web)>();
 
         void Select(Button header, FrameworkElement view)
         {
@@ -486,7 +487,7 @@ public partial class MainWindow
         {
             var address = new TextBox { VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 32 };
             System.Windows.Automation.AutomationProperties.SetName(address, "Address or search");
-            var web = new WebView2CompositionControl();
+            var web = new WebView2();
             browserPages.Add(web);
             var nav = new DockPanel { Margin = new Thickness(0, 4, 0, 8) };
             void AddNavigation(string label, string name, Action action)
@@ -626,35 +627,13 @@ public partial class MainWindow
         return panel;
     }
 
-    private TextBox? terminalInput;
+    private WebView2? terminalWeb;
+    private bool terminalReady;
+    private readonly StringBuilder terminalRaw = new();
 
     private FrameworkElement TerminalView()
     {
-        terminalOut = CodeBox();
-        terminalOut.TextWrapping = TextWrapping.Wrap;
-        terminalInput = new TextBox { FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, MinHeight = 34, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
-        var history = new List<string>();
-        var back = 0;
-        terminalInput.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter)
-            {
-                var command = terminalInput.Text;
-                terminalInput.Clear();
-                if (command.Trim().Length > 0) history.Add(command);
-                back = 0;
-                RunTerminal(command);
-                e.Handled = true;
-            }
-            else if (e.Key is Key.Up or Key.Down && history.Count > 0)
-            {
-                back = Math.Clamp(back + (e.Key == Key.Up ? 1 : -1), 0, history.Count);
-                terminalInput.Text = back == 0 ? "" : history[^back];
-                terminalInput.CaretIndex = terminalInput.Text.Length;
-                e.Handled = true;
-            }
-        };
-        var admin = new Button { Content = Glyph("", "Admin terminal"), Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 4, 8, 4), ToolTip = "Open an elevated PowerShell in this project (Windows asks first)" };
+        var admin = new Button { Content = Glyph("", "Admin terminal"), Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 4, 8, 4), ToolTip = "Open an elevated PowerShell in this project (Windows asks first)" };
         admin.Click += (_, _) =>
         {
             try
@@ -668,23 +647,86 @@ public partial class MainWindow
         var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 8) };
         bar.Children.Add(restart);
         bar.Children.Add(admin);
+        terminalWeb = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x14, 0x17, 0x19) };
+        System.Windows.Automation.AutomationProperties.SetName(terminalWeb, "Terminal");
         var view = new DockPanel();
         DockPanel.SetDock(bar, Dock.Top);
-        DockPanel.SetDock(terminalInput, Dock.Bottom);
         view.Children.Add(bar);
-        view.Children.Add(terminalInput);
-        view.Children.Add(terminalOut);
+        view.Children.Add(terminalWeb);
+        var web = terminalWeb;
+        var initializing = false;
+        web.Loaded += async (_, _) =>
+        {
+            if (initializing) return;
+            initializing = true;
+            try
+            {
+                await web.EnsureCoreWebView2Async(await (browserEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"))));
+                var core = web.CoreWebView2;
+                core.Settings.AreDevToolsEnabled = false;
+                core.Settings.IsStatusBarEnabled = false;
+                core.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith("data:", StringComparison.Ordinal) && e.Uri != "about:blank";
+                core.NewWindowRequested += (_, e) => e.Handled = true;
+                core.WebMessageReceived += (_, e) => TerminalMessage(e.WebMessageAsJson);
+                core.NavigateToString(TerminalPage());
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or WebView2RuntimeNotFoundException)
+            {
+                view.Children.Remove(web);
+                view.Children.Add(new TextBlock { Text = "The terminal needs the WebView2 runtime: " + ex.Message, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12) });
+            }
+        };
         StartTerminal();
         return view;
+    }
+
+    private void TerminalMessage(string json)
+    {
+        using var message = System.Text.Json.JsonDocument.Parse(json);
+        var root = message.RootElement;
+        switch (root.GetProperty("t").GetString())
+        {
+            case "in": terminal?.Write(root.GetProperty("d").GetString() ?? ""); break;
+            case "size": terminal?.Resize(root.GetProperty("c").GetInt16(), root.GetProperty("r").GetInt16()); break;
+            case "ready":
+                terminalReady = true;
+                lock (terminalRaw) terminalWeb?.CoreWebView2?.PostWebMessageAsString(terminalRaw.ToString());
+                break;
+        }
+    }
+
+    private static string? terminalPage;
+
+    private static string TerminalPage() => terminalPage ??= $$"""
+        <!doctype html><html><head><meta charset="utf-8"><style>{{TerminalAsset("xterm.css")}}
+        html,body{margin:0;height:100%;background:#141719;overflow:hidden}#t{height:100%;padding:6px 0 0 10px;box-sizing:border-box}</style></head>
+        <body><div id="t"></div><script>{{TerminalAsset("xterm.js")}}</script><script>{{TerminalAsset("addon-fit.js")}}</script><script>
+        const term = new Terminal({ fontFamily: 'Cascadia Mono, Consolas, monospace', fontSize: 13, cursorBlink: true, scrollback: 5000,
+          theme: { background: '#141719', foreground: '#E7EFEC', cursor: '#91E6BC', selectionBackground: '#91E6BC55' } });
+        const fit = new FitAddon.FitAddon();
+        term.loadAddon(fit);
+        term.open(document.getElementById('t'));
+        const send = m => chrome.webview.postMessage(m);
+        const size = () => { try { fit.fit(); } catch { } send({ t: 'size', c: term.cols, r: term.rows }); };
+        new ResizeObserver(size).observe(document.body);
+        term.onData(d => send({ t: 'in', d }));
+        chrome.webview.addEventListener('message', e => term.write(e.data));
+        size(); term.focus(); send({ t: 'ready' });
+        </script></body></html>
+        """;
+
+    private static string TerminalAsset(string name)
+    {
+        using var stream = Application.GetResourceStream(new Uri($"/AgentDeck;component/terminal/{name}", UriKind.Relative))?.Stream ??
+            throw new InvalidOperationException($"Terminal asset is missing ({name}).");
+        return new StreamReader(stream).ReadToEnd();
     }
 
     internal void RunTerminal(string command)
     {
         if (terminal is not { HasExited: false }) StartTerminal();
-        TerminalWrite($"PS> {command}");
-        // Hosted PowerShell reads stdin in blocks: a blank line runs what came before it.
-        terminal!.StandardInput.WriteLine(command);
-        terminal.StandardInput.WriteLine();
+        TerminalLog($"PS> {command}\n");
+        terminal!.Write(command + "\r");
     }
 
     private readonly StringBuilder terminalLog = new();
@@ -694,49 +736,45 @@ public partial class MainWindow
     {
         StopTerminal();
         terminalRoot = Root;
-        var start = new ProcessStartInfo("powershell.exe")
-        {
-            WorkingDirectory = terminalRoot, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, StandardInputEncoding = new UTF8Encoding(false),
-            ArgumentList = { "-NoLogo", "-NoProfile", "-Command", "-" },
-        };
-        terminal = Process.Start(start)!;
-        terminal.OutputDataReceived += (_, e) => { if (e.Data is not null) TerminalWrite(e.Data); };
-        terminal.ErrorDataReceived += (_, e) => { if (e.Data is not null) TerminalWrite(e.Data); };
-        terminal.BeginOutputReadLine();
-        terminal.BeginErrorReadLine();
-        terminal.StandardInput.WriteLine(); // absorbs a byte-order mark on the first line
-        terminal.StandardInput.WriteLine("[Console]::OutputEncoding = [Text.Encoding]::UTF8");
-        terminal.StandardInput.WriteLine();
+        var shell = new PseudoTerminal("powershell.exe -NoLogo", terminalRoot, 120, 30);
+        shell.Output += TerminalOutput;
+        shell.Exited += () => { if (terminal == shell) TerminalWrite("[shell exited, press Restart]"); };
+        terminal = shell;
         TerminalWrite($"PowerShell in {terminalRoot}");
     }
 
     private void StopTerminal()
-
     {
-        try { if (terminal is { HasExited: false }) terminal.Kill(true); } catch (InvalidOperationException) { }
-        terminal?.Dispose();
+        var old = terminal;
         terminal = null;
+        old?.Dispose();
     }
 
-    private void TerminalWrite(string line)
+    // Messages from AgentDeck itself, drawn in the terminal between shell output.
+    private void TerminalWrite(string line) => TerminalOutput($"\r\n\u001b[38;2;145;230;188m{line}\u001b[0m\r\n");
+
+    private void TerminalOutput(string chunk)
+    {
+        lock (terminalRaw)
+        {
+            terminalRaw.Append(chunk);
+            if (terminalRaw.Length > 400_000) terminalRaw.Remove(0, 100_000);
+        }
+        TerminalLog(AnsiCodes().Replace(chunk, "").Replace("\r", ""));
+        if (terminalReady) Dispatcher.InvokeAsync(() => terminalWeb?.CoreWebView2?.PostWebMessageAsString(chunk));
+    }
+
+    private void TerminalLog(string text)
     {
         lock (terminalLog)
         {
-            terminalLog.AppendLine(line);
+            terminalLog.Append(text);
             if (terminalLog.Length > 200_000) terminalLog.Remove(0, 50_000);
         }
-        Dispatcher.InvokeAsync(() => ShowTerminalLine(line));
     }
 
-    private void ShowTerminalLine(string line)
-    {
-        if (terminalOut is null) return;
-        terminalOut.AppendText(line + "\n");
-        if (terminalOut.Text.Length > 200_000) terminalOut.Text = terminalOut.Text[^150_000..];
-        terminalOut.ScrollToEnd();
-    }
+    [System.Text.RegularExpressions.GeneratedRegex(@"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]")]
+    private static partial System.Text.RegularExpressions.Regex AnsiCodes();
 
     // Agent replies arrive in bursts; reveal them at an even pace that speeds up when far behind.
     private void Type(TextBox box, string text)

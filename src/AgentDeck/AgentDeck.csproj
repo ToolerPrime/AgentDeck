@@ -12,6 +12,7 @@
   <ItemGroup>
     <Resource Include="AgentDeck.ico" />
     <Resource Include="artwork/model-icons-*.png" />
+    <Resource Include="terminal/xterm.js;terminal/xterm.css;terminal/addon-fit.js" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />

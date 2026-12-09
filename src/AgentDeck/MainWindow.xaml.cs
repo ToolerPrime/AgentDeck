@@ -29,6 +29,7 @@ public partial class MainWindow : Window
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
         InitWorkspace();
+        StartCliSync();
         InitializeRuntime();
         RunMode.ItemsSource = RunModes;
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
@@ -78,7 +79,11 @@ public partial class MainWindow : Window
         var dialog = new OpenFolderDialog { Title = "Choose a development project" };
         if (activeRun is not null || dialog.ShowDialog(this) != true)
             return;
-        var root = dialog.FolderName;
+        OpenProjectFolder(dialog.FolderName);
+    }
+
+    private void OpenProjectFolder(string root)
+    {
         var added = projects.FirstOrDefault(p => string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
         if (added is null)
         {

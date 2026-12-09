@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -214,5 +215,36 @@ public partial class MainWindow
             return pull.ExitCode == 0;
         }
         catch (System.ComponentModel.Win32Exception) { report("Ollama is not installed or not on PATH."); return false; }
+    }
+
+    private CliPresence[] cliPresence = [];
+    private System.Windows.Threading.DispatcherTimer? syncTimer;
+
+    private void StartCliSync()
+    {
+        syncTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        syncTimer.Tick += async (_, _) => await RefreshCliSync();
+        syncTimer.Start();
+        _ = RefreshCliSync();
+    }
+
+    private async Task RefreshCliSync()
+    {
+        try { cliPresence = await Task.Run(() => CliSync.Scan()); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        SyncStatus.Content = CliSync.Status(cliPresence);
+    }
+
+    private void ShowSyncSessions(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = SyncStatus };
+        foreach (var session in cliPresence.SelectMany(p => p.Recent).OrderByDescending(s => s.When).Take(12))
+        {
+            var item = new MenuItem { Header = $"{session.Agent} · {Path.GetFileName(Path.TrimEndingDirectorySeparator(session.Folder))} · {session.When:MMM d, HH:mm}", ToolTip = session.Folder };
+            item.Click += (_, _) => { if (activeRun is null) OpenProjectFolder(session.Folder); };
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "No recent Codex or Claude Code sessions", IsEnabled = false });
+        menu.IsOpen = true;
     }
 }

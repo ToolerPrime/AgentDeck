@@ -96,8 +96,8 @@ internal static class WorkspaceUiChecks
 
         window.ShowTool("Browser", false);
         var browserPages = (System.Collections.IList)typeof(MainWindow).GetField("browserPages", flags)!.GetValue(window)!;
-        Require(browserPages.Count == 1 && browserPages[0] is Microsoft.Web.WebView2.Wpf.WebView2CompositionControl,
-            "Browser starts in a composited tab");
+        Require(browserPages.Count == 1 && browserPages[0] is Microsoft.Web.WebView2.Wpf.WebView2,
+            "Browser starts in a WebView2 tab");
         var tools = (Dictionary<string, FrameworkElement>)typeof(MainWindow).GetField("tools", flags)!.GetValue(window)!;
         var toolbar = (DockPanel)((DockPanel)tools["Browser"]).Children[0];
         toolbar.Children.OfType<Button>().Single(button => Equals(button.Content, "+")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -231,6 +231,19 @@ internal static class WorkspaceUiChecks
         for (var i = 0; i < 100 && !window.TerminalText.Contains("agentdeck"); i++)
             Thread.Sleep(100);
         Require(window.TerminalText.Contains("PS> Write-Output") && window.TerminalText.Contains("agentdeck"), "Terminal tab runs PowerShell and shows the output: " + window.TerminalText);
+        var homes = Directory.CreateTempSubdirectory("agentdeck-sync-");
+        try
+        {
+            var codex = Directory.CreateDirectory(Path.Combine(homes.FullName, "codex", "sessions", "2026", "12", "09"));
+            File.WriteAllText(Path.Combine(codex.FullName, "a.jsonl"), $"{{\"type\":\"session_meta\",\"payload\":{{\"cwd\":{System.Text.Json.JsonSerializer.Serialize(homes.FullName)}}}}}\n");
+            File.WriteAllText(Path.Combine(homes.FullName, "codex", "auth.json"), "{}");
+            var found = CliSync.Scan(Path.Combine(homes.FullName, "codex"), Path.Combine(homes.FullName, "claude"));
+            Require(found[0].SignedIn && found[0].Recent.Single().Folder == homes.FullName && !found[1].SignedIn && found[1].Recent.Length == 0
+                && CliSync.Status(found).StartsWith("Sync: Codex"), "Sync reads Codex session folders and sign-in presence without credentials");
+        }
+        finally { homes.Delete(true); }
+        Require(ModelBadges.Find("gpt-6.2-astra") is not null && ModelBadges.Find("Claude Opus") is not null && ModelBadges.Find("gpt-6.1-sol") is not null,
+            "Paid models get icons from the new sheet");
         window.ShowTool("Activity", false);
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
