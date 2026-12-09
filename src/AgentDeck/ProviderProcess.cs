@@ -10,7 +10,7 @@ internal sealed class ProviderProcess : IDisposable
     private readonly Process process;
     private readonly Task<string> error;
 
-    public ProviderProcess(string command, string cwd, IEnumerable<string> args)
+    public ProviderProcess(string command, string cwd, IEnumerable<string> args, bool useWorkspaceTools = false)
     {
         var start = new ProcessStartInfo(ToolPath.Find(command) ?? throw new InvalidOperationException($"{command} executable was not found."))
         {
@@ -31,6 +31,12 @@ internal sealed class ProviderProcess : IDisposable
             start.Environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1";
             start.Environment["DISABLE_AUTOUPDATER"] = "1";
         }
+        start.Environment.Remove(EmbeddedBrowserMcp.PipeVariable);
+        if (useWorkspaceTools && BrowserTool.EmbeddedPipe is string pipeName)
+            start.Environment[EmbeddedBrowserMcp.PipeVariable] = pipeName;
+        start.Environment.Remove(GitHubConnector.TokenVariable);
+        if (useWorkspaceTools && GitHubConnector.Token is string token)
+            start.Environment[GitHubConnector.TokenVariable] = token;
         foreach (var arg in args)
             start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {command}.");

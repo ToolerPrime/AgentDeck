@@ -25,7 +25,9 @@ internal sealed class CodexClient : IDisposable
             : throw new InvalidOperationException($"Codex has an MCP server AgentDeck cannot switch off ({name}), so AgentDeck did not start it."));
         process = new ProviderProcess("codex", workspace,
             ["app-server", "--listen", "stdio://", .. Isolation, "-c", BrowserTool.CodexConfig, .. off,
-             "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "force_login_method='chatgpt'"]);
+             .. (GitHubConnector.Configured ? Array.Empty<string>() : new[] { "-c", $"mcp_servers.{GitHubConnector.Server}.enabled=false" }),
+             .. (BrowserTool.EmbeddedPipe is null ? new[] { "-c", $"mcp_servers.{EmbeddedBrowserMcp.Name}.enabled=false" } : []),
+             "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "force_login_method='chatgpt'"], useWorkspaceTools: true);
     }
 
     internal static string[] ListUserServers()
@@ -40,7 +42,7 @@ internal sealed class CodexClient : IDisposable
         if (!cli.WaitForExit(30_000) || cli.ExitCode != 0)
             throw new InvalidOperationException("Codex could not list its MCP servers, so AgentDeck did not start it.");
         using var list = JsonDocument.Parse(output.Result);
-        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).Where(x => x != BrowserTool.Server).ToArray();
+        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).Where(x => x != BrowserTool.Server && x != GitHubConnector.Server && x != EmbeddedBrowserMcp.Name).ToArray();
     }
 
     public async Task<string> InitializeAsync(CancellationToken ct)

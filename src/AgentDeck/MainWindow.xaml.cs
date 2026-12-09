@@ -24,6 +24,7 @@ public partial class MainWindow : Window
         this.store = store;
         this.data = data;
         settings = store.Load("settings", new Settings());
+        GitHubConnector.Load(store);
         BrowserTool.Enabled = settings.BrowserAccess;
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
@@ -47,10 +48,16 @@ public partial class MainWindow : Window
     {
         if (ProjectsList.SelectedItem is not Project selected)
             return;
+        if (project?.Id != selected.Id && settings.ClearBrowserWhenHidden && tools.ContainsKey("Browser"))
+        {
+            ResetBrowser();
+            if (tool == "Browser") ShowTool("Activity", false);
+        }
         project = selected;
         ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
-        ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
+        ProjectDetail.Text = selected.Root is null ? "No project folder" : Path.GetFileName(Path.TrimEndingDirectorySeparator(selected.Root));
+        ProjectDetail.ToolTip = selected.Root;
         store.Save("selected-project", selected.Id);
         entries = store.Load<List<Entry>>($"entries:{selected.Id}", []);
         Conversation.Children.Clear();
@@ -84,7 +91,12 @@ public partial class MainWindow : Window
     }
 
     private void ToggleProjects(object sender, RoutedEventArgs e) => TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
-    private void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 330);
+    private void ToggleMonitor(object sender, RoutedEventArgs e)
+    {
+        var closingBrowser = MonitorPanel.Visibility == Visibility.Visible && tool == "Browser" && settings.ClearBrowserWhenHidden;
+        if (closingBrowser) ShowTool("Activity", false);
+        TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 330);
+    }
 
     private static void TogglePanel(ColumnDefinition column, UIElement panel, UIElement splitter, double width)
     {
@@ -109,8 +121,14 @@ public partial class MainWindow : Window
         var local = new CheckBox { Content = "Pause local models", IsChecked = settings.LocalPaused };
         var credits = new CheckBox { Content = new TextBlock { Text = "I confirmed usage credits are off in Claude Code", TextWrapping = TextWrapping.Wrap }, IsChecked = settings.ClaudeCreditsOff,
             ToolTip = "Check /usage in the Claude Code CLI before enabling AgentDeck runs." };
-        var browser = new CheckBox { Content = new TextBlock { Text = "Let agents use my Chrome (Chrome asks before each connection)", TextWrapping = TextWrapping.Wrap },
+        var browser = new CheckBox { Content = new TextBlock { Text = "Allow agents to request external Chrome access", TextWrapping = TextWrapping.Wrap },
             IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
+        var clearBrowser = new CheckBox
+        {
+            Content = "Clear browser session when leaving Browser",
+            IsChecked = settings.ClearBrowserWhenHidden,
+            ToolTip = "Use private tabs and close them when you change tools, switch projects, or hide the workspace."
+        };
         var ggufFolder = new Button { Content = "Open GGUF model folder", ToolTip = "Add a GGUF file here, then refresh local models." };
         ggufFolder.Click += (_, _) =>
         {
@@ -124,12 +142,25 @@ public partial class MainWindow : Window
                 MessageBox.Show(ex.Message, "GGUF model folder");
             }
         };
-        Section(body, "Models", codex, claude, credits, local, ggufFolder, browser);
+        Section(body, "Models", codex, claude, credits, local, ggufFolder);
+        var handoff = new CheckBox { Content = "Switch providers near usage limits", IsChecked = settings.LimitHandoff };
+        var embeddedBrowser = new CheckBox
+        {
+            Content = "Let agents read the visible browser tab",
+            IsChecked = settings.EmbeddedBrowserAccess,
+            ToolTip = "Codex and Claude Code can read page text while the Browser tool is open during a run."
+        };
+        Section(body, "Workspace", embeddedBrowser, browser, clearBrowser, handoff);
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
+        var vault = WorkspaceButton("Manage credentials", "Open the credential vault");
+        vault.Click += (_, _) => EditVault();
+        Section(body, "Connections", Caption(GitHubConnector.Configured ? "GitHub · Token saved" : "GitHub · Not configured"), vault);
         var mode = Pick(Coordinator.Modes, settings.Mode);
         var manual = Pick(Enum.GetValues<Agent>(), settings.ManualAgent);
         var model = Pick(roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray(), settings.LocalModel ?? "Automatic");
+        model.ItemTemplate = (DataTemplate)FindResource("ModelPickerItem");
+        manual.ItemTemplate = (DataTemplate)FindResource("ModelPickerItem");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
         Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Model for the Manual assignment mode" }, manual,
             new TextBlock { Text = "Local model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency);
@@ -137,13 +168,19 @@ public partial class MainWindow : Window
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
         save.Click += (_, _) =>
         {
-            settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
+            if (settings.ClearBrowserWhenHidden != (clearBrowser.IsChecked == true) && tools.ContainsKey("Browser"))
+            {
+                ResetBrowser();
+                if (tool == "Browser") ShowTool("Activity", false);
+            }
+            settings = settings with { EmbeddedBrowserAccess = embeddedBrowser.IsChecked == true, LimitHandoff = handoff.IsChecked == true, ClearBrowserWhenHidden = clearBrowser.IsChecked == true, CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
                 LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel };
             store.Save("settings", settings);
             BrowserTool.Enabled = settings.BrowserAccess;
+            UpdateEmbeddedBrowserAccess();
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
         };
@@ -151,6 +188,52 @@ public partial class MainWindow : Window
         SettingsPanel.Visibility = Visibility.Visible;
         Motion.SlideIn(SettingsPanel);
         codex.Focus();
+    }
+
+    private void EditVault()
+    {
+        SettingsTitle.Text = "Credential vault";
+        var body = SettingsBody;
+        body.Children.Clear();
+        var back = WorkspaceButton("← Settings", "Return to Settings");
+        back.Click += (_, _) => EditSettings(false);
+        body.Children.Add(back);
+        var status = Caption(GitHubConnector.VaultError ??
+            (GitHubConnector.Configured ? "Token saved for Codex and Claude Code." : "No GitHub token saved."));
+        status.TextWrapping = TextWrapping.Wrap;
+        var password = new PasswordBox
+        {
+            Background = (Brush)FindResource("Control"), Foreground = (Brush)FindResource("Text"),
+            BorderBrush = (Brush)FindResource("Line"), Padding = new Thickness(8), Margin = new Thickness(0, 8, 0, 8)
+        };
+        System.Windows.Automation.AutomationProperties.SetName(password, "GitHub fine-grained personal access token");
+        var description = new TextBlock
+        {
+            Text = "Use a fine-grained token scoped to your repositories with read access to contents, issues, and pull requests.",
+            Foreground = (Brush)FindResource("Muted"), TextWrapping = TextWrapping.Wrap
+        };
+        var save = WorkspaceButton("Save token", "Save the GitHub credential");
+        var remove = WorkspaceButton("Remove", "Remove the saved GitHub token");
+        remove.IsEnabled = GitHubConnector.Configured || GitHubConnector.VaultError is not null;
+        save.Click += (_, _) => UpdateCredential(password.Password.Trim());
+        remove.Click += (_, _) => UpdateCredential(null);
+        Section(body, "GitHub · Read only", status, description, password,
+            new StackPanel { Orientation = Orientation.Horizontal, Children = { save, remove } });
+
+        void UpdateCredential(string? value)
+        {
+            try
+            {
+                GitHubConnector.Save(store, value);
+                password.Clear();
+                remove.IsEnabled = GitHubConnector.Configured;
+                status.Text = value is null ? "GitHub token removed." : "Token saved for new Codex and Claude Code runs.";
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException)
+            {
+                status.Text = ShortError(ex);
+            }
+        }
     }
 
     private void Section(Panel body, string title, params UIElement[] items)
@@ -659,7 +742,17 @@ public partial class MainWindow : Window
         var mine = entry.Author == "You";
         var row = new StackPanel { Margin = new Thickness(0, 0, 0, 16), HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };
         if (!mine)
-            row.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 0, 6) });
+        {
+            var author = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 0, 0, 6) };
+            if (ModelBadges.Icon(entry.Author, 19) is { } icon)
+            {
+                icon.Margin = new Thickness(0, 0, 6, 0);
+                author.Children.Add(icon);
+            }
+            author.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Muted"),
+                FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(author);
+        }
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 15,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };

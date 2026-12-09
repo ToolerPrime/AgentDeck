@@ -50,6 +50,13 @@ internal static class Media
         return new Attachment($"Screenshot {DateTime.Now:HH-mm-ss}.png", target, buffer.Length, image.PixelWidth, image.PixelHeight);
     }
 
+    public static Attachment ImportPage(string text, string data)
+    {
+        var target = NewPath(data, ".txt");
+        File.WriteAllText(target, text);
+        return new Attachment("Browser page.txt", target, new FileInfo(target).Length, 0, 0);
+    }
+
     private static string NewPath(string data, string extension)
     {
         var folder = Path.Combine(data, "attachments");

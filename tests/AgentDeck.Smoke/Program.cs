@@ -36,6 +36,25 @@ static async Task<int> RunAsync(string[] args)
             store.Save("settings", new Settings(Mode: "Local-first"));
         using (var store = new DeckStore(db))
             Require(store.Load("settings", new Settings()).Mode == "Local-first", "SQLite settings persist after reopening");
+        await EmbeddedBrowserChecks.RunAsync(ct);
+        var nowForLimits = DateTimeOffset.Now;
+        Require(LimitHandoff.NearLimit([new("5h", 95, nowForLimits.AddMinutes(5))], nowForLimits) &&
+            !LimitHandoff.NearLimit([new("5h", 100, nowForLimits.AddMinutes(-1))], nowForLimits), "Handoff uses current usage windows only");
+        Require(LimitHandoff.IsUsageLimit("Claude reached its usage limit") &&
+            !LimitHandoff.IsUsageLimit("Output exceeded the task limit") &&
+            LimitHandoff.WithPartialOutput("Original question", "Earlier draft").EndsWith("Earlier draft"), "Handoff preserves partial output only for provider limits");
+        using (var vault = new DeckStore(db))
+        {
+            const string fakeToken = "github_pat_test_fixture_not_a_credential";
+            GitHubConnector.Save(vault, fakeToken);
+            Require(vault.Load<string>("credentials:github", "") != fakeToken, "Windows protects the saved GitHub credential");
+            GitHubConnector.Load(vault);
+            Require(GitHubConnector.Token == fakeToken && !BrowserTool.CodexConfig.Contains(fakeToken) &&
+                !BrowserTool.ClaudeConfig.Contains(fakeToken) && BrowserTool.CodexConfig.Contains(GitHubConnector.Endpoint),
+                "Both GitHub connector configurations reference a read-only endpoint without embedding the token");
+            GitHubConnector.Save(vault, null);
+            Require(!GitHubConnector.Configured, "Removing a credential disables GitHub");
+        }
         Require(TextSafety.Clean("password=example-secret") == "password=[redacted]", "Basic secret redaction");
 
         var repo = Path.Combine(directory, "repo");

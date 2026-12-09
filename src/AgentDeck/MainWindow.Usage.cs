@@ -49,11 +49,11 @@ public partial class MainWindow
         AddSection(Agent.Codex, codexUsage is { } c ? $"Codex · {System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(c.Plan)}" : "Codex", codexWindows,
             settings.CodexPaused ? "Codex is paused in Settings." : "No limit data yet. Select Refresh to read the ChatGPT plan limits.");
         AddSection(Agent.Ollama, localModelCount is int n ? $"Local models · {n} installed" : "Local models", [],
-            "No plan limit. Local models run on this PC.", placeholder: false);
+            "No plan limit. Local models run on this PC.");
         UsageUpdated.Text = codexUsage is { } u ? $"Codex limits read {u.At:t}" : "Limits not read yet";
     }
 
-    private void AddSection(Agent agent, string title, LimitWindow[] windows, string empty, bool placeholder = true)
+    private void AddSection(Agent agent, string title, LimitWindow[] windows, string empty)
     {
         var muted = (Brush)FindResource("Muted");
         var section = new StackPanel { Margin = new Thickness(0, UsageRows.Children.Count == 0 ? 0 : 20, 0, 0) };
@@ -67,11 +67,17 @@ public partial class MainWindow
         var right = new TextBlock { Text = amounts, Foreground = muted, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(right, Dock.Right);
         header.Children.Add(right);
+        if (ModelBadges.Icon(agent.ToString(), 22) is { } icon)
+        {
+            icon.Margin = new Thickness(0, 0, 8, 0);
+            DockPanel.SetDock(icon, Dock.Left);
+            header.Children.Add(icon);
+        }
         header.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
         section.Children.Add(header);
 
         if (windows.Length == 0)
-            section.Children.Add(new TextBlock { Text = placeholder ? $"Placeholder: {empty}" : empty, Foreground = muted, FontSize = 12,
+            section.Children.Add(new TextBlock { Text = empty, Foreground = muted, FontSize = 12,
                 TextWrapping = TextWrapping.Wrap, LineHeight = 18 });
         foreach (var window in windows)
             section.Children.Add(LimitRow(window, muted));

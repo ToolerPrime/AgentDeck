@@ -7,9 +7,16 @@ public partial class App : Application
 {
     private DeckStore? store;
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args is [EmbeddedBrowserMcp.Argument])
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            try { await EmbeddedBrowserMcp.RunStdioAsync(); }
+            finally { Shutdown(); }
+            return;
+        }
         System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         try
         {

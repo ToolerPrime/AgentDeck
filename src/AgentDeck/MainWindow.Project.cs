@@ -26,23 +26,36 @@ public partial class MainWindow
         if (project is not Project selected) return;
         var currentRoot = selected.Root;
         var dialog = new Window { Owner = this, Title = $"{selected.Name} · Project", Width = 800, Height = 595,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, MinWidth = 590, MinHeight = 440, Background = (System.Windows.Media.Brush)FindResource("Canvas"), Foreground = (System.Windows.Media.Brush)FindResource("Text") };
         var panel = new DockPanel { Margin = new Thickness(14) };
-        var controls = new WrapPanel();
+        var controls = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         DockPanel.SetDock(controls, Dock.Top);
         panel.Children.Add(controls);
-        var choose = new Button { Content = "Set project folder" };
-        var review = new Button { Content = "Refresh Git review", IsEnabled = currentRoot is not null };
+        var choose = new Button { Content = currentRoot is null ? "Choose folder…" : "Change folder…" };
+        var review = new Button { Content = "Refresh", IsEnabled = currentRoot is not null };
         var create = new Button { Content = "Create worktree", IsEnabled = false };
-        var branches = new ComboBox { Width = 170, Height = 30, Margin = new Thickness(0, 0, 6, 4) };
-        var open = new Button { Content = "Open new worktree as project", IsEnabled = false };
-        foreach (var control in new UIElement[] { choose, review, branches, create, open }) controls.Children.Add(control);
+        var branches = new ComboBox { Width = 170, Height = 30, Margin = new Thickness(0, 0, 6, 4), Style = (Style)FindResource("DeckComboBox") };
+        var open = new Button { Content = "Open worktree", IsEnabled = false };
+        var folder = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        DockPanel.SetDock(choose, Dock.Right);
+        folder.Children.Add(choose);
+        folder.Children.Add(Caption(currentRoot ?? "No project folder selected."));
+        var git = new WrapPanel();
+        foreach (var control in new UIElement[] { review, branches, create, open }) git.Children.Add(control);
+        foreach (var button in new[] { choose, review, create, open })
+            button.Style = (Style)FindResource("QuietButton");
+        Section(controls, "Project folder", folder);
+        Section(controls, "Git worktrees", git);
         var validation = new TextBox { Width = 260, Height = 30, Margin = new Thickness(0, 0, 6, 4), Text = selected.Validation ?? "",
             ToolTip = "Command workers may run inside their worktree, for example: dotnet test. Leave empty for none." };
-        var saveValidation = new Button { Content = "Save validation command" };
-        controls.Children.Add(new TextBlock { Text = "Validation command", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 4) });
-        controls.Children.Add(validation);
-        controls.Children.Add(saveValidation);
+        var saveValidation = new Button { Content = "Save", Style = (Style)FindResource("QuietButton") };
+        var validationRow = new DockPanel();
+        DockPanel.SetDock(saveValidation, Dock.Right);
+        validationRow.Children.Add(saveValidation);
+        validation.Width = double.NaN;
+        validationRow.Children.Add(validation);
+        Section(controls, "Validation command", validationRow);
+        controls.Children.Add(Caption("Git status and diff"));
         saveValidation.Click += (_, _) =>
         {
             var command = validation.Text.Trim();
@@ -55,9 +68,8 @@ public partial class MainWindow
             if (project?.Id == next.Id) project = next;
             Log($"Validation command for {next.Name}: {next.Validation ?? "none"}.");
         };
-        var output = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Text = currentRoot ?? "Choose a folder to enable project and Git tools." };
+        var output = CodeBox();
+        output.Text = currentRoot is null ? "Choose a project folder to see Git status." : "Loading Git status…";
         panel.Children.Add(output);
         dialog.Content = panel;
         string? lastWorktree = null;

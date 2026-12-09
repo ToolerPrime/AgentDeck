@@ -41,7 +41,7 @@ public partial class MainWindow
         AgentPick.SelectedItem = names.Contains(select) ? select : SmartRouting;
         AgentProfiles.Children.Clear();
         if (agentProfiles.Count == 0)
-            AgentProfiles.Children.Add(new TextBlock { Text = "Make an agent like Felix: its own picture, soul, memory and models.", TextWrapping = TextWrapping.Wrap,
+            AgentProfiles.Children.Add(new TextBlock { Text = "Create an agent to give it a model and a role.", TextWrapping = TextWrapping.Wrap,
                 Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(8, 0, 0, 0) });
         foreach (var agent in agentProfiles)
             AgentProfiles.Children.Add(AgentRow(agent));
@@ -102,7 +102,7 @@ public partial class MainWindow
             Width = badge, Height = badge, CornerRadius = new CornerRadius(badge / 2), Background = (Brush)new BrushConverter().ConvertFromString(color)!,
             BorderBrush = (Brush)FindResource("Panel"), BorderThickness = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, -badge * 0.2, -badge * 0.2), ToolTip = agent.Thinker,
-            Child = new TextBlock { Text = mark, FontSize = badge * 0.42, FontWeight = FontWeights.Bold, Foreground = (Brush)FindResource("Canvas"),
+            Child = ModelBadges.Icon(agent.Thinker, badge - 4) ?? new TextBlock { Text = mark, FontSize = badge * 0.42, FontWeight = FontWeights.Bold, Foreground = (Brush)FindResource("Canvas"),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         });
         return grid;
@@ -190,6 +190,7 @@ public partial class MainWindow
         var workers = local.Prepend("None").Append(draftAgent.Worker ?? "None").Distinct().ToArray();
         var thinker = Pick(thinkers, draftAgent.Thinker);
         var worker = Pick(workers, draftAgent.Worker ?? "None");
+        thinker.ItemTemplate = worker.ItemTemplate = (DataTemplate)FindResource("ModelPickerItem");
         var soul = Field(Read("SOUL.md", $"# {draftAgent.Name}\n\n## Who you are\nA senior engineer who ships small, working changes.\n\n## How you work\n- Say what you will do in one line, then do it.\n- Prefer the simplest change that works.\n- Ask when a decision is really the user's.\n\n## Never\n- Invent facts. Say when you are unsure.\n"), true);
         var memory = Field(Read("MEMORY.md", "# Memory\n"), true);
 

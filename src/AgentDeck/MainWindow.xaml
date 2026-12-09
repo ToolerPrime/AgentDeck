@@ -97,9 +97,7 @@
           </StackPanel></ScrollViewer>
           <StackPanel x:Name="WelcomePanel" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420" Margin="24,0,24,24">
             <Viewbox Width="40" Height="40" HorizontalAlignment="Left" Margin="0,0,0,20" IsHitTestVisible="False"><Canvas Width="40" Height="40"><Path Data="M 8,8 L 32,8 32,27 22,27 14,34 14,27 8,27 Z M 14,15 L 26,15 M 14,21 L 22,21" Stroke="{StaticResource Muted}" StrokeThickness="1.5" StrokeLineJoin="Round"/></Canvas></Viewbox>
-            <TextBlock Text="What are we working on?" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <TextBlock Text="Bring a question, a file, or an idea. Your agents work together here." Foreground="{StaticResource Muted}" FontSize="14" LineHeight="22" TextWrapping="Wrap" Margin="0,12,0,20"/>
-            <TextBlock Text="Choose a mode below, then describe the task to get started." Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
+            <TextBlock Text="Start a conversation" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap"/>
           </StackPanel>
         </Grid>
         <StackPanel Grid.Row="2" Margin="0,12,0,0" MaxWidth="920">

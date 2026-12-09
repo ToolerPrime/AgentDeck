@@ -65,7 +65,48 @@ internal static class WorkspaceUiChecks
         CheckChatAndSettings(store, folder);
         CheckAgentsAndModels(store, folder);
         CheckUsagePanel(store, folder);
+        CheckBrowserAndFiles(store, folder);
+        Require(ModelBadges.Find("Claude Opus") is { } opus && ModelBadges.Find("Claude Sonnet") is { } sonnet &&
+            !ReferenceEquals(opus, sonnet) && ModelBadges.Find("GGUF · Qwen3.5-4B") is not null && ModelBadges.Find("Automatic") is null,
+            "Model badges resolve by family and avoid badges on routing labels");
         app.Shutdown();
+    }
+
+    private static void CheckBrowserAndFiles(DeckStore store, string folder)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        store.Save("settings", new Settings(SetupComplete: true, ClearBrowserWhenHidden: true));
+        var projectFolder = Path.Combine(folder, "workspace");
+        Directory.CreateDirectory(projectFolder);
+        var readme = Path.Combine(projectFolder, "README.md");
+        var code = Path.Combine(projectFolder, "Program.cs");
+        File.WriteAllText(readme, "README preview");
+        File.WriteAllText(code, "Code preview");
+        store.Save("projects", new List<Project> { new("general", "Workspace", projectFolder, "General") });
+        var window = new MainWindow(store, folder);
+        window.ShowTool("Files", false);
+        var openFile = typeof(MainWindow).GetMethod("OpenFile", flags)!;
+        var fileTabs = (StackPanel)typeof(MainWindow).GetField("fileTabs", flags)!.GetValue(window)!;
+        openFile.Invoke(window, [readme]);
+        openFile.Invoke(window, [code]);
+        openFile.Invoke(window, [readme]);
+        Require(fileTabs.Children.Count == 2 &&
+            ((TextBox)typeof(MainWindow).GetField("fileView", flags)!.GetValue(window)!).Text == "README preview",
+            "Multiple file tabs preserve selection without duplicating an open file");
+
+        window.ShowTool("Browser", false);
+        var browserPages = (System.Collections.IList)typeof(MainWindow).GetField("browserPages", flags)!.GetValue(window)!;
+        Require(browserPages.Count == 1 && browserPages[0] is Microsoft.Web.WebView2.Wpf.WebView2CompositionControl,
+            "Browser starts in a composited tab");
+        var tools = (Dictionary<string, FrameworkElement>)typeof(MainWindow).GetField("tools", flags)!.GetValue(window)!;
+        var toolbar = (DockPanel)((DockPanel)tools["Browser"]).Children[0];
+        toolbar.Children.OfType<Button>().Single(button => Equals(button.Content, "+")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(browserPages.Count == 2, "New browser tab stays inside the workspace");
+
+        window.ShowTool("Files", false);
+        Require(browserPages.Count == 0 && !tools.ContainsKey("Browser") && fileTabs.Children.Count == 2,
+            "Leaving Browser clears browser tabs while preserving open files");
+        window.Close();
     }
 
     // Chat bubbles align by author; Settings opens as an in-window panel and Escape closes it.
@@ -194,7 +235,7 @@ internal static class WorkspaceUiChecks
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 2, "Settings opens as a panel with two sections");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 4, "Settings groups models, workspace, connections and routing");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

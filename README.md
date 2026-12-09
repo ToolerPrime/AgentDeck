@@ -20,6 +20,14 @@ The Windows source installer provisions a portable llama.cpp runtime. In Setting
 
 This first GGUF implementation supports text chat, delegation, and structured responses. Local vision and tool-driven Build/Full still require a compatible Ollama model. The Hugging Face downloader currently uses Ollama, so add standalone GGUF files through the model folder. Codex and Claude Code continue using their installed CLIs.
 
+## Workspace and connections
+
+- Open files from the project tree to keep them in separate preview tabs.
+- **Browser** has its own tabs. Under **Settings → Workspace**, **Clear browser session when leaving Browser** uses private browsing and closes all tabs when you leave the tool, hide the workspace, or switch projects.
+- Turn on **Let agents read the visible browser tab** to give Codex and Claude Code read-only access to the active page during a run. **Attach page** adds a text snapshot to your draft for any model.
+- Under **Settings → Connections → Manage credentials**, save a GitHub fine-grained token limited to the repositories and read permissions you choose. AgentDeck protects it with Windows user encryption and uses GitHub’s read-only MCP endpoint for new Codex and Claude Code runs.
+- **Switch providers near usage limits** applies to automatically routed text chat. AgentDeck can choose another eligible provider when a current usage window reaches 95%, or continue with up to 3,000 characters of partial output if the first provider reports a limit.
+
 ## Run a task
 
 1. Choose a project, or add one with **+ Add project**. Set or change its directory in **Project tools**.

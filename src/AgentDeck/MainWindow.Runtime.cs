@@ -178,6 +178,16 @@ public partial class MainWindow
         }
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); return; }
 
+        var allowHandoff = mode == "Ask" && !delegated && agent is null && settings.LimitHandoff &&
+            settings.Mode is not ("GPT only" or "Claude only" or "Manual assignment");
+        var initialProvider = route.Agent;
+        var backup = allowHandoff ? AlternateProvider(route.Agent, images.Length > 0) : null;
+        if (backup is { } available && NearProviderLimit(route.Agent))
+        {
+            route = available;
+            backup = null;
+        }
+
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
         activeRun = cancellation;
@@ -207,7 +217,28 @@ public partial class MainWindow
                     status = "Needs review: some tasks failed";
             }
             else
-                await Coordinator.RunAsync(Workspace, route, context, images, delegated, ShowEvent, RecordAssignment, cancellation.Token);
+            {
+                if (initialProvider != route.Agent)
+                    Log($"{run.Id[..8]} · {initialProvider} is near its usage limit. {route.Agent} continued the request.");
+                string? partial = null;
+                try
+                {
+                    await Coordinator.RunAsync(Workspace, route, context, images, delegated, item =>
+                    {
+                        if (!item.Final && item.Output is not null) partial = item.Output;
+                        ShowEvent(item);
+                    }, RecordAssignment, cancellation.Token);
+                }
+                catch (InvalidOperationException ex) when (backup is not null &&
+                    !cancellation.IsCancellationRequested && LimitHandoff.IsUsageLimit(ex.Message))
+                {
+                    var previous = route.Agent;
+                    route = backup.Value;
+                    Log($"{run.Id[..8]} · {previous} reached its usage limit. Handed off to {route.Agent}.");
+                    var continuation = LimitHandoff.WithPartialOutput(context, partial);
+                    await Coordinator.RunAsync(Workspace, route, continuation, images, false, ShowEvent, RecordAssignment, cancellation.Token);
+                }
+            }
         }
         catch (OperationCanceledException)
         {
@@ -443,6 +474,31 @@ public partial class MainWindow
         if (context.Length > 26000)
             throw new InvalidOperationException("The combined context exceeds 26,000 characters. Shorten the prompt or remove attachments.");
         return context.ToString();
+    }
+
+    private (Agent Agent, LocalModel? Model)? AlternateProvider(Agent previous, bool vision)
+    {
+        if (previous == Agent.Ollama) return null;
+        var alternatives = roster with
+        {
+            Codex = previous != Agent.Codex && roster.Codex && !NearProviderLimit(Agent.Codex),
+            Claude = previous != Agent.Claude && roster.Claude && !NearProviderLimit(Agent.Claude)
+        };
+        try { return Coordinator.Route(settings, alternatives, usage, vision, false, false, DateTimeOffset.Now); }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private bool NearProviderLimit(Agent agent)
+    {
+        var now = DateTimeOffset.Now;
+        return agent switch
+        {
+            Agent.Codex => codexUsage is { } latest && now - latest.At < TimeSpan.FromMinutes(15) &&
+                LimitHandoff.NearLimit(latest.Windows, now),
+            Agent.Claude => LimitHandoff.NearLimit(ClaudeClient.Limits.Where(x => x.Key is "five_hour" or "seven_day")
+                .Select(x => x.Value), now),
+            _ => false
+        };
     }
 
     private void SetBusy(bool busy)

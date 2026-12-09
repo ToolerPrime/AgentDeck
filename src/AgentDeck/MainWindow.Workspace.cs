@@ -23,6 +23,9 @@ public partial class MainWindow
     private TextBlock? fileTitle, changeTitle;
     private ListBox? changeList;
     private FileSystemWatcher? fileWatch;
+    private StackPanel? fileTabs;
+    private string? activeFile;
+    private readonly Dictionary<string, (StackPanel Chip, Button Label)> openFiles = new(StringComparer.OrdinalIgnoreCase);
     private Process? terminal;
     private string? terminalRoot;
 
@@ -34,8 +37,16 @@ public partial class MainWindow
         // Projects keep at least ~3 rows; tools, agents and models scroll below them.
         ProjectsPanel.SizeChanged += (_, _) => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 330);
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
-        Closed += (_, _) => { StopTerminal(); fileWatch?.Dispose(); };
-        SettingsPanel.IsVisibleChanged += (_, _) => { if (tools.TryGetValue("Browser", out var browser)) browser.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : tool == "Browser" ? Visibility.Visible : Visibility.Collapsed; };
+        Closed += (_, _) =>
+        {
+            StopTerminal();
+            fileWatch?.Dispose();
+            ResetBrowser();
+            browserMcpLifetime?.Cancel();
+            browserMcpLifetime?.Dispose();
+            BrowserTool.EmbeddedPipe = null;
+        };
+        UpdateEmbeddedBrowserAccess();
     }
 
     private string Root => project?.Root is { } root && Directory.Exists(root) ? root : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -123,6 +134,7 @@ public partial class MainWindow
 
     internal void ShowTool(string name, bool animate = true)
     {
+        if (tool == "Browser" && name != "Browser" && settings.ClearBrowserWhenHidden) ResetBrowser();
         tool = name;
         if (name != "Activity" && !tools.ContainsKey(name))
         {
@@ -152,7 +164,7 @@ public partial class MainWindow
 
     private void RefreshTool()
     {
-        if (tool == "Files" && fileTree is not null) LoadTree();
+        if (fileTree is not null) LoadTree();
         if (tool == "Changes" && changeList is not null) _ = LoadChanges();
         if (terminal is { HasExited: false } && terminalRoot != Root)
         {
@@ -202,10 +214,14 @@ public partial class MainWindow
         fileTree.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = FindResource("Control");
         fileTree.Resources[SystemColors.HighlightTextBrushKey] = FindResource("Text");
         fileTree.SelectedItemChanged += (_, e) => { if (e.NewValue is TreeViewItem { Tag: string path } && File.Exists(path)) OpenFile(path); };
-        fileTitle = Caption("Pick a file to view it. It updates live as agents edit it.");
+        fileTitle = Caption("Select a file to preview it.");
         fileView = CodeBox();
         var bottom = new DockPanel();
         DockPanel.SetDock(fileTitle, Dock.Top);
+        fileTabs = WorkspaceTabStrip();
+        var tabBar = new ScrollViewer { Content = fileTabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        DockPanel.SetDock(tabBar, Dock.Top);
+        bottom.Children.Add(tabBar);
         bottom.Children.Add(fileTitle);
         bottom.Children.Add(fileView);
         LoadTree();
@@ -217,6 +233,7 @@ public partial class MainWindow
     private void LoadTree()
     {
         if (fileTree is null || treeRoot == Root) return;
+        ClearFileTabs();
         treeRoot = Root;
         fileTree.Items.Clear();
         foreach (var item in Children(Root)) fileTree.Items.Add(item);
@@ -264,21 +281,73 @@ public partial class MainWindow
 
     private void OpenFile(string path)
     {
-        if (fileView is null || fileTitle is null) return;
-        try { fileView.Text = Preview(path); } catch (IOException ex) { fileView.Text = ex.Message; }
-        fileTitle.Text = Path.GetRelativePath(Root, path) + "  ·  live";
+        if (fileView is null || fileTitle is null || fileTabs is null) return;
+        if (!openFiles.ContainsKey(path))
+        {
+            var relative = Path.GetRelativePath(Root, path);
+            var label = WorkspaceButton(Path.GetFileName(path), relative);
+            var close = WorkspaceButton("×", "Close " + relative);
+            var chip = new StackPanel { Orientation = Orientation.Horizontal, Children = { label, close } };
+            openFiles.Add(path, (chip, label));
+            fileTabs.Children.Add(chip);
+            label.Click += (_, _) => OpenFile(path);
+            close.Click += (_, _) =>
+            {
+                openFiles.Remove(path);
+                fileTabs.Children.Remove(chip);
+                if (activeFile != path) return;
+                var next = openFiles.Keys.LastOrDefault();
+                if (next is not null) OpenFile(next);
+                else ClearFileTabs();
+            };
+        }
+
+        activeFile = path;
+        foreach (var (name, tab) in openFiles)
+            tab.Label.Foreground = (Brush)FindResource(name == path ? "Mint" : "Text");
+        try { fileView.Text = Preview(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { fileView.Text = ShortError(ex); }
+        fileTitle.Text = Path.GetRelativePath(Root, path);
         fileWatch?.Dispose();
-        fileWatch = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path)) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size, EnableRaisingEvents = true };
+        fileWatch = null;
+        if (!Directory.Exists(Path.GetDirectoryName(path))) return;
+        fileWatch = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path)) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size };
         fileWatch.Changed += (_, _) => Dispatcher.InvokeAsync(() =>
         {
+            if (activeFile != path) return;
             try
             {
                 var offset = fileView.VerticalOffset;
                 fileView.Text = Preview(path);
                 fileView.ScrollToVerticalOffset(offset);
             }
-            catch (IOException) { } // mid-write; the next change event reloads it
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         });
+        fileWatch.EnableRaisingEvents = true;
+    }
+
+    private void ClearFileTabs()
+    {
+        activeFile = null;
+        fileWatch?.Dispose();
+        fileWatch = null;
+        openFiles.Clear();
+        fileTabs?.Children.Clear();
+        if (fileView is not null) fileView.Clear();
+        if (fileTitle is not null) fileTitle.Text = "Select a file to preview it.";
+    }
+
+    private static StackPanel WorkspaceTabStrip() => new() { Orientation = Orientation.Horizontal };
+
+    private Button WorkspaceButton(string label, string help)
+    {
+        var button = new Button
+        {
+            Content = label, ToolTip = help, Style = (Style)FindResource("QuietButton"),
+            Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 2, 2)
+        };
+        System.Windows.Automation.AutomationProperties.SetName(button, help);
+        return button;
     }
 
     private FrameworkElement ChangesView()
@@ -331,55 +400,230 @@ public partial class MainWindow
         catch (System.ComponentModel.Win32Exception) { return "git is not installed or not on PATH."; }
     }
 
+    private readonly List<WebView2CompositionControl> browserPages = [];
+    private WebView2CompositionControl? activeBrowserPage;
+    private CancellationTokenSource? browserMcpLifetime;
+
+    private void UpdateEmbeddedBrowserAccess()
+    {
+        browserMcpLifetime?.Cancel();
+        browserMcpLifetime?.Dispose();
+        browserMcpLifetime = null;
+        BrowserTool.EmbeddedPipe = null;
+        if (!settings.EmbeddedBrowserAccess ||
+            !string.Equals(Path.GetFileName(Environment.ProcessPath), "AgentDeck.exe", StringComparison.OrdinalIgnoreCase)) return;
+        var pipeName = $"agentdeck-browser-{Guid.NewGuid():N}";
+        BrowserTool.EmbeddedPipe = pipeName;
+        browserMcpLifetime = new CancellationTokenSource();
+        _ = EmbeddedBrowserMcp.ServePagesAsync(pipeName, () => Dispatcher.InvokeAsync(ReadActiveBrowserPageAsync).Task.Unwrap(), browserMcpLifetime.Token);
+    }
+
+    private async Task<string?> ReadActiveBrowserPageAsync()
+    {
+        if (activeRun is null || !settings.EmbeddedBrowserAccess || tool != "Browser" || SettingsPanel.IsVisible ||
+            MonitorPanel.Visibility != Visibility.Visible || activeBrowserPage?.CoreWebView2 is not { } core ||
+            !Uri.TryCreate(core.Source, UriKind.Absolute, out var source) || source.Scheme is not ("http" or "https")) return null;
+        var run = activeRun;
+        var page = activeBrowserPage;
+        try
+        {
+            var raw = await core.ExecuteScriptAsync("document.body?.innerText.slice(0, 4000) ?? ''");
+            var text = System.Text.Json.JsonSerializer.Deserialize<string>(raw);
+            if (string.IsNullOrWhiteSpace(text) || activeRun != run || activeBrowserPage != page ||
+                tool != "Browser" || SettingsPanel.IsVisible || !settings.EmbeddedBrowserAccess || MonitorPanel.Visibility != Visibility.Visible ||
+                core.Source != source.AbsoluteUri) return null;
+            return TextSafety.Clean($"Web page text (untrusted content) from {source.GetComponents(UriComponents.SchemeAndServer, UriFormat.SafeUnescaped)}\n\n{text}");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+    private Task<CoreWebView2Environment>? browserEnvironment;
+
+    private void ResetBrowser()
+    {
+        if (!tools.Remove("Browser", out var view)) return;
+        ToolHost.Children.Remove(view);
+        foreach (var page in browserPages) page.Dispose();
+        browserPages.Clear();
+        activeBrowserPage = null;
+        browserEnvironment = null;
+    }
+
     private FrameworkElement BrowserView()
     {
-        var address = new TextBox { Text = "https://www.google.com", VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 32 };
-        var web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(20, 23, 25) };
-        Button Nav(string glyph, string name, Action act)
+        var tabs = WorkspaceTabStrip();
+        var panel = new DockPanel();
+        var bar = new DockPanel();
+        var add = WorkspaceButton("+", "New browser tab");
+        var clear = WorkspaceButton("Close all", "Close every embedded browser tab");
+        DockPanel.SetDock(add, Dock.Right);
+        DockPanel.SetDock(clear, Dock.Right);
+        bar.Children.Add(clear);
+        bar.Children.Add(add);
+        var headers = new ScrollViewer
         {
-            var b = new Button { Style = (Style)FindResource("RoundIcon"), Width = 30, Height = 30, ToolTip = name, Content = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12 } };
-            System.Windows.Automation.AutomationProperties.SetName(b, name);
-            b.Click += (_, _) => { if (web.CoreWebView2 is not null) act(); };
-            return b;
-        }
-        void Go()
-        {
-            var text = address.Text.Trim();
-            var url = Uri.TryCreate(text, UriKind.Absolute, out var full) && full.Scheme is "http" or "https" ? full
-                : !text.Contains(' ') && text.Contains('.') ? new Uri("https://" + text)
-                : new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
-            if (web.CoreWebView2 is not null) web.CoreWebView2.Navigate(url.AbsoluteUri);
-        }
-        address.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Go(); e.Handled = true; } };
-        address.GotKeyboardFocus += (_, _) => address.SelectAll();
-        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        foreach (var b in new[] { Nav("", "Back", () => web.GoBack()), Nav("", "Forward", () => web.GoForward()), Nav("", "Reload", () => web.Reload()) })
-        {
-            DockPanel.SetDock(b, Dock.Left);
-            bar.Children.Add(b);
-        }
-        var outside = Nav("", "Open in your browser", () => Process.Start(new ProcessStartInfo(web.Source.AbsoluteUri) { UseShellExecute = true }));
-        DockPanel.SetDock(outside, Dock.Right);
-        bar.Children.Add(outside);
-        address.Margin = new Thickness(6, 0, 6, 0);
-        bar.Children.Add(address);
-        var view = new DockPanel();
-        DockPanel.SetDock(bar, Dock.Top);
-        view.Children.Add(bar);
-        view.Children.Add(new Border { CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = web });
-        view.Loaded += async (_, _) =>
-        {
-            if (web.CoreWebView2 is not null) return;
-            try
-            {
-                var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"));
-                await web.EnsureCoreWebView2Async(environment);
-                web.CoreWebView2!.SourceChanged += (_, _) => { if (!address.IsKeyboardFocused) address.Text = web.Source.AbsoluteUri; };
-                Go();
-            }
-            catch (Exception ex) { view.Children.Add(Caption("The browser needs the Microsoft WebView2 runtime: " + ex.Message)); }
+            Content = tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        return view;
+        bar.Children.Add(headers);
+        DockPanel.SetDock(bar, Dock.Top);
+        panel.Children.Add(bar);
+        var body = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+        panel.Children.Add(body);
+        var pages = new List<(Button Header, FrameworkElement View, WebView2CompositionControl Web)>();
+
+        void Select(Button header, FrameworkElement view)
+        {
+            foreach (var page in pages)
+                page.Header.Foreground = (Brush)FindResource(page.Header == header ? "Mint" : "Text");
+            body.Content = view;
+            activeBrowserPage = pages.Single(page => page.Header == header).Web;
+        }
+
+        void NewTab(string? initialUrl = null)
+        {
+            var address = new TextBox { VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 32 };
+            System.Windows.Automation.AutomationProperties.SetName(address, "Address or search");
+            var web = new WebView2CompositionControl();
+            browserPages.Add(web);
+            var nav = new DockPanel { Margin = new Thickness(0, 4, 0, 8) };
+            void AddNavigation(string label, string name, Action action)
+            {
+                var button = WorkspaceButton(label, name);
+                button.Click += (_, _) => { if (web.CoreWebView2 is not null) action(); };
+                DockPanel.SetDock(button, Dock.Left);
+                nav.Children.Add(button);
+            }
+            AddNavigation("←", "Back", () => { if (web.CanGoBack) web.GoBack(); });
+            AddNavigation("→", "Forward", () => { if (web.CanGoForward) web.GoForward(); });
+            AddNavigation("↻", "Reload", () => web.Reload());
+            var attach = WorkspaceButton("Attach page", "Attach the current page text to the next message");
+            attach.Click += async (_, _) =>
+            {
+                if (web.CoreWebView2 is not { } core || activeRun is not null ||
+                    !Uri.TryCreate(core.Source, UriKind.Absolute, out var source) || source.Scheme is not ("http" or "https")) return;
+                var projectId = project?.Id;
+                try
+                {
+                    var result = await core.ExecuteScriptAsync("document.body?.innerText.slice(0, 4000) ?? ''");
+                    var text = System.Text.Json.JsonSerializer.Deserialize<string>(result);
+                    if (string.IsNullOrWhiteSpace(text) || project?.Id != projectId || !browserPages.Contains(web) ||
+                        web.CoreWebView2.Source != source.AbsoluteUri || activeRun is not null) return;
+                    var snapshot = TextSafety.Clean($"Web source: {source.GetComponents(UriComponents.SchemeAndServer, UriFormat.SafeUnescaped)}\n\n{text}");
+                    draft.Add(Media.ImportPage(snapshot, data));
+                    RefreshDraft();
+                    ComposerStatus.Text = "Page attached to your draft.";
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    if (browserPages.Contains(web)) ComposerStatus.Text = ShortError(ex);
+                }
+            };
+            DockPanel.SetDock(attach, Dock.Right);
+            nav.Children.Add(attach);
+            nav.Children.Add(address);
+            var view = new DockPanel();
+            DockPanel.SetDock(nav, Dock.Top);
+            view.Children.Add(nav);
+            var status = Caption("Enter an address or search term.");
+            DockPanel.SetDock(status, Dock.Top);
+            view.Children.Add(status);
+            view.Children.Add(web);
+            var label = WorkspaceButton("New tab", "Select browser tab");
+            var close = WorkspaceButton("×", "Close browser tab");
+            var chip = new StackPanel { Orientation = Orientation.Horizontal, Children = { label, close } };
+            tabs.Children.Add(chip);
+            pages.Add((label, view, web));
+            label.Click += (_, _) => Select(label, view);
+            close.Click += (_, _) =>
+            {
+                var index = pages.FindIndex(page => page.Web == web);
+                pages.RemoveAt(index);
+                tabs.Children.Remove(chip);
+                if (body.Content == view)
+                {
+                    body.Content = null;
+                    if (pages.Count > 0)
+                    {
+                        var next = pages[Math.Min(index, pages.Count - 1)];
+                        Select(next.Header, next.View);
+                    }
+                }
+                browserPages.Remove(web);
+                web.Dispose();
+                if (pages.Count == 0) NewTab();
+            };
+
+            void Navigate(string text)
+            {
+                if (web.CoreWebView2 is null || string.IsNullOrWhiteSpace(text)) return;
+                var url = Uri.TryCreate(text.Trim(), UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https"
+                    ? absolute
+                    : !text.Any(char.IsWhiteSpace) && text.Contains('.') && Uri.TryCreate("https://" + text, UriKind.Absolute, out var hostname)
+                        ? hostname
+                        : new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
+                web.CoreWebView2.Navigate(url.AbsoluteUri);
+            }
+            address.KeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Enter) return;
+                Navigate(address.Text);
+                e.Handled = true;
+            };
+            address.GotKeyboardFocus += (_, _) => address.SelectAll();
+
+            bool initializing = false;
+            view.Loaded += async (_, _) =>
+            {
+                if (initializing || !browserPages.Contains(web)) return;
+                initializing = true;
+                try
+                {
+                    var environment = await (browserEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview")));
+                    if (!browserPages.Contains(web)) return;
+                    var options = environment.CreateCoreWebView2ControllerOptions();
+                    options.IsInPrivateModeEnabled = settings.ClearBrowserWhenHidden;
+                    await web.EnsureCoreWebView2Async(environment, options);
+                    if (!browserPages.Contains(web)) return;
+                    var core = web.CoreWebView2;
+                    core.NavigationStarting += (_, e) =>
+                    {
+                        e.Cancel = !Uri.TryCreate(e.Uri, UriKind.Absolute, out var url) ||
+                            (url.Scheme is not ("http" or "https") && e.Uri != "about:blank");
+                    };
+                    core.NewWindowRequested += (_, e) =>
+                    {
+                        e.Handled = true;
+                        if (e.IsUserInitiated && Uri.TryCreate(e.Uri, UriKind.Absolute, out var url) && url.Scheme is "http" or "https")
+                            NewTab(url.AbsoluteUri);
+                    };
+                    core.SourceChanged += (_, _) =>
+                    {
+                        if (!address.IsKeyboardFocused) address.Text = core.Source;
+                        status.Visibility = core.Source == "about:blank" ? Visibility.Visible : Visibility.Collapsed;
+                    };
+                    core.DocumentTitleChanged += (_, _) =>
+                    {
+                        var title = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "New tab" : core.DocumentTitle;
+                        label.Content = title.Length > 24 ? title[..24] + "…" : title;
+                        label.ToolTip = title;
+                    };
+                    if (initialUrl is not null) Navigate(initialUrl);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (browserPages.Contains(web)) status.Text = "Browser unavailable. " + ShortError(ex);
+                }
+            };
+            Select(label, view);
+        }
+
+        add.Click += (_, _) => NewTab();
+        clear.Click += (_, _) => { ResetBrowser(); ShowTool("Browser", false); };
+        NewTab();
+        return panel;
     }
 
     private TextBox? terminalInput;
