@@ -14,6 +14,12 @@ To republish from a checkout with the .NET 8 SDK, run:
 ./scripts/Install-Desktop.ps1 -Launch
 ```
 
+## Run a GGUF model without Ollama
+
+The Windows source installer provisions a portable llama.cpp runtime. In Settings, select **Open GGUF model folder**, add a standalone text or instruct GGUF file, then refresh provider health. Pick the model marked **GGUF** under **Local model** and select **Local-first** routing to use it for text chat. AgentDeck starts and stops the runtime for each request. The model runs locally and needs no internet access after setup.
+
+This first GGUF implementation supports text chat, delegation, and structured responses. Local vision and tool-driven Build/Full still require a compatible Ollama model. The Hugging Face downloader currently uses Ollama, so add standalone GGUF files through the model folder. Codex and Claude Code continue using their installed CLIs.
+
 ## Run a task
 
 1. Choose a project, or add one with **+ Add project**. Set or change its directory in **Project tools**.

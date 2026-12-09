@@ -52,7 +52,7 @@ public partial class MainWindow
         var snapshot = settings;
         CodexHealth.Text = HealthText("Codex", "codex", snapshot.CodexPaused);
         ClaudeHealth.Text = HealthText("Claude Code", "claude", snapshot.ClaudePaused);
-        LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : "Ollama · Checking local service";
+        LocalHealth.Text = snapshot.LocalPaused ? "Local models · Paused" : "Local models · Checking availability";
         var results = await Task.WhenAll(CheckCodex(snapshot), CheckClaude(snapshot));
         LocalModel[] models = [];
         string? resident = null;
@@ -61,8 +61,8 @@ public partial class MainWindow
             if (!snapshot.LocalPaused)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
-                models = await OllamaClient.DiscoverAsync(timeout.Token);
-                resident = await OllamaClient.ResidentStatusAsync(timeout.Token);
+                models = await LocalInference.DiscoverAsync(timeout.Token);
+                if (models.Any(model => model.GgufPath is null)) resident = await OllamaClient.ResidentStatusAsync(timeout.Token);
             }
         }
         catch (Exception) { /* Health display reports unavailability. */ }
@@ -71,8 +71,8 @@ public partial class MainWindow
         roster = new Roster(results[0].Ready, results[1].Ready, models);
         CodexHealth.Text = results[0].Label;
         ClaudeHealth.Text = results[1].Label;
-        LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : models.Length == 0
-            ? "Ollama · No local models available" : $"Ollama · {models.Length} local models ({models.Count(m => m.Vision)} vision)" +
+        LocalHealth.Text = snapshot.LocalPaused ? "Local models · Paused" : models.Length == 0
+            ? "No local models available" : $"{models.Length} local models ({models.Count(m => m.Vision)} vision)" +
                 (resident is null ? "" : $"\n{resident}");
         localModelCount = models.Length;
         RenderUsage();
@@ -239,7 +239,7 @@ public partial class MainWindow
 
         void ShowEvent(RunEvent item)
         {
-            var label = item.Agent == Agent.Ollama && route.Model is LocalModel model ? $"Ollama / {model.Name}" : item.Agent.ToString();
+            var label = item.Agent == Agent.Ollama && route.Model is LocalModel model ? model.Name : item.Agent.ToString();
             if (agent is not null) label = $"{agent.Name} · {label}";
             if (item.Output is null)
             {

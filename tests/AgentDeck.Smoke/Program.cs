@@ -7,6 +7,24 @@ static async Task<int> RunAsync(string[] args)
 {
     try
     {
+        if (Array.IndexOf(args, "--gguf") is var ggufIndex && ggufIndex >= 0)
+        {
+            using var localTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+            var localModels = await LocalInference.DiscoverAsync(localTimeout.Token);
+            var model = ggufIndex + 1 < args.Length
+                ? localModels.Single(m => m.GgufPath is not null && m.Name == args[ggufIndex + 1])
+                : localModels.First(m => m.GgufPath is not null);
+            using var schema = System.Text.Json.JsonDocument.Parse("""{"type":"object","properties":{"answer":{"type":"string","enum":["MINT"]}},"required":["answer"],"additionalProperties":false}""");
+            var streamed = new System.Text.StringBuilder();
+            var result = await LocalInference.RunAsync(model, "Answer with an answer property containing MINT.",
+                [], chunk => streamed.Append(chunk), localTimeout.Token, schema.RootElement);
+            using var answer = System.Text.Json.JsonDocument.Parse(result.Text);
+            Require(answer.RootElement.GetProperty("answer").GetString() == "MINT", "Portable GGUF returns schema-constrained text");
+            Require(streamed.Length > 0, "Portable GGUF streams text");
+            Require(result.InputTokens > 0 && result.OutputTokens > 0, "Portable GGUF reports token usage");
+            Console.WriteLine($"{model.Name}: {result.Text} ({result.InputTokens}/{result.OutputTokens} tokens)");
+            return 0;
+        }
         WorkspaceUiChecks.Run();
         LocalSkillChecks.Run();
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));

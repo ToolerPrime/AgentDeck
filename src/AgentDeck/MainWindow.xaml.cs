@@ -106,12 +106,25 @@ public partial class MainWindow : Window
             TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12, LineHeight = 18, Margin = new Thickness(0, 0, 0, 8) });
         var codex = new CheckBox { Content = "Pause Codex", IsChecked = settings.CodexPaused };
         var claude = new CheckBox { Content = "Pause Claude Code", IsChecked = settings.ClaudePaused };
-        var local = new CheckBox { Content = "Pause Ollama", IsChecked = settings.LocalPaused };
+        var local = new CheckBox { Content = "Pause local models", IsChecked = settings.LocalPaused };
         var credits = new CheckBox { Content = new TextBlock { Text = "I confirmed usage credits are off in Claude Code", TextWrapping = TextWrapping.Wrap }, IsChecked = settings.ClaudeCreditsOff,
             ToolTip = "Check /usage in the Claude Code CLI before enabling AgentDeck runs." };
         var browser = new CheckBox { Content = new TextBlock { Text = "Let agents use my Chrome (Chrome asks before each connection)", TextWrapping = TextWrapping.Wrap },
             IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
-        Section(body, "Models", codex, claude, credits, local, browser);
+        var ggufFolder = new Button { Content = "Open GGUF model folder", ToolTip = "Add a GGUF file here, then refresh local models." };
+        ggufFolder.Click += (_, _) =>
+        {
+            try
+            {
+                Directory.CreateDirectory(LocalInference.ModelDirectory);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(LocalInference.ModelDirectory) { UseShellExecute = true });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                MessageBox.Show(ex.Message, "GGUF model folder");
+            }
+        };
+        Section(body, "Models", codex, claude, credits, local, ggufFolder, browser);
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
         var mode = Pick(Coordinator.Modes, settings.Mode);
@@ -119,7 +132,7 @@ public partial class MainWindow : Window
         var model = Pick(roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray(), settings.LocalModel ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
         Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Model for the Manual assignment mode" }, manual,
-            new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency);
+            new TextBlock { Text = "Local model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency);
         var save = new Button { Content = setup ? "Finish setup" : "Save settings", Background = (Brush)FindResource("Mint"),
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
         save.Click += (_, _) =>

@@ -321,7 +321,7 @@ internal static class Coordinator
                     break;
                 default:
                     dispatched = true;
-                    result = await OllamaClient.RunAsync(model ?? throw new InvalidOperationException("No local model was selected."),
+                    result = await LocalInference.RunAsync(model ?? throw new InvalidOperationException("No local model was selected."),
                         TextSafety.Clean(prompt), images, Delta, ct, schema);
                     break;
             }

@@ -127,7 +127,7 @@
             <TextBlock Text="Mode" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
             <ComboBox Style="{StaticResource DeckComboBox}" x:Name="RunMode" Width="104" FontSize="12" Margin="0" SelectionChanged="RunModeChanged" AutomationProperties.Name="Permission mode" ToolTip="Ask: answers only, nothing is edited. Plan: an eligible agent writes a task plan for you to approve. Build: local workers edit a new Git worktree and you review the diff. Full: Build without the approval prompt, and changes are kept automatically when validation passes. Orchestrate: plan and review text objectives."/>
             <TextBlock x:Name="RunModeHint" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="10,0,16,0"/>
-                        <CheckBox x:Name="DelegateTask" Content="Delegate to Ollama" ToolTip="Ask a senior agent to delegate to Ollama" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <CheckBox x:Name="DelegateTask" Content="Delegate locally" ToolTip="Ask a senior agent to delegate to a local model" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
             <Button Style="{StaticResource QuietButton}" Padding="8,4" MinHeight="28" Margin="0" FontSize="12" Content="Paste image" Click="PasteImage" VerticalAlignment="Center"/>
             <Button Style="{StaticResource QuietButton}" Padding="8,4" MinHeight="28" Margin="4,0,0,0" FontSize="12" Content="Compare" Click="CompareImages" VerticalAlignment="Center"/>
           </WrapPanel>

@@ -121,7 +121,7 @@ public partial class MainWindow
             {
                 var picks = await SearchModels(text, pc, ct);
                 if (ct.IsCancellationRequested) return;
-                status.Text = picks.Length == 0 ? "No GGUF models matched. Try a family name like qwen, llama, gemma or phi." : "Best fits for this PC first. Downloads go through Ollama.";
+                status.Text = picks.Length == 0 ? "No GGUF models matched. Try a family name like qwen, llama, gemma or phi." : "Best fits for this PC first. For llama.cpp, add a GGUF file from Hugging Face through Settings.";
                 foreach (var pick in picks)
                 {
                     var card = ModelCard(pick);
@@ -169,7 +169,7 @@ public partial class MainWindow
         if (pick.Quant is { } quant)
         {
             var tag = $"hf.co/{pick.Repo}:{quant.Tag}";
-            var get = new Button { Content = "Download", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(10, 4, 10, 4), HorizontalAlignment = HorizontalAlignment.Right,
+            var get = new Button { Content = "Download with Ollama", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(10, 4, 10, 4), HorizontalAlignment = HorizontalAlignment.Right,
                 BorderBrush = (Brush)FindResource("Line"), ToolTip = $"ollama pull {tag}" };
             get.Click += async (_, _) =>
             {

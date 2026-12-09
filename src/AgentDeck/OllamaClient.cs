@@ -9,6 +9,7 @@ namespace AgentDeck;
 
 internal sealed record LocalModel(string Name, string[] Capabilities, string? Family = null)
 {
+    public string? GgufPath { get; init; }
     public bool Vision => Capabilities.Contains("vision");
     public bool Completion => Capabilities.Contains("completion");
     // Imported Gemma 4 GGUFs can accept think=false without advertising thinking.
@@ -24,7 +25,7 @@ internal static class OllamaClient
     };
 
     // Desktop and stdio MCP share a single local inference slot. Independent Ollama clients have their own limits.
-    private static async Task<FileStream> AcquireInferenceSlotAsync(CancellationToken ct)
+    internal static async Task<FileStream> AcquireInferenceSlotAsync(CancellationToken ct)
     {
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
         Directory.CreateDirectory(folder);

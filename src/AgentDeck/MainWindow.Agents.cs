@@ -186,7 +186,7 @@ public partial class MainWindow
             preview.Content = new Ellipse { Width = 56, Height = 56, Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill } };
         };
         var local = roster.Models.Where(m => m.Completion).Select(m => m.Name).ToArray();
-        var thinkers = Thinkers.Concat(local.Select(m => "Ollama · " + m)).Append(draftAgent.Thinker).Distinct().ToArray();
+        var thinkers = Thinkers.Concat(local.Select(m => m.StartsWith("GGUF · ", StringComparison.Ordinal) ? m : "Ollama · " + m)).Append(draftAgent.Thinker).Distinct().ToArray();
         var workers = local.Prepend("None").Append(draftAgent.Worker ?? "None").Distinct().ToArray();
         var thinker = Pick(thinkers, draftAgent.Thinker);
         var worker = Pick(workers, draftAgent.Worker ?? "None");
@@ -197,7 +197,7 @@ public partial class MainWindow
             Label("Name"), name, Label("Role"), role, Hint("One line, for example: full-stack coding agent for Clozr."));
         Section(body, "Models", Label("Thinking model"), thinker, Hint("Plans, decides and talks to you. Its mark shows on the avatar."),
             Label("Worker model"), worker, Hint(local.Length == 0
-                ? "Start Ollama and refresh health to pick a local worker."
+                ? "Add a local model and refresh health to pick a worker."
                 : "Optional. A local model that writes the code or does the routine work the thinker hands it."));
         Section(body, "Soul (SOUL.md)", Hint("Personality, standards and rules. Sent at the start of every chat with this agent."), soul);
         Section(body, "Memory (MEMORY.md)", Hint("Facts the agent keeps between chats. It can add lines itself; you can edit them here."), memory);
@@ -239,13 +239,14 @@ public partial class MainWindow
     internal (Agent Agent, LocalModel? Model) AgentRoute(AgentProfile agent, bool worktree, ref bool delegated)
     {
         LocalModel Local(string name) => roster.Models.FirstOrDefault(m => m.Name == name)
-            ?? throw new InvalidOperationException($"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
+            ?? throw new InvalidOperationException($"{agent.Name} uses {name}, which is unavailable. Add the model and refresh health.");
         var worker = agent.Worker is null ? null : Local(agent.Worker);
-        if (agent.Thinker.StartsWith("Ollama · "))
+        if (agent.Thinker.StartsWith("Ollama · ", StringComparison.Ordinal) || agent.Thinker.StartsWith("GGUF · ", StringComparison.Ordinal))
         {
-            if (settings.LocalPaused) throw new InvalidOperationException("Ollama is paused in Settings.");
+            if (settings.LocalPaused) throw new InvalidOperationException("Local models are paused in Settings.");
             delegated = false;
-            return (Agent.Ollama, worktree ? worker ?? Local(agent.Thinker[9..]) : Local(agent.Thinker[9..]));
+            var modelName = agent.Thinker.StartsWith("Ollama · ", StringComparison.Ordinal) ? agent.Thinker[9..] : agent.Thinker;
+            return (Agent.Ollama, worktree && worker is not null ? worker : Local(modelName));
         }
         var senior = agent.Thinker == "Codex" ? Agent.Codex : Agent.Claude;
         if (senior == Agent.Codex && settings.CodexPaused) throw new InvalidOperationException("Codex is paused in Settings.");
@@ -253,7 +254,7 @@ public partial class MainWindow
             throw new InvalidOperationException($"{agent.Name} thinks with Claude, which is paused. Unpause it and confirm usage credits are off in Settings.");
         worker ??= delegated || worktree ? roster.Models.FirstOrDefault(m => m.Name == settings.LocalModel) ?? roster.Models.FirstOrDefault(m => m.Completion) : null;
         if ((delegated || worktree) && worker is null)
-            throw new InvalidOperationException($"Give {agent.Name} a worker model, or start Ollama.");
+            throw new InvalidOperationException($"Give {agent.Name} an available worker model.");
         delegated = delegated || worker is not null;
         return (senior, worker);
     }

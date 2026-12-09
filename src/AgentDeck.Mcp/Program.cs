@@ -6,7 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentDeck;
 
-// AgentDeck MCP server: lets Claude Code and Codex hand simple jobs to a local Ollama model.
+// AgentDeck MCP server: lets Claude Code and Codex hand simple jobs to a local model.
 // Speaks newline-delimited JSON-RPC 2.0 over stdio. Diagnostics go to stderr only.
 Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
 var stdout = Console.Out;
@@ -21,14 +21,14 @@ var tools = new JsonArray
         ["name"] = "delegate_local",
         ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
         ["description"] = "Send a bounded, self-contained job (summary, extraction, log triage, boilerplate, small code proposal, short review) " +
-            "to a local Ollama model instead of spending cloud usage. The model has no tools or history; include everything it needs in task " +
+            "to a local model instead of spending cloud usage. The model has no tools or history; include everything it needs in task " +
             "or attach text files. Check the result against the source before relying on it.",
         ["inputSchema"] = JsonNode.Parse("""
             {"type":"object","properties":{
               "task":{"type":"string","description":"Complete instructions and expected output format."},
               "project_root":{"type":"string","description":"Absolute project directory. Required when files are given."},
               "files":{"type":"array","items":{"type":"string"},"description":"Absolute paths of text files under project_root (each under 20 KB)."},
-              "model":{"type":"string","description":"Optional Ollama model name. Defaults to qwen3.5:9b."}},
+              "model":{"type":"string","description":"Optional installed model name from list_local_models."}},
              "required":["task"]}
             """)
     },
@@ -36,7 +36,7 @@ var tools = new JsonArray
     {
         ["name"] = "list_local_models",
         ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
-        ["description"] = "List installed local Ollama models and their reported capabilities (completion, vision, tools, thinking).",
+        ["description"] = "List installed GGUF and Ollama models and their reported capabilities (completion, vision, tools, thinking).",
         ["inputSchema"] = JsonNode.Parse("""{"type":"object","properties":{}}""")
     }
 };
@@ -106,8 +106,8 @@ async Task<JsonObject> CallAsync(JsonNode? call)
     {
         if (name == "list_local_models")
         {
-            var installed = await OllamaClient.DiscoverAsync(timeout.Token);
-            return Text(installed.Length == 0 ? "No local models are available. Start Ollama." : string.Join("\n", installed.Select(m => m.ToString())));
+            var installed = await LocalInference.DiscoverAsync(timeout.Token);
+            return Text(installed.Length == 0 ? "No local models are available. Add a GGUF model or start Ollama." : string.Join("\n", installed.Select(m => m.ToString())));
         }
         if (name != "delegate_local")
             return Text($"Unknown tool '{name}'.", true);
@@ -115,7 +115,7 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         var task = args["task"]?.GetValue<string>() ?? "";
         if (string.IsNullOrWhiteSpace(task) || task.Length > 12000)
             return Text("task is required and must be under 12,000 characters.", true);
-        var wanted = args["model"]?.GetValue<string>() ?? "qwen3.5:9b";
+        var wanted = args["model"]?.GetValue<string>();
         var prompt = new StringBuilder(task);
         var files = args["files"] as JsonArray ?? [];
         if (files.Count > 0)
@@ -131,10 +131,12 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         }
         if (prompt.Length > 40000) throw new InvalidOperationException("Task plus files exceed 40,000 characters. Split the job.");
 
-        var models = await OllamaClient.DiscoverAsync(timeout.Token);
-        var model = models.FirstOrDefault(m => m.Name == wanted && m.Completion)
-            ?? throw new InvalidOperationException($"Local model '{wanted}' is not installed or cannot complete text. Call list_local_models.");
-        var result = await OllamaClient.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);
+        var models = await LocalInference.DiscoverAsync(timeout.Token);
+        var model = (wanted is null
+            ? models.FirstOrDefault(m => m.Name == "qwen3.5:9b" && m.Completion) ?? models.FirstOrDefault(m => m.Completion)
+            : models.FirstOrDefault(m => m.Name == wanted && m.Completion))
+            ?? throw new InvalidOperationException($"Local model '{wanted ?? "Automatic"}' is unavailable. Call list_local_models.");
+        var result = await LocalInference.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);
         Journal(new Assignment(DateTimeOffset.Now, Agent.Ollama, 1, true, result.InputTokens, result.OutputTokens));
         var skillNames = prompt.Length <= 20000 ? string.Join(", ", LocalSkills.Select(task).Select(x => x.Name)) : "";
         return Text($"{result.Text}\n\n[local model {model.Name} · {result.InputTokens}/{result.OutputTokens} tokens · skills: {(skillNames.Length == 0 ? "none" : skillNames)} · unverified, review before use]");
