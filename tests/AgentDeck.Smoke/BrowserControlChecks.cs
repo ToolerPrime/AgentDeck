@@ -76,6 +76,9 @@ internal static class BrowserControlChecks
             "Short messages to a local model keep the question card format, so it can still ask with clickable choices");
         var answered = MainWindow.ChatContext("x" + Environment.NewLine + MainWindow.QuestionFormat + Environment.NewLine + "Ollama: ```question\n{\"question\": \"Color?\", \"options\": [\"Red\"]}\n```\ny", Agent.Ollama,
             MainWindow.AnswerText("What's your favorite color? " + new string('x', 150), "Red"));
+        var looped = "Caveman mode on.\n\n" + string.Concat(Enumerable.Repeat("What now?\nYou say: nothing.\n\nSo I do.\n\n", 6));
+        Require(OllamaClient.LoopStart(looped) is var cut and > 0 && looped[..cut].Split("So I do.").Length - 1 == 1 && OllamaClient.LoopStart("One. Two. Three. Done here, nothing repeats.\n") < 0,
+            "A local reply that repeats the same block 4 times is cut back to one copy; normal replies are left alone");
         Require(!answered.Contains("```question") && MainWindow.AnswerOf(MainWindow.AnswerText("Color?", "Red, then blue")) == "Red, then blue"
             && MainWindow.AnswerOf("Answer to your question \"Color?\": Red") == "Red",
             "Answering a question card sends a local model no question format to copy, so it carries on instead of asking again");
