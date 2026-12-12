@@ -153,6 +153,14 @@ internal static class CapabilityRouter
         return null;
     }
 
+    /// <summary>Drops this PC's unloaded models that will not fit in the GPU memory free right now, when anything else can take the task.</summary>
+    internal static Roster FitsGpu(Roster roster, double freeVramGb, bool cloud)
+    {
+        if (freeVramGb < 0) return roster; // no reading (CPU-only or non-NVIDIA): leave the choice alone
+        var fits = roster.Models.Where(m => m.Device != "This computer" || m.Loaded || m.Bytes == 0 || m.Bytes / 1073741824d + 1 <= freeVramGb).ToArray();
+        return cloud || fits.Any(m => m.Completion) ? roster with { Models = fits } : roster;
+    }
+
     private static CapabilityRoute SelectEligible(Settings settings, Roster roster, TaskNeeds needs, IReadOnlyList<Assignment> history, DateTimeOffset now)
     {
         // Hard limits first: anything that cannot do the task is out before cost or speed is looked at.
@@ -164,9 +172,11 @@ internal static class CapabilityRouter
         var qualified = needs.Tier == Tier.Heavy ? local.Where(m => m.Parameters >= 20 || m.Parameters == 0).ToArray() : local;
         // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
         // Multi-step browsing (search, pick the link, click, verify) is still unreliable below about 9B.
-        var minimum = needs.Browser ? 8.5 : 7;
+        // With Codex or Claude on, tool work skips small local models altogether: they are slow at it and tend to ask instead of act.
+        var cloud = (roster.Codex && !settings.CodexPaused || roster.Claude && !settings.ClaudePaused) && settings.Mode is not ("Local-first" or "Subscription-saving" or "Manual assignment");
+        var minimum = cloud ? 14 : needs.Browser ? 8.5 : 7;
         var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters == 0 || m.Parameters >= minimum).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
-        if (capable.Length == 0) capable = qualified;
+        if (capable.Length == 0 && !((needs.Tools || needs.Browser) && cloud)) capable = qualified;
         if (needs.Explicit)
             return able.OrderByDescending(ModelCatalog.Score).FirstOrDefault() is { } open ? new(Agent.Ollama, open, needs.Describe() + "; uncensored model for an explicit request")
                 : throw new InvalidOperationException("No uncensored model can take this. Install one in Ollama, for example: ollama pull huihui_ai/qwen3-abliterated:8b (it also handles browser tools).");

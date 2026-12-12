@@ -188,7 +188,8 @@ public partial class MainWindow
                 {
                     if (!Uri.TryCreate(args["url"]?.GetValue<string>(), UriKind.Absolute, out var link)) return "Error: url must be a full http(s) link.";
                     var folder = NativeTools.DownloadFolder(session.Root);
-                    if (session.Permission != "Full" && !ReviewToolAction("Download a file", $"Download {args["file_name"]?.GetValue<string>() ?? Path.GetFileName(link.LocalPath)} from {link.Host} to {folder}? It is saved only, never opened or run.", args, ct)) return "Error: the download was declined. Do not retry it.";
+                    // The shared gate: "Always allow" covers the whole site, and agent rules and auto review apply.
+                    if (await ApproveAsync($"Download from {link.Host}?", $"{args["file_name"]?.GetValue<string>() ?? Path.GetFileName(link.LocalPath)} to {folder}. It is saved only, never opened or run.", session.Permission != "Full") is { Ok: false } no) return no.Why;
                     AgentActivity.Report(ActivityKind.File, "Download · " + link.Host);
                     try
                     {

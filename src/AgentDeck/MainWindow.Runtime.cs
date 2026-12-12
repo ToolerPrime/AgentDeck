@@ -362,6 +362,9 @@ public partial class MainWindow
                 access = WorkspaceAccessFor(project.Root);
                 CapabilityRouter.CheckAccess(needs, access);
                 var inventory = EffectiveRoster();
+                // Other apps can hold the GPU: a model that cannot fit in the memory free right now is skipped up front instead of failing to load.
+                if (inventory.Models.Any(m => m is { Device: "This computer", Loaded: false, Bytes: > 0 }))
+                    inventory = CapabilityRouter.FitsGpu(inventory, (await Task.Run(DetectHardware)).AvailableVram, inventory.Codex && !Effective().CodexPaused || inventory.Claude && !Effective().ClaudePaused);
                 if (needs.Connector) inventory = inventory with { Codex = inventory.Codex && Connectors.AvailableTo("Codex", agent?.Connections), Claude = inventory.Claude && Connectors.AvailableTo("Claude", agent?.Connections) };
                 capabilityRoster = inventory;
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";

@@ -20,7 +20,7 @@ internal static class Approvals
 
     /// <summary>What "Always allow" remembers, as one line: the exact command or file, but a whole site for browser control (its detail is the chat goal, which changes every message).</summary>
     public static string AlwaysKey(string title, string detail) =>
-        title.StartsWith("Control pages on ", StringComparison.Ordinal) || title.StartsWith("Sign in on ", StringComparison.Ordinal) || title.StartsWith("Use the app ", StringComparison.Ordinal) ? title
+        title.StartsWith("Control pages on ", StringComparison.Ordinal) || title.StartsWith("Sign in on ", StringComparison.Ordinal) || title.StartsWith("Use the app ", StringComparison.Ordinal) || title.StartsWith("Download from ", StringComparison.Ordinal) ? title
             : System.Text.RegularExpressions.Regex.Replace(title + " " + detail, @"\s+", " ").Trim();
 
     public const int MaxRules = 20, MaxRuleLength = 1000;

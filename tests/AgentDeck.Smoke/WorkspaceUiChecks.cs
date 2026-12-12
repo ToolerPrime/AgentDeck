@@ -460,6 +460,8 @@ internal static class WorkspaceUiChecks
         var window = new MainWindow(store, folder);
         var root = (FrameworkElement)window.Content;
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        Require(!Descendants((DependencyObject)window.FindName("WelcomeGoal")).OfType<Button>().Any(), "A new chat opens straight to the message box, with no setup card");
+        window.AskGoal(); // what /goal does
         var oneOff = Descendants((DependencyObject)window.FindName("WelcomeGoal")).OfType<Button>().Single(b => b.Content as string == "One-off task");
         oneOff.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         root.Measure(new Size(960, 680)); root.Arrange(new Rect(0, 0, 960, 680)); root.UpdateLayout();
