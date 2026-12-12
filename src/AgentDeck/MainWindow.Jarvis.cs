@@ -25,7 +25,7 @@ public partial class MainWindow
 
     private SpeechRecognitionEngine? wake;
     private JarvisPanel? jarvisUi;
-    private bool jarvisListening, jarvisWorking;
+    private bool jarvisListening, jarvisWorking, jarvisAsleep; // asleep: the wake-word mic is closed until you turn it back on
     private WaveOutEvent? jarvisOut;
     private CancellationTokenSource? jarvisSpeech;
     private static Task<KokoroWavSynthesizer?>? kokoro;
@@ -36,7 +36,7 @@ public partial class MainWindow
         ApplyVoiceServer();
         if (!settings.Jarvis) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); jarvisUi?.Close(); return; }
         _ = LoadVoiceAsync(null);
-        if (wake is not null) return;
+        if (wake is not null || jarvisAsleep) return;
         try
         {
             var english = SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault(r => r.Culture.TwoLetterISOLanguageName == "en")
@@ -92,6 +92,22 @@ public partial class MainWindow
         catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException or IOException) { return null; }
     }
 
+    // Stop or resume listening for "Jarvis": closes the Windows recognizer's mic entirely, not just ignoring it.
+    internal void JarvisSleep(bool asleep)
+    {
+        jarvisAsleep = asleep;
+        if (asleep) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; }
+        else ApplyJarvis();
+        JarvisButton.Opacity = asleep ? 0.45 : 1;
+        JarvisButton.ToolTip = asleep
+            ? "Jarvis isn't listening. Click to talk once; right-click to have him listen for his name again."
+            : "Jarvis: click, or say \u201CJarvis\u201D. Right-click to stop listening. Shift+click for full screen.";
+        ComposerStatus.Text = asleep ? "Jarvis stopped listening for his name. Right-click his button to turn it back on." : "Jarvis is listening for his name.";
+        jarvisUi?.Asleep(asleep);
+    }
+
+    private void JarvisRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e) { e.Handled = true; JarvisSleep(!jarvisAsleep); }
+
     private void JarvisClick(object sender, RoutedEventArgs e)
     {
         if (System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift)) { if (!ShowJarvis().FullScreen) jarvisUi!.ToggleFullScreen(); return; } // Shift+click: full screen
@@ -132,6 +148,12 @@ public partial class MainWindow
         if (ComposerStatus.Text == "Transcribing…") ComposerStatus.Text = "";
         if (command.Length == 0) { await SayAsync("Sorry, I didn't catch that."); return; }
         ui.Heard(command);
+        if (JarvisSleepWords().IsMatch(command))
+        {
+            JarvisSleep(true);
+            await SayAsync("Okay, I've stopped listening. Click my button when you need me, or right-click it to have me listen for my name again.");
+            return;
+        }
         if (JarvisStopWords().IsMatch(command))
         {
             if (activeRun is not null) { activeRun.Cancel(); await SayAsync("Stopped."); }
@@ -333,11 +355,14 @@ public partial class MainWindow
     private JarvisPanel ShowJarvis()
     {
         if (jarvisUi is { IsLoaded: true }) { jarvisUi.Reveal(); return jarvisUi; }
-        jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null), () => { StopVoice(); jarvisUi = null; });
+        jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null), () => JarvisSleep(!jarvisAsleep), () => { StopVoice(); jarvisUi = null; });
+        jarvisUi.Asleep(jarvisAsleep);
         jarvisUi.Show();
         return jarvisUi;
     }
 
     [GeneratedRegex(@"^\s*(hey|okay|ok)?[\s,]*jarvis\b[\s,.!?]*", RegexOptions.IgnoreCase)] private static partial Regex WakeName();
-    [GeneratedRegex(@"^(stop|cancel|never ?mind|that'?s all|be quiet|shut up|go to sleep)\b", RegexOptions.IgnoreCase)] private static partial Regex JarvisStopWords();
+    [GeneratedRegex(@"^(stop|cancel|never ?mind|that'?s all|be quiet|shut up)\b", RegexOptions.IgnoreCase)] private static partial Regex JarvisStopWords();
+    // Anywhere in the sentence: "do you hear me all the time? stop listening" means close the mic.
+    [GeneratedRegex(@"\b(stop|quit|no more) listening\b|\bgo to sleep\b|\bmute (yourself|the mic|jarvis)\b|\bdon'?t listen\b|\bturn (your|the) mic off\b", RegexOptions.IgnoreCase)] internal static partial Regex JarvisSleepWords();
 }
