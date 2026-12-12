@@ -46,7 +46,7 @@ public partial class MainWindow
         var agent = string.IsNullOrWhiteSpace(agentName) || agentName.Equals(SmartRouting, StringComparison.OrdinalIgnoreCase) || agentName.Equals("smart", StringComparison.OrdinalIgnoreCase) ? null
             : agentProfiles.FirstOrDefault(a => a.Name.Equals(agentName, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("The named agent does not exist. Use Smart routing or a saved agent.");
         var created = new Routine(previous?.Id ?? Guid.NewGuid().ToString("N"), agent?.Id ?? "smart", title, prompt, minutes, previous?.WeekdaysOnly ?? false, previous?.On ?? true, previous?.LastRun,
-            owner, zone, time, days, LastStatus: previous?.LastStatus, LastResult: previous?.LastResult);
+            owner, zone, time, days, LastStatus: previous?.LastStatus, LastResult: previous?.LastResult, HookKey: previous?.HookKey);
         try { return created with { NextRun = created.Next(DateTimeOffset.Now) }; }
         catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException) { throw new InvalidOperationException("Choose a valid time zone before scheduling.", ex); }
     }
@@ -66,6 +66,7 @@ public partial class MainWindow
         var change = new Button { Content = "Edit task and schedule", Style = (Style)FindResource("QuietButton") };
         change.Click += (_, _) => AddRoutine(agentProfiles.FirstOrDefault(a => a.Id == routine.AgentId), routines.First(r => r.Id == routine.Id));
         Section(SettingsBody, "Schedule and agent", status, content, run, edit, change);
+        Section(SettingsBody, "Webhook", HookSection(routine));
         Section(SettingsBody, "Run history", result);
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
     }

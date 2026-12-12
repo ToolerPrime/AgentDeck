@@ -96,9 +96,22 @@ internal static class GeneralWorkspaceChecks
             Check(!window.routines[0].On, "Chat tool pauses a saved routine");
             invoke.Invoke(window, ["routine_update", new JsonObject { ["id"] = id, ["action"] = "resume" }]);
             var prompt = (TextBox)window.FindName("Prompt"); prompt.Text = "KEEP MY DRAFT";
-            await (Task)typeof(MainWindow).GetMethod("RunRoutineAsync", Flags)!.Invoke(window, [window.routines[0]])!;
+            await (Task)typeof(MainWindow).GetMethod("RunRoutineAsync", Flags)!.Invoke(window, [window.routines[0], null])!;
             Check(prompt.Text == "KEEP MY DRAFT" && window.routines[0].LastStatus!.StartsWith("Not started"), "A routine's routing failure preserves the user's draft and records an honest failure");
             Check(store.Load<List<string>>("routine-history:" + id, []).Count == 1, "Routine run history persists even when no model is available");
+            window.SaveRoutine(window.routines[0] with { HookKey = MainWindow.NewHookKey() });
+            typeof(MainWindow).GetMethod("StartHooks", Flags)!.Invoke(window, []);
+            using (var http = new System.Net.Http.HttpClient())
+            {
+                var hookUrl = $"http://127.0.0.1:{MainWindow.HookPort}/hooks/{id}";
+                var savedPrompt = window.routines[0].Prompt;
+                var wrong = await http.SendAsync(new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, hookUrl) { Headers = { { "Authorization", "Bearer nope" } }, Content = new System.Net.Http.StringContent("x") });
+                var right = await http.SendAsync(new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, hookUrl) { Headers = { { "Authorization", "Bearer " + window.routines[0].HookKey } }, Content = new System.Net.Http.StringContent("{\"lead\":\"Ann\"}") });
+                for (var i = 0; i < 100 && store.Load<List<string>>("routine-history:" + id, []).Count < 2; i++) await Task.Delay(100);
+                Check((int)wrong.StatusCode == 401 && (int)right.StatusCode == 202 && store.Load<List<string>>("routine-history:" + id, []).Count == 2
+                    && window.routines[0].Prompt == savedPrompt && prompt.Text == "KEEP MY DRAFT",
+                    "A routine webhook refuses a wrong key, runs the routine with the right one, and never saves the body into the routine");
+            }
             var fixture = Path.Combine(folder, "pipe-readable.md"); await File.WriteAllTextAsync(fixture, "PIPE_READ_OK");
             using (var scope = new WorkspaceSession { ToolPipe = (string)typeof(MainWindow).GetField("taskToolPipe", Flags)!.GetValue(window)!, Needs = TaskNeeds.Analyze("Read project files", null, false), Root = folder, ProjectId = "general", Invoke = (_, _, ct) => File.ReadAllTextAsync(fixture, ct) })
             {

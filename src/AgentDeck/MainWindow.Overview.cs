@@ -36,6 +36,7 @@ public partial class MainWindow
         routineClock.Tick += (_, _) => RunDueRoutine();
         routineClock.Start();
         Closed += (_, _) => routineClock.Stop();
+        StartHooks();
         RefreshOverview();
     }
 
@@ -47,7 +48,8 @@ public partial class MainWindow
         if (routine is not null) await RunRoutineAsync(routine);
     }
 
-    private async Task RunRoutineAsync(Routine routine)
+    /// <summary>promptOverride runs the routine once with a different prompt (a webhook body) without saving it.</summary>
+    private async Task RunRoutineAsync(Routine routine, string? promptOverride = null)
     {
         if (routineRunning || preparing || activeRun is not null) return;
         var owner = projects.FirstOrDefault(p => p.Id == routine.ProjectId);
@@ -64,7 +66,7 @@ public partial class MainWindow
             ProjectsList.SelectedItem = owner;
             AgentPick.SelectedItem = agentProfiles.FirstOrDefault(a => a.Id == routine.AgentId)?.Name ?? SmartRouting;
             RunMode.SelectedItem = "Ask";
-            Prompt.Text = routine.Prompt;
+            Prompt.Text = promptOverride ?? routine.Prompt;
             freshContext = true;
             draft.Clear(); selectedSkills = []; RefreshDraft();
             ProjectsList.IsEnabled = false;
