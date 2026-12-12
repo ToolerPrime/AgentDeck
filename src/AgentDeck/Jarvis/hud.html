@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- Jarvis HUD: a live WebGL energy core inside three tilted gyroscope rings, drawn at the screen's native resolution.
-     AgentDeck sends {state, heard, said, level, full} as web messages; the page sends "talk", "close", "full" and "drag" back. -->
+     AgentDeck sends {state, heard, said, level, full, pulse} as web messages; the page sends "talk", "close", "full" and "drag" back. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -10,7 +10,7 @@
   :root { --ice: #7fe9ff; --dim: #6f8f99; --ink: #e9fbff; color-scheme: dark; }
   * { box-sizing: border-box; margin: 0; }
   html, body { height: 100%; background: #02070a; overflow: hidden; font-family: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif; color: var(--ink); user-select: none; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   .hud { position: fixed; inset: 0; display: grid; grid-template-rows: auto 1fr auto; pointer-events: none; }
   .top { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 0 16px; }
   .brand { font-size: 11px; letter-spacing: .32em; color: var(--dim); text-transform: uppercase; }
@@ -29,6 +29,22 @@
   /* Full screen: bigger type, corner readouts, the core takes the middle of the room. */
   .readout { display: none; position: fixed; font-size: 11px; letter-spacing: .24em; color: var(--dim); text-transform: uppercase; font-variant-numeric: tabular-nums; line-height: 1.9; }
   .full .readout { display: block; }
+  /* Full screen dashboard: live PC readings from AgentDeck (pulse), one panel per side under the corner readouts. */
+  .dash { display: none; position: fixed; top: 132px; width: min(300px, 22vw); padding: 14px 16px; border: 1px solid rgba(127, 233, 255, .16); border-radius: 10px;
+          background: rgba(2, 14, 20, .55); font-variant-numeric: tabular-nums; }
+  .full.pulsing .dash { display: block; }
+  .dash.l { left: 32px; } .dash.r { right: 32px; }
+  .dash h2 { font-size: 11px; font-weight: 600; letter-spacing: .3em; color: var(--ice); text-transform: uppercase; margin-bottom: 12px; }
+  .row { display: flex; justify-content: space-between; font-size: 12px; color: #9fb4bc; margin-top: 10px; }
+  .row b { font-weight: 500; color: var(--ink); }
+  .bar { height: 3px; margin-top: 5px; background: rgba(127, 233, 255, .12); border-radius: 2px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--ice); box-shadow: 0 0 8px var(--ice); transition: width .6s ease-out; }
+  .pair { display: flex; gap: 28px; margin-top: 14px; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .14em; }
+  .pair b { display: block; margin-top: 3px; font-size: 18px; font-weight: 500; letter-spacing: 0; color: var(--ink); text-transform: none; }
+  #net { width: 100%; height: 90px; display: block; margin-top: 12px; }
+  .legend { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); letter-spacing: .12em; text-transform: uppercase; }
+  .legend .out { color: #ffb36b; }
+  @media (max-width: 900px) { .dash { display: none !important; } }
   .readout.tl { left: 32px; top: 64px; } .readout.tr { right: 32px; top: 64px; text-align: right; }
   .full .top { padding: 18px 22px 0 32px; }
   .full .brand { font-size: 13px; }
@@ -60,6 +76,18 @@
 </div>
 <div class="readout tl" id="clock" aria-hidden="true"></div>
 <div class="readout tr" id="meter" aria-hidden="true"></div>
+<section class="dash l" aria-label="System status">
+  <h2>System</h2>
+  <div class="row"><span id="cpuLabel">CPU</span><b id="cpu">0%</b></div><div class="bar"><i id="cpuBar"></i></div>
+  <div class="row"><span>Memory</span><b id="mem"></b></div><div class="bar"><i id="memBar"></i></div>
+  <div class="row"><span>System disk</span><b id="disk"></b></div><div class="bar"><i id="diskBar"></i></div>
+  <div class="pair"><span>Uptime<b id="uptime"></b></span><span>Processes<b id="procs"></b></span></div>
+</section>
+<section class="dash r" aria-label="Network">
+  <h2>Network</h2>
+  <div class="legend"><span>In <b id="netIn"></b></span><span class="out">Out <b id="netOut"></b></span></div>
+  <canvas id="net" aria-hidden="true"></canvas>
+</section>
 
 <script>
 "use strict";
@@ -191,12 +219,41 @@ function apply(m){
   if (m.heard !== undefined) $("heard").textContent = m.heard ? "“" + m.heard + "”" : "";
   if (m.said !== undefined) $("said").textContent = m.said;
   if (m.level !== undefined) target = Math.min(1, m.level * 6);
-  if (m.full !== undefined) document.body.classList.toggle("full", !!m.full);
+  if (m.full !== undefined) { document.body.classList.toggle("full", !!m.full); if (!m.full) document.body.classList.remove("pulsing"); }
   if (m.asleep !== undefined){ const b = $("mute"); b.setAttribute("aria-pressed", m.asleep ? "true" : "false");
     b.title = m.asleep ? "Not listening. Click to listen for \u201CJarvis\u201D again" : "Stop listening for \u201CJarvis\u201D"; b.setAttribute("aria-label", b.title); }
+  if (m.pulse) dash(m.pulse);
 }
 if (host) host.addEventListener("message", (e) => apply(typeof e.data === "string" ? JSON.parse(e.data) : e.data));
 window.jarvis = apply; // for previews without AgentDeck
+
+// ---- Dashboard ---------------------------------------------------------------------------------------------
+const rate = (k) => k >= 1024 ? (k / 1024).toFixed(1) + " MB/s" : Math.round(k) + " KB/s";
+const pct = (a, b) => b > 0 ? Math.min(100, 100 * a / b) : 0;
+const history = { in: [], out: [] };
+function dash(p){
+  document.body.classList.add("pulsing");
+  $("cpuLabel").textContent = "CPU \u00B7 " + p.Cores + " cores"; $("cpu").textContent = Math.round(p.Cpu) + "%"; $("cpuBar").style.width = p.Cpu + "%";
+  $("mem").textContent = p.MemoryUsedGb + " / " + p.MemoryTotalGb + " GB"; $("memBar").style.width = pct(p.MemoryUsedGb, p.MemoryTotalGb) + "%";
+  $("disk").textContent = p.DiskFreeGb + " GB free"; $("diskBar").style.width = pct(p.DiskTotalGb - p.DiskFreeGb, p.DiskTotalGb) + "%";
+  $("uptime").textContent = p.Uptime; $("procs").textContent = p.Processes;
+  $("netIn").textContent = rate(p.InKbps); $("netOut").textContent = rate(p.OutKbps);
+  history.in.push(p.InKbps); history.out.push(p.OutKbps);
+  if (history.in.length > 60) { history.in.shift(); history.out.shift(); }
+  graph();
+}
+function graph(){
+  const c = $("net"), r = devicePixelRatio || 1, w = c.clientWidth * r, h = c.clientHeight * r, g = c.getContext("2d");
+  c.width = w; c.height = h;
+  const top = Math.max(64, ...history.in, ...history.out);
+  g.strokeStyle = "rgba(127, 233, 255, .1)"; g.lineWidth = r;
+  for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(0, h * i / 4); g.lineTo(w, h * i / 4); g.stroke(); }
+  for (const [series, color] of [[history.in, "#7fe9ff"], [history.out, "#ffb36b"]]) {
+    g.beginPath(); g.strokeStyle = color; g.lineWidth = 1.5 * r; g.shadowColor = color; g.shadowBlur = 6 * r;
+    series.forEach((v, i) => { const x = w - (series.length - 1 - i) * w / 59, y = h - 2 * r - v / top * (h - 4 * r); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+  }
+}
 
 const start = performance.now();
 function frame(now){

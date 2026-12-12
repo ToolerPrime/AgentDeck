@@ -19,6 +19,8 @@ internal sealed class JarvisPanel : Window
     private readonly WebView2 web = new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, Night.R, Night.G, Night.B) };
     private readonly Dictionary<string, object> pending = [];
     private readonly DispatcherTimer hide = new() { Interval = TimeSpan.FromSeconds(6) };
+    private readonly DispatcherTimer pulse = new() { Interval = TimeSpan.FromSeconds(1) }; // dashboard readings, full screen only
+    private readonly SystemPulse readings = new();
     private bool ready, full;
     private Rect panel;
     internal string Current { get; private set; } = "";
@@ -30,7 +32,8 @@ internal sealed class JarvisPanel : Window
         Width = 380; Height = 470; Title = "Jarvis"; Background = new SolidColorBrush(Night);
         Content = web;
         hide.Tick += (_, _) => { hide.Stop(); Close(); };
-        Closed += (_, _) => { hide.Stop(); web.Dispose(); closed(); };
+        pulse.Tick += async (_, _) => { pulse.Stop(); var sample = await Task.Run(readings.Sample); if (full) { Send("pulse", sample); pulse.Start(); } };
+        Closed += (_, _) => { hide.Stop(); pulse.Stop(); web.Dispose(); closed(); };
         SourceInitialized += (_, _) =>
         {
             var round = 2; // Windows 11 rounded corners; older Windows ignores it
@@ -84,6 +87,7 @@ internal sealed class JarvisPanel : Window
             (Left, Top, Width, Height) = (panel.Left, panel.Top, panel.Width, panel.Height);
         }
         Send("full", full);
+        if (full) { _ = Task.Run(readings.Sample); pulse.Start(); } else pulse.Stop(); // first sample primes the CPU and network deltas
     }
 
     // States: Listening, Thinking, Speaking, Standing by.
