@@ -12,7 +12,8 @@ namespace AgentDeck;
 
 // Thinker is shown as stored: "Claude Opus", "Claude Sonnet", "Claude", "Codex" or "Ollama · <model>".
 internal sealed record AgentProfile(string Id, string Name, string Thinker, string? Worker = null, string Role = "", string[]? Skills = null, string[]? Files = null,
-    string[]? Connections = null, bool Onboarding = false, string? Repository = null, string? EmailInbox = null, string? PhoneNumber = null, bool Archived = false, string Approvals = AgentDeck.Approvals.Ask);
+    string[]? Connections = null, bool Onboarding = false, string? Repository = null, string? EmailInbox = null, string? PhoneNumber = null, bool Archived = false, string Approvals = AgentDeck.Approvals.Ask,
+    string[]? AllowRules = null, string[]? BlockRules = null);
 
 // Agents, in the Grok Bot sense: a named persona with its own avatar, SOUL.md, MEMORY.md and a model stack
 // (a thinker that plans and answers, plus an optional local worker that does the routine writing).
@@ -237,7 +238,14 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(approvals, "Agent approval mode");
         var approvalHint = Hint(Approvals.Modes.First(m => m.Key == Approvals.Of(draftAgent)).Hint);
         approvals.SelectionChanged += (_, _) => approvalHint.Text = Approvals.Modes[approvals.SelectedIndex].Hint;
-        Section(body, "Approvals", approvals, approvalHint);
+        var allowRules = Field(string.Join("\n", draftAgent.AllowRules ?? []), true);
+        var blockRules = Field(string.Join("\n", draftAgent.BlockRules ?? []), true);
+        allowRules.MinHeight = blockRules.MinHeight = 70;
+        System.Windows.Automation.AutomationProperties.SetName(allowRules, "Always allow rules");
+        System.Windows.Automation.AutomationProperties.SetName(blockRules, "Never allow rules");
+        Section(body, "Approvals", approvals, approvalHint,
+            Label("Always allow"), allowRules, Hint("One rule per line, up to 20. \"Always allow\" on an approval card adds one here. Auto review also reads these."),
+            Label("Never allow"), blockRules, Hint("One rule per line. Auto review refuses anything that matches and asks you instead."));
         var importedSkills = new List<string>();
         var importStatus = Hint("Drop .md files here, or choose files. SOUL.md and MEMORY.md fill their fields; other documents become agent notes or skills.");
         var import = new Button { Content = "Import Markdown or skills…", Style = (Style)FindResource("QuietButton") };
@@ -292,7 +300,8 @@ public partial class MainWindow
                 Onboarding = (existing?.Onboarding ?? true) && (role.Text.Trim().Length == 0 || title.StartsWith("New agent", StringComparison.OrdinalIgnoreCase)),
                 Worker = worker.SelectedItem as string is "None" or null ? null : (string)worker.SelectedItem,
                 Skills = Chosen(skills).Concat(importedSkills).ToArray(), Files = Chosen(files), Connections = Chosen(connections), Repository = (repository.SelectedItem as GitHubLink)?.Id,
-                Approvals = Approvals.Modes[Math.Max(0, approvals.SelectedIndex)].Key };
+                Approvals = Approvals.Modes[Math.Max(0, approvals.SelectedIndex)].Key,
+                AllowRules = Approvals.Rules(allowRules.Text), BlockRules = Approvals.Rules(blockRules.Text) };
             Directory.CreateDirectory(folder);
             File.WriteAllText(System.IO.Path.Combine(folder, "SOUL.md"), soul.Text);
             File.WriteAllText(System.IO.Path.Combine(folder, "MEMORY.md"), memory.Text);

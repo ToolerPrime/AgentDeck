@@ -18,9 +18,30 @@ internal static class Approvals
     ];
     public static string Of(AgentProfile? agent) => Modes.Any(m => m.Key == agent?.Approvals) ? agent!.Approvals : Ask;
 
-    /// <summary>What "Always allow" remembers: the exact command or file, but browser control as a whole (its detail is the chat goal, which changes every message).</summary>
+    /// <summary>What "Always allow" remembers, as one line: the exact command or file, but a whole site for browser control (its detail is the chat goal, which changes every message).</summary>
     public static string AlwaysKey(string title, string detail) =>
-        title is "Control pages in AgentDeck's browser?" or "Sign in with a saved login?" ? title : title + "\n" + detail;
+        title.StartsWith("Control pages on ", StringComparison.Ordinal) || title.StartsWith("Sign in on ", StringComparison.Ordinal) ? title
+            : System.Text.RegularExpressions.Regex.Replace(title + " " + detail, @"\s+", " ").Trim();
+
+    public const int MaxRules = 20, MaxRuleLength = 1000;
+
+    /// <summary>Rule lines as saved: trimmed, no blanks or repeats, at most 1000 characters each, the newest 20 kept (like Grok Bot's allow and block instructions).</summary>
+    public static string[]? Rules(string text)
+    {
+        var rules = text.Split('\n').Select(r => r.Trim()).Where(r => r.Length > 0).Select(r => r.Length > MaxRuleLength ? r[..MaxRuleLength] : r)
+            .Distinct(StringComparer.Ordinal).TakeLast(MaxRules).ToArray();
+        return rules.Length == 0 ? null : rules;
+    }
+
+    /// <summary>A rule saved from a card never stores a secret: key=value secrets, Bearer tokens, URL passwords and long token-like strings become "…".
+    /// The live action still has its secret, so it no longer matches the rule and is asked about again.</summary>
+    public static string Scrub(string text)
+    {
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"(?i)\bBearer\s+\S+", "Bearer …");
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"(?i)((?:--)?(?:api[_-]?key|authorization|credential|password|passwd|pwd|secret|signature|token)\s*[=:]\s*)(""[^""]*""|'[^']*'|\S+)", "$1…");
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"(?i)(\b[a-z][a-z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@", "$1…@");
+        return System.Text.RegularExpressions.Regex.Replace(text, @"\b[A-Za-z0-9_\-]{32,}\b", "…");
+    }
 
     /// <summary>Reads the reviewer's JSON reply; anything unclear is not an approval.</summary>
     public static (bool Allow, string Reason) Verdict(string reply)
@@ -36,9 +57,11 @@ internal static class Approvals
         catch (JsonException) { return (false, "the reviewer's answer was unreadable"); }
     }
 
-    public static string ReviewPrompt(string goal, string action, string detail) =>
+    public static string ReviewPrompt(string goal, string action, string detail, string[]? allowRules = null, string[]? blockRules = null) =>
         "You review one action an AI agent wants to take on the user's Windows PC. Allow it only if it clearly serves the user's request and cannot " +
         "delete data, leak secrets or credentials, spend money, send messages, or change system settings. When unsure, do not allow.\n\n" +
+        (allowRules is { Length: > 0 } ? "The user has said to always allow actions like these:\n- " + string.Join("\n- ", allowRules) + "\n\n" : "") +
+        (blockRules is { Length: > 0 } ? "The user has said to never allow actions like these, whatever else applies:\n- " + string.Join("\n- ", blockRules) + "\n\n" : "") +
         $"User's request:\n{goal}\n\nAction: {action}\n{detail}\n\nAnswer with JSON only: {{\"allow\": true or false, \"reason\": \"one short sentence\"}}";
 }
 
@@ -48,25 +71,40 @@ public partial class MainWindow
     private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk)
     {
         var session = WorkspaceSession.Current.Value;
-        var mode = Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId));
+        var agent = agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId);
+        var mode = Approvals.Of(agent);
         if (mode == Approvals.ReadOnly) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
         if (!wouldAsk || mode == Approvals.RunEverything) return (true, "");
         var key = Approvals.AlwaysKey(title, detail);
-        if (session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key)) return (true, "");
+        if (agent?.AllowRules?.Contains(key) == true || session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key)) return (true, "");
         string? note = null;
         if (mode == Approvals.AutoReview)
         {
-            var (allow, reason) = await AutoReviewAsync(session?.Goal ?? "", title, detail, session?.Stop ?? default);
+            var (allow, reason) = await AutoReviewAsync(Approvals.ReviewPrompt(session?.Goal ?? "", title, detail, agent?.AllowRules, agent?.BlockRules), session?.Stop ?? default);
             if (allow) { Log($"Auto review allowed {title}: {reason}"); return (true, ""); }
             note = "Auto review didn't allow this: " + reason;
         }
         return await AskInChatAsync(title, detail, note, key) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
     }
 
-    // "Always allow" answers, per chat, until AgentDeck closes. shortcut: in memory only; persist per chat if people want it to survive restarts.
+    // "Always allow" in a chat with no saved agent: remembered for that chat until AgentDeck closes. Agent chats save a rule instead.
     private readonly Dictionary<string, HashSet<string>> alwaysAllowed = [];
 
-    private async Task<(bool Allow, string Reason)> AutoReviewAsync(string goal, string title, string detail, CancellationToken stop)
+    /// <summary>"Always allow": saves the action as a rule on the chat's agent, like Grok Bot. Returns the line shown on the answered card.</summary>
+    private string RememberAlways(WorkspaceSession session, string key)
+    {
+        if (agentProfiles.FirstOrDefault(a => a.Id == session.AgentId) is { } agent)
+        {
+            var rule = Approvals.Scrub(key);
+            SaveAgent(agent with { AllowRules = Approvals.Rules(string.Join("\n", (agent.AllowRules ?? []).Where(r => r != rule).Append(rule))) });
+            return $"Always allowed. Saved to {agent.Name}'s rules" + (rule == key ? "" : " with secrets removed, so this exact action will ask again");
+        }
+        if (!alwaysAllowed.TryGetValue(session.ProjectId, out var set)) alwaysAllowed[session.ProjectId] = set = [];
+        set.Add(key);
+        return "Always allowed in this chat";
+    }
+
+    private async Task<(bool Allow, string Reason)> AutoReviewAsync(string prompt, CancellationToken stop)
     {
         try
         {
@@ -78,7 +116,7 @@ public partial class MainWindow
                 .OrderByDescending(m => m.Loaded).ThenBy(m => m.Bytes > 0 ? m.Bytes : long.MaxValue).FirstOrDefault();
             if (model is null) return (false, "no local model is running to review it.");
             var schema = new { type = "object", properties = new { allow = new { type = "boolean" }, reason = new { type = "string" } }, required = new[] { "allow", "reason" } };
-            var reply = await LocalInference.RunAsync(model, Approvals.ReviewPrompt(goal, title, detail), [], _ => { }, limit.Token, schema);
+            var reply = await LocalInference.RunAsync(model, prompt, [], _ => { }, limit.Token, schema);
             return Approvals.Verdict(reply.Text);
         }
         catch (Exception ex) when (ex is OperationCanceledException or System.Net.Http.HttpRequestException or InvalidOperationException or System.IO.IOException)
@@ -107,7 +145,7 @@ public partial class MainWindow
             if (!done.TrySetResult(allow)) return;
             if (chat.Pending == card) chat.Pending = null;
             buttons.Children.Clear();
-            buttons.Children.Add(new TextBlock { Text = word, Foreground = (Brush)FindResource(allow ? "Mint" : "Muted"), FontSize = 13 });
+            buttons.Children.Add(new TextBlock { Text = word, Foreground = (Brush)FindResource(allow ? "Mint" : "Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 });
             card.BorderBrush = (Brush)FindResource("Line");
             System.Windows.Automation.AutomationProperties.SetName(card, $"{word}: {title}");
         }
@@ -118,13 +156,8 @@ public partial class MainWindow
         buttons.Children.Add(allow);
         if (alwaysKey is not null)
         {
-            var always = new Button { Content = "Always allow", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0), ToolTip = "Allow this every time in this chat until AgentDeck closes" };
-            always.Click += (_, _) =>
-            {
-                if (!alwaysAllowed.TryGetValue(session.ProjectId, out var set)) alwaysAllowed[session.ProjectId] = set = [];
-                set.Add(alwaysKey);
-                Answer(true, "Always allowed in this chat");
-            };
+            var always = new Button { Content = "Always allow", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0), ToolTip = "Allow this every time: saved to the agent's rules, or for this chat when it has no agent" };
+            always.Click += (_, _) => { if (!done.Task.IsCompleted) Answer(true, RememberAlways(session, alwaysKey)); };
             buttons.Children.Add(always);
         }
         buttons.Children.Add(deny);

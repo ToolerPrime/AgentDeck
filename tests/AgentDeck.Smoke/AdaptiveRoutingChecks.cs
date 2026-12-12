@@ -74,9 +74,26 @@ internal static class AdaptiveRoutingChecks
         Check(Approvals.Verdict("{\"allow\": true, \"reason\": \"build output only\"}") == (true, "build output only") && !Approvals.Verdict("sure, go ahead").Allow && !Approvals.Verdict("{\"allow\": \"yes\"}").Allow,
             "Auto review allows only an explicit JSON allow: true; anything unclear goes to you");
         Check(Approvals.AlwaysKey("Run in the Terminal?", "dotnet build") != Approvals.AlwaysKey("Run in the Terminal?", "Remove-Item C:\\ -Recurse")
-            && Approvals.AlwaysKey("Control pages in AgentDeck's browser?", "goal one") == Approvals.AlwaysKey("Control pages in AgentDeck's browser?", "goal two")
-            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("\"Control pages in AgentDeck's browser?\""),
-            "Always allow covers only that exact command or file, but browser control for the whole chat");
+            && Approvals.AlwaysKey("Control pages on github.com?", "goal one") == Approvals.AlwaysKey("Control pages on github.com?", "goal two")
+            && Approvals.AlwaysKey("Control pages on github.com?", "g") != Approvals.AlwaysKey("Control pages on bank.com?", "g")
+            && !Approvals.AlwaysKey("Run in the Terminal?", "git status\n  && git log").Contains('\n')
+            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("$\"Control pages on {site}?\""),
+            "Always allow covers only that exact command or file, and browser control one site at a time");
+        Check(MainWindow.SiteOf("https://www.GitHub.com/a/b") == "github.com" && MainWindow.SiteOf("about:blank") == "this page" && MainWindow.SiteOf(null) == "this page",
+            "Browser consent is keyed by site, without www.");
+        var scrubbed = Approvals.Scrub("Run in the Terminal? curl -H \"Authorization: Bearer abc123\" https://bob:hunter2@x.com --api-key=sk_live_1 TOKEN=xyz");
+        Check(!scrubbed.Contains("abc123") && !scrubbed.Contains("hunter2") && !scrubbed.Contains("sk_live_1") && !scrubbed.Contains("xyz") && scrubbed.Contains("curl")
+            && Approvals.Scrub("Run in the Terminal? dotnet build") == "Run in the Terminal? dotnet build",
+            "A saved Always allow rule never keeps a token, password or key, and plain commands save as they are");
+        var many = Approvals.Rules(string.Join("\n", Enumerable.Range(0, 25).Select(i => "rule " + i)) + "\n\nrule 24\n" + new string('x', 1500))!;
+        Check(many.Length == Approvals.MaxRules && many[^1].Length == Approvals.MaxRuleLength && many.Distinct().Count() == many.Length && Approvals.Rules("  \n ") is null,
+            "Approval rules keep the newest 20, each at most 1000 characters, no blanks or repeats");
+        var reviewed = Approvals.ReviewPrompt("build it", "Run in the Terminal?", "npm test", ["Run in the Terminal? npm test"], ["anything that pushes to git"]);
+        Check(reviewed.Contains("always allow actions like these:\n- Run in the Terminal? npm test") && reviewed.Contains("never allow actions like these, whatever else applies:\n- anything that pushes to git")
+            && !Approvals.ReviewPrompt("g", "a", "d").Contains("always allow"),
+            "Auto review reads the agent's allow and never-allow rules");
+        Check(System.Text.Json.JsonSerializer.Deserialize<AgentProfile>("{\"Id\":\"a\",\"Name\":\"Old\",\"Thinker\":\"Claude\"}")!.AllowRules is null,
+            "Agents saved before approval rules load with no rules");
         Check(System.Text.Json.JsonSerializer.Deserialize<AgentProfile>("{\"Id\":\"a\",\"Name\":\"Old\",\"Thinker\":\"Claude\"}")!.Approvals == Approvals.Ask && Approvals.Of(new AgentProfile("b", "B", "Claude", Approvals: "bogus")) == Approvals.Ask,
             "Agents saved before approval modes (or with an unknown mode) ask in the chat");
         var gate = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs"));

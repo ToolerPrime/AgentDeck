@@ -26,7 +26,7 @@ internal sealed class WorkspaceSession : IDisposable
     public string Permission { get; init; } = "Ask";
     public required Func<string, JsonObject, CancellationToken, Task<string>> Invoke { get; init; }
     public CancellationToken Stop { get; init; }
-    public bool BrowserApproved { get; set; }
+    public HashSet<string> ApprovedSites { get; } = [];
     public HashSet<long> ComputerWindows { get; } = [];
     public bool Active { get; private set; } = true;
     public int Calls { get; private set; }

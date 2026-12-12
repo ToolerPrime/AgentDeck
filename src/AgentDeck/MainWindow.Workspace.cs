@@ -446,13 +446,15 @@ public partial class MainWindow
             case "browser_run_js" or "browser_sign_in":
             {
                 // Your own request asking for the browser is the permission; only saved-password sign-in still asks.
+                // Consent is per site, like Grok Bot's page consent: a script on a new site asks again.
+                var web = await AgentBrowser();
                 if (WorkspaceSession.Current.Value is { } scope)
                 {
-                    var wouldAsk = !scope.BrowserApproved && !settings.BrowserControl && !(name == "browser_run_js" && scope.Needs.Browser);
-                    if (await ApproveAsync(name == "browser_sign_in" ? "Sign in with a saved login?" : "Control pages in AgentDeck's browser?", scope.Goal, wouldAsk) is { Ok: false } no) return no.Why;
-                    scope.BrowserApproved = true;
+                    var site = SiteOf(web.Source?.ToString());
+                    var wouldAsk = !scope.ApprovedSites.Contains(site) && !settings.BrowserControl && !(name == "browser_run_js" && scope.Needs.Browser);
+                    if (await ApproveAsync(name == "browser_sign_in" ? $"Sign in on {site} with a saved login?" : $"Control pages on {site}?", scope.Goal, wouldAsk) is { Ok: false } no) return no.Why;
+                    scope.ApprovedSites.Add(site);
                 }
-                var web = await AgentBrowser();
                 if (name == "browser_sign_in")
                     return await SignInAsync(web, Arg("label"), Arg("field"), args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
                 Log("Agent ran a script in the Browser");
@@ -463,6 +465,10 @@ public partial class MainWindow
     }
 
     private Task<WebView2> AgentBrowser() => OpenBrowserForAgentAsync();
+
+    /// <summary>The site a page belongs to, for per-site consent: its host without "www.", or "this page" for blank and local pages.</summary>
+    internal static string SiteOf(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Host.Length > 0 ? (uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host).ToLowerInvariant() : "this page";
 
     internal const string BrowserReadScript = """
         (() => {
