@@ -15,6 +15,7 @@ internal static class SidebarState
     public static readonly Dictionary<string, string> AgentNames = [];
     public static readonly HashSet<string> Folders = [], Sessions = [], Collapsed = [], Empty = [];
     public static readonly HashSet<string> Running = [];
+    public static readonly Dictionary<string, string> Pulls = [];
 }
 
 public partial class MainWindow
@@ -55,6 +56,7 @@ public partial class MainWindow
         {
             var list = p.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{p.Id}", []);
             SidebarState.Preview[p.Id] = (p.Archived ? "Archived \u00b7 " : "") + (list.LastOrDefault(e => e.Text.Trim().Length > 0) is { } last ? PreviewOf(last) : p.Root ?? p.Profile);
+            if (LatestPull(list) is { } pull) SidebarState.Pulls[p.Id] = pull; else SidebarState.Pulls.Remove(p.Id);
             SidebarState.AgentNames[p.Id] = string.Join(", ", (p.Agents ?? []).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)?.Name).OfType<string>());
         }
         // Sessions sit right under their project; a session whose project is gone shows as a plain chat.
@@ -238,7 +240,8 @@ public partial class MainWindow
         if (view.GroupDescriptions.Count == 0) view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Project.Section)));
         view.Filter = x => x is Project p && (showArchived || !p.Archived)
             && (q.Length > 0 || !SidebarState.Sessions.Contains(p.Id) || !SidebarState.Collapsed.Contains(p.Parent!)) && (q.Length == 0
-            || p.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || p.Preview.Contains(q, StringComparison.OrdinalIgnoreCase) || p.AgentList.Contains(q, StringComparison.OrdinalIgnoreCase));
+            || (q.StartsWith('#') ? (p.Tags ?? []).Any(t => t.StartsWith(q[1..], StringComparison.OrdinalIgnoreCase))
+                : p.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || p.Preview.Contains(q, StringComparison.OrdinalIgnoreCase) || p.AgentList.Contains(q, StringComparison.OrdinalIgnoreCase) || p.TagLine.Contains(q, StringComparison.OrdinalIgnoreCase)));
         foreach (var row in AgentProfiles.Children.OfType<Button>())
             row.Visibility = q.Length == 0 || (row.Tag as string ?? "").Contains(q, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -261,6 +264,8 @@ public partial class MainWindow
         suggest.Click += (_, _) => SetProjectAgents(selected.Id, SuggestAgents(Current(selected.Id)));
         var rename = new MenuItem { Header = "Rename…" };
         rename.Click += (_, _) => RenameProject(selected.Id);
+        var tags = new MenuItem { Header = "Tags…" };
+        tags.Click += (_, _) => TagProject(selected.Id);
         var tools = new MenuItem { Header = "Project tools…" };
         tools.Click += (_, _) => ShowProjectTools(this, new RoutedEventArgs());
         var forkItem = new MenuItem { Header = "Fork chat" };
@@ -277,6 +282,7 @@ public partial class MainWindow
         menu.Items.Add(suggest);
         menu.Items.Add(new Separator());
         menu.Items.Add(rename);
+        menu.Items.Add(tags);
         menu.Items.Add(tools);
         var share = new MenuItem { Header = IsCloud(selected.Team) ? "Shared publicly" : "Share publicly…", IsEnabled = !IsCloud(selected.Team) };
         share.Click += async (_, _) => await ShareChatAsync(selected.Id);
@@ -335,6 +341,37 @@ public partial class MainWindow
         projects[projects.IndexOf(current)] = current with { Name = box.Text.Trim() };
         store.Save("projects", projects);
         if (project?.Id == id) { project = projects.First(p => p.Id == id); ProjectTitle.Text = project.Name; }
+        RefreshSidebar();
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"https://github\.com/[\w.-]+/[\w.-]+/pull/(\d+)")]
+    private static partial System.Text.RegularExpressions.Regex PullLink();
+
+    /// <summary>"PR 812" for the newest GitHub pull request link in a chat, or null.</summary>
+    internal static string? LatestPull(IEnumerable<Entry> list) =>
+        list.Reverse().Select(e => PullLink().Matches(e.Text).LastOrDefault()).FirstOrDefault(m => m is not null) is { } m ? "PR " + m.Groups[1].Value : null;
+
+    /// <summary>Tags as typed ("Deals, #urgent q4") become lowercase words without '#', at most 8 of 24 characters each.</summary>
+    internal static string[] NormalizeTags(string text) =>
+        text.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries).Select(t => new string(t.TrimStart('#').ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').ToArray()))
+            .Where(t => t.Length > 0).Select(t => t.Length > 24 ? t[..24] : t).Distinct().Take(8).ToArray();
+
+    private void TagProject(string id)
+    {
+        var current = Current(id);
+        var used = projects.SelectMany(p => p.Tags ?? []).Distinct().Order().ToArray();
+        var box = new TextBox { Text = string.Join(", ", current.Tags ?? []), MinWidth = 300, Margin = new Thickness(0, 8, 0, 4) };
+        var hint = new TextBlock { Text = used.Length > 0 ? "In use: " + string.Join(", ", used) : "Separate tags with commas. Search #tag to filter chats.", Opacity = 0.65, FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = 300, Margin = new Thickness(0, 0, 0, 8) };
+        var ok = new Button { Content = "Save", IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(14, 6, 14, 6) };
+        var dialog = new Window { Owner = LiveOwner(this), Title = "Tags for " + current.Name, SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
+            Content = new StackPanel { Margin = new Thickness(16), Children = { box, hint, ok } } };
+        ok.Click += (_, _) => dialog.DialogResult = true;
+        dialog.Loaded += (_, _) => { box.Focus(); box.CaretIndex = box.Text.Length; };
+        if (dialog.ShowDialog() != true) return;
+        var tags = NormalizeTags(box.Text);
+        projects[projects.IndexOf(current)] = current with { Tags = tags.Length == 0 ? null : tags };
+        store.Save("projects", projects);
+        if (project?.Id == id) project = projects.First(p => p.Id == id);
         RefreshSidebar();
     }
 }

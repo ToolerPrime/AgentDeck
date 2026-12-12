@@ -1,6 +1,6 @@
 namespace AgentDeck;
 
-internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null)
+internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null, string[]? Tags = null)
 {
     // Projects are folders: a top-level chat with a folder lists its sessions (chats with Parent set) under it.
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility AvatarVisibility => Agents is { Length: > 0 } ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
@@ -15,6 +15,9 @@ internal sealed record Project(string Id, string Name, string? Root, string Prof
     [System.Text.Json.Serialization.JsonIgnore] public string Preview => SidebarState.Preview.GetValueOrDefault(Id, Root ?? Profile);
     [System.Text.Json.Serialization.JsonIgnore] public string Initial => Name.Length > 0 ? Name[..1].ToUpperInvariant() : "?";
     [System.Text.Json.Serialization.JsonIgnore] public string AgentList => SidebarState.AgentNames.GetValueOrDefault(Id, "");
+    // Tags the person set, then the newest pull request the chat links to (like Grok Bot's task tags and PR pills).
+    [System.Text.Json.Serialization.JsonIgnore] public string TagLine => string.Join("   ", (Tags ?? []).Select(t => "#" + t).Concat(SidebarState.Pulls.TryGetValue(Id, out var pr) ? [pr] : []));
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility TagVisibility => TagLine.Length > 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility Dot => SidebarState.Unread.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 }
 internal sealed record Attachment(string Name, string Path, long Bytes, int Width, int Height)

@@ -13,7 +13,7 @@ internal static class AdaptiveRoutingChecks
     public static async Task RunAsync()
     {
         var before = RouteStats.Current;
-        try { Routing(); LearningGate(); ModelAdvice(); ComputerUse(); Visuals(); await DownloadsAsync(); }
+        try { Routing(); LearningGate(); ModelAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
     }
 
@@ -31,6 +31,15 @@ internal static class AdaptiveRoutingChecks
         Check(many.Count == 4, "A reply shows at most four previews");
         Check(MainWindow.ReadVisuals("echo $$ and $$ in bash `x`", []).Contains("$$"), "Shell PIDs and code are not taken for math");
         Check(!MainWindow.ChatContext(MainWindow.VisualInstructions + "\nrest", Agent.Ollama, "hi").Contains("mermaid"), "Small local models do not get the preview instructions");
+    }
+
+    private static void ChatTags()
+    {
+        Check(MainWindow.NormalizeTags("Deals, #Urgent q4;deals  ok!").SequenceEqual(new[] { "deals", "urgent", "q4", "ok" }), "Tags are cleaned to lowercase words without # or repeats");
+        Check(MainWindow.NormalizeTags(string.Join(",", Enumerable.Range(0, 20).Select(i => "t" + i))).Length == 8 && MainWindow.NormalizeTags(new string('a', 40))[0].Length == 24, "A chat keeps at most 8 short tags");
+        var chat = new[] { new Entry("AgentDeck", "Opened https://github.com/ToolerPrime/AgentDeck/pull/41", []), new Entry("AgentDeck", "Merged https://github.com/acme/app/pull/7 and https://github.com/acme/app/pull/9", []), new Entry("You", "thanks", []) };
+        Check(MainWindow.LatestPull(chat) == "PR 9" && MainWindow.LatestPull([new Entry("You", "no links", [])]) is null, "The newest pull request a chat links to shows as a pill");
+        Check(new Project("t1", "Deal", null, "General", Tags: ["deals", "q4"]).TagLine == "#deals   #q4", "Tags show under the chat name");
     }
 
     // Computer use on this PC: routing, consent wiring, key parsing, coordinate mapping and a real screen capture.
