@@ -187,6 +187,23 @@ internal static class OllamaClient
     // ReleaseGpuAsync still frees the card at once when an image or video job needs it.
     internal const string KeepAlive = "30m";
 
+    // Small local models at low temperature can fall into a loop ("What now? You say: nothing." 300 times, 2026-12-12).
+    // A mild penalty breaks most loops; LoopStart below stops the rest.
+    private const double RepeatPenalty = 1.15;
+
+    /// <summary>Where a reply started looping: the same block (8 to 400 characters) at the end, 4 times in a row. -1 when it isn't.</summary>
+    internal static int LoopStart(string text)
+    {
+        for (var size = 8; size <= 400 && size * 4 <= text.Length; size++)
+        {
+            var block = text.AsSpan(text.Length - size);
+            var copies = 1;
+            while ((copies + 1) * size <= text.Length && text.AsSpan(text.Length - (copies + 1) * size, size).SequenceEqual(block)) copies++;
+            if (copies >= 4) return text.Length - (copies - 1) * size; // keep one copy
+        }
+        return -1;
+    }
+
     /// <summary>One non-streaming chat turn with tool definitions. Returns the assistant message.</summary>
     public static async Task<(JsonElement Message, int? Input, int? Output)> ChatAsync(LocalModel model, IEnumerable<object> messages,
         object[] tools, CancellationToken ct)
@@ -197,7 +214,7 @@ internal static class OllamaClient
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
-            options = new { temperature = 0.1, num_ctx = Math.Clamp(Math.Max(8192, EstimateTokens(content, tools) + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
+            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = Math.Clamp(Math.Max(8192, EstimateTokens(content, tools) + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
@@ -232,7 +249,7 @@ internal static class OllamaClient
             Content = JsonContent.Create(new
             {
                 model = model.Name, stream = true, keep_alive = KeepAlive, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
-                options = new { temperature = 0.2, num_ctx = Math.Clamp(Math.Max(8192, (prompt.Length + 3) / 4 + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
+                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = Math.Clamp(Math.Max(8192, (prompt.Length + 3) / 4 + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         using var remote = ComputeDevices.Client(model);
@@ -252,6 +269,12 @@ internal static class OllamaClient
                 text.Append(chunk);
                 if (chunk.Length > 0)
                     delta(chunk);
+                if (schema is null && chunk.Contains('\n') && LoopStart(text.ToString()) is var loop and >= 0)
+                {
+                    const string stopped = "\n\n[The local model started repeating itself, so AgentDeck stopped it. Ask again, or pick a bigger model.]";
+                    delta(stopped);
+                    return new AgentResult(TextSafety.Clean(text.ToString(0, loop).TrimEnd() + stopped), message.Int("prompt_eval_count"), message.Int("eval_count"));
+                }
             }
             if (message.True("done"))
             {
