@@ -13,8 +13,24 @@ internal static class AdaptiveRoutingChecks
     public static async Task RunAsync()
     {
         var before = RouteStats.Current;
-        try { Routing(); LearningGate(); ModelAdvice(); ComputerUse(); await DownloadsAsync(); }
+        try { Routing(); LearningGate(); ModelAdvice(); ComputerUse(); Visuals(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
+    }
+
+    // Diagrams, math and live HTML come out of a reply as previews; anything malformed stays as text.
+    private static void Visuals()
+    {
+        var found = new List<MainWindow.Visual>();
+        var left = MainWindow.ReadVisuals("Flow:\n```mermaid\ngraph TD; A-->B<script>\n```\nArea $$\\pi r^2$$ done.\n```html\n<h1>Hi</h1>\n```\n```mermaid\nunclosed", found);
+        Check(found.Select(v => v.Kind).SequenceEqual(new[] { "mermaid", "math", "html" }) && left.Contains("Flow:") && left.Contains("unclosed") && !left.Contains("graph TD"), "Diagram, math and HTML blocks become previews and an unclosed block stays text");
+        var diagram = MainWindow.VisualPage(found[0]);
+        Check(diagram.Contains("&lt;script&gt;") && diagram.Contains("securityLevel:'strict'"), "Diagram source is escaped and drawn in strict mode");
+        Check(MainWindow.VisualPage(new("math", "x\"</script><b>")).Split("</script>").Length == 3, "Math source cannot close its script tag");
+        var many = new List<MainWindow.Visual>();
+        MainWindow.ReadVisuals(string.Concat(Enumerable.Repeat("```math\nx\n```\n", 6)), many);
+        Check(many.Count == 4, "A reply shows at most four previews");
+        Check(MainWindow.ReadVisuals("echo $$ and $$ in bash `x`", []).Contains("$$"), "Shell PIDs and code are not taken for math");
+        Check(!MainWindow.ChatContext(MainWindow.VisualInstructions + "\nrest", Agent.Ollama, "hi").Contains("mermaid"), "Small local models do not get the preview instructions");
     }
 
     // Computer use on this PC: routing, consent wiring, key parsing, coordinate mapping and a real screen capture.

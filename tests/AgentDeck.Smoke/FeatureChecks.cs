@@ -201,6 +201,9 @@ internal static class FeatureChecks
         using var store = new DeckStore(Path.Combine(folder, "toolkit.db"));
         store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, AutoSkills: false));
         var window = new MainWindow(store, folder);
+        var bar = (Window)typeof(MainWindow).GetMethod("BuildQuickChat", Flags)!.Invoke(window, [])!;
+        Check(bar.Topmost && !bar.ShowInTaskbar && MainWindow.QuickChatKey(0x0312, 0x4448) && !MainWindow.QuickChatKey(0x0312, 0x4447), "Quick chat builds as a floating bar on its own hotkey, apart from dictation");
+        bar.Close();
         var said = (string)typeof(MainWindow).GetMethod("SpeakToFile", Flags)!.Invoke(window, ["Testing the voice tool."])!;
         var wav = JsonDocument.Parse(said).RootElement.GetProperty("path").GetString()!;
         Check(File.Exists(wav) && new FileInfo(wav).Length > 10000, "The speech tool writes a real WAV file");

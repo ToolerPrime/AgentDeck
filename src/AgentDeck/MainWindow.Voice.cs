@@ -125,10 +125,12 @@ public partial class MainWindow
         hotkeySource.AddHook((nint h, int msg, nint w, nint l, ref bool handled) =>
         {
             if (msg == 0x0312 && w == 0x4447) { handled = true; ToggleDictation(); }
+            if (QuickChatKey(msg, w)) { handled = true; ToggleQuickChat(); }
             return nint.Zero;
         });
         if (!GlobalKeys.Register(handle)) ComposerStatus.Text = "Ctrl+Alt+D is taken by another app, so global dictation is off.";
-        Closed += (_, _) => GlobalKeys.Unregister(handle);
+        if (!GlobalKeys.RegisterQuickChat(handle)) ComposerStatus.Text = "Ctrl+Alt+Space is taken by another app, so quick chat is off.";
+        Closed += (_, _) => { GlobalKeys.Unregister(handle); quickChat?.Close(); };
     }
 
     internal static async Task<string> Transcribe(byte[] pcm16)

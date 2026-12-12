@@ -16,7 +16,8 @@ internal static class GlobalKeys
     [StructLayout(LayoutKind.Sequential)] private struct KeyboardInput { public ushort Vk, Scan; public uint Flags, Time; public nint Extra; }
 
     public static bool Register(nint window) => RegisterHotKey(window, 0x4447, 0x0001 | 0x0002 | 0x4000, 0x44); // Alt + Ctrl, no auto-repeat, D
-    public static void Unregister(nint window) => UnregisterHotKey(window, 0x4447);
+    public static bool RegisterQuickChat(nint window) => RegisterHotKey(window, 0x4448, 0x0001 | 0x0002 | 0x4000, 0x20); // Alt + Ctrl + Space: quick chat
+    public static void Unregister(nint window) { UnregisterHotKey(window, 0x4447); UnregisterHotKey(window, 0x4448); }
 
     public static void Paste()
     {

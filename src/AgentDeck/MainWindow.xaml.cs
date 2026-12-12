@@ -441,6 +441,8 @@ public partial class MainWindow : Window
         });
         var cards = new List<RichCard>();
         answer = CardBlocks().Replace(answer, match => { var found = ReadCards(match.Groups[1].Value); if (found.Length == 0) return match.Value; cards.AddRange(found); return ""; });
+        var visuals = new List<Visual>();
+        answer = ReadVisuals(answer, visuals);
         var learned = reveal is null ? MemoryFacts(TextSafety.Answer(raw)) : [];
         answer = AdminBlocks().Replace(answer, match =>
         {
@@ -562,6 +564,10 @@ public partial class MainWindow : Window
             card.Children.Remove(old);
         if (cards.Count > 0)
             card.Children.Insert(card.Children.IndexOf((UIElement?)(content.Tag as RichTextBox) ?? content) + 1, CardsPanel(cards.Take(12).ToArray()));
+        // Previews are built once the reply is final, so streaming does not start a web view per update.
+        if (reveal is null && !card.Children.OfType<FrameworkElement>().Any(x => x.Tag as string == "visuals"))
+            foreach (var visual in visuals.AsEnumerable().Reverse())
+                card.Children.Insert(card.Children.IndexOf((UIElement?)(content.Tag as RichTextBox) ?? content) + 1, VisualPanel(visual));
         foreach (var command in admin.Where(x => x.Length > 0))
             card.Children.Add(AdminCard(command));
         if (learned.Length > 0)
