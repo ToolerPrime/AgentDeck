@@ -26,7 +26,7 @@ internal static class Connectors
     public static readonly ConnectorDef[] All =
     [
         new("composio", "Composio", "1,000+ apps (Gmail, Slack, GitHub, Notion, Orgo cloud computers, ...) behind one MCP server. Agents send you a link the first time they need an account.",
-            "Composio API key", null, null, null, "https://dashboard.composio.dev", "Free tier; paid plans from $29/mo", "https://connect.composio.dev/mcp"),
+            "Composio key (starts with ck_)", ConnectUrl, "x-consumer-api-key", "", "https://dashboard.composio.dev", "Free tier; paid plans from $29/mo", ConnectUrl),
         new("agentmail", "AgentMail", "Real email inboxes for agents: send, receive and read mail.",
             "AgentMail API key", "https://mcp.agentmail.to/mcp", "x-api-key", "", "https://console.agentmail.to", "Free: 3 inboxes, 3,000 emails a month", "https://mcp.agentmail.to/mcp"),
         new("obsidian", "Obsidian", "Optional. Live edits through Obsidian's Local REST API plugin, which needs its own key and Obsidian open. Agents already read and write your second brain folder without it.",
@@ -50,6 +50,7 @@ internal static class Connectors
 
     public static void Apply(IEnumerable<ConnectorState> states)
     {
+        ComposioKey = null;
         foreach (var name in Environment.GetEnvironmentVariables().Keys.OfType<string>().Where(k => k.StartsWith("AGENTDECK_MCP_")))
             Environment.SetEnvironmentVariable(name, null);
         var active = new List<(string, string, (string, string)[])>();
@@ -71,7 +72,10 @@ internal static class Connectors
                 else if (state.Headers is { Count: > 0 } saved)
                     (headers, url) = (saved.Select(h => (h.Key, Unprotect(h.Value))).ToArray(), state.Url ?? def?.Url);
                 else if (state.Secret is not null && def?.Header is { } header)
+                {
                     (headers, url) = ([(header, def.Prefix + Unprotect(state.Secret))], state.Url ?? def.Url);
+                    if (state.Id == "composio" && headers[0].Item2.StartsWith("ck_", StringComparison.Ordinal)) ComposioKey = headers[0].Item2;
+                }
                 else if (def is { Keyless: true })
                 {
                     if (!BrainUp) continue; // a dead local server would stall every agent start
@@ -168,34 +172,91 @@ internal static class Connectors
         return provider;
     }
 
-    // Connect apps: Composio's catalog and this account's connections through AgentDeck's backend, which keeps the house key.
+    // Connect apps. The catalog is Composio's public toolkits page. Connections run on the person's own Composio key (ck_, Composio
+    // Connect) when one is saved, else through AgentDeck's backend and its house project key.
     internal const string AppsId = "apps";
+    internal const string ConnectUrl = "https://connect.composio.dev/mcp";
+    /// <summary>The person's Composio Connect key, set by Apply; null when none is saved.</summary>
+    internal static string? ComposioKey { get; private set; }
+    internal static bool Personal => ComposioKey is not null;
+    /// <summary>The MCP server agents use for connected apps.</summary>
+    internal static string AppsServer => Personal ? "composio" : AppsId;
     internal static List<AppInfo> Catalog { get; private set; } = [];
     internal static HashSet<string> Connected { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
     internal static IEnumerable<string> ConnectedNames => Connected.Select(s => Catalog.FirstOrDefault(a => a.Slug.Equals(s, StringComparison.OrdinalIgnoreCase))?.Name ?? s);
     private static Task<JsonNode?> AppsCall(object body, CancellationToken ct) => Cloud.SendAsync(HttpMethod.Post, "functions/v1/composio", body, ct);
 
+    // One Composio Connect meta-tool call; returns its "data". The server answers in SSE ("data: {...}") or plain JSON.
+    internal static async Task<JsonNode?> ConnectCallAsync(string key, string tool, object args, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, ConnectUrl) { Content = new StringContent(JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = tool, arguments = args } }), Encoding.UTF8, "application/json") };
+        request.Headers.Add("x-consumer-api-key", key);
+        request.Headers.Accept.ParseAdd("application/json, text/event-stream");
+        using var response = await http.SendAsync(request, ct);
+        var text = await response.Content.ReadAsStringAsync(ct);
+        var line = text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("data:", StringComparison.Ordinal))?[5..] ?? text;
+        var envelope = JsonNode.Parse(line);
+        if (!response.IsSuccessStatusCode || envelope?["error"] is not null)
+            throw new InvalidOperationException((int)response.StatusCode is 401 or 403 ? "Composio did not accept that key. Copy it again from dashboard.composio.dev." : "Composio: " + ((envelope?["error"] as JsonObject)?["message"] ?? envelope?["error"] ?? (int)response.StatusCode));
+        var inner = JsonNode.Parse(envelope?["result"]?["content"]?[0]?["text"]?.ToString() ?? "{}");
+        if (inner?["successful"]?.GetValue<bool>() == false) throw new InvalidOperationException("Composio: " + inner["error"]);
+        return inner?["data"];
+    }
+
+    private static Task<JsonNode?> Connections(IEnumerable<object> toolkits, CancellationToken ct) =>
+        ConnectCallAsync(ComposioKey!, "COMPOSIO_MANAGE_CONNECTIONS", new { toolkits = toolkits.ToArray() }, ct);
+
+    private static bool IsActive(JsonNode? result) => result?["status"]?.ToString() is "active" or "ACTIVE"
+        || (result?["accounts"] as JsonArray ?? []).Any(a => string.Equals(a?["status"]?.ToString(), "active", StringComparison.OrdinalIgnoreCase));
+
+    // shortcut: parses the page's embedded Next.js data and re-downloads it (about 3 MB) once per app start; move to a cached file if it gets slow.
     public static async Task<List<AppInfo>> CatalogAsync(CancellationToken ct)
     {
         if (Catalog.Count > 0) return Catalog;
-        var items = (await AppsCall(new { action = "catalog" }, ct))?["items"] as JsonArray ?? [];
-        return Catalog = items.OfType<JsonObject>().Select(i => new AppInfo(i["slug"]?.ToString() ?? "", i["name"]?.ToString() ?? "", i["description"]?.ToString() ?? "",
-            i["logo"]?.ToString() ?? "", i["url"]?.ToString() ?? "", (i["categories"] as JsonArray ?? []).Select(c => c?.ToString() ?? "").Where(c => c.Length > 0).ToArray()))
-            .Where(a => a.Slug.Length > 0 && a.Name.Length > 0).ToList();
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(40) };
+        Catalog = ParseCatalog(await http.GetStringAsync("https://composio.dev/toolkits", ct));
+        return Catalog.Count > 0 ? Catalog : throw new InvalidOperationException("Composio's app list did not load. Try again in a minute.");
+    }
+
+    internal static List<AppInfo> ParseCatalog(string html)
+    {
+        static string Str(string escaped) => JsonSerializer.Deserialize<string>("\"" + escaped + "\"") ?? "";
+        var flat = string.Concat(System.Text.RegularExpressions.Regex.Matches(html, @"self\.__next_f\.push\(\[1,""((?:[^""\\]|\\.)*)""\]\)").Select(m => Str(m.Groups[1].Value)));
+        const string text = @"((?:[^""\\]|\\.)*)";
+        var rank = System.Text.RegularExpressions.Regex.Matches(flat, @"""slug"":""([a-z0-9_-]+)"",""name"":""" + text + @""",""description"":""" + text + @""",""logo"":""[^""]*"",""rank"":(\d+)")
+            .GroupBy(m => m.Groups[1].Value).ToDictionary(g => g.Key, g => int.Parse(g.First().Groups[4].Value));
+        return System.Text.RegularExpressions.Regex.Matches(flat, @"""name"":""" + text + @""",""slug"":""([a-z0-9_-]+)"",""short_description"":""" + text + @""".{0,4000}?""logo_url"":""([^""]*)"",""categories"":\[([^\]]*)\]")
+            .Select(m => new AppInfo(m.Groups[2].Value, Str(m.Groups[1].Value), Str(m.Groups[3].Value).Split('\n')[0], m.Groups[4].Value, "",
+                System.Text.RegularExpressions.Regex.Matches(m.Groups[5].Value, @"""([^""]+)""").Select(c => System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(c.Groups[1].Value)).ToArray()))
+            .DistinctBy(a => a.Slug).OrderBy(a => rank.GetValueOrDefault(a.Slug, int.MaxValue)).ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     public static async Task<HashSet<string>> RefreshConnectedAsync(CancellationToken ct)
     {
+        if (Personal)
+        {
+            var catalog = await CatalogAsync(ct);
+            var results = (await Connections(catalog.Select(a => (object)new { name = a.Slug, action = "list" }), ct))?["results"] as JsonObject;
+            return Connected = new((results ?? []).Where(r => IsActive(r.Value)).Select(r => r.Key), StringComparer.OrdinalIgnoreCase);
+        }
         var slugs = (await AppsCall(new { action = "connections" }, ct))?["connected"] as JsonArray ?? [];
         return Connected = new(slugs.Select(s => s?.ToString() ?? "").Where(s => s.Length > 0), StringComparer.OrdinalIgnoreCase);
     }
 
     public static async Task<string> AppLinkAsync(string slug, CancellationToken ct) =>
-        (await AppsCall(new { action = "link", toolkit = slug }, ct))?["url"]?.ToString() ?? throw new InvalidOperationException("No sign-in page came back. Try again.");
+        (Personal ? (await Connections([new { name = slug, action = "add" }], ct))?["results"]?[slug]?["redirect_url"]?.ToString()
+            : (await AppsCall(new { action = "link", toolkit = slug }, ct))?["url"]?.ToString()) ?? throw new InvalidOperationException("No sign-in page came back. Try again.");
 
     public static async Task DisconnectAppAsync(string slug, CancellationToken ct)
     {
-        await AppsCall(new { action = "disconnect", toolkit = slug }, ct);
+        if (Personal)
+        {
+            var accounts = (await Connections([new { name = slug, action = "list" }], ct))?["results"]?[slug]?["accounts"] as JsonArray ?? [];
+            var ids = accounts.Select(a => a?["id"]?.ToString()).OfType<string>().ToArray();
+            if (ids.Length > 0) await Connections(ids.Select(id => (object)new { name = slug, action = "remove", account_id = id }), ct);
+        }
+        else await AppsCall(new { action = "disconnect", toolkit = slug }, ct);
         Connected.Remove(slug);
     }
 

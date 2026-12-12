@@ -22,7 +22,7 @@ public partial class MainWindow
             if (store.Load<CommunicationAccount?>("communication:" + service, null) is null) store.Save("communication:" + service, new CommunicationAccount(legacy.On, legacy.Secret));
         }
         Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
-        if (Cloud.Session is not null) _ = RefreshAppsAsync();
+        if (Cloud.Session is not null || Connectors.Personal) _ = RefreshAppsAsync();
         if (store.Load("remote", false))
         {
             try { StartRemote(); }
@@ -34,8 +34,8 @@ public partial class MainWindow
     {
         var on = Connectors.Active.Where(a => ActiveAgent?.Connections is not { } ids || ids.Contains(a.Id)).Select(a => Connectors.NameOf(a.Id)).ToList();
         var hint = on.Count == 0 ? "" : $"Configured MCP services for Codex and Claude: {string.Join(", ", on)}. Use available tools when the task needs them.\n";
-        if (Cloud.Session is not null)
-            hint += (Connectors.Connected.Count > 0 ? $"Connected apps (use them through the {Connectors.AppsId} server's tools): {string.Join(", ", Connectors.ConnectedNames)}. " : "")
+        if (Cloud.Session is not null || Connectors.Personal)
+            hint += (Connectors.Connected.Count > 0 ? $"Connected apps (use them through the {Connectors.AppsServer} server's tools): {string.Join(", ", Connectors.ConnectedNames)}. " : "")
                 + "When a task needs an app that is not connected, call app_connect with its name; it shows the person a Connect card and waits. Never paste connect links.\n";
         if (store.Load("phone-harness", false) && (ActiveAgent?.Connections is not { } ids || ids.Contains(Connectors.PhoneHarness)))
             hint += "The user's Android phone is reachable with the phone-harness CLI (run it with terminal_run; start with `phone-harness doctor`). Ask before sending messages or calls from the phone.\n";
@@ -261,7 +261,7 @@ public partial class MainWindow
                     var state = typed.Length > 0 ? new ConnectorState(def.Id, on.IsChecked == true, Connectors.Protect(typed))
                         : saved is null ? new ConnectorState(def.Id, false, null) : saved with { On = on.IsChecked == true };
                     if (state.On && state.Secret is null && !state.SignedIn && !def.Keyless) throw new InvalidOperationException($"{def.Name}: sign in with MCP or paste its key.");
-                    if (def.Id == "composio" && state.On && !state.SignedIn && (typed.Length > 0 || state.Url is null))
+                    if (def.Id == "composio" && state.On && !state.SignedIn && (typed.Length > 0 || state.Url is null) && !Connectors.Unprotect(state.Secret!).StartsWith("ck_", StringComparison.Ordinal))
                     {
                         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                         var (url, headers) = await Connectors.ComposioSessionAsync(Connectors.Unprotect(state.Secret!), timeout.Token);

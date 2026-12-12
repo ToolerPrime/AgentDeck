@@ -16,6 +16,22 @@ internal static class ConnectorChecks
         finally { Connectors.Apply([]); }
     }
 
+    // AGENTDECK_LIVE_COMPOSIO_KEY: a Composio Connect key (ck_). Reads the public catalog and this account's connections; connects nothing.
+    public static async Task LiveComposioKeyAsync(string key)
+    {
+        try
+        {
+            Connectors.Apply([new("composio", true, Connectors.Protect(key))]);
+            if (!Connectors.Personal || !Connectors.CodexServers.Contains("x-consumer-api-key") || !Connectors.ClaudeServers.Contains("connect.composio.dev")) throw new InvalidOperationException("A saved ck_ key turns on personal Connect apps and reaches Codex and Claude");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            var catalog = await Connectors.CatalogAsync(timeout.Token);
+            if (catalog.Count < 1000 || catalog[0].Name != "Gmail" || !catalog.Any(a => a.Slug == "pandadoc") || catalog.Count(a => a.Categories.Length > 0) < 1000) throw new InvalidOperationException($"Catalog parsed badly: {catalog.Count} apps, first {catalog.FirstOrDefault()?.Name}");
+            var connected = await Connectors.RefreshConnectedAsync(timeout.Token);
+            Console.WriteLine($"PASS: LIVE Connect apps on a personal Composio key: {catalog.Count} apps, {catalog.SelectMany(a => a.Categories).Distinct().Count()} categories, {connected.Count} connected ({string.Join(", ", Connectors.ConnectedNames)})");
+        }
+        finally { Connectors.Apply([]); }
+    }
+
     public static void Run()
     {
         void Check(bool ok, string message)

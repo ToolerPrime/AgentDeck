@@ -103,7 +103,7 @@ internal static class CapabilityRouter
         if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Configure and enable an image-generation provider in Settings first.");
         if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
         // Signed in to AgentDeck: the agent raises a Connect card (app_connect) instead of failing.
-        if (needs.App is { } app && !Connectors.Covers(app) && Cloud.Session is null)
+        if (needs.App is { } app && !Connectors.Covers(app) && Cloud.Session is null && !Connectors.Personal)
             throw new InvalidOperationException($"Your {app} needs its connector. Open Connect apps (top bar) and connect {app}, or turn on Composio in Connectors. Then ask again.");
         if (needs.Connector && !access.Connectors) throw new InvalidOperationException("Connect the required app in Connectors before requesting actions in that app.");
     }

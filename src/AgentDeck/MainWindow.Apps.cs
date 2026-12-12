@@ -26,10 +26,19 @@ public partial class MainWindow
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            await EnsureAppsServerAsync();
+            if (!Connectors.Personal) await EnsureAppsServerAsync();
             await Task.WhenAll(Connectors.CatalogAsync(timeout.Token), Connectors.RefreshConnectedAsync(timeout.Token));
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException) { Log("Connect apps: " + ShortError(ex)); }
+    }
+
+    // The person's own Composio Connect key: agents get Composio with it, and Connect apps runs on it.
+    private void SaveComposioKey(string key)
+    {
+        connectors = connectors.Where(c => c.Id != "composio").Append(new ConnectorState("composio", true, Connectors.Protect(key))).ToList();
+        store.Save("connectors", connectors);
+        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        RefreshOverview();
     }
 
     // One device key per PC: Codex and Claude reach this account's apps through the backend's MCP proxy.
@@ -121,7 +130,7 @@ public partial class MainWindow
         if (!AskConsent(app, owner)) return false;
         try
         {
-            await EnsureAppsServerAsync();
+            if (!Connectors.Personal) await EnsureAppsServerAsync();
             using (var t = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                 Process.Start(new ProcessStartInfo(await Connectors.AppLinkAsync(app.Slug, t.Token)) { UseShellExecute = true });
             using var wait = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -183,26 +192,65 @@ public partial class MainWindow
             if (action is not null) { action.HorizontalAlignment = HorizontalAlignment.Left; results.Children.Add(action); }
         }
         Message("Loading apps…");
-        if (!await EnsureSignedInAsync())
-        {
-            var github = Pill("Open GitHub settings", true);
-            github.Click += (_, _) => { w.Close(); ShowGitHub(this, new RoutedEventArgs()); };
-            Message("Connect apps runs through your AgentDeck account, which signs in with GitHub. Connect GitHub (or run gh auth login), then open this again.", github);
-            return;
-        }
         List<AppInfo> catalog;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-            var loading = Connectors.CatalogAsync(timeout.Token);
-            await Task.WhenAll(loading, Connectors.RefreshConnectedAsync(timeout.Token));
-            catalog = loading.Result;
-            _ = EnsureAppsServerAsync().ContinueWith(t => Dispatcher.Invoke(() => Log("Connect apps: " + ShortError(t.Exception!.InnerException!))), TaskContinuationOptions.OnlyOnFaulted);
+            catalog = await Connectors.CatalogAsync(timeout.Token);
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException)
         {
             Message("Apps could not load: " + ShortError(ex));
             return;
+        }
+        // Ready when the person's own Composio key works, or else AgentDeck's backend (house key) answers.
+        var ready = true;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            if (!Connectors.Personal && !await EnsureSignedInAsync()) ready = false;
+            else
+            {
+                await Connectors.RefreshConnectedAsync(timeout.Token);
+                if (!Connectors.Personal) _ = EnsureAppsServerAsync().ContinueWith(t => Dispatcher.Invoke(() => Log("Connect apps: " + ShortError(t.Exception!.InnerException!))), TaskContinuationOptions.OnlyOnFaulted);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException) { ready = false; Log("Connect apps: " + ShortError(ex)); }
+        var keyBox = new PasswordBox { MinHeight = 38, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(10, 0, 10, 0) };
+        System.Windows.Automation.AutomationProperties.SetName(keyBox, "Composio key");
+        if (!ready)
+        {
+            var save = Pill("Save key", true); save.Margin = new Thickness(8, 0, 0, 0);
+            var getKey = new Button { Content = "Get your key at dashboard.composio.dev", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(0, 4, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Foreground = Res("Blue") };
+            getKey.Click += (_, _) => Process.Start(new ProcessStartInfo("https://dashboard.composio.dev") { UseShellExecute = true });
+            var status = new TextBlock { Foreground = Res("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
+            var entry = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+            DockPanel.SetDock(save, Dock.Right); entry.Children.Add(save); entry.Children.Add(keyBox);
+            var panel = new Border { Background = Res("Control"), CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 14, 16, 12), Margin = new Thickness(0, 4, 0, 8), Child = new StackPanel { Children = {
+                new TextBlock { Text = "Add your Composio key to connect apps", FontWeight = FontWeights.SemiBold, FontSize = 14 },
+                new TextBlock { Text = "It's free. Copy it from Composio (it starts with ck_). It stays encrypted on this PC.", Foreground = Res("Muted"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) },
+                entry, getKey, status } } };
+            async Task SaveKey()
+            {
+                var key = keyBox.Password.Trim();
+                if (!key.StartsWith("ck_", StringComparison.Ordinal)) { status.Text = "That isn't a Composio key: it starts with ck_."; return; }
+                save.IsEnabled = false; status.Text = "Checking the key…";
+                try
+                {
+                    using var t = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+                    await Connectors.ConnectCallAsync(key, "COMPOSIO_MANAGE_CONNECTIONS", new { toolkits = new[] { new { name = "gmail", action = "list" } } }, t.Token);
+                    SaveComposioKey(key);
+                    Log("Composio key saved");
+                    w.Close();
+                    _ = OpenAppsAsync();
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException) { status.Text = ShortError(ex); save.IsEnabled = true; }
+            }
+            save.Click += async (_, _) => await SaveKey();
+            keyBox.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await SaveKey(); };
+            DockPanel.SetDock(panel, Dock.Top);
+            root.Children.Insert(root.Children.Count - 1, panel);
+            keyBox.Focus();
         }
         // Chips: the catalog's biggest categories, the rest under More.
         var categories = catalog.SelectMany(a => a.Categories).GroupBy(c => c, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Select(g => g.Key).ToList();
@@ -240,6 +288,7 @@ public partial class MainWindow
                 System.Windows.Automation.AutomationProperties.SetName(connect, "Connect " + app.Name);
                 connect.Click += async (_, _) =>
                 {
+                    if (!ready) { keyBox.Focus(); return; }
                     connect.IsEnabled = false; connect.Content = "Waiting…";
                     await ConnectAppAsync(app, w);
                     Paint(); Counter();
@@ -330,14 +379,14 @@ public partial class MainWindow
     {
         var asked = args["app"]?.GetValue<string>()?.Trim() ?? "";
         if (asked.Length == 0) return "Error: say which app to connect.";
-        if (!await EnsureSignedInAsync()) return "Error: AgentDeck is not signed in, so apps cannot be connected. Ask the person to connect GitHub in Settings, GitHub, then open Connect apps.";
+        if (!Connectors.Personal && !await EnsureSignedInAsync()) return "Error: no Composio key is saved yet. Ask the person to open Connect apps (the Apps button in the top bar) and paste their Composio key, then try again.";
         List<AppInfo> catalog;
         try { catalog = await Connectors.CatalogAsync(ct); await Connectors.RefreshConnectedAsync(ct); }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException) { return "Error: " + ShortError(ex); }
         var app = catalog.FirstOrDefault(a => a.Slug.Equals(asked, StringComparison.OrdinalIgnoreCase) || a.Name.Equals(asked, StringComparison.OrdinalIgnoreCase))
             ?? catalog.FirstOrDefault(a => a.Name.Contains(asked, StringComparison.OrdinalIgnoreCase));
         if (app is null) return $"Error: no app called {asked} in the catalog. Ask the person which app they mean.";
-        if (Connectors.Connected.Contains(app.Slug)) return $"{app.Name} is already connected. Use it through the {Connectors.AppsId} server's tools.";
+        if (Connectors.Connected.Contains(app.Slug)) return $"{app.Name} is already connected. Use it through the {Connectors.AppsServer} server's tools.";
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var card = new Border { Background = Res("Control"), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 14, 16, 12), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 16) };
         var stack = new StackPanel();
@@ -370,7 +419,7 @@ public partial class MainWindow
         {
             using var stop = ct.Register(() => done.TrySetCanceled());
             return await done.Task.WaitAsync(TimeSpan.FromMinutes(9))
-                ? $"{app.Name} is connected. Use it now through the {Connectors.AppsId} server's tools."
+                ? $"{app.Name} is connected. Use it now through the {Connectors.AppsServer} server's tools."
                 : $"The person chose not to connect {app.Name} now. Continue without it, and do not ask again unless they bring it up.";
         }
         catch (TimeoutException) { Settle(false, "Timed out"); return $"The person did not connect {app.Name} yet. Tell them they can connect it any time from Connect apps."; }
