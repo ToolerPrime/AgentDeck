@@ -14,8 +14,6 @@ public partial class MainWindow
     private void LoadConnectors()
     {
         connectors = store.Load<List<ConnectorState>>("connectors", []);
-        // Composio ships on: it signs in over MCP in the browser, no key to paste.
-        if (connectors.All(c => c.Id != "composio")) connectors.Add(new ConnectorState("composio", true, null));
         // Second brain search ships on; it only reaches agents once qmd is running (Connectors.BrainUp).
         if (connectors.All(c => c.Id != "brain")) connectors.Add(new ConnectorState("brain", true, null));
         foreach (var legacy in connectors.Where(c => c.Id is "agentmail" or "agentphone" && c.Secret is not null))
@@ -24,6 +22,7 @@ public partial class MainWindow
             if (store.Load<CommunicationAccount?>("communication:" + service, null) is null) store.Save("communication:" + service, new CommunicationAccount(legacy.On, legacy.Secret));
         }
         Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        if (Cloud.Session is not null) _ = RefreshAppsAsync();
         if (store.Load("remote", false))
         {
             try { StartRemote(); }
@@ -34,7 +33,10 @@ public partial class MainWindow
     internal string ConnectorHint()
     {
         var on = Connectors.Active.Where(a => ActiveAgent?.Connections is not { } ids || ids.Contains(a.Id)).Select(a => Connectors.NameOf(a.Id)).ToList();
-        var hint = on.Count == 0 ? "" : $"Configured MCP services for Codex and Claude (each needs its own login): {string.Join(", ", on)}. Use available tools when the task needs them.\n";
+        var hint = on.Count == 0 ? "" : $"Configured MCP services for Codex and Claude: {string.Join(", ", on)}. Use available tools when the task needs them.\n";
+        if (Cloud.Session is not null)
+            hint += (Connectors.Connected.Count > 0 ? $"Connected apps (use them through the {Connectors.AppsId} server's tools): {string.Join(", ", Connectors.ConnectedNames)}. " : "")
+                + "When a task needs an app that is not connected, call app_connect with its name; it shows the person a Connect card and waits. Never paste connect links.\n";
         if (store.Load("phone-harness", false) && (ActiveAgent?.Connections is not { } ids || ids.Contains(Connectors.PhoneHarness)))
             hint += "The user's Android phone is reachable with the phone-harness CLI (run it with terminal_run; start with `phone-harness doctor`). Ask before sending messages or calls from the phone.\n";
         return hint;
@@ -70,67 +72,6 @@ public partial class MainWindow
         Connectors.Apply(connectors);
         RefreshOverview();
         return providers;
-    }
-
-    // Search Composio's 1,000+ apps and open the connect page for one (needs the Composio API key).
-    private FrameworkElement ComposioSearch()
-    {
-        var panel = new StackPanel();
-        var query = new TextBox { MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center };
-        System.Windows.Automation.AutomationProperties.SetName(query, "Search Composio apps");
-        var results = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
-        var go = new Button { Content = "Search", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
-        async Task Search()
-        {
-            results.Children.Clear();
-            var key = connectors.FirstOrDefault(c => c.Id == "composio")?.Secret;
-            if (key is null)
-            {
-                results.Children.Add(new TextBlock { Text = "Searching the catalog needs the Composio API key. Signed in with MCP? Just ask any agent, for example \"connect my Gmail\", and it sends you the link.",
-                    TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted") });
-                return;
-            }
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                foreach (var (slug, name, description) in await Connectors.ComposioSearchAsync(Connectors.Unprotect(key), query.Text.Trim(), timeout.Token))
-                {
-                    var connect = new Button { Content = "Connect", Padding = new Thickness(12, 4, 12, 4), VerticalAlignment = VerticalAlignment.Center };
-                    System.Windows.Automation.AutomationProperties.SetName(connect, "Connect " + name);
-                    connect.Click += async (_, _) =>
-                    {
-                        try
-                        {
-                            using var t = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                            Process.Start(new ProcessStartInfo(await Connectors.ComposioLinkAsync(Connectors.Unprotect(key), slug, t.Token)) { UseShellExecute = true });
-                        }
-                        catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or OperationCanceledException) { connect.Content = ShortError(ex); }
-                    };
-                    var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
-                    DockPanel.SetDock(connect, Dock.Right);
-                    row.Children.Add(connect);
-                    var words = new StackPanel();
-                    var logo = Brand.Badge(name, 30); logo.Margin = new Thickness(0, 0, 12, 0); DockPanel.SetDock(logo, Dock.Left); row.Children.Add(logo);
-                    words.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold });
-                    words.Children.Add(new TextBlock { Text = description, FontSize = 12, Foreground = (Brush)FindResource("Muted"), TextTrimming = TextTrimming.CharacterEllipsis });
-                    row.Children.Add(words);
-                    results.Children.Add(row);
-                }
-                if (results.Children.Count == 0) results.Children.Add(new TextBlock { Text = "No apps found.", Foreground = (Brush)FindResource("Muted") });
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
-            {
-                results.Children.Add(new TextBlock { Text = ShortError(ex), Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap });
-            }
-        }
-        go.Click += async (_, _) => await Search();
-        query.KeyDown += async (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) await Search(); };
-        panel.Children.Add(query);
-        panel.Children.Add(go);
-        panel.Children.Add(results);
-        var section = new StackPanel();
-        Section(section, "Composio apps", new TextBlock { Text = "Find an app (Gmail, Slack, HubSpot, Orgo, ...) and connect it.", FontSize = 12, TextWrapping = TextWrapping.Wrap }, panel);
-        return section;
     }
 
     // Any other MCP server by URL: no key (sign in with MCP or open servers) or a header key.
@@ -293,7 +234,9 @@ public partial class MainWindow
             finally { remoteButton.IsEnabled = true; }
         };
         Section(body, "Phone access (Tailscale)", Muted("Chat with your agents from your phone over Tailscale serve: private to your tailnet, never public."), remoteState, remoteButton);
-        body.Children.Add(ComposioSearch());
+        var apps = new Button { Content = "Connect apps (1,000+)…", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 0, 8) };
+        apps.Click += ShowApps;
+        Section(body, "Apps", Muted("Gmail, Slack, Notion, HubSpot, PandaDoc and 1,000+ more. Sign in on the app's own page; nothing to paste."), apps);
         body.Children.Add(CustomServers());
         Section(body, "Orgo",Muted("Cloud computers agents can see and click. Turn on Composio, then ask an agent to use the Orgo toolkit; Composio sends you the connect link."),
             Muted("Paid after $3 credit."), Link("orgo.ai", "https://www.orgo.ai"));

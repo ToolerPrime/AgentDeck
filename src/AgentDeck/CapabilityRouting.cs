@@ -31,7 +31,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var scheduledRequest = Has(@"^\s*(schedule|remind me|(?:create|make|set up) (?:a |an |the )?routine(?: to | for | that |$))");
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
         var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
-        var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => text.Contains(c.Name, StringComparison.OrdinalIgnoreCase));
+        var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => text.Contains(c.Name, StringComparison.OrdinalIgnoreCase))
+            || Has(@"\b(connect|link|hook up|sign in to|log ?in to)\b.{0,20}\b(my|an?|the|our)\b") || Connectors.ConnectedNames.Any(n => n.Length > 2 && Regex.IsMatch(text, @"\b" + Regex.Escape(n) + @"\b", RegexOptions.IgnoreCase));
         var desktop = Has(@"\b(remote into|control my (computer|desktop|pc|screen)|use my (computer|desktop|pc)|computer use|on my (screen|desktop|pc)|click.{0,35}desktop|open.{0,35}desktop app|(in|using|open) (the )?(excel|word|powerpoint|outlook|notepad|file explorer|quickbooks|photoshop|paint|teams desktop|calculator|settings app)\b)");
         // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
         if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; download = false; }
@@ -101,8 +102,9 @@ internal static class CapabilityRouter
         if (needs.Terminal && !access.Terminal) throw new InvalidOperationException("Terminal tools are not enabled for this task.");
         if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Configure and enable an image-generation provider in Settings first.");
         if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
-        if (needs.App is { } app && !Connectors.Covers(app))
-            throw new InvalidOperationException($"Your {app} needs its connector. Open Connectors, turn on Composio (it covers {app}) and sign in once, or add a {app} MCP server by URL. Then ask again.");
+        // Signed in to AgentDeck: the agent raises a Connect card (app_connect) instead of failing.
+        if (needs.App is { } app && !Connectors.Covers(app) && Cloud.Session is null)
+            throw new InvalidOperationException($"Your {app} needs its connector. Open Connect apps (top bar) and connect {app}, or turn on Composio in Connectors. Then ask again.");
         if (needs.Connector && !access.Connectors) throw new InvalidOperationException("Connect the required app in Connectors before requesting actions in that app.");
     }
     /// <summary>Why this model cannot take this task, or null when it can. The single list of hard limits.</summary>

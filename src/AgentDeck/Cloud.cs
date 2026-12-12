@@ -85,7 +85,7 @@ internal static class Cloud
         var text = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
         {
-            var message = text.Length > 0 && text[0] == '{' ? JsonNode.Parse(text)?["message"]?.ToString() : null;
+            var message = text.Length > 0 && text[0] == '{' ? JsonNode.Parse(text) is { } error ? (error["message"] ?? error["error"])?.ToString() : null : null;
             throw new InvalidOperationException("AgentDeck account: " + TextSafety.Clean(message ?? ((int)response.StatusCode).ToString()));
         }
         return text.Length == 0 ? null : JsonNode.Parse(text);

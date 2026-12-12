@@ -103,6 +103,8 @@ public partial class MainWindow
             "communications" => "Checking messages",
             "github_status" or "github_sync" => "Syncing with GitHub",
             "skill_install" => "Installing a skill",
+            "app_connect" => "Connecting an app",
+            "browser_hand_off" => "Waiting for you in the browser",
             _ => "Working",
         };
     }
@@ -119,6 +121,8 @@ public partial class MainWindow
             {
                 case "communications": return await CommunicationTool(args, session, ct);
                 case "browser_ask_login": return await AskLoginAsync(args, session, ct);
+                case "browser_hand_off": return await HandOffBrowserAsync(args, ct);
+                case "app_connect": return await AppConnectToolAsync(args, ct);
                 case "files_list":
                 {
                     var root = session.Root ?? throw new InvalidOperationException("No project folder was selected.");
@@ -211,6 +215,6 @@ public partial class MainWindow
     private void AddCapturedImage(string path)
     {
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
-        AddEntry(new Entry("AgentDeck", "Browser screenshot", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)]));
+        AddEntry(new Entry("AgentDeck", "", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)]));
     }
 }

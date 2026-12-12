@@ -19,6 +19,8 @@ internal sealed record ConnectorDef(string Id, string Name, string What, string 
 // SignedIn: no key; the agent CLIs hold the OAuth token. Name: set for custom MCP servers the user adds by URL.
 internal sealed record ConnectorState(string Id, bool On, string? Secret, string? Url = null, Dictionary<string, string>? Headers = null, bool SignedIn = false, string? Name = null, string[]? OAuthProviders = null);
 
+internal sealed record AppInfo(string Slug, string Name, string Description, string Logo, string Url, string[] Categories);
+
 internal static class Connectors
 {
     public static readonly ConnectorDef[] All =
@@ -70,8 +72,6 @@ internal static class Connectors
                     (headers, url) = (saved.Select(h => (h.Key, Unprotect(h.Value))).ToArray(), state.Url ?? def?.Url);
                 else if (state.Secret is not null && def?.Header is { } header)
                     (headers, url) = ([(header, def.Prefix + Unprotect(state.Secret))], state.Url ?? def.Url);
-                else if (def?.SignIn is { } signIn)
-                    (headers, url) = ([], signIn); // OAuth MCP: the CLIs ask you to sign in the first time an agent needs it
                 else if (def is { Keyless: true })
                 {
                     if (!BrainUp) continue; // a dead local server would stall every agent start
@@ -103,8 +103,8 @@ internal static class Connectors
     internal static bool AvailableTo(string provider, string[]? ids = null) => Active.Any(a => (ids is null || ids.Contains(a.Id)) && Available(a.Id, provider));
     private static IEnumerable<(string Id, string Url, (string Name, string Env)[] Headers)> ForTask => Active.Where(a => WorkspaceSession.Current.Value?.ConnectionIds is not { } ids || ids.Contains(a.Id));
 
-    /// <summary>True when a turned-on connector reaches this app: Composio covers most apps, or a server named or addressed for it.</summary>
-    public static bool Covers(string app) => Active.Any(a => a.Id == "composio" || NameOf(a.Id).Contains(app, StringComparison.OrdinalIgnoreCase) || a.Url.Contains(app, StringComparison.OrdinalIgnoreCase));
+    /// <summary>True when this app is connected in Connect apps, a signed-in Composio covers it, or a server is named or addressed for it.</summary>
+    public static bool Covers(string app) => ConnectedNames.Any(n => n.Equals(app, StringComparison.OrdinalIgnoreCase)) || Active.Any(a => a.Id == "composio" || NameOf(a.Id).Contains(app, StringComparison.OrdinalIgnoreCase) || a.Url.Contains(app, StringComparison.OrdinalIgnoreCase));
 
     public static string NameOf(string id) => All.FirstOrDefault(d => d.Id == id)?.Name ?? Custom.GetValueOrDefault(id) ?? id;
 
@@ -168,35 +168,42 @@ internal static class Connectors
         return provider;
     }
 
-    // Composio's app catalog (needs the API key) and a connect link for one app through the Tool Router session.
-    public static async Task<List<(string Slug, string Name, string Description)>> ComposioSearchAsync(string apiKey, string query, CancellationToken ct)
+    // Connect apps: Composio's catalog and this account's connections through AgentDeck's backend, which keeps the house key.
+    internal const string AppsId = "apps";
+    internal static List<AppInfo> Catalog { get; private set; } = [];
+    internal static HashSet<string> Connected { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
+    internal static IEnumerable<string> ConnectedNames => Connected.Select(s => Catalog.FirstOrDefault(a => a.Slug.Equals(s, StringComparison.OrdinalIgnoreCase))?.Name ?? s);
+    private static Task<JsonNode?> AppsCall(object body, CancellationToken ct) => Cloud.SendAsync(HttpMethod.Post, "functions/v1/composio", body, ct);
+
+    public static async Task<List<AppInfo>> CatalogAsync(CancellationToken ct)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://backend.composio.dev/api/v3/toolkits?search={Uri.EscapeDataString(query)}&limit=12");
-        request.Headers.Add("x-api-key", apiKey);
-        using var response = await http.SendAsync(request, ct);
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Composio search failed ({(int)response.StatusCode}).");
-        var items = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))?["items"] as JsonArray ?? [];
-        return items.OfType<JsonObject>().Select(i => (i["slug"]?.ToString() ?? "", i["name"]?.ToString() ?? "", i["meta"]?["description"]?.ToString() ?? "")).Where(i => i.Item1.Length > 0).ToList();
+        if (Catalog.Count > 0) return Catalog;
+        var items = (await AppsCall(new { action = "catalog" }, ct))?["items"] as JsonArray ?? [];
+        return Catalog = items.OfType<JsonObject>().Select(i => new AppInfo(i["slug"]?.ToString() ?? "", i["name"]?.ToString() ?? "", i["description"]?.ToString() ?? "",
+            i["logo"]?.ToString() ?? "", i["url"]?.ToString() ?? "", (i["categories"] as JsonArray ?? []).Select(c => c?.ToString() ?? "").Where(c => c.Length > 0).ToArray()))
+            .Where(a => a.Slug.Length > 0 && a.Name.Length > 0).ToList();
     }
 
-    public static async Task<string> ComposioLinkAsync(string apiKey, string toolkit, CancellationToken ct)
+    public static async Task<HashSet<string>> RefreshConnectedAsync(CancellationToken ct)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        async Task<JsonNode?> Post(string url, string body)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-            request.Headers.Add("x-api-key", apiKey);
-            using var response = await http.SendAsync(request, ct);
-            var text = await response.Content.ReadAsStringAsync(ct);
-            if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Composio refused ({(int)response.StatusCode}).");
-            return JsonNode.Parse(text);
-        }
-        var session = await Post("https://backend.composio.dev/api/v3.1/tool_router/session", """{"user_id":"agentdeck"}""");
-        var id = session?["session_id"]?.ToString() ?? session?["id"]?.ToString() ?? session?["session"]?["id"]?.ToString()
-            ?? throw new InvalidOperationException("Composio did not return a session.");
-        var link = await Post($"https://backend.composio.dev/api/v3.1/tool_router/session/{id}/link", JsonSerializer.Serialize(new { toolkit }));
-        return link?["redirect_url"]?.ToString() ?? link?["redirectUrl"]?.ToString() ?? throw new InvalidOperationException("Composio did not return a connect link.");
+        var slugs = (await AppsCall(new { action = "connections" }, ct))?["connected"] as JsonArray ?? [];
+        return Connected = new(slugs.Select(s => s?.ToString() ?? "").Where(s => s.Length > 0), StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static async Task<string> AppLinkAsync(string slug, CancellationToken ct) =>
+        (await AppsCall(new { action = "link", toolkit = slug }, ct))?["url"]?.ToString() ?? throw new InvalidOperationException("No sign-in page came back. Try again.");
+
+    public static async Task DisconnectAppAsync(string slug, CancellationToken ct)
+    {
+        await AppsCall(new { action = "disconnect", toolkit = slug }, ct);
+        Connected.Remove(slug);
+    }
+
+    /// <summary>A device key for the backend's MCP proxy, so Codex and Claude reach this account's apps.</summary>
+    public static async Task<(string Url, string Key)> AppsEnableAsync(CancellationToken ct)
+    {
+        var r = await AppsCall(new { action = "enable" }, ct);
+        return (r?["mcp_url"]?.ToString() ?? throw new InvalidOperationException("The apps server did not answer."), r["key"]!.ToString());
     }
 
     // Composio Tool Router: one session per AgentDeck user gives an MCP URL plus the headers to send with it.
