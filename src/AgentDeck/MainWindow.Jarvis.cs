@@ -126,6 +126,19 @@ public partial class MainWindow
         }
     }
 
+    // A command button on the full-screen ring: runs like a spoken command, skipped while Jarvis is busy.
+    private async void JarvisMenu(string command)
+    {
+        if (jarvisUi is not { } ui || jarvisWorking || jarvisListening) return;
+        try { ui.Heard(command); await RunJarvisCommandAsync(command, ui); }
+        catch (Exception ex)
+        {
+            jarvisWorking = false;
+            ComposerStatus.Text = "Jarvis hit a problem: " + ShortError(ex);
+            ui.State("Standing by", "Something went wrong. Details are in the status line.");
+        }
+    }
+
     internal async Task WakeAsync(byte[]? said)
     {
         if (jarvisListening) return;
@@ -355,7 +368,8 @@ public partial class MainWindow
     private JarvisPanel ShowJarvis()
     {
         if (jarvisUi is { IsLoaded: true }) { jarvisUi.Reveal(); return jarvisUi; }
-        jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null), () => JarvisSleep(!jarvisAsleep), () => { StopVoice(); jarvisUi = null; });
+        jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null), () => JarvisSleep(!jarvisAsleep), JarvisMenu,
+            () => { Activate(); ShowSettings(this, new RoutedEventArgs()); }, () => { StopVoice(); jarvisUi = null; });
         jarvisUi.Asleep(jarvisAsleep);
         jarvisUi.Show();
         return jarvisUi;
