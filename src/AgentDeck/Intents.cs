@@ -35,6 +35,8 @@ internal static class Intents
             "To find files on this PC: search with Get-ChildItem -Recurse -Filter in the user's folders (Documents, Desktop, Downloads) and list full paths."),
         new("skill", R(@"\b(install|add|get|find|download)\b.{0,40}\b(a |an |the )?skills?\b|\bskills? (for|to|that)\b"), false, false, true,
             "To add a skill: use skill_install with what the skill should do; it searches ClawHub and installs the best match for every agent. Then say what it does."),
+        new("connector", R(@"\b(install|add|get|find|download|connect|set up|setup|look|search)\b.{0,80}\b(mcp|mcps|connectors?)\b"), false, false, true,
+            "To add an MCP server or connector: use connector_install with the app or service name; it searches AgentDeck's Store and the official MCP registry and switches the best match on. Then say what it can do and whether it needs a sign-in."),
     ];
 
     public static Intent[] Match(string prompt) => All.Where(i => i.When.IsMatch(prompt)).ToArray();

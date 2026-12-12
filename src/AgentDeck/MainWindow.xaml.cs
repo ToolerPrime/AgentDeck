@@ -95,6 +95,7 @@ public partial class MainWindow : Window
         ApplyAppearance();
         RenderAll();
         SetBusy(activeRun is not null);
+        if (activeRun is null) { routeLine = ""; ComposerStatus.Text = ""; } // the last chat's route line is not this chat's
         selectedSkills = [];
         RefreshSkillsLabel();
         draft.Clear();

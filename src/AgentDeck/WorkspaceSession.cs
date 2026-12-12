@@ -50,7 +50,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.GitHub) names.AddRange(["github_status", "github_sync"]);
         if (needs.Communications) names.Add("communications");
         if (needs.Download) names.Add("download_file");
-        if (needs.SkillInstall) names.Add("skill_install");
+        if (needs.SkillInstall) names.AddRange(["skill_install", "connector_install"]);
         if (needs.Desktop) names.AddRange(["computer_windows", "computer_screenshot", "computer_elements", "computer_action"]);
         return names.ToArray();
     }
@@ -132,7 +132,6 @@ internal static class LocalWorkspace
                     if (result.StartsWith("Error:", StringComparison.Ordinal)) failures++; else failures = 0;
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException or UnauthorizedAccessException or ArgumentException) { result = "Error: " + TextSafety.Clean(ex.Message); failures++; }
-                delta($"\n[workspace] {name}\n");
                 messages.Add(new { role = "tool", tool_name = name, content = result.Length > 14000 ? result[..14000] + "\n[truncated]" : result });
                 if (session.CapturedImage is { } path && model.Vision)
                 {

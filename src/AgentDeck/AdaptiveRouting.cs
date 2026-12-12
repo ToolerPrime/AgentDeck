@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace AgentDeck;
 
-internal enum FailureKind { None, MissingTool, PermissionDenied, Network, InvalidOutput, ContextLimit, UsageLimit, FalseClaim, Cancelled, Unknown }
+internal enum FailureKind { None, MissingTool, PermissionDenied, Network, InvalidOutput, ContextLimit, UsageLimit, FalseClaim, Cancelled, OutOfMemory, Unknown }
 internal enum NextStep { Stop, RetrySame, SwitchRoute }
 
 /// <summary>Turns an exception into a routing decision, so the same route never repeats a failure that cannot change.</summary>
@@ -24,6 +24,8 @@ internal static class RouteFailure
             UnexecutedToolTaskException => FailureKind.FalseClaim,
             DownloadVerificationException or JsonException => FailureKind.InvalidOutput,
             UnauthorizedAccessException => FailureKind.PermissionDenied,
+            // A full GPU fails the same way on every retry and on every model that size or larger.
+            _ when Has("out of memory", "cudaMalloc", "requires more system memory") => FailureKind.OutOfMemory,
             HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests } => FailureKind.UsageLimit,
             HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } => FailureKind.PermissionDenied,
             // Ollama answers 400 when a model is sent tools or images it cannot take.
@@ -42,7 +44,7 @@ internal static class RouteFailure
     public static NextStep Next(FailureKind kind, int sameRouteRetries) => kind switch
     {
         FailureKind.Network or FailureKind.InvalidOutput => sameRouteRetries == 0 ? NextStep.RetrySame : NextStep.SwitchRoute,
-        FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.ContextLimit or FailureKind.UsageLimit => NextStep.SwitchRoute,
+        FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.ContextLimit or FailureKind.UsageLimit or FailureKind.OutOfMemory => NextStep.SwitchRoute,
         _ => NextStep.Stop // permission, cancellation, unknown: never worked around
     };
 
@@ -62,7 +64,7 @@ internal static class RouteFailure
     {
         FailureKind.MissingTool => "missing tool or ability", FailureKind.PermissionDenied => "permission denied", FailureKind.Network => "temporary network error",
         FailureKind.InvalidOutput => "invalid output", FailureKind.ContextLimit => "context or output limit", FailureKind.UsageLimit => "usage limit reached",
-        FailureKind.FalseClaim => "claimed the work without doing it", FailureKind.Cancelled => "cancelled", _ => "unclassified error"
+        FailureKind.FalseClaim => "claimed the work without doing it", FailureKind.OutOfMemory => "not enough free GPU memory", FailureKind.Cancelled => "cancelled", _ => "unclassified error"
     };
 }
 

@@ -571,14 +571,19 @@ public partial class MainWindow
                         }
                         RecordOutcome(RouteStats.Key(route.Agent, failed), needs.Primary, false, false, kind, runClock.Elapsed.TotalSeconds, null);
                         var remaining = capabilityRoster with { Models = capabilityRoster.Models.Where(m => !tried.Contains(m.Id) && (error is not System.Net.Http.HttpRequestException || failed?.Source == "local" || m.Source != failed?.Source)).ToArray() };
-                        if (kind is FailureKind.FalseClaim or FailureKind.MissingTool && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
+                        // A full GPU or a dead local service fails every model on it: go straight to Codex or Claude instead of spending the tries.
+                        var localDown = kind is FailureKind.OutOfMemory or FailureKind.Network && failed?.Source == "local";
+                        if (kind == FailureKind.OutOfMemory) remaining = remaining with { Models = remaining.Models.Where(m => failed is null || m.Source != failed.Source || m.Bytes < failed.Bytes).ToArray() };
+                        if ((localDown || kind is FailureKind.FalseClaim or FailureKind.MissingTool) && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
                         CapabilityRoute? fallback;
                         try { fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now); }
                         catch (InvalidOperationException) when (attempt > 0 || remaining.Models.Length == 0) { fallback = null; }
                         if (fallback is null || step == NextStep.Stop)
                         {
                             routeTrace.Fail(fallback is null ? "No other route can take this task" : "Retry budget for this task is used up");
-                            throw new InvalidOperationException(kind == FailureKind.Network
+                            throw new InvalidOperationException(kind == FailureKind.OutOfMemory
+                                ? "This PC's GPU memory is full, so no local model could load. Close a GPU-heavy app, or turn on Codex or Claude Code in Settings."
+                                : kind == FailureKind.Network
                                 ? "The local model service could not be reached and no other route is available. Check that Ollama is running, or turn on Codex or Claude Code in Settings."
                                 : "None of your local models could do this with real tools (they answered without acting). " +
                                 "Turn on Codex or Claude Code in Settings, or use a larger local model that supports tools.");
