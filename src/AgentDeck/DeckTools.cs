@@ -57,6 +57,12 @@ internal static class DeckTools
             "saves the login to the vault for the open page's site and types it into the page; you never see it, and you continue the task. kind: login (default) or code. " +
             "reason: one short line the person sees. Set saved_login_failed when a saved login was rejected. When driving the person's own Chrome, pass site.",
             """{"type":"object","properties":{"kind":{"type":"string","enum":["login","code"]},"reason":{"type":"string"},"site":{"type":"string"},"saved_login_failed":{"type":"boolean"}}}"""),
+        Tool("browser_hand_off", "Hand AgentDeck's Browser tab to the person when a step needs them (a choice only they can make, a payment, a CAPTCHA, a page they should check). " +
+            "Shows a Computer card with a live preview and Skip, I'm done and Take over, and waits until they hand it back. reason: one short line the person sees. For passwords and codes use browser_ask_login instead.",
+            """{"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"]}"""),
+        Tool("app_connect", "Show the person a Connect card for one app (Gmail, Slack, Notion, HubSpot, PandaDoc or any of 1,000+ others) and wait until they connect it or say not now. " +
+            "Use it when a task needs an app that is not connected yet, instead of sending a link. Once it returns connected, use the app through the apps server's tools.",
+            """{"type":"object","properties":{"app":{"type":"string","description":"The app's name, e.g. Gmail."},"reason":{"type":"string","description":"Optional short line on why it is needed."}},"required":["app"]}"""),
         Tool("browser_sign_in", "Fill a saved login into the page open in AgentDeck's Browser tab: the username, the password, or the current 2FA code. AgentDeck types the value itself, " +
             "only when the page is on that login's site, and you never see it. Leave selector out to use the page's visible field of that kind; then click the page's own sign-in button.",
             """{"type":"object","properties":{"label":{"type":"string"},"field":{"type":"string","enum":["username","password","code"]},"selector":{"type":"string","description":"CSS selector of the input box (optional)."}},"required":["label","field"]}"""),

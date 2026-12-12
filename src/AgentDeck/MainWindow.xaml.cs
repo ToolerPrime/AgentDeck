@@ -279,7 +279,7 @@ public partial class MainWindow : Window
         var placeholder = new TextBlock { Text = "Loading preview…", Foreground = (Brush)FindResource("Muted"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         if (media)
         {
-            var preview = new Grid { Height = 128, Background = (Brush)FindResource("Canvas"), Margin = new Thickness(0, 0, 0, 8) };
+            var preview = new Grid { Height = attachment.IsImage ? 240 : 128, Background = (Brush)FindResource("Canvas"), Margin = attachment.IsImage ? new Thickness(0) : new Thickness(0, 0, 0, 8) };
             preview.Children.Add(image); preview.Children.Add(placeholder);
             if (attachment.IsVideo)
                 preview.Children.Add(new Border { Background = (Brush)FindResource("Panel"), CornerRadius = new CornerRadius(22), Width = 44, Height = 44, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
@@ -295,8 +295,8 @@ public partial class MainWindow : Window
         var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
         name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
-        label.Children.Add(name);
-        var button = new Button { Content = label, Tag = attachment, ToolTip = attachment.Name, MaxWidth = Math.Min(280, BubbleText), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 8, 8, 0),
+        if (!attachment.IsImage) label.Children.Add(name); // a picture speaks for itself: no file name or pixel size under it
+        var button = new Button { Content = label, Tag = attachment, ToolTip = attachment.IsImage ? null : attachment.Name, MaxWidth = Math.Min(attachment.IsImage ? 440 : 280, BubbleText), Padding = attachment.IsImage ? new Thickness(4) : new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 8, 8, 0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
         System.Windows.Automation.AutomationProperties.SetName(button, attachment.Name);
         if (media)
