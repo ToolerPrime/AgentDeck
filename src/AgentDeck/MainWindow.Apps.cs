@@ -150,7 +150,7 @@ public partial class MainWindow
 
     private void ShowApps(object sender, RoutedEventArgs e) => _ = OpenAppsAsync();
 
-    private async Task OpenAppsAsync()
+    internal async Task OpenAppsAsync(string query = "")
     {
         if (appsWindow is { } open) { open.Activate(); return; }
         var chip = "All";
@@ -183,6 +183,7 @@ public partial class MainWindow
         w.Closed += (_, _) => appsWindow = null;
         appsWindow = w;
         w.Show();
+        search.Text = query;
         search.Focus();
 
         void Message(string text, Button? action = null)

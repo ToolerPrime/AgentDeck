@@ -200,6 +200,7 @@ public partial class MainWindow
                 status.Text = items.Length == 0 ? $"Nothing matched \"{q}\". Try a shorter word, like video or slack." : q.Length >= 2 ? $"{items.Length} {tab} match \"{q}\"." : tab == "skills"
                     ? $"Skills are written instructions your agents follow for a kind of job. Top {items.Length} from ClawHub; music, video, 3D, image editing and transcription always get a spot."
                     : $"Connectors are hosted apps that give your agents new tools; Connect signs you in in your browser. Official creative servers first, then the {items.Length - StoreCatalog.Create.Length} most used on Smithery.";
+                if (tab == "connectors") list.Children.Add(AppsBanner(q));
                 foreach (var item in items) list.Children.Add(Row(item));
             }
             catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
@@ -250,6 +251,22 @@ public partial class MainWindow
         dialog.Closed += (_, _) => Stop();
         Show("skills");
         dialog.Show();
+    }
+
+    // Top of the Store's Connectors tab: Composio's one-click apps, the same set Grok-style app stores offer, open to every agent.
+    private Border AppsBanner(string query)
+    {
+        var matches = query.Length >= 2 ? Connectors.Catalog.Count(a => a.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || a.Slug.Contains(query, StringComparison.OrdinalIgnoreCase)) : 0;
+        var count = Connectors.Catalog.Count > 0 ? Connectors.Catalog.Count.ToString("N0") : "2,000+";
+        var open = Pill(matches > 0 ? $"Show {matches}" : "Browse apps", true);
+        open.VerticalAlignment = VerticalAlignment.Center;
+        open.Click += (_, _) => _ = OpenAppsAsync(matches > 0 ? query : "");
+        var line = new DockPanel();
+        DockPanel.SetDock(open, Dock.Right); line.Children.Add(open);
+        line.Children.Add(new StackPanel { Children = {
+            new TextBlock { Text = matches > 0 ? $"{matches} one-click apps match \"{query}\"" : $"One-click apps · {count}", FontWeight = FontWeights.SemiBold, FontSize = 14 },
+            new TextBlock { Text = "Gmail, Slack, Notion, HubSpot, GitHub and more. Sign in once in your browser and Codex and Claude both use them.", Foreground = Res("Muted"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 12, 0) } } });
+        return new Border { Background = Res("Control"), CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 10), Child = line };
     }
 
     /// <summary>Adds a Store connector as a custom MCP server; returns its id. An existing one with the same name is reused.</summary>
