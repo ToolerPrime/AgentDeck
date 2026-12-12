@@ -78,6 +78,14 @@ public partial class MainWindow
         done.Click += (_, _) => HandBrowserBack();
         DockPanel.SetDock(done, Dock.Right);
         bar.Children.Add(done);
+        teachButton = new Button { Content = "Teach", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4),
+            ToolTip = "Show AgentDeck a task in the browser once and keep it as a skill" };
+        teachButton.Click += (_, _) => ToggleTeach();
+        DockPanel.SetDock(teachButton, Dock.Right);
+        bar.Children.Add(teachButton);
+        var point = BrowserButton("\uE7C9", "Point at an element so the chat knows exactly which one you mean", PickElement);
+        DockPanel.SetDock(point, Dock.Right);
+        bar.Children.Add(point);
         bar.Children.Add(browserAddress);
 
         browserPages = new Grid { Background = (Brush)FindResource("Canvas") };

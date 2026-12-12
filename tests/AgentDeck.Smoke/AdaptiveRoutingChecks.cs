@@ -105,6 +105,38 @@ internal static class AdaptiveRoutingChecks
             && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Routines.cs")).Contains("HookKey: previous?.HookKey")
             && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Webhooks.cs")).Contains("http://127.0.0.1:{HookPort}/hooks/"),
             "Routines saved before webhooks have none, editing keeps the key, and the listener is loopback only");
+        var richCards = MainWindow.ReadCards("[{\"kind\":\"Hotel\",\"title\":\"The Menger\",\"rating\":4.4,\"reviews\":2100,\"price\":\"$189\",\"url\":\"https://example.com/m\",\"image\":\"file:///C:/x.png\",\"fields\":{\"Check-in\":\"Dec 20\"}},{\"title\":\"\"},{\"kind\":\"receipt\",\"title\":\"HEB\",\"items\":[{\"name\":\"Milk\",\"qty\":2,\"price\":\"$7\"}],\"total\":\"$7\",\"url\":\"ms-settings:\"}]");
+        Check(richCards.Length == 2 && richCards[0].Kind == "hotel" && richCards[0].Rating == 4.4 && richCards[0].Image is null && richCards[0].Fields.Single() == ("Check-in", "Dec 20")
+            && richCards[1].Items.Single() == ("Milk", "2", "$7") && richCards[1].Url is null && MainWindow.ReadCards("not json").Length == 0,
+            "Rich cards read places, hotels and receipts, skip untitled ones, and only open web links");
+        Check(MainWindow.MemoryFacts("Done.\n```memory\n- Prefers terse replies\n\nLives in San Antonio\n```").SequenceEqual(["Prefers terse replies", "Lives in San Antonio"]),
+            "Facts an agent saves this turn show as a Remembered card");
+        var lineDiff = MainWindow.LineDiff("a\nb\nc", "a\nB\nc\nd");
+        Check(lineDiff.Added == 2 && lineDiff.Removed == 1 && lineDiff.Diff == "- b\n+ B\n+ d\n", "Skill changes show only the changed lines");
+        var skillRoot = Path.Combine(Path.GetTempPath(), "agentdeck-skill-check-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(Path.Combine(skillRoot, "own")); Directory.CreateDirectory(Path.Combine(skillRoot, "skills", "old"));
+        File.WriteAllText(Path.Combine(skillRoot, "own", "SOUL.md"), "calm"); File.WriteAllText(Path.Combine(skillRoot, "own", "MEMORY.md"), "x");
+        File.WriteAllText(Path.Combine(skillRoot, "skills", "old", "SKILL.md"), "v1");
+        var shotBefore = MainWindow.SkillSnapshot([Path.Combine(skillRoot, "own")], [Path.Combine(skillRoot, "skills")]);
+        File.WriteAllText(Path.Combine(skillRoot, "own", "SOUL.md"), "calm\nkind"); File.SetLastWriteTimeUtc(Path.Combine(skillRoot, "own", "SOUL.md"), DateTime.UtcNow.AddMinutes(1));
+        File.AppendAllText(Path.Combine(skillRoot, "own", "MEMORY.md"), "y");
+        Directory.CreateDirectory(Path.Combine(skillRoot, "skills", "fresh")); File.WriteAllText(Path.Combine(skillRoot, "skills", "fresh", "SKILL.md"), "new\nskill");
+        var skillCard = MainWindow.SkillChanges(shotBefore, MainWindow.SkillSnapshot([Path.Combine(skillRoot, "own")], [Path.Combine(skillRoot, "skills")]));
+        Check(skillCard is not null && skillCard.Contains("New: **fresh** (+2 lines)") && skillCard.Contains("Updated: **SOUL.md** (+1 −0)") && skillCard.Contains("+ kind") && !skillCard.Contains("MEMORY")
+            && MainWindow.SkillChanges(shotBefore, shotBefore) is null,
+            "A turn that adds or edits skills ends with a card showing what changed; memory saves and no-change turns add none");
+        Directory.Delete(skillRoot, true);
+        Check(MainWindow.FileBadge("Deal.PDF") == ("PDF", "#E5484D") && MainWindow.FileBadge("comps.xlsx").Label == "XLSX" && MainWindow.FileBadge("notes").Label == "FILE",
+            "Attachments show their file type as a colored badge");
+        Check(MainWindow.PickText("{\"kind\":\"agentdeck-pick\",\"selector\":\"#buy > button:nth-of-type(2)\",\"tag\":\"button\",\"text\":\"Add\\nto cart\",\"url\":\"https://www.example.com/p\"}")
+                == "[Element on example.com: `#buy > button:nth-of-type(2)` <button> \"Add to cart\"]"
+            && MainWindow.PickText("{\"kind\":\"agentdeck-pick\",\"cancel\":true}") == "" && MainWindow.PickText("{\"kind\":\"other\"}") is null && MainWindow.PickText("\"text\"") is null,
+            "Pointing at a page element puts one line naming it in the composer; Esc and other page messages add nothing");
+        Check(MainWindow.TeachStep("{\"kind\":\"agentdeck-teach\",\"step\":\"type\",\"target\":\"Password\",\"value\":\"hunter2\",\"secret\":true}") is { } secretStep && !secretStep.Contains("hunter2")
+            && MainWindow.TeachStep("{\"kind\":\"agentdeck-teach\",\"step\":\"type\",\"target\":\"Search\",\"value\":\"78209\"}") == "Type \"78209\" into \"Search\""
+            && MainWindow.TeachStep("{\"kind\":\"agentdeck-pick\"}") is null
+            && MainWindow.TaughtSkill("bcad-org-search", "bcad.org", "Property Search", ["Open https://bcad.org", "Click \"Search\""]).StartsWith("---\nname: bcad-org-search\ndescription: Repeat a task"),
+            "Teach mode records clicks and typing but never a password, and saves the steps as a skill every agent can load");
         Check(System.Text.Json.JsonSerializer.Deserialize<AgentProfile>("{\"Id\":\"a\",\"Name\":\"Old\",\"Thinker\":\"Claude\"}")!.Approvals == Approvals.Ask && Approvals.Of(new AgentProfile("b", "B", "Claude", Approvals: "bogus")) == Approvals.Ask,
             "Agents saved before approval modes (or with an unknown mode) ask in the chat");
         var gate = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs"));

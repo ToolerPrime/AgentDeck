@@ -212,15 +212,14 @@ public partial class MainWindow : Window
 
     private void ImportFiles(IEnumerable<string> paths)
     {
+        // Like Grok Bot's drop zone: every file that can come in does, and the rest are listed with the reason.
+        var skipped = new List<string>();
         foreach (var path in paths)
         {
-            try
-            {
-                draft.Add(Media.Import(path, data));
-                ComposerStatus.Text = "";
-            }
-            catch (Exception ex) { ComposerStatus.Text = ex.Message; break; }
+            try { draft.Add(Media.Import(path, data)); }
+            catch (Exception ex) { skipped.Add(ex.Message); }
         }
+        ComposerStatus.Text = skipped.Count == 0 ? "" : $"Skipped {skipped.Count}: {string.Join(" ", skipped.Take(3))}{(skipped.Count > 3 ? " …" : "")}";
         RefreshDraft();
     }
 
@@ -287,8 +286,12 @@ public partial class MainWindow : Window
                     Child = new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,0 L0,16 L13,8 Z"), Fill = (Brush)FindResource("Text"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0) } });
             label.Children.Add(preview);
         }
-        else label.Children.Add(new Border { Width = 32, Height = 36, CornerRadius = new CornerRadius(8), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
-            Child = new TextBlock { Text = "FILE", FontSize = 11, Foreground = (Brush)FindResource("Muted"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+        else
+        {
+            var (badge, color) = FileBadge(attachment.Name);
+            label.Children.Add(new Border { Width = 36, Height = 40, CornerRadius = new CornerRadius(8), Background = (Brush)new BrushConverter().ConvertFromString(color)!, Margin = new Thickness(0, 0, 12, 0),
+                Child = new TextBlock { Text = badge, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+        }
         var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
         name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
@@ -436,6 +439,9 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) when (ex is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { return match.Value; }
         });
+        var cards = new List<RichCard>();
+        answer = CardBlocks().Replace(answer, match => { var found = ReadCards(match.Groups[1].Value); if (found.Length == 0) return match.Value; cards.AddRange(found); return ""; });
+        var learned = reveal is null ? MemoryFacts(TextSafety.Answer(raw)) : [];
         answer = AdminBlocks().Replace(answer, match =>
         {
             admin.Add(match.Groups[1].Value.Trim());
@@ -552,8 +558,14 @@ public partial class MainWindow : Window
             card.Children.Remove(old);
         if (tasks is { Length: > 0 })
             card.Children.Insert(card.Children.IndexOf((UIElement?)(content.Tag as RichTextBox) ?? content) + 1, TaskList(tasks));
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string is "rich-cards" or "learned").ToArray())
+            card.Children.Remove(old);
+        if (cards.Count > 0)
+            card.Children.Insert(card.Children.IndexOf((UIElement?)(content.Tag as RichTextBox) ?? content) + 1, CardsPanel(cards.Take(12).ToArray()));
         foreach (var command in admin.Where(x => x.Length > 0))
             card.Children.Add(AdminCard(command));
+        if (learned.Length > 0)
+            card.Children.Add(LearnedCard(learned));
         AddFileCards(card, raw);
     }
 

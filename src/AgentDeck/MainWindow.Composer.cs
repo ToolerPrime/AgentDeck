@@ -89,11 +89,14 @@ public partial class MainWindow
         var menu = new ContextMenu { PlacementTarget = MoreChip, Placement = System.Windows.Controls.Primitives.PlacementMode.Top, VerticalOffset = -6 };
         var delegateItem = new MenuItem { Header = "Delegate to Ollama", IsCheckable = true, IsChecked = DelegateTask.IsChecked == true };
         delegateItem.Click += (_, _) => DelegateTask.IsChecked = delegateItem.IsChecked;
+        var attach = new MenuItem { Header = "Attach files…" };
+        attach.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFileDialog { Title = "Attach files", Multiselect = true }; if (picker.ShowDialog(this) == true) ImportFiles(picker.FileNames); };
         var paste = new MenuItem { Header = "Paste image" };
         paste.Click += (_, _) => PasteImage(this, new RoutedEventArgs());
         var compare = new MenuItem { Header = "Compare images" };
         compare.Click += (_, _) => CompareImages(this, new RoutedEventArgs());
         menu.Items.Add(delegateItem);
+        menu.Items.Add(attach);
         menu.Items.Add(paste);
         menu.Items.Add(compare);
         menu.IsOpen = true;
