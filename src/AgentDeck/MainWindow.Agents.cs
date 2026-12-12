@@ -230,7 +230,9 @@ public partial class MainWindow
 
         Section(body, "Profile", new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 12), Children = { preview, choose } },
             Label("Name"), name, Label("Role"), role, Hint("One line, for example: full-stack coding agent for Clozr."));
-        Section(body, "Models", Label("Thinking model"), thinker, Hint("Plans, decides and talks to you. Its mark shows on the avatar."),
+        // Name is all a new agent needs; the rest stays folded so creating one is one field and one button.
+        var more = new StackPanel();
+        Section(more, "Models", Label("Thinking model"), thinker, Hint("Plans, decides and talks to you. Its mark shows on the avatar."),
             Label("Worker model"), worker, Hint(local.Length == 0
                 ? "Start Ollama and refresh health to pick a local worker."
                 : "Optional. A local model that writes the code or does the routine work the thinker hands it."));
@@ -243,7 +245,7 @@ public partial class MainWindow
         allowRules.MinHeight = blockRules.MinHeight = 70;
         System.Windows.Automation.AutomationProperties.SetName(allowRules, "Always allow rules");
         System.Windows.Automation.AutomationProperties.SetName(blockRules, "Never allow rules");
-        Section(body, "Approvals", approvals, approvalHint,
+        Section(more, "Approvals", approvals, approvalHint,
             Label("Always allow"), allowRules, Hint("One rule per line, up to 20. \"Always allow\" on an approval card adds one here. Auto review also reads these."),
             Label("Never allow"), blockRules, Hint("One rule per line. Auto review refuses anything that matches and asks you instead."));
         var importedSkills = new List<string>();
@@ -271,19 +273,19 @@ public partial class MainWindow
             catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException) { importStatus.Text = ShortError(ex); }
         }
         import.Click += (_, _) => { var picker = new OpenFileDialog { Filter = "Markdown|*.md", Multiselect = true }; if (picker.ShowDialog(this) == true) Import(picker.FileNames); };
-        agentMarkdownDrop = Import; agentMarkdownTarget = import;
-        Section(body, "Import", importStatus, import);
+        agentMarkdownDrop = Import; agentMarkdownTarget = name; // the name field: the import zone can sit in a folded section, outside the visual tree
+        Section(more, "Import", importStatus, import);
         var connections = Checks(Connectors.All.Select(c => (c.Name + (c.Id is "agentmail" or "agentphone" ? " · " + CommunicationStatus(c.Id == "agentmail" ? "email" : "phone", draftAgent) : Connectors.Active.Any(a => a.Id == c.Id) ? " · Enabled" : " · Needs setup"), c.Id)).Append(("Phone harness" + (Connectors.OnPath(Connectors.PhoneHarness) ? " · Installed" : " · Needs installation"), Connectors.PhoneHarness)), draftAgent.Connections ?? AgentKit.Connections, "No connections available.");
         var connect = new Button { Content = "Save and manage account sign-ins…", Style = (Style)FindResource("QuietButton") };
-        Section(body, "Connections", connections, Hint("Selecting a connection makes it available to this agent after the account is connected. Email and phone require their own account access."), connect);
+        Section(more, "Connections", connections, Hint("Selecting a connection makes it available to this agent after the account is connected. Email and phone require their own account access."), connect);
         var repository = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = new object[] { "No default repository" }.Concat(GitLinks), Margin = new Thickness(0, 4, 0, 12) };
         repository.SelectedItem = (object?)GitLinks.FirstOrDefault(r => r.Id == draftAgent.Repository) ?? "No default repository";
         System.Windows.Automation.AutomationProperties.SetName(repository, "Agent default GitHub repository");
-        Section(body, "GitHub repository", repository, Hint("New chats with this agent use this checkout. Existing chats keep their own repository. Add accounts and repositories from GitHub in the menu."));
-        Section(body, "Soul (SOUL.md)", Hint("Personality, standards and rules. Sent at the start of every chat with this agent."), soul);
-        Section(body, "Memory (MEMORY.md)", Hint("Facts the agent keeps between chats. It can add lines itself; you can edit them here."), memory);
-        Section(body, "Skills", Hint("Skills this agent always gets, on top of any you pick for one run."), new ScrollViewer { MaxHeight = 220, Content = skills, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        Section(body, "Library files", Hint("Notes from the shared library this agent always reads. Extra .md files in its own folder are read too. MAIN.md goes to every agent."),
+        Section(more, "GitHub repository", repository, Hint("New chats with this agent use this checkout. Existing chats keep their own repository. Add accounts and repositories from GitHub in the menu."));
+        Section(more, "Soul (SOUL.md)", Hint("Personality, standards and rules. Sent at the start of every chat with this agent."), soul);
+        Section(more, "Memory (MEMORY.md)", Hint("Facts the agent keeps between chats. It can add lines itself; you can edit them here."), memory);
+        Section(more, "Skills", Hint("Skills this agent always gets, on top of any you pick for one run."), new ScrollViewer { MaxHeight = 220, Content = skills, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        Section(more, "Library files", Hint("Notes from the shared library this agent always reads. Extra .md files in its own folder are read too. MAIN.md goes to every agent."),
             new ScrollViewer { MaxHeight = 220, Content = files, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, openLibrary);
         var error = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
         var save = new Button { Content = existing is null ? "Create and chat" : "Save agent", Background = (Brush)FindResource("Mint"),
@@ -319,6 +321,7 @@ public partial class MainWindow
         connect.Click += (_, _) => { if (SaveDraft(false)) ShowConnectors(this, new RoutedEventArgs()); };
         body.Children.Add(save);
         body.Children.Add(error);
+        body.Children.Add(new Expander { Header = "Models, approvals, skills and more", Foreground = (Brush)FindResource("Muted"), Content = more, IsExpanded = existing is not null, Margin = new Thickness(4, 14, 0, 0) });
         SettingsPanel.Visibility = Visibility.Visible;
         Motion.SlideIn(SettingsPanel);
         name.Focus();

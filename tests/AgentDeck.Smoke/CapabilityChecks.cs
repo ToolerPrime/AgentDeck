@@ -21,6 +21,8 @@ internal static class CapabilityChecks
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
         Check(TaskNeeds.Analyze("install VLC for me", null, false).Terminal && Intents.Hints("install VLC for me").Contains("winget"), "Installing an app runs winget in the terminal");
         Check(TaskNeeds.Analyze("find me a skill for making slide decks", null, false).SkillInstall, "Asking for a skill gets the skill installer");
+        Check(TaskNeeds.Analyze("look online for a good MCP server for Postgres and install it for me", null, false) is { SkillInstall: true, Tools: true } && Intents.Hints("add the notion connector").Contains("connector_install"), "Asking for an MCP server or connector gets the connector installer");
+        Check(!MainWindow.NeedsFolder.IsMatch("download the latest 7-Zip installer to my Downloads folder") && MainWindow.NeedsFolder.IsMatch("refactor the auth code in my repo"), "Only codebase work asks for a project folder; everyday file words never do");
         foreach (var prompt in new[] { "watch the logs and tell me when the build fails", "update the readme", "open the project folder", "watch out for null values in this function" })
             Check(!Intents.Match(prompt).Any(i => i.Browser || i.Terminal && i.Name == "install"), "Everyday intents leave work talk alone: " + prompt);
         Check(Intents.Hints("I want to watch Remember the Titans").Contains("browser_open"), "Watch requests are told to open AgentDeck's Browser tab, not paste a link");

@@ -16,7 +16,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline);
         var edit = Has(@"\b(fix|edit|change|implement|refactor|build|write|create)\b.{0,100}\b(code|app|component|repo|script|function|website|frontend|backend|file)\b");
         var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork)\b");
-        var browser = Has(@"\b(scrape|browse|look up|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
+        var browser = Has(@"\b(scrape|browse|look up|look online|search online|find online|google|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
             || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |agentdeck'?s? )*(browser|br(?:ow|wo|o)s?w?e?r|site|website)\b")
             || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
         // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.

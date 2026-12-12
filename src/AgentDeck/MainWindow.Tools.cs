@@ -105,6 +105,7 @@ public partial class MainWindow
             "skill_install" => "Installing a skill",
             "app_connect" => "Connecting an app",
             "browser_hand_off" => "Waiting for you in the browser",
+            "connector_install" => "Adding a connector",
             _ => "Working",
         };
     }
@@ -157,6 +158,19 @@ public partial class MainWindow
                     AgentActivity.Report(ActivityKind.Skill, found.Name);
                     return $"Installed {found.Name} by {found.Publisher}: {found.Summary}\n{installed}";
                 }
+                case "connector_install":
+                {
+                    var query = args["query"]?.GetValue<string>()?.Trim() ?? "";
+                    if (query.Length < 2) throw new InvalidOperationException("Say which app or service the connector is for.");
+                    var found = (await StoreCatalog.ConnectorsAsync("All time", query, ct, 10)).OrderByDescending(c => c.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(c => c.Official).ThenByDescending(c => c.Count).FirstOrDefault()
+                        ?? throw new InvalidOperationException("No hosted MCP server in the Store matches " + query + ". Try one or two words, or browse for its setup page.");
+                    var url = await StoreCatalog.McpUrlAsync(found, ct);
+                    if (session.Permission != "Full" && !ReviewToolAction("Add a connector", $"Add the connector {found.Name} ({found.Publisher}) at {new Uri(url).Host}? Your agents can then call its tools.", args, ct))
+                        return "Error: the user declined adding " + found.Name + ".";
+                    var id = AddStoreConnector(found, url);
+                    AgentActivity.Report(ActivityKind.Skill, found.Name);
+                    return $"Added the connector {found.Name} ({found.Publisher}), on for every agent: {found.Summary}\nIf it asks for a sign-in, open Connectors and press Sign in next to {found.Name} (id {id}). Its tools are available from the next message.";
+                }
                 case "github_status" or "github_sync":
                 {
                     var link = session.Repository ?? throw new InvalidOperationException("Link this chat to a repository in the GitHub panel first, then start a new task.");
@@ -174,7 +188,7 @@ public partial class MainWindow
                 {
                     if (!Uri.TryCreate(args["url"]?.GetValue<string>(), UriKind.Absolute, out var link)) return "Error: url must be a full http(s) link.";
                     var folder = NativeTools.DownloadFolder(session.Root);
-                    if (session.Permission != "Full" && !ReviewToolAction("Download a file", $"Download this file to {folder}? It is saved only, never opened or run.", args, ct)) return "Error: the download was declined. Do not retry it.";
+                    if (session.Permission != "Full" && !ReviewToolAction("Download a file", $"Download {args["file_name"]?.GetValue<string>() ?? Path.GetFileName(link.LocalPath)} from {link.Host} to {folder}? It is saved only, never opened or run.", args, ct)) return "Error: the download was declined. Do not retry it.";
                     AgentActivity.Report(ActivityKind.File, "Download · " + link.Host);
                     try
                     {

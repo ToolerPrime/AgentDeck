@@ -36,7 +36,7 @@ internal sealed class JarvisPanel : Window
         hide.Tick += (_, _) => { hide.Stop(); Close(); };
         pulse.Tick += async (_, _) => { pulse.Stop(); var sample = await Task.Run(readings.Sample); if (full) { Send("pulse", sample); pulse.Start(); } };
         feeds.Tick += async (_, _) => await RefreshFeedsAsync();
-        Closed += (_, _) => { hide.Stop(); pulse.Stop(); feeds.Stop(); web.Dispose(); closed(); };
+        Closed += (_, _) => { gone = true; hide.Stop(); pulse.Stop(); feeds.Stop(); web.Dispose(); closed(); };
         SourceInitialized += (_, _) =>
         {
             var round = 2; // Windows 11 rounded corners; older Windows ignores it
@@ -141,7 +141,8 @@ internal sealed class JarvisPanel : Window
 
     public void HideSoon() { hide.Stop(); if (!full) hide.Start(); }
 
-    public void Reveal() { if (!IsVisible) Show(); }
+    private bool gone; // a late voice or run update must not Show() a closed window
+    public void Reveal() { if (!gone && !IsVisible) Show(); }
 
     // Latest value per key; sent as one message once the page is up.
     private void Send(string key, object value)

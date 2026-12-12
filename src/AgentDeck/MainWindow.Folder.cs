@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Controls;
 using Microsoft.Win32;
 
 namespace AgentDeck;
@@ -25,16 +26,31 @@ public partial class MainWindow
 
     private void PickFolder(object sender, RoutedEventArgs e) => ChooseFolder();
 
-    // A task that talks about files or code in a chat with no folder gets one question, once, before the agent starts.
-    private static readonly Regex NeedsFolder = new(@"\b(files?|folders?|repo|repository|code|codebase|project|directory|script|branch|commit|build|refactor)\b", RegexOptions.IgnoreCase);
+    // A task about an existing codebase or GitHub project in a chat with no folder gets one question, once, before the agent starts.
+    // Everyday words (file, folder, project, script, build) never ask: "download this to my Downloads folder" must just run.
+    internal static readonly Regex NeedsFolder = new(@"\b(github|repo|repository|codebase|branch|commit|pull request|refactor)\b", RegexOptions.IgnoreCase);
 
     private bool AskForFolder(string prompt)
     {
         if (project is null || project.Root is not null || !NeedsFolder.IsMatch(prompt) || !askedFolder.Add(project.Id)) return true;
         if (routineRunning) { ComposerStatus.Text = "Routine needs a project folder. Choose it before the next run."; return false; }
-        var answer = DeckBox.Show(this, "This chat has no project folder, so the agent can't read or change your files. Choose a folder now?", "Give the agent a folder?", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-        if (answer == MessageBoxResult.Cancel) return false;
-        if (answer == MessageBoxResult.Yes) return ChooseFolder() is var picked && (picked || DeckBox.Show(this, "No folder chosen. Continue without one?", "AgentDeck", MessageBoxButton.OKCancel) == MessageBoxResult.OK);
-        return true;
+        // One click picks the project: a connected repository, a folder, or GitHub sign-in when nothing is connected yet.
+        var links = GitLinks;
+        var body = new StackPanel { Margin = new Thickness(22) };
+        body.Children.Add(new TextBlock { Text = links.Count > 0 ? "Which project is this about?" : "Connect your project so the agent can read it.", TextWrapping = TextWrapping.Wrap, FontSize = 15, Margin = new Thickness(0, 0, 0, 12) });
+        var dialog = new Window { Owner = LiveOwner(this), Title = "Choose a project", Content = body, Width = 460, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
+        var go = true;
+        void Choice(string label, Action picked)
+        {
+            var button = new Button { Content = label, Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+            button.Click += (_, _) => { picked(); dialog.Close(); };
+            body.Children.Add(button);
+        }
+        foreach (var link in links) Choice(link.Repo, () => LinkChatRepository(link));
+        Choice(links.Count > 0 ? "Connect another GitHub repository…" : "Connect GitHub…", () => { go = false; ShowGitHub(this, new RoutedEventArgs()); });
+        Choice("Choose a folder on this PC…", () => ChooseFolder());
+        Choice("Continue without a project", () => { });
+        dialog.ShowDialog();
+        return go;
     }
 }
