@@ -16,6 +16,7 @@
     <Content Include="Hermes\install.ps1" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Voice\install.ps1" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Voice\higgs_server.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Jarvis\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="SecondBrain\template\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- Jarvis's British voices only; KokoroSharp's other 50+ voices stay out of the installer. -->
     <Content Include="$(NuGetPackageRoot)kokorosharp\0.8.5\content\voices\bm_*.npy" Link="voices\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

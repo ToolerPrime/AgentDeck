@@ -47,6 +47,12 @@ internal static class JarvisChecks
         Require(Source("MainWindow.xaml").Contains("x:Name=\"JarvisButton\" Visibility=\"Collapsed\"") && Source("MainWindow.Composer.cs").Contains("ApplyJarvis();")
             && Source("MainWindow.Settings.cs").Contains("Page(\"Jarvis\""), "Jarvis button, startup and Settings page are wired");
         Require(Source("AgentDeck.csproj").Contains(@"voices\bm_*.npy"), "Only Jarvis's British voices ship in the installer");
+        string Repo(string path) => File.ReadAllText(Path.Combine(Path.GetDirectoryName(RoutingIntentChecks.SourceFile("AgentDeck.csproj"))!, "..", "..", path));
+        Require(Repo(@"installer\AgentDeck.iss").Contains(@"publish\voices\bm_*.npy") && Repo(@"installer\AgentDeck.iss").Contains(@"publish\Jarvis\*") && Repo(@"scripts\install.ps1").Contains(@"publish\voices\bm_*.npy"),
+            "Both installers ship the Kokoro voices and the HUD (without voices Jarvis went silent)");
+        Require(Source("AgentDeck.csproj").Contains(@"Jarvis\**") && Source(@"Jarvis\hud.html").Contains("postMessage") && Source("JarvisPanel.cs").Contains("agentdeck.jarvis"), "The WebGL HUD ships and is served to the Jarvis panel");
+        Require(MainWindow.Acknowledge("what's on my calendar") == "One moment, let me check." && MainWindow.Acknowledge("open the Compr repo") == "On it.", "Jarvis answers right away while the run works");
+        Require(new Settings() is { JarvisClip: "", JarvisClipText: "" } && Source("MainWindow.Voices.cs").Contains("settings.JarvisClip"), "Voice cloning is off until a clip is chosen");
 
         // Big voices (Fish Audio, Higgs Audio): their WAV comes back as Kokoro-shaped PCM, and the installer stays pinned and local.
         var stereo = new MemoryStream();

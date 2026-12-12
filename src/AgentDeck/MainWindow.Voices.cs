@@ -93,9 +93,22 @@ public partial class MainWindow
         report(log.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "Installed.");
     }
 
-    /// <summary>The voice is fixed by a short clip of the chosen Kokoro voice, so every sentence from Fish or Higgs sounds like the same man.</summary>
+    /// <summary>The voice is fixed by a short clip: your own clip when one is set (voice cloning), else the chosen Kokoro voice,
+    /// so every sentence from Fish or Higgs sounds like the same person.</summary>
     private async Task<(string Audio, string Text)?> VoiceReferenceAsync(string voice)
     {
+        if (settings.JarvisClip is { Length: > 0 } clip && settings.JarvisClipText.Trim().Length > 0 && File.Exists(clip))
+        {
+            var key = clip + "|" + File.GetLastWriteTimeUtc(clip).Ticks;
+            if (clipCache?.Key != key)
+            {
+                var pcm = await Task.Run(() => ClipPcm(clip, 24000));
+                using var wav = new MemoryStream();
+                using (var writer = new WaveFileWriter(new NAudio.Utils.IgnoreDisposeStream(wav), new WaveFormat(24000, 16, 1))) writer.Write(pcm, 0, pcm.Length);
+                clipCache = (key, Convert.ToBase64String(wav.ToArray()));
+            }
+            return (clipCache.Value.Audio, settings.JarvisClipText.Trim());
+        }
         const string text = "Good evening. All systems are online and running smoothly. What shall we work on today?";
         var path = Path.Combine(VoiceRoot, "reference-" + voice + ".wav");
         if (!File.Exists(path))
@@ -131,6 +144,22 @@ public partial class MainWindow
             _ = Dispatcher.BeginInvoke(() => ComposerStatus.Text = $"Jarvis's {VoiceEngines.FirstOrDefault(v => v.Id == settings.JarvisEngine)?.Name} voice server isn't answering at {VoiceServerUrl}, so he's using Kokoro.");
             return null;
         }
+    }
+
+    private static (string Key, string Audio)? clipCache;
+
+    /// <summary>A voice clip (wav, mp3, m4a, flac) as 16-bit mono PCM at the given rate, first 30 seconds only: cloning needs 10 to 30.</summary>
+    internal static byte[] ClipPcm(string path, int rate)
+    {
+        using var reader = new MediaFoundationReader(path);
+        var samples = reader.ToSampleProvider();
+        if (samples.WaveFormat.Channels == 2) samples = samples.ToMono();
+        if (samples.WaveFormat.SampleRate != rate) samples = new WdlResamplingSampleProvider(samples, rate);
+        var pcm16 = samples.Take(TimeSpan.FromSeconds(30)).ToWaveProvider16();
+        using var output = new MemoryStream();
+        var buffer = new byte[16384];
+        for (int read; (read = pcm16.Read(buffer, 0, buffer.Length)) > 0;) output.Write(buffer, 0, read);
+        return output.ToArray();
     }
 
     internal static byte[] ToKokoroPcm(byte[] wav)
