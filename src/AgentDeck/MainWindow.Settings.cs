@@ -179,6 +179,10 @@ public partial class MainWindow
         var jarvisServer = new TextBox { Text = settings.JarvisServer, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Blank runs the voice on this PC. To use a voice running on another of your PCs, type its Tailscale address, for example http://100.87.144.23:7861" };
         System.Windows.Automation.AutomationProperties.SetName(jarvisServer, "Voice server address");
         var jarvisShare = new CheckBox { Content = Wrapped($"Let my other PCs use this PC's voice over Tailscale (port {VoicePort}, tailnet only)"), IsChecked = settings.JarvisShare };
+        var godsEye = new CheckBox { Content = Wrapped($"Show the Gods Eye View globe in the HUD (runs it on this PC, port {GodsEyePort})"), IsChecked = settings.GodsEye };
+        var godsEyeDir = new TextBox { Text = settings.GodsEyeDir.Trim() is { Length: > 0 } gd ? gd : GodsEyeDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The Gods Eye View checkout (the folder with package.json). Install it with Voice\\..\\GodsEye\\install.ps1; blank uses the default folder." };
+        System.Windows.Automation.AutomationProperties.SetName(godsEyeDir, "Gods Eye View folder");
+        var godsEyeNote = Note("A Cesium 3D globe (Bilawal Sidhu, MIT) embedded in the HUD and drivable by Jarvis through its MCP. Run GodsEye\\install.ps1 once to fetch, build and register it; needs Node.js 24+. Full imagery needs your own Cesium ion or Google Maps key, entered in the globe's own POWER UP panel.");
         var engineInstall = new Button { Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         // Voice cloning: Fish Audio or Higgs Audio copy the voice in a short clip you choose; Whisper writes down what the clip says.
         var cloneClip = new TextBox { Text = settings.JarvisClip, Margin = new Thickness(0, 4, 0, 6), ToolTip = "A clean 10 to 30 second recording of the voice Jarvis should copy (wav, mp3, m4a or flac). Blank uses the voice picked above." };
@@ -237,6 +241,7 @@ public partial class MainWindow
                 CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true,
                 Jarvis = jarvisOn.IsChecked == true, JarvisVoice = JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)],
                 JarvisEngine = engineOf[(string)jarvisEngine.SelectedItem], JarvisServer = jarvisServer.Text.Trim(), JarvisShare = jarvisShare.IsChecked == true, JarvisClip = cloneClip.Text.Trim(), JarvisClipText = cloneText.Text.Trim(),
+                GodsEye = godsEye.IsChecked == true, GodsEyeDir = godsEyeDir.Text.Trim(),
                 LocalServers = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(u => LocalServers.Parse(u) is not null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } urls ? urls : null };
             LocalServers.Urls = settings.LocalServers ?? [];
             settings = applyLlm(settings);
@@ -427,7 +432,8 @@ public partial class MainWindow
 
         Section(Page("Jarvis", "", () => jarvisOn.IsChecked == true ? $"On, {jarvisVoice.SelectedItem} voice" : "Off"), "Voice assistant", jarvisOn, new TextBlock { Text = "Voice" }, jarvisVoice, jarvisTest, jarvisNote,
             new TextBlock { Text = "Voice engine" }, jarvisEngine, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare,
-            new TextBlock { Text = "Clone a voice (optional)" }, cloneClip, cloneBrowse, new TextBlock { Text = "What the clip says" }, cloneText, cloneNote);
+            new TextBlock { Text = "Clone a voice (optional)" }, cloneClip, cloneBrowse, new TextBlock { Text = "What the clip says" }, cloneText, cloneNote,
+            new TextBlock { Text = "Gods Eye View globe (optional)" }, godsEye, godsEyeDir, godsEyeNote);
         Section(Page("Updates", "", () => $"{BuildLabel}, update notices {OnOff(notify)}"), "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
 
         var loginsPage = Page("Saved logins", "", () => Vault.Load(store).Count is > 0 and var n ? $"{n} saved" : "None saved");

@@ -3,7 +3,7 @@
 # Weights are licensed by their makers for non-commercial use; HF_TOKEN in the environment is only needed for gated ones (S1-mini).
 param(
     [Parameter(Mandatory=$true)][string]$Destination,
-    [Parameter(Mandatory=$true)][ValidateSet('fish-s1-mini','fish-s2-pro','higgs-v2')][string]$Engine,
+    [Parameter(Mandatory=$true)][ValidateSet('fish-s1-mini','fish-s2-pro','higgs-v2','pocket-jarvis')][string]$Engine,
     [ValidateSet('auto','nvidia','amd','cpu')][string]$Gpu = 'auto'
 )
 $ErrorActionPreference = 'Stop'
@@ -13,7 +13,7 @@ if ($Gpu -eq 'auto') {
     Write-Output "Graphics: $cards -> $Gpu"
 }
 $root = [IO.Path]::GetFullPath($Destination)
-$family = if ($Engine -like 'fish-*') { 'fish' } else { 'higgs' }
+$family = if ($Engine -like 'fish-*') { 'fish' } elseif ($Engine -eq 'pocket-jarvis') { 'pocket' } else { 'higgs' }
 $pins = @{
     'fish-s1-mini' = @{ Repo = 'https://github.com/fishaudio/fish-speech.git'; Revision = 'd3df50503b36314a964f66cac1af1e19e95bcfa3' }  # last release line that runs OpenAudio S1
     'fish-s2-pro'  = @{ Repo = 'https://github.com/fishaudio/fish-speech.git'; Revision = '1ff3c3ed2f80d3106a83909dd25b83129c3d816f' }  # v3.0.0-beta
@@ -29,9 +29,10 @@ $venv = Join-Path $root "$Engine-python"
 $python = Join-Path $venv 'Scripts\python.exe'
 if (!(Get-Command git -ErrorAction SilentlyContinue) -or !(Get-Command uv -ErrorAction SilentlyContinue)) { throw 'Install Git and uv first, then retry. See git-scm.com and docs.astral.sh/uv.' }
 
-# 1. Pinned source.
+# 1. Pinned source (none for pocket: it is a pip package with its own public weights).
 $pin = $pins[$Engine]
-if (!(Test-Path -LiteralPath $source)) {
+if ($family -eq 'pocket') { Write-Output 'Pocket needs no source download.' }
+elseif (!(Test-Path -LiteralPath $source)) {
     Write-Output "Downloading $Engine source…"
     git init -q $source
     git -C $source remote add origin $pin.Repo
@@ -68,6 +69,7 @@ switch ($Gpu) {
 # 3. The engine and its packages (PyTorch held to the build above).
 Write-Output "Installing $family packages…"
 if ($family -eq 'fish') { uv pip install -q --override $overrides @index -e $source huggingface_hub }
+elseif ($family -eq 'pocket') { uv pip install -q --override $overrides @index pocket-tts==4.0.1 soundfile numpy huggingface_hub }
 else { uv pip install -q --override $overrides @index -r (Join-Path $source 'requirements.txt') -e $source huggingface_hub pyyaml }
 if ($LASTEXITCODE) { throw "$family package install failed." }
 & $python -c "import torch; print('PyTorch', torch.__version__, 'GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none (CPU)')"
@@ -79,6 +81,11 @@ foreach ($repo in $weights[$Engine]) {
     Write-Output "Downloading $repo…"
     & $python -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])" $repo $target
     if ($LASTEXITCODE) { throw "Download of $repo failed. Gated models need their license accepted on huggingface.co and an HF_TOKEN saved under Settings, API keys." }
+}
+if ($family -eq 'pocket') {
+    Write-Output 'Downloading Pocket public weights (about 220 MB the first time)…'
+    & $python (Join-Path $PSScriptRoot 'pocket_warmup.py')
+    if ($LASTEXITCODE) { throw 'Pocket public weights download failed.' }
 }
 Set-Content -LiteralPath (Join-Path $root "$Engine.ready") -Value $Gpu -Encoding ascii  # AgentDeck starts the server only once this exists
 Write-Output "Installed $Engine ($Gpu)."
