@@ -20,9 +20,25 @@ internal sealed class JarvisPanel : Window
     private readonly TextBlock said = new() { FontSize = 14, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 0), MaxHeight = 140, TextTrimming = TextTrimming.WordEllipsis };
     private readonly DispatcherTimer hide = new() { Interval = TimeSpan.FromSeconds(6) };
     internal string Current { get; private set; } = "";
+    // The call so far as turn bubbles, like Grok Bot's voice dock; Copy and Add to chat keep it after the panel closes.
+    internal List<(bool You, string Text)> Transcript { get; } = [];
+    private readonly StackPanel turns = new();
+    private readonly ScrollViewer turnScroll;
+    private readonly StackPanel turnActions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
 
-    public JarvisPanel(Action talk, Action closed)
+    public JarvisPanel(Action talk, Action closed, Action<string>? keep = null)
     {
+        turnScroll = new ScrollViewer { Content = turns, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
+        Button Small(string text, Action act)
+        {
+            var b = new Button { Content = text, FontSize = 11.5, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(6, 0, 0, 0), Background = Brushes.Transparent, Foreground = new SolidColorBrush(Cyan),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, Cyan.R, Cyan.G, Cyan.B)), Cursor = Cursors.Hand };
+            b.Click += (_, _) => act();
+            return b;
+        }
+        turnActions.Children.Add(Small("Copy", () => Clipboard.SetText(TranscriptText())));
+        if (keep is not null) turnActions.Children.Add(Small("Add to chat", () => keep(TranscriptText())));
+        MouseEnter += (_, _) => hide.Stop(); // reading the transcript keeps the panel open
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
         ResizeMode = ResizeMode.NoResize; Width = 340; SizeToContent = SizeToContent.Height; Title = "Jarvis";
         hide.Tick += (_, _) => { hide.Stop(); Close(); };
@@ -41,7 +57,7 @@ internal sealed class JarvisPanel : Window
             Margin = new Thickness(14), Padding = new Thickness(18, 8, 18, 20), CornerRadius = new CornerRadius(22),
             Background = new SolidColorBrush(Color.FromArgb(0xEE, 0x07, 0x10, 0x14)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, Cyan.R, Cyan.G, Cyan.B)), BorderThickness = new Thickness(1),
             Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Cyan, BlurRadius = 28, ShadowDepth = 0, Opacity = 0.35 },
-            Child = new StackPanel { Children = { close, reactor, state, heard, said } },
+            Child = new StackPanel { Children = { close, reactor, state, heard, said, turnScroll, turnActions } },
         };
         MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch (InvalidOperationException) { } };
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
@@ -86,12 +102,30 @@ internal sealed class JarvisPanel : Window
         Current = name;
         state.Text = string.Join(" ", name.ToUpperInvariant().ToCharArray()); // letter-spaced label
         if (name == "Listening") { heard.Text = ""; said.Text = ""; }
-        if (detail is not null) said.Text = detail;
+        if (name == "Speaking" && detail is not null) { Turn(false, detail); said.Text = ""; }
+        else if (detail is not null) said.Text = detail;
         if (name is "Standing by" or "Thinking") Level(0);
         Reveal();
     }
 
-    public void Heard(string text) => heard.Text = "“" + text + "”";
+    public void Heard(string text) => Turn(true, text);
+
+    internal void Turn(bool you, string text)
+    {
+        if (text.Trim().Length == 0) return;
+        Transcript.Add((you, text.Trim()));
+        if (Transcript.Count > 40) { Transcript.RemoveAt(0); turns.Children.RemoveAt(0); }
+        turns.Children.Add(new Border
+        {
+            HorizontalAlignment = you ? HorizontalAlignment.Right : HorizontalAlignment.Left, MaxWidth = 250, Margin = new Thickness(0, 3, 0, 3), Padding = new Thickness(10, 6, 10, 6), CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(you ? Color.FromArgb(0x55, Cyan.R, Cyan.G, Cyan.B) : Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
+            Child = new TextBlock { Text = text.Trim(), TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White, FontSize = 13 },
+        });
+        turnScroll.Visibility = turnActions.Visibility = Visibility.Visible;
+        turnScroll.ScrollToEnd();
+    }
+
+    internal string TranscriptText() => string.Join("\n", Transcript.Select(t => (t.You ? "You: " : "Jarvis: ") + t.Text));
 
     public void Level(double level)
     {
@@ -99,7 +133,7 @@ internal sealed class JarvisPanel : Window
         pulse.ScaleX = pulse.ScaleY = scale;
     }
 
-    public void HideSoon() { hide.Stop(); hide.Start(); }
+    public void HideSoon() { hide.Stop(); hide.Interval = TimeSpan.FromSeconds(Transcript.Count > 0 ? 20 : 6); hide.Start(); }
 
     public void Reveal() { if (!IsVisible) Show(); }
 }

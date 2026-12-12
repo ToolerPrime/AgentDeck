@@ -305,7 +305,7 @@ public partial class MainWindow
     private JarvisPanel ShowJarvis()
     {
         if (jarvisUi is { IsLoaded: true }) { jarvisUi.Reveal(); return jarvisUi; }
-        jarvisUi = new JarvisPanel(() => _ = WakeAsync(null), () => { StopVoice(); jarvisUi = null; });
+        jarvisUi = new JarvisPanel(() => _ = WakeAsync(null), () => { StopVoice(); jarvisUi = null; }, text => AddEntry(new Entry("AgentDeck · Voice", "Voice call transcript:\n\n" + text, [])));
         jarvisUi.Show();
         return jarvisUi;
     }

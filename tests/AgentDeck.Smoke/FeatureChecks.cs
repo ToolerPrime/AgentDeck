@@ -244,6 +244,13 @@ internal static class FeatureChecks
         Check(bar.Topmost && !bar.ShowInTaskbar && MainWindow.QuickChatKey(0x0312, 0x4448) && !MainWindow.QuickChatKey(0x0312, 0x4447), "Quick chat builds as a floating bar on its own hotkey, apart from dictation");
         bar.Close();
         DocumentViewerChecks(folder);
+        string? kept = null;
+        var voice = new JarvisPanel(() => { }, () => { }, t => kept = t);
+        voice.Heard("what's on my calendar");
+        voice.State("Speaking", "Two meetings after lunch.");
+        voice.State("Thinking", "Working on it…");
+        Check(voice.TranscriptText() == "You: what's on my calendar\nJarvis: Two meetings after lunch.", "The voice panel keeps the call as turns, without status lines");
+        voice.Close();
         var said = (string)typeof(MainWindow).GetMethod("SpeakToFile", Flags)!.Invoke(window, ["Testing the voice tool."])!;
         var wav = JsonDocument.Parse(said).RootElement.GetProperty("path").GetString()!;
         Check(File.Exists(wav) && new FileInfo(wav).Length > 10000, "The speech tool writes a real WAV file");
