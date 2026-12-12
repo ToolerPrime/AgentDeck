@@ -51,6 +51,9 @@ internal static class JarvisChecks
         Require(Repo(@"installer\AgentDeck.iss").Contains(@"publish\voices\bm_*.npy") && Repo(@"installer\AgentDeck.iss").Contains(@"publish\Jarvis\*") && Repo(@"scripts\install.ps1").Contains(@"publish\voices\bm_*.npy"),
             "Both installers ship the Kokoro voices and the HUD (without voices Jarvis went silent)");
         Require(Source("AgentDeck.csproj").Contains(@"Jarvis\**") && Source(@"Jarvis\hud.html").Contains("postMessage") && Source("JarvisPanel.cs").Contains("agentdeck.jarvis"), "The WebGL HUD ships and is served to the Jarvis panel");
+        Require(MainWindow.JarvisSleepWords().IsMatch("Do you just hear me whenever I talk? Stop listening") && MainWindow.JarvisSleepWords().IsMatch("go to sleep")
+            && !MainWindow.JarvisSleepWords().IsMatch("what's the listening count on the podcast"), "\"Stop listening\" anywhere in a sentence closes Jarvis's mic; other talk doesn't");
+        Require(Source("MainWindow.xaml").Contains("MouseRightButtonUp=\"JarvisRightClick\"") && Source(@"Jarvis\hud.html").Contains("send(\"mute\")"), "Right-click on the button or the HUD mic button turns listening off and on");
         Require(MainWindow.Acknowledge("what's on my calendar") == "One moment, let me check." && MainWindow.Acknowledge("open the Compr repo") == "On it.", "Jarvis answers right away while the run works");
         Require(new Settings() is { JarvisClip: "", JarvisClipText: "" } && Source("MainWindow.Voices.cs").Contains("settings.JarvisClip"), "Voice cloning is off until a clip is chosen");
 

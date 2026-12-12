@@ -24,7 +24,7 @@ internal sealed class JarvisPanel : Window
     internal string Current { get; private set; } = "";
     internal bool FullScreen => full;
 
-    public JarvisPanel(Task<CoreWebView2Environment> environment, Action talk, Action closed)
+    public JarvisPanel(Task<CoreWebView2Environment> environment, Action talk, Action mute, Action closed)
     {
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
         Width = 380; Height = 470; Title = "Jarvis"; Background = new SolidColorBrush(Night);
@@ -53,6 +53,7 @@ internal sealed class JarvisPanel : Window
                         case "talk": talk(); break;
                         case "close": Close(); break;
                         case "full": ToggleFullScreen(); break;
+                        case "mute": mute(); break;
                         case "drag" when !full: ReleaseCapture(); _ = SendMessage(new WindowInteropHelper(this).Handle, 0xA1, 2, 0); break; // drag by the caption
                     }
                 };
@@ -98,6 +99,8 @@ internal sealed class JarvisPanel : Window
     }
 
     public void Heard(string text) => Send("heard", text);
+
+    public void Asleep(bool asleep) => Send("asleep", asleep);
 
     public void Level(double level) => Send("level", level);
 
