@@ -205,6 +205,8 @@ public partial class MainWindow
             return;
         }
         // Ready when the person's own Composio key works, or else AgentDeck's backend (house key) answers.
+        // The key box only shows when no key is saved (and no AgentDeck sign-in), or Composio rejects the saved key.
+        // A network hiccup keeps the saved key and the connections: they live in Composio, not on this PC.
         var ready = true;
         try
         {
@@ -216,7 +218,11 @@ public partial class MainWindow
                 if (!Connectors.Personal) _ = EnsureAppsServerAsync().ContinueWith(t => Dispatcher.Invoke(() => Log("Connect apps: " + ShortError(t.Exception!.InnerException!))), TaskContinuationOptions.OnlyOnFaulted);
             }
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException) { ready = false; Log("Connect apps: " + ShortError(ex)); }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException)
+        {
+            Log("Connect apps: " + ShortError(ex));
+            ready = Connectors.Personal && !ex.Message.StartsWith("Composio did not accept", StringComparison.Ordinal);
+        }
         var keyBox = new PasswordBox { MinHeight = 38, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(10, 0, 10, 0) };
         System.Windows.Automation.AutomationProperties.SetName(keyBox, "Composio key");
         if (!ready)
