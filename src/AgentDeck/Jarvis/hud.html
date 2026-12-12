@@ -68,12 +68,23 @@
     background: linear-gradient(90deg, transparent, rgba(34, 211, 238, .95) 18%, rgba(34, 211, 238, .95) 82%, transparent);
     box-shadow: 0 0 22px 3px rgba(34, 211, 238, .6); }
   .booting .scanline { display: block; animation: boot-scan 1.5s cubic-bezier(.4, 0, .2, 1) forwards; }
-  .booting #gl { animation: boot-core 1.15s ease both; }
-  .booting .frame { animation: boot-fade .7s ease both; }
-  .booting .top { animation: boot-fade .7s ease .15s both; }
-  .booting .mark { animation: boot-fade .9s ease .35s both; }
-  .booting .text { animation: boot-fade .7s ease .5s both; }
-  .booting .dash { animation: boot-fade .8s ease .55s both; }
+  .booting #gl { animation: boot-core 1.3s ease both; }
+  .booting .frame { animation: boot-fade .8s ease .5s both; }
+  .booting .top { animation: boot-fade .7s ease .7s both; }
+  .booting .mark { animation: boot-fade .9s ease .55s both; }
+  .booting .text { animation: boot-fade .7s ease .9s both; }
+  .booting .dash { animation: boot-fade .8s ease 1s both; }
+  /* boot charge overlay: CORE % climb + systems-online log */
+  @keyframes boot-hold { 0%, 66% { opacity: 1; } 100% { opacity: 0; } }
+  .boot { display: none; position: fixed; inset: 0; z-index: 7; pointer-events: none; font-family: "Bahnschrift", "Segoe UI", sans-serif; }
+  .booting .boot { display: block; animation: boot-hold 2.1s ease forwards; }
+  .bootcore { position: fixed; left: 50%; top: calc(50% + 13vmin); transform: translateX(-50%); font-size: 1.5vmin; font-weight: 600; letter-spacing: .5em; color: var(--ice); text-shadow: 0 0 10px rgba(34, 211, 238, .6); white-space: nowrap; }
+  .bootcore b { font-variant-numeric: tabular-nums; }
+  .bootlog { position: fixed; left: 34px; bottom: 7vh; display: grid; gap: .7vmin; font-size: 1.05vmin; font-weight: 600; letter-spacing: .32em; color: var(--dim); }
+  .bootlog span { opacity: 0; animation: boot-fade .4s ease forwards; }
+  .bootlog span::after { content: "  ONLINE"; color: var(--ice); }
+  .bootlog span:nth-child(1) { animation-delay: .2s; } .bootlog span:nth-child(2) { animation-delay: .45s; }
+  .bootlog span:nth-child(3) { animation-delay: .7s; } .bootlog span:nth-child(4) { animation-delay: .95s; } .bootlog span:nth-child(5) { animation-delay: 1.2s; }
   .now { display: none; margin-left: auto; margin-right: 18px; font: 500 13px/1 "Bahnschrift", "Segoe UI", sans-serif; letter-spacing: .24em; color: #5f9fb3; font-variant-numeric: tabular-nums; }
   .now b { margin-left: 1.6em; color: var(--ink); font-weight: 600; }
   .full .now { display: block; }
@@ -143,6 +154,10 @@
 <body class="standby">
 <canvas id="gl" aria-hidden="true"></canvas>
 <div class="scanline" aria-hidden="true"></div>
+<div class="boot" id="boot" aria-hidden="true">
+  <div class="bootlog"><span>NEURAL INTERFACE</span><span>ENVIRONMENTAL SENSORS</span><span>THREAT ASSESSMENT</span><span>SECURE UPLINK</span><span>VOICE SYNTHESIS</span></div>
+  <div class="bootcore">CORE <b id="bootpct">0</b>%</div>
+</div>
 <div class="hud" id="hud">
   <div class="top" id="top">
     <span class="brand">J.A.R.V.I.S.</span>
@@ -316,6 +331,7 @@ addEventListener("resize", resize); resize();
 // ---- State from AgentDeck ----------------------------------------------------------------------------------
 const MODES = { "Standing by": 0, "Listening": 1, "Thinking": 2, "Speaking": 3 };
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
+function runBoot(){ const el = $("bootpct"); if(!el) return; const dur = 1450, t0 = performance.now(); requestAnimationFrame(function tick(now){ const p = Math.min(1, (now - t0) / dur); el.textContent = Math.round(p * 100); if (p < 1 && document.body.classList.contains("booting")) requestAnimationFrame(tick); }); }
 let mode = 0, target = 0, level = 0, spin = 1;
 function apply(m){
   if (m.state !== undefined){ mode = MODES[m.state] ?? 0; document.body.classList.toggle("standby", mode === 0);$("state").textContent = m.state.toUpperCase().split("").map((c) => c === " " ? "\u2003" : c).join(" "); }
@@ -323,7 +339,7 @@ function apply(m){
   if (m.said !== undefined) $("said").textContent = m.said;
   if (m.turns !== undefined) { $("copy").hidden = $("keep").hidden = !m.turns; }
   if (m.level !== undefined) target = Math.min(1, m.level * 6);
-  if (m.full !== undefined) { const wasFull = document.body.classList.contains("full"); document.body.classList.toggle("full", !!m.full); if (m.full && !wasFull && !calm.matches) { document.body.classList.add("booting"); setTimeout(() => document.body.classList.remove("booting"), 1900); } if (!m.full) { document.body.classList.remove("pulsing"); toggleMenu(false); } }
+  if (m.full !== undefined) { const wasFull = document.body.classList.contains("full"); document.body.classList.toggle("full", !!m.full); if (m.full && !wasFull && !calm.matches) { document.body.classList.add("booting"); runBoot(); setTimeout(() => document.body.classList.remove("booting"), 2200); } if (!m.full) { document.body.classList.remove("pulsing"); toggleMenu(false); } }
   if (m.asleep !== undefined){ const b = $("mute"); b.setAttribute("aria-pressed", m.asleep ? "true" : "false");
     b.title = m.asleep ? "Not listening. Click to listen for \u201CJarvis\u201D again" : "Stop listening for \u201CJarvis\u201D"; b.setAttribute("aria-label", b.title); }
   if (m.pulse) dash(m.pulse);
