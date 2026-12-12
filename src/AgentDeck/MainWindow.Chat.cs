@@ -132,6 +132,7 @@ public partial class MainWindow
             };
             return b;
         }
+        if (FileViewer.Supports(path)) actions.Children.Add(Act("\uE8FF", "View", () => FileViewer.Show(this, path)));
         actions.Children.Add(Act("", "Open", () => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })));
         actions.Children.Add(Act("", "Show in folder", () => Process.Start("explorer.exe", $"/select,\"{path}\"")));
         actions.Children.Add(Act("", "Save a copy", () =>

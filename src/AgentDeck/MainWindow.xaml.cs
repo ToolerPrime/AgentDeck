@@ -318,7 +318,7 @@ public partial class MainWindow : Window
         else
             button.Click += (_, _) =>
             {
-                try { Process.Start("explorer.exe", $"/select,\"{attachment.Path}\""); }
+                try { if (FileViewer.Supports(attachment.Path) && File.Exists(attachment.Path)) FileViewer.Show(this, attachment.Path); else Process.Start("explorer.exe", $"/select,\"{attachment.Path}\""); }
                 catch (Exception ex) { ComposerStatus.Text = ex.Message; }
             };
         return button;

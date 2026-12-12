@@ -182,6 +182,45 @@ internal static class FeatureChecks
         window.Close();
     }
 
+    private static void DocumentViewerChecks(string folder)
+    {
+        var rows = FileViewer.ParseDelimited("Name,Note\r\n\"Smith, J\",\"said \"\"hi\"\"\nthen left\"\r\nLee,ok");
+        Check(rows.Count == 3 && rows[1][0] == "Smith, J" && rows[1][1] == "said \"hi\"\nthen left" && rows[2][1] == "ok", "CSV keeps quoted commas, quotes and line breaks in their cell");
+        Check(FileViewer.ParseDelimited("a;b;c\n1;2;3")[1].Length == 3, "Semicolon CSV is detected");
+        Check(FileViewer.ColumnName(0) == "A" && FileViewer.ColumnName(26) == "AA" && FileViewer.ColumnName(701) == "ZZ", "Spreadsheet column names count like Excel");
+        var xlsx = Path.Combine(folder, "book.xlsx");
+        using (var zip = System.IO.Compression.ZipFile.Open(xlsx, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            void Put(string name, string xml) { using var w = new StreamWriter(zip.CreateEntry(name).Open()); w.Write(xml); }
+            const string ns = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"";
+            Put("xl/workbook.xml", $"<workbook {ns} xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Deals\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+            Put("xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
+            Put("xl/sharedStrings.xml", $"<sst {ns}><si><t>Address</t></si><si><r><t>12 </t></r><r><t>Oak St</t></r></si></sst>");
+            Put("xl/worksheets/sheet1.xml", $"<worksheet {ns}><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"C1\" t=\"inlineStr\"><is><t>Price</t></is></c></row><row r=\"3\"><c r=\"A3\" t=\"s\"><v>1</v></c><c r=\"C3\"><v>215000</v></c><c r=\"D3\" t=\"b\"><v>1</v></c></row></sheetData></worksheet>");
+        }
+        var book = FileViewer.ReadXlsx(xlsx);
+        Check(book.Count == 1 && book[0].Name == "Deals" && book[0].Rows[0].SequenceEqual(new[] { "Address", "", "Price" }) && book[0].Rows[1].Length == 0
+            && book[0].Rows[2].SequenceEqual(new[] { "12 Oak St", "", "215000", "TRUE" }), "XLSX sheets read shared, rich and inline strings, numbers, booleans, gaps and blank rows");
+        Check(FileViewer.Supports("a.PDF") && FileViewer.Supports("b.xlsx") && !FileViewer.Supports("c.exe"), "The viewer opens documents, sheets and text, never programs");
+        var host = new Window { ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, Width = 10, Height = 10 };
+        host.Show();
+        FileViewer.Show(host, xlsx);
+        var shown = host.OwnedWindows.OfType<Window>().Single();
+        Check(shown.Title == "book.xlsx" && FindVisual<DataGrid>(shown) is { Items.Count: 2 }, "Opening a spreadsheet shows it in a grid with its header row");
+        shown.Close(); host.Close();
+    }
+
+    private static T? FindVisual<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is Window w) w.UpdateLayout();
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+        {
+            if (child is T found) return found;
+            if (FindVisual<T>(child) is { } deeper) return deeper;
+        }
+        return null;
+    }
+
     private static async Task Toolkit(string folder)
     {
         TaskNeeds N(string p) => TaskNeeds.Analyze(p, null, false);
@@ -204,6 +243,7 @@ internal static class FeatureChecks
         var bar = (Window)typeof(MainWindow).GetMethod("BuildQuickChat", Flags)!.Invoke(window, [])!;
         Check(bar.Topmost && !bar.ShowInTaskbar && MainWindow.QuickChatKey(0x0312, 0x4448) && !MainWindow.QuickChatKey(0x0312, 0x4447), "Quick chat builds as a floating bar on its own hotkey, apart from dictation");
         bar.Close();
+        DocumentViewerChecks(folder);
         var said = (string)typeof(MainWindow).GetMethod("SpeakToFile", Flags)!.Invoke(window, ["Testing the voice tool."])!;
         var wav = JsonDocument.Parse(said).RootElement.GetProperty("path").GetString()!;
         Check(File.Exists(wav) && new FileInfo(wav).Length > 10000, "The speech tool writes a real WAV file");
