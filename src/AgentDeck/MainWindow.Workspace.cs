@@ -460,6 +460,8 @@ public partial class MainWindow
                 Log("Agent ran a script in the Browser");
                 return await web.CoreWebView2.ExecuteScriptAsync(Arg("script"));
             }
+            case "computer_windows" or "computer_screenshot" or "computer_elements" or "computer_action":
+                return await ComputerToolAsync(name, args);
             default: return $"Error: unknown tool {name}.";
         }
     }

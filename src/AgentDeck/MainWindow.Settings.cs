@@ -58,6 +58,10 @@ public partial class MainWindow
             IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
         var control = new CheckBox { Content = Wrapped("Let agents control the browser (click, type, navigate in the Browser tab)"),
             IsChecked = settings.BrowserControl, ToolTip = "Separate from the Chrome toggle. Local models drive the Browser tab directly; Codex and Claude Code reach it on a local debugging port (restart AgentDeck after changing this)." };
+        // Like Grok Bot's local tool permission: ask per app (default), always, or never.
+        var computerChoices = new[] { ("ask", "Computer use: ask before each new app"), ("always", "Computer use: let agents use any app without asking"), ("never", "Computer use: off") };
+        var computer = new ComboBox { ItemsSource = computerChoices.Select(c => c.Item2).ToArray(), SelectedIndex = Math.Max(0, Array.FindIndex(computerChoices, c => c.Item1 == settings.ComputerUse)), Margin = new Thickness(0, 8, 0, 4),
+            ToolTip = "Agents see the screen and use the mouse and keyboard in other apps on this PC. They can never control AgentDeck itself." };
         var devices = new Button { Content = "Manage devices and image generation…", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 4) };
         devices.Click += (_, _) => EditCompute();
 
@@ -200,7 +204,7 @@ public partial class MainWindow
         void Save()
         {
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
-                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
+                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, ComputerUse = computerChoices[Math.Max(0, computer.SelectedIndex)].Item1, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 AutoEscalation = escalate.IsChecked == true,
                 MaxFailedAttemptsPerAgent = perAgent.SelectedItem is int each ? each : settings.MaxFailedAttemptsPerAgent,
@@ -397,7 +401,7 @@ public partial class MainWindow
 
         Section(Page("Notifications", "", () => readNotify() is { Sounds: true } n ? $"Sounds on, volume {n.Volume:P0}" : "Sounds off"), "Sounds and alerts", notifyUi);
 
-        Section(Page("Devices and tools", "", () => $"Chrome access {OnOff(browser)}, browser control {OnOff(control)}"), "Browser and devices", browser, control, devices);
+        Section(Page("Devices and tools", "", () => $"Chrome access {OnOff(browser)}, browser control {OnOff(control)}, computer use {computerChoices[Math.Max(0, computer.SelectedIndex)].Item1}"), "Browser and devices", browser, control, computer, devices);
 
         BuildAccountPage(Page("Account and sharing", "\uE77B", AccountSummary));
 

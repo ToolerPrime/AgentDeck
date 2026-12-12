@@ -45,6 +45,14 @@ internal static class DeckTools
             "Waits until the file is fully saved under Downloads\\AgentDeck and returns its path, size and SHA-256. Only report a download as done when this returns a saved path. In Ask and Plan modes the user approves each file first.",
             """{"type":"object","properties":{"url":{"type":"string"},"click":{"type":"string"},"timeout_seconds":{"type":"integer","description":"Default 300, max 1800."}}}"""),
         Tool("browser_screenshot", "Capture the selected browser page as a real image artifact.", """{"type":"object","properties":{}}"""),
+        Tool("computer_windows", "List the app windows open on this PC (not AgentDeck): handle, app, title and position. Start computer use here.", """{"type":"object","properties":{}}"""),
+        Tool("computer_screenshot", "Screenshot the whole screen, or one window by handle (even if covered). Every computer_action x,y is in the pixels of the latest screenshot or computer_elements list.",
+            """{"type":"object","properties":{"window":{"type":"integer","description":"Window handle from computer_windows; omit for the whole screen."}}}"""),
+        Tool("computer_elements", "List the named buttons, fields, checkboxes and menu items a window exposes, with their centers, so you click a control by name instead of guessing pixels. Also takes a fresh screenshot frame for that window.",
+            """{"type":"object","properties":{"window":{"type":"integer"}},"required":["window"]}"""),
+        Tool("computer_action", "Use the mouse and keyboard on this PC. action: focus (bring window to front), click, double_click, right_click, move, drag (x,y to x2,y2), scroll (clicks, positive is down), type (text), key (keys like enter, ctrl+s, alt+f4). " +
+            "x,y are pixels in the latest screenshot or elements list. The person approves each new app first. Take a screenshot after acting to check the result. Never type passwords or codes: ask the person.",
+            """{"type":"object","properties":{"action":{"type":"string","enum":["focus","click","double_click","right_click","move","drag","scroll","type","key"]},"window":{"type":"integer"},"x":{"type":"number"},"y":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"clicks":{"type":"integer"},"text":{"type":"string"},"keys":{"type":"string"}},"required":["action"]}"""),
         Tool("browser_ask_login", "Ask the person to sign in when a page needs a login that is not saved, or a code the site texted or emailed them. AgentDeck opens a secure form in its own window, " +
             "saves the login to the vault for the open page's site and types it into the page; you never see it, and you continue the task. kind: login (default) or code. " +
             "reason: one short line the person sees. Set saved_login_failed when a saved login was rejected. When driving the person's own Chrome, pass site.",
@@ -69,9 +77,9 @@ internal static class DeckTools
 
     private static JsonObject Tool(string name, string description, string schema)
     {
-        var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "files_list" or "file_read" or "routine_list" or "github_status";
+        var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "computer_windows" or "computer_screenshot" or "computer_elements" or "files_list" or "file_read" or "routine_list" or "github_status";
         return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
-            ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is "terminal_run" or "browser_run_js" or "routine_update" or "github_sync" or "communications",
+            ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is "terminal_run" or "browser_run_js" or "computer_action" or "routine_update" or "github_sync" or "communications",
                 ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "download_file" or "image_generate" or "github_sync" or "communications" } };
     }
 
@@ -176,7 +184,7 @@ internal static class DeckTools
                         pipe = null;
                     }
                     var blocks = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text });
-                    if (!failed && request["params"]?["name"]?.GetValue<string>() == "browser_screenshot")
+                    if (!failed && request["params"]?["name"]?.GetValue<string>() is "browser_screenshot" or "computer_screenshot")
                     {
                         try
                         {

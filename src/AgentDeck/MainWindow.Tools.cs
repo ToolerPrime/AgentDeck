@@ -62,7 +62,7 @@ public partial class MainWindow
     {
         var remote = computeProbes.FirstOrDefault(p => p.Node.Id == store.Load("compute-tool-target", ""))?.Manifest;
         return new WorkspaceAccess(Browser: true, Files: root is not null, Terminal: true, ImageGeneration: store.Load("image-provider", new ImageProvider()).On,
-            Routines: true, PersonalBrowser: settings.BrowserAccess, RemoteComputer: remote is { Browser: true }, Connectors: Connectors.Active.Count > 0);
+            Routines: true, PersonalBrowser: settings.BrowserAccess, RemoteComputer: remote is { Browser: true }, Connectors: Connectors.Active.Count > 0, Desktop: settings.ComputerUse != "never");
     }
     private Task<string> SessionTool(string name, JsonObject args, string? session)
     {
@@ -87,6 +87,10 @@ public partial class MainWindow
             "browser_read" => "Reading the page",
             "browser_run_js" => "Working on the page",
             "browser_screenshot" => "Looking at the page",
+            "computer_windows" => "Listing open apps",
+            "computer_screenshot" => "Looking at the screen",
+            "computer_elements" => "Reading the app's controls",
+            "computer_action" => "Using an app",
             "browser_sign_in" or "browser_ask_login" => "Signing in",
             "browser_download" or "download_file" => host is null ? "Downloading the file" : "Downloading from " + host,
             "terminal_run" => "Running a command",

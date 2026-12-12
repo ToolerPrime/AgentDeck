@@ -32,7 +32,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
         var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
         var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => text.Contains(c.Name, StringComparison.OrdinalIgnoreCase));
-        var desktop = Has(@"\b(remote into|control my (computer|desktop)|use my (computer|desktop)|click.{0,35}desktop|open.{0,35}desktop app)\b");
+        var desktop = Has(@"\b(remote into|control my (computer|desktop|pc|screen)|use my (computer|desktop|pc)|computer use|on my (screen|desktop|pc)|click.{0,35}desktop|open.{0,35}desktop app|(in|using|open) (the )?(excel|word|powerpoint|outlook|notepad|file explorer|quickbooks|photoshop|paint|teams desktop|calculator|settings app)\b)");
         // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
         if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; download = false; }
         var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
@@ -68,7 +68,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             : !generate && Has(@"\b(design|redesign|restyle|mock ?up|wireframe)\b.{0,60}\b(page|screen|ui|ux|interface|layout|website|site|app|component|dashboard)\b|\b(landing page|user interface|ui/ux)\b") ? "design"
             : Has(@"\b(twitter|tweets?|x\.com|x posts?|posts? on x|on x(?! ?axis))\b") ? "social"
             : Has(@"\b(fact.?check|is it true|true or false|debunk|verify (this|that|the|these) (claims?|statements?|facts?|quotes?))\b") ? "facts" : null;
-        return new(browser || target != ToolTarget.Embedded, images, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
+        return new(browser || target != ToolTarget.Embedded, images || desktop, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop,
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
             personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null, lead);
@@ -76,7 +76,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null,
         Research ? "deep research" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
 }
-internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false);
+internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false, bool Desktop = false);
 internal sealed record CapabilityRoute(Agent Agent, LocalModel? Model, string Reason)
 {
     public (Agent Agent, LocalModel? Model) Choice => (Agent, Model);
@@ -93,7 +93,7 @@ internal static class CapabilityRouter
     internal static void CheckAccess(TaskNeeds needs, WorkspaceAccess access)
     {
         if (needs.NoExecutor is { } kind) throw new InvalidOperationException($"No {kind} tool is connected yet. Open the Store (bag icon, top bar) and connect a {kind} app such as Runway or fal.ai, then ask again. Images, voice audio, research, data analysis and documents work now.");
-        if (needs.Desktop) throw new InvalidOperationException("Native desktop control is not available in this build. Device sharing supports model inference and separately approved browser actions.");
+        if (needs.Desktop && !access.Desktop) throw new InvalidOperationException("Computer use is off. Turn it on in Settings, Devices and tools, to let agents use apps on this PC.");
         if (needs.Browser && !access.Browser) throw new InvalidOperationException("Enable browser tools in Settings to perform this live research task.");
         if (needs.Target == ToolTarget.PersonalBrowser && !access.PersonalBrowser) throw new InvalidOperationException("Enable access to your browser in Settings. Your browser will ask before connecting.");
         if (needs.Target == ToolTarget.RemoteComputer && !access.RemoteComputer) throw new InvalidOperationException("Pair a remote device and obtain its browser/computer-control permission in Settings.");

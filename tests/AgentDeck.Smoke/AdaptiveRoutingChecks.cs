@@ -13,8 +13,35 @@ internal static class AdaptiveRoutingChecks
     public static async Task RunAsync()
     {
         var before = RouteStats.Current;
-        try { Routing(); LearningGate(); ModelAdvice(); await DownloadsAsync(); }
+        try { Routing(); LearningGate(); ModelAdvice(); ComputerUse(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
+    }
+
+    // Computer use on this PC: routing, consent wiring, key parsing, coordinate mapping and a real screen capture.
+    private static void ComputerUse()
+    {
+        TaskNeeds N(string p) => TaskNeeds.Analyze(p, null, false);
+        var excel = N("open excel and add up column B");
+        Check(excel.Desktop && excel.Vision && WorkspaceSession.Names(excel, null).Contains("computer_action"), "Asking to use a desktop app routes to computer use with vision and the computer tools");
+        Check(!N("what is computer science").Desktop && !WorkspaceSession.Names(N("write a poem"), null).Contains("computer_action"), "Ordinary chat gets no computer tools");
+        string? why = null; try { CapabilityRouter.CheckAccess(excel, new WorkspaceAccess(true, true, true)); } catch (InvalidOperationException ex) { why = ex.Message; }
+        Check(why?.Contains("Computer use is off") == true, "Computer use turned off says where to turn it on");
+        CapabilityRouter.CheckAccess(excel, new WorkspaceAccess(true, true, true, Desktop: true));
+        Check(DeckTools.Definitions(["computer_action"]).Count == 1 && DeckTools.Definitions(["computer_screenshot"])[0]!["annotations"]!["readOnlyHint"]!.GetValue<bool>(), "Computer tools are declared, screenshots read-only");
+        Check(DesktopControl.ParseKeys("ctrl+shift+s").SequenceEqual(new ushort[] { 0x11, 0x10, 0x53 }) && DesktopControl.ParseKeys("F5")[0] == 0x74 && DesktopControl.ParseKeys("enter")[0] == 0x0D, "Key combinations parse to virtual keys");
+        try { DesktopControl.ParseKeys("ctrl+banana"); Check(false, "bad key"); } catch (ArgumentException) { Check(true, "An unknown key name is refused, not guessed"); }
+        var frame = new DesktopControl.Frame(-1920, 0, 0.5, 0);
+        Check(DesktopControl.ToScreen(frame, 100, 50) == (-1720, 100) && DesktopControl.ToShot(frame, -1720, 100) == (100, 50), "Screenshot pixels map to the real screen across monitors and scaling");
+        Check(Approvals.AlwaysKey("Use the app Notepad on this PC?", "goal one") == Approvals.AlwaysKey("Use the app Notepad on this PC?", "goal two"), "Always allow for an app holds across tasks");
+        var windows = DesktopControl.Windows();
+        Check(windows.All(w => w.Pid != Environment.ProcessId && w.Title.Length > 0), "The window catalog lists other apps' titled windows only");
+        var folder = Path.Combine(Path.GetTempPath(), "agentdeck-shot-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var (path, shot, width, height) = DesktopControl.Capture(folder);
+            Check(File.Exists(path) && Math.Max(width, height) <= DesktopControl.MaxSide && shot.Scale is > 0 and <= 1, "A screen capture is saved as a PNG no larger than vision models read");
+        }
+        finally { try { Directory.Delete(folder, true); } catch (IOException) { } }
     }
 
     // A13: learned weights change only through a held-out check, and a worse candidate never replaces the active policy.

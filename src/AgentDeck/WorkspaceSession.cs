@@ -27,7 +27,9 @@ internal sealed class WorkspaceSession : IDisposable
     public required Func<string, JsonObject, CancellationToken, Task<string>> Invoke { get; init; }
     public CancellationToken Stop { get; init; }
     public HashSet<string> ApprovedSites { get; } = [];
-    public HashSet<long> ComputerWindows { get; } = [];
+    public HashSet<string> ApprovedApps { get; } = [];
+    /// <summary>Where the last computer-use screenshot came from, so its pixels map back to the screen.</summary>
+    internal DesktopControl.Frame? Frame { get; set; }
     public bool Active { get; private set; } = true;
     public int Calls { get; private set; }
     public int SuccessfulCalls { get; private set; }
@@ -49,6 +51,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Communications) names.Add("communications");
         if (needs.Download) names.Add("download_file");
         if (needs.SkillInstall) names.Add("skill_install");
+        if (needs.Desktop) names.AddRange(["computer_windows", "computer_screenshot", "computer_elements", "computer_action"]);
         return names.ToArray();
     }
     public async Task<string> CallAsync(string name, JsonObject arguments, CancellationToken ct)
