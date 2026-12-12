@@ -57,6 +57,9 @@ internal static class JarvisChecks
         var pulse = new SystemPulse(); pulse.Sample(); Thread.Sleep(300); var sample = pulse.Sample();
         Require(sample.Cpu is >= 0 and <= 100 && sample.MemoryTotalGb > 0 && sample.MemoryUsedGb <= sample.MemoryTotalGb && sample.DiskTotalGb > 0 && sample.Processes > 0 && sample.InKbps >= 0
             && Source(@"Jarvis\hud.html").Contains("if (m.pulse) dash(m.pulse)"), "Full screen Jarvis shows live CPU, memory, disk, uptime and network readings");
+        var hud = Source(@"Jarvis\hud.html");
+        Require(hud.Contains("feedsIn(m.feeds)") && hud.Contains("send(\"settings\")") && hud.Contains("\"lock\"") && Source("JarvisPanel.cs").Contains("message.StartsWith(\"run:\"")
+            && Source("MainWindow.Jarvis.cs").Contains("JarvisMenu,") && JarvisFeeds.Watchlist.Length == 5, "Full screen Jarvis shows weather, stocks and news, and its command ring and gear reach AgentDeck");
         Require(MainWindow.Acknowledge("what's on my calendar") == "One moment, let me check." && MainWindow.Acknowledge("open the Compr repo") == "On it.", "Jarvis answers right away while the run works");
         Require(new Settings() is { JarvisClip: "", JarvisClipText: "" } && Source("MainWindow.Voices.cs").Contains("settings.JarvisClip"), "Voice cloning is off until a clip is chosen");
 

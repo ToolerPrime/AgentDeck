@@ -21,19 +21,21 @@ internal sealed class JarvisPanel : Window
     private readonly DispatcherTimer hide = new() { Interval = TimeSpan.FromSeconds(6) };
     private readonly DispatcherTimer pulse = new() { Interval = TimeSpan.FromSeconds(1) }; // dashboard readings, full screen only
     private readonly SystemPulse readings = new();
+    private readonly DispatcherTimer feeds = new() { Interval = TimeSpan.FromMinutes(2) }; // weather, stocks, news
     private bool ready, full;
     private Rect panel;
     internal string Current { get; private set; } = "";
     internal bool FullScreen => full;
 
-    public JarvisPanel(Task<CoreWebView2Environment> environment, Action talk, Action mute, Action closed)
+    public JarvisPanel(Task<CoreWebView2Environment> environment, Action talk, Action mute, Action<string> run, Action settings, Action closed)
     {
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
         Width = 380; Height = 470; Title = "Jarvis"; Background = new SolidColorBrush(Night);
         Content = web;
         hide.Tick += (_, _) => { hide.Stop(); Close(); };
         pulse.Tick += async (_, _) => { pulse.Stop(); var sample = await Task.Run(readings.Sample); if (full) { Send("pulse", sample); pulse.Start(); } };
-        Closed += (_, _) => { hide.Stop(); pulse.Stop(); web.Dispose(); closed(); };
+        feeds.Tick += async (_, _) => await RefreshFeedsAsync();
+        Closed += (_, _) => { hide.Stop(); pulse.Stop(); feeds.Stop(); web.Dispose(); closed(); };
         SourceInitialized += (_, _) =>
         {
             var round = 2; // Windows 11 rounded corners; older Windows ignores it
@@ -51,8 +53,12 @@ internal sealed class JarvisPanel : Window
                 core.SetVirtualHostNameToFolderMapping("agentdeck.jarvis", Path.Combine(AppContext.BaseDirectory, "Jarvis"), CoreWebView2HostResourceAccessKind.Allow);
                 core.WebMessageReceived += (_, e) =>
                 {
-                    switch (e.TryGetWebMessageAsString())
+                    var message = e.TryGetWebMessageAsString();
+                    if (message.StartsWith("run:", StringComparison.Ordinal)) { run(message[4..]); return; }
+                    switch (message)
                     {
+                        case "settings": settings(); break;
+                        case "lock": LockWorkStation(); break;
                         case "talk": talk(); break;
                         case "close": Close(); break;
                         case "full": ToggleFullScreen(); break;
@@ -87,7 +93,8 @@ internal sealed class JarvisPanel : Window
             (Left, Top, Width, Height) = (panel.Left, panel.Top, panel.Width, panel.Height);
         }
         Send("full", full);
-        if (full) { _ = Task.Run(readings.Sample); pulse.Start(); } else pulse.Stop(); // first sample primes the CPU and network deltas
+        if (full) { _ = Task.Run(readings.Sample); pulse.Start(); _ = RefreshFeedsAsync(); feeds.Start(); } // first sample primes the CPU and network deltas
+        else { pulse.Stop(); feeds.Stop(); }
     }
 
     // States: Listening, Thinking, Speaking, Standing by.
@@ -103,6 +110,12 @@ internal sealed class JarvisPanel : Window
     }
 
     public void Heard(string text) => Send("heard", text);
+
+    private async Task RefreshFeedsAsync()
+    {
+        var sample = await JarvisFeeds.SampleAsync();
+        if (full) Send("feeds", sample);
+    }
 
     public void Asleep(bool asleep) => Send("asleep", asleep);
 
@@ -128,5 +141,6 @@ internal sealed class JarvisPanel : Window
 
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] private static extern bool LockWorkStation();
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int message, int wParam, int lParam);
 }

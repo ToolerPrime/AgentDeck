@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- Jarvis HUD: a live WebGL energy core inside three tilted gyroscope rings, drawn at the screen's native resolution.
-     AgentDeck sends {state, heard, said, level, full, pulse} as web messages; the page sends "talk", "close", "full" and "drag" back. -->
+     AgentDeck sends {state, heard, said, level, full, pulse, feeds} as web messages; the ring sends "run:<command>", "lock" and "settings"; the page sends "talk", "close", "full" and "drag" back. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -26,14 +26,58 @@
   .state { font-size: 12px; font-weight: 600; letter-spacing: .42em; color: var(--ice); text-transform: uppercase; text-shadow: 0 0 12px rgba(127, 233, 255, .55); }
   .heard { font-size: 13px; color: #9fb4bc; min-height: 1em; }
   .said { font-size: 15px; line-height: 1.45; color: var(--ink); max-width: 62ch; justify-self: center; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; text-wrap: pretty; }
-  /* Full screen: bigger type, corner readouts, the core takes the middle of the room. */
-  .readout { display: none; position: fixed; font-size: 11px; letter-spacing: .24em; color: var(--dim); text-transform: uppercase; font-variant-numeric: tabular-nums; line-height: 1.9; }
-  .full .readout { display: block; }
-  /* Full screen dashboard: live PC readings from AgentDeck (pulse), one panel per side under the corner readouts. */
-  .dash { display: none; position: fixed; top: 132px; width: min(300px, 22vw); padding: 14px 16px; border: 1px solid rgba(127, 233, 255, .16); border-radius: 10px;
+  /* Full screen: bigger type, the core takes the middle of the room. */
+  /* Full screen dashboard: live PC readings from AgentDeck (pulse), left column. */
+  .dash { display: none; position: fixed; top: 12vh; width: min(330px, 21vw); padding: 14px 16px; border: 1px solid rgba(127, 233, 255, .16); border-radius: 10px;
           background: rgba(2, 14, 20, .55); font-variant-numeric: tabular-nums; }
   .full.pulsing .dash { display: block; }
-  .dash.l { left: 32px; } .dash.r { right: 32px; }
+  .dash.l { left: 4vw; } .dash.r { right: 4vw; }
+  .full .dash.feed { display: block; }
+  #netPanel { top: 66vh; } #wx { top: 47vh; border: 0; background: none; padding-left: 0; } #clockPanel { top: 43vh; border: 0; background: none; } #newsPanel { top: 64vh; }
+  /* Full screen frame, logo, clock, feeds, command ring and settings gear */
+  .frame { display: none; position: fixed; inset: 12px; width: calc(100% - 24px); height: calc(100% - 24px); pointer-events: none; filter: drop-shadow(0 0 6px rgba(127, 233, 255, .45)); }
+  .full .frame { display: block; }
+  .frame path { fill: none; stroke: rgba(127, 233, 255, .38); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .logo { display: none; align-items: center; gap: 10px; }
+  .full .logo { display: flex; } .full .brand { display: none; }
+  .logo svg { width: 34px; height: 34px; filter: drop-shadow(0 0 6px rgba(127, 233, 255, .7)); }
+  .logo span { font-size: 15px; font-weight: 600; letter-spacing: .5em; color: var(--ink); text-shadow: 0 0 10px rgba(127, 233, 255, .7); }
+  .mark { display: none; position: fixed; left: 50%; top: calc(50% - 9vmin); transform: translate(-50%, -50%); pointer-events: none; text-align: center;
+          font-size: 6.4vmin; font-weight: 700; letter-spacing: .38em; padding-left: .38em; color: #f4fdff;
+          text-shadow: 0 0 2px #02070a, 0 0 14px rgba(2, 7, 10, .95), 0 0 30px rgba(127, 233, 255, .8); }
+  .mark small { display: block; margin-top: .6vmin; font-size: 1.25vmin; font-weight: 600; letter-spacing: .5em; color: var(--ice); }
+  .full .mark { display: block; }
+  .big { font-size: clamp(60px, 6.4vw, 124px); font-weight: 300; line-height: 1; letter-spacing: .02em; color: var(--ink); text-shadow: 0 0 24px rgba(127, 233, 255, .35); display: flex; align-items: flex-start; }
+  .big .colon { color: var(--ice); opacity: .7; } .big sup { font-size: .2em; margin: .35em 0 0 .3em; color: var(--ice); }
+  .date { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(127, 233, 255, .25); font-size: 13px; letter-spacing: .32em; color: #9fb4bc; text-transform: uppercase; }
+  .wx { display: flex; gap: 18px; align-items: center; }
+  .wx svg { width: 64px; height: 64px; stroke: var(--ice); fill: none; stroke-width: 1.4; filter: drop-shadow(0 0 6px rgba(127, 233, 255, .6)); flex: none; }
+  .wx .t { font-size: 40px; font-weight: 500; line-height: 1; } .wx .c { font-size: 13px; letter-spacing: .1em; color: var(--ink); margin-top: 6px; }
+  .wx .p, .wx .m { font-size: 11px; color: var(--dim); letter-spacing: .12em; margin-top: 4px; }
+  .asof { font-size: 11px; color: var(--dim); margin-bottom: 4px; }
+  .q { display: grid; grid-template-columns: 52px 1fr 70px 64px; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid rgba(127, 233, 255, .08); font-size: 13px; }
+  .q:first-of-type { border-top: 0; } .q b { font-weight: 600; } .q .px { text-align: right; color: var(--ink); } .q .ch { text-align: right; font-size: 12px; }
+  .q svg { width: 100%; height: 22px; } .q polyline { fill: none; stroke-width: 1.3; vector-effect: non-scaling-stroke; }
+  .up { color: #5fe3a1; stroke: #5fe3a1; } .down { color: #ff6b6b; stroke: #ff6b6b; }
+  .live { font-size: 11px; letter-spacing: .3em; color: var(--ice); } .live::before { content: "\25CF  "; color: #ff6b6b; }
+  .lead { margin-top: 8px; font-size: 15px; line-height: 1.4; color: var(--ink); text-wrap: pretty; }
+  .more { margin-top: 10px; display: grid; gap: 6px; font-size: 12px; color: var(--dim); }
+  .more div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .more div::before { content: "\00B7  "; }
+  .gear { display: none; position: fixed; left: 34px; bottom: 34px; width: 52px; height: 52px; pointer-events: auto; clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+          background: rgba(127, 233, 255, .14); color: var(--ink); }
+  .gear svg { width: 22px; height: 22px; }
+  .full .gear { display: grid; }
+  .ring { display: none; position: fixed; inset: 0; pointer-events: none; }
+  .full.menu .ring { display: block; }
+  .ring svg.spokes { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .ring svg.spokes line { stroke: rgba(127, 233, 255, .18); stroke-width: 1; }
+  .ring svg.spokes ellipse { fill: none; stroke: rgba(127, 233, 255, .16); stroke-dasharray: 2 6; }
+  .cmd { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; pointer-events: auto; color: var(--ink);
+         background: radial-gradient(circle, rgba(2, 14, 20, .96) 60%, rgba(2, 14, 20, .7)); border: 1px solid rgba(127, 233, 255, .55); box-shadow: 0 0 14px rgba(127, 233, 255, .35), inset 0 0 12px rgba(127, 233, 255, .18); }
+  .cmd svg { width: 22px; height: 22px; }
+  .cmd:hover, .cmd:focus-visible { background: rgba(127, 233, 255, .18); box-shadow: 0 0 22px rgba(127, 233, 255, .7); }
+  .cmd span { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); font-size: 10px; letter-spacing: .24em; color: #9fb4bc; white-space: nowrap; text-transform: uppercase; }
+  #menu { display: none; } .full #menu { display: grid; } .menu #menu { color: var(--ice); }
   .dash h2 { font-size: 11px; font-weight: 600; letter-spacing: .3em; color: var(--ice); text-transform: uppercase; margin-bottom: 12px; }
   .row { display: flex; justify-content: space-between; font-size: 12px; color: #9fb4bc; margin-top: 10px; }
   .row b { font-weight: 500; color: var(--ink); }
@@ -45,7 +89,7 @@
   .legend { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); letter-spacing: .12em; text-transform: uppercase; }
   .legend .out { color: #ffb36b; }
   @media (max-width: 900px) { .dash { display: none !important; } }
-  .readout.tl { left: 32px; top: 64px; } .readout.tr { right: 32px; top: 64px; text-align: right; }
+  @media (max-height: 860px) { #netPanel { display: none !important; } } /* short screens: weather keeps the left column */
   .full .top { padding: 18px 22px 0 32px; }
   .full .brand { font-size: 13px; }
   .full .text { padding-bottom: 7vh; gap: 14px; }
@@ -61,8 +105,10 @@
 <div class="hud" id="hud">
   <div class="top" id="top">
     <span class="brand">Jarvis</span>
+<span class="logo" aria-label="Jarvis"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="none" stroke="#7fe9ff" stroke-width="2"/><circle cx="20" cy="20" r="13" fill="none" stroke="#7fe9ff" stroke-width="1" stroke-dasharray="3 2.2"/><circle cx="20" cy="20" r="6" fill="#bff6ff"/></svg><span>JARVIS</span></span>
     <span class="tools">
-      <button id="mute" type="button" aria-label="Stop listening for Jarvis" title="Stop listening for &ldquo;Jarvis&rdquo;" aria-pressed="false"><svg viewBox="0 0 14 14"><path d="M7 1.5a2 2 0 0 1 2 2v3a2 2 0 0 1-4 0v-3a2 2 0 0 1 2-2zM3 6.5a4 4 0 0 0 8 0M7 10.5V13"/><path class="slash" d="M1.5 1.5l11 11"/></svg></button>
+      <button id="menu" type="button" aria-label="Command ring (M)" title="Command ring (M)" aria-pressed="false"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5"/></svg></button>
+<button id="mute" type="button" aria-label="Stop listening for Jarvis" title="Stop listening for &ldquo;Jarvis&rdquo;" aria-pressed="false"><svg viewBox="0 0 14 14"><path d="M7 1.5a2 2 0 0 1 2 2v3a2 2 0 0 1-4 0v-3a2 2 0 0 1 2-2zM3 6.5a4 4 0 0 0 8 0M7 10.5V13"/><path class="slash" d="M1.5 1.5l11 11"/></svg></button>
       <button id="full" type="button" aria-label="Full screen (F11)" title="Full screen (F11)"><svg viewBox="0 0 14 14"><path d="M1 5V1h4M9 1h4v4M13 9v4H9M5 13H1V9"/></svg></button>
       <button id="close" type="button" aria-label="Close Jarvis (Esc)" title="Close (Esc)"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </span>
@@ -74,8 +120,14 @@
     <div class="said" id="said"></div>
   </div>
 </div>
-<div class="readout tl" id="clock" aria-hidden="true"></div>
-<div class="readout tr" id="meter" aria-hidden="true"></div>
+<svg class="frame" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M20 0H380L395 10H605L620 0H980L1000 20V420L993 440V560L1000 580V980L980 1000H620L605 990H395L380 1000H20L0 980V580L7 560V440L0 420V20Z"/></svg>
+<div class="mark" aria-hidden="true">JARVIS<small>AGENTDECK INTELLIGENCE</small></div>
+<div class="ring" id="ring"><svg class="spokes" id="spokes" aria-hidden="true"></svg></div>
+<button class="gear" id="gear" type="button" aria-label="Jarvis settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+<section class="dash l feed wx" id="wx" aria-label="Weather"></section>
+<section class="dash r feed" aria-label="Stocks"><div class="asof" id="asof">Prices loading</div><div id="quotes"></div></section>
+<section class="dash r feed" id="clockPanel" aria-label="Clock"><div class="big" id="big"></div><div class="date" id="bigDate"></div></section>
+<section class="dash r feed" id="newsPanel" aria-label="Headlines"><div class="live" id="live">LIVE</div><div class="lead" id="lead">Headlines loading</div><div class="more" id="more"></div></section>
 <section class="dash l" aria-label="System status">
   <h2>System</h2>
   <div class="row"><span id="cpuLabel">CPU</span><b id="cpu">0%</b></div><div class="bar"><i id="cpuBar"></i></div>
@@ -83,7 +135,7 @@
   <div class="row"><span>System disk</span><b id="disk"></b></div><div class="bar"><i id="diskBar"></i></div>
   <div class="pair"><span>Uptime<b id="uptime"></b></span><span>Processes<b id="procs"></b></span></div>
 </section>
-<section class="dash r" aria-label="Network">
+<section class="dash l" id="netPanel" aria-label="Network">
   <h2>Network</h2>
   <div class="legend"><span>In <b id="netIn"></b></span><span class="out">Out <b id="netOut"></b></span></div>
   <canvas id="net" aria-hidden="true"></canvas>
@@ -215,14 +267,15 @@ const MODES = { "Standing by": 0, "Listening": 1, "Thinking": 2, "Speaking": 3 }
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 let mode = 0, target = 0, level = 0, spin = 1;
 function apply(m){
-  if (m.state !== undefined){ mode = MODES[m.state] ?? 0; $("state").textContent = m.state.toUpperCase().split("").join(" "); }
+  if (m.state !== undefined){ mode = MODES[m.state] ?? 0; $("state").textContent = m.state.toUpperCase().split("").map((c) => c === " " ? "\u2003" : c).join(" "); }
   if (m.heard !== undefined) $("heard").textContent = m.heard ? "“" + m.heard + "”" : "";
   if (m.said !== undefined) $("said").textContent = m.said;
   if (m.level !== undefined) target = Math.min(1, m.level * 6);
-  if (m.full !== undefined) { document.body.classList.toggle("full", !!m.full); if (!m.full) document.body.classList.remove("pulsing"); }
+  if (m.full !== undefined) { document.body.classList.toggle("full", !!m.full); if (!m.full) { document.body.classList.remove("pulsing"); toggleMenu(false); } }
   if (m.asleep !== undefined){ const b = $("mute"); b.setAttribute("aria-pressed", m.asleep ? "true" : "false");
     b.title = m.asleep ? "Not listening. Click to listen for \u201CJarvis\u201D again" : "Stop listening for \u201CJarvis\u201D"; b.setAttribute("aria-label", b.title); }
   if (m.pulse) dash(m.pulse);
+  if (m.feeds) feedsIn(m.feeds);
 }
 if (host) host.addEventListener("message", (e) => apply(typeof e.data === "string" ? JSON.parse(e.data) : e.data));
 window.jarvis = apply; // for previews without AgentDeck
@@ -255,6 +308,63 @@ function graph(){
   }
 }
 
+// ---- Feeds: weather, stocks, news ---------------------------------------------------------------------------
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const SKY = (c) => c === 0 ? ["Clear", "sun"] : c <= 2 ? ["Partly cloudy", "part"] : c === 3 ? ["Overcast", "cloud"] : c <= 48 ? ["Fog", "cloud"]
+  : c <= 67 || (c >= 80 && c <= 82) ? ["Rain", "rain"] : c <= 77 || c === 85 || c === 86 ? ["Snow", "snow"] : ["Thunderstorm", "storm"];
+const CLOUD = '<path d="M18 46h30a10 10 0 0 0 0-20 15 15 0 0 0-28-3 11 11 0 0 0-2 23z"/>';
+const ICON = { sun: '<circle cx="32" cy="32" r="10"/><path d="M32 8v8M32 48v8M8 32h8M48 32h8M15 15l6 6M43 43l6 6M15 49l6-6M43 21l6-6"/>',
+  part: '<circle cx="24" cy="22" r="8"/><path d="M24 6v4M8 22h4M12.5 10.5l3 3"/>' + CLOUD, cloud: CLOUD,
+  rain: CLOUD + '<path d="M24 52l-3 6M34 52l-3 6M44 52l-3 6"/>', snow: CLOUD + '<path d="M24 54h.1M34 56h.1M44 54h.1" stroke-width="4" stroke-linecap="round"/>',
+  storm: CLOUD + '<path d="M34 48l-5 8h7l-5 8"/>' };
+function feedsIn(f){
+  if (f.Weather){ const w = f.Weather, [text, icon] = SKY(w.Code);
+    $("wx").innerHTML = `<svg viewBox="0 0 64 64" aria-hidden="true">${ICON[icon]}</svg><div><div class="t">${Math.round(w.Temp)}&deg;</div><div class="c">${text}</div>`
+      + `<div class="p">${esc(w.Place)}</div><div class="m">Wind ${w.Wind} mph &nbsp; H ${w.High}&deg; &nbsp; L ${w.Low}&deg;</div></div>`; }
+  if (f.Quotes.length){
+    $("asof").textContent = "Prices as of " + f.AsOf;
+    $("quotes").innerHTML = f.Quotes.map((q) => { const dir = q.Change >= 0 ? "up" : "down", pts = q.Points.length > 1 ? q.Points : [q.Price, q.Price];
+      const lo = Math.min(...pts), hi = Math.max(...pts), line = pts.map((v, i) => `${(i / (pts.length - 1) * 100).toFixed(1)},${(20 - (hi > lo ? (v - lo) / (hi - lo) : .5) * 18).toFixed(1)}`).join(" ");
+      return `<div class="q"><b>${esc(q.Symbol)}</b><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline class="${dir}" points="${line}"/></svg>`
+        + `<span class="px">${q.Price.toFixed(2)}</span><span class="ch ${dir}">${dir === "up" ? "▲" : "▼"} ${Math.abs(q.Change).toFixed(2)}%</span></div>`; }).join("");
+  }
+  if (f.News.length){ $("live").textContent = "LIVE · " + f.AsOf; $("lead").textContent = f.News[0]; $("more").innerHTML = f.News.slice(1).map((n) => `<div>${esc(n)}</div>`).join(""); }
+}
+
+// ---- Command ring: each button runs a Jarvis command, like saying it -----------------------------------------------
+const G = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const COMMANDS = [
+  ["Lock", "lock", G('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>')],
+  ["Messages", "run:Check my unread messages and summarize them", G('<path d="M4 5h16v11H9l-5 4z"/>')],
+  ["Memory", "run:What do you remember about what I'm working on?", G('<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>')],
+  ["Projects", "run:Give me a quick status update on this project", G('<path d="M3 6h6l2 2h10v11H3z"/>')],
+  ["News", "run:Read me today's top headlines", G('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>')],
+  ["Map", "run:Open Google Maps in the browser", G('<path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>')],
+  ["Calendar", "run:What's on my calendar today?", G('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>')],
+  ["Weather", "run:What's the weather today?", G('<path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11-1 4 4 0 0 0 1 9z"/>')],
+  ["Music", "run:Play some music in the browser", G('<path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/>')],
+  ["YouTube", "run:Open YouTube in the browser", G('<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M10 9.5v5l4-2.5z"/>')],
+  ["Skills", "run:What can you do for me?", G('<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>')],
+];
+COMMANDS.forEach(([label, action, icon]) => {
+  const b = document.createElement("button"); b.className = "cmd"; b.type = "button"; b.setAttribute("aria-label", label);
+  b.innerHTML = icon + `<span>${label}</span>`; b.addEventListener("click", () => { send(action); if (action.startsWith("run:")) toggleMenu(false); });
+  $("ring").appendChild(b);
+});
+function layoutRing(){
+  const w = innerWidth, h = innerHeight, m = Math.min(w, h), cx = w / 2, cy = h / 2 - .09 * m, rx = Math.min(.46 * m, w / 2 - .04 * w - Math.min(330, .21 * w) - 44), ry = .36 * m, // never under the side panels
+    items = $("ring").querySelectorAll(".cmd");
+  let lines = `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"/>`;
+  items.forEach((b, i) => { const a = -Math.PI / 2 + (i + .5) / items.length * Math.PI * 2, x = cx + Math.cos(a) * rx, y = cy + Math.sin(a) * ry; // half-step: nothing sits on the top edge or the state line
+    b.style.left = x + "px"; b.style.top = y + "px";
+    lines += `<line x1="${cx + Math.cos(a) * .2 * m}" y1="${cy + Math.sin(a) * .2 * m}" x2="${x - Math.cos(a) * 34}" y2="${y - Math.sin(a) * 34}"/>`; });
+  $("spokes").innerHTML = lines;
+}
+function toggleMenu(on = !document.body.classList.contains("menu")){
+  document.body.classList.toggle("menu", on); $("menu").setAttribute("aria-pressed", on ? "true" : "false"); if (on) layoutRing();
+}
+addEventListener("resize", () => document.body.classList.contains("menu") && layoutRing());
+
 const start = performance.now();
 function frame(now){
   level += (target - level) * 0.25; target *= 0.92;
@@ -273,20 +383,25 @@ $("talk").addEventListener("click", () => send("talk"));
 $("close").addEventListener("click", () => send("close"));
 $("full").addEventListener("click", () => send("full"));
 $("mute").addEventListener("click", () => send("mute"));
+$("menu").addEventListener("click", () => toggleMenu());
+$("gear").addEventListener("click", () => send("settings"));
 addEventListener("dblclick", (e) => { if (e.target === canvas || e.target.id === "top" || e.target.id === "hud") send("full"); });
 addEventListener("mousedown", (e) => { if (e.button === 0 && (e.target === canvas || e.target.id === "top" || e.target.id === "hud" || e.target.classList.contains("brand"))) send("drag"); });
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape") send(document.body.classList.contains("full") ? "full" : "close");
+  if (e.key === "Escape" && document.body.classList.contains("menu")) toggleMenu(false);
+  else if (e.key === "Escape") send(document.body.classList.contains("full") ? "full" : "close");
+  else if ((e.key === "m" || e.key === "M") && document.body.classList.contains("full")) toggleMenu();
   else if (e.key === "F11") { e.preventDefault(); send("full"); }
   else if (e.key === " " && e.target === document.body) { e.preventDefault(); send("talk"); }
 });
 
 const fmt = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
-const tfmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
 setInterval(() => {
   const d = new Date();
-  $("clock").innerHTML = tfmt.format(d) + "<br>" + fmt.format(d);
-  $("meter").innerHTML = "Core " + Math.round(40 + level * 60) + "%<br>Mode " + ["Standby", "Listen", "Think", "Speak"][mode];
+  if (!document.body.classList.contains("full")) return;
+  const hh = d.getHours() % 12 || 12, mm = String(d.getMinutes()).padStart(2, "0"), ss = String(d.getSeconds()).padStart(2, "0");
+  $("big").innerHTML = `${hh}<span class="colon">:</span>${mm}<sup>${ss}</sup>`;
+  $("bigDate").textContent = fmt.format(d);
 }, 500);
 </script>
 </body>
