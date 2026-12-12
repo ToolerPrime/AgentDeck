@@ -930,9 +930,9 @@ public partial class MainWindow
         finally { silentPrompt = false; answerPrompt = null; }
     }
 
-    // Answer first, then an explicit "carry on": "Answer to your question X: Red" read to a small model as a cue to ask X again.
+    // Answer first, then an explicit "reply briefly" ("carry on" sent an 8B model into an endless monologue): "Answer to your question X: Red" read to a small model as a cue to ask X again.
     private const string AnswerMark = " (my answer to your question \"";
-    internal static string AnswerText(string question, string answer) => $"{answer}{AnswerMark}{question}\"). Respond to my answer and carry on; do not ask that question again.";
+    internal static string AnswerText(string question, string answer) => $"{answer}{AnswerMark}{question}\"). Reply to my answer briefly, then stop; do not ask that question again.";
     internal static string? AnswerOf(string text) => text.IndexOf(AnswerMark, StringComparison.Ordinal) is var mark and > 0 ? text[..mark]
         : text.IndexOf("\": ", StringComparison.Ordinal) is var at and >= 0 ? text[(at + 3)..] : null; // chats saved before the change
 

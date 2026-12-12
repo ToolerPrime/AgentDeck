@@ -34,6 +34,10 @@ Source: "..\publish\AgentDeck.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\publish\Hermes\*"; DestDir: "{app}\Hermes"; Flags: ignoreversion recursesubdirs
 Source: "..\publish\Terminal\*"; DestDir: "{app}\Terminal"; Flags: ignoreversion recursesubdirs
 Source: "..\publish\runtimes\*"; DestDir: "{app}\runtimes"; Flags: ignoreversion recursesubdirs
+; Jarvis: Kokoro voices, the voice-server scripts and the HUD page load from beside the exe (missing voices left him silent).
+Source: "..\publish\voices\bm_*.npy"; DestDir: "{app}\voices"; Flags: ignoreversion
+Source: "..\publish\Voice\*"; DestDir: "{app}\Voice"; Flags: ignoreversion recursesubdirs
+Source: "..\publish\Jarvis\*"; DestDir: "{app}\Jarvis"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{autoprograms}\AgentDeck"; Filename: "{app}\AgentDeck.exe"; AppUserModelID: "AgentDeck"

@@ -14,7 +14,17 @@
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleMonitor" ToolTip="Monitor" AutomationProperties.Name="Monitor"><TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowStore" ToolTip="Store: skills, connectors and packs" AutomationProperties.Name="Store" x:Name="StoreButton"><TextBlock Text="&#xE719;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowSkills" ToolTip="Skills" AutomationProperties.Name="Skills" x:Name="SkillsButton"><TextBlock Text="&#xE781;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
-          <Button x:Name="JarvisButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="JarvisClick" ToolTip="Jarvis: click, or say &#x201C;Jarvis&#x201D;" AutomationProperties.Name="Jarvis"><Grid Width="18" Height="18"><Ellipse Stroke="#5CE1FF" StrokeThickness="1.6" StrokeDashArray="3 1.5"/><Ellipse Width="7" Height="7" Fill="#5CE1FF"/></Grid></Button>
+          <Button x:Name="JarvisButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="JarvisClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Jarvis: click, or say &#x201C;Jarvis&#x201D;. Right-click to stop listening. Shift+click for full screen." AutomationProperties.Name="Jarvis">
+            <Grid Width="24" Height="24">
+              <Ellipse Fill="#5CE1FF" Opacity="0.18"><Ellipse.Effect><BlurEffect Radius="6"/></Ellipse.Effect></Ellipse>
+              <Ellipse Stroke="#7FE9FF" StrokeThickness="1.2" StrokeDashArray="5 2.2" Opacity="0.9" RenderTransformOrigin="0.5,0.5">
+                <Ellipse.RenderTransform><RotateTransform x:Name="JarvisSpin"/></Ellipse.RenderTransform>
+                <Ellipse.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="JarvisSpin" Storyboard.TargetProperty="Angle" From="0" To="360" Duration="0:0:8" RepeatBehavior="Forever"/></Storyboard></BeginStoryboard></EventTrigger></Ellipse.Triggers>
+              </Ellipse>
+              <Ellipse Width="16" Height="16" Stroke="#5CE1FF" StrokeThickness="0.8" Opacity="0.5"/>
+              <Ellipse Width="9" Height="9"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#7FE9FF" Offset="0.5"/><GradientStop Color="#005CE1FF" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
+            </Grid>
+          </Button>
           <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsage" AutomationProperties.Name="Usage limits" Margin="0,0,6,0"/>
           <Popup x:Name="UsagePopup" PlacementTarget="{Binding ElementName=UsageButton}" Placement="Bottom" HorizontalOffset="-260" VerticalOffset="6"
                  StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade" KeyDown="UsageKeyDown">

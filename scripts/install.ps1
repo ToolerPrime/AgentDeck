@@ -13,7 +13,10 @@ Get-Process AgentDeck -ErrorAction SilentlyContinue | ForEach-Object { $_.Kill()
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $root 'publish\AgentDeck.exe') $target -Force
 # The terminal page and the Hermes bridge are loose files the app loads from beside the exe.
-Copy-Item (Join-Path $root 'publish\Terminal'), (Join-Path $root 'publish\Hermes') $target -Recurse -Force
+# Jarvis's voice-server scripts and HUD page too, and his British Kokoro voices; without voices he can't speak.
+New-Item -ItemType Directory -Force (Join-Path $target 'voices') | Out-Null
+Copy-Item (Join-Path $root 'publish\voices\bm_*.npy') (Join-Path $target 'voices') -Force
+Copy-Item (Join-Path $root 'publish\Terminal'), (Join-Path $root 'publish\Hermes'), (Join-Path $root 'publish\Voice'), (Join-Path $root 'publish\Jarvis') $target -Recurse -Force
 # Whisper.net looks for its native DLLs beside the exe, not inside the single-file bundle.
 $whisper = Join-Path $env:USERPROFILE '.nuget/packages/whisper.net.runtime/1.9.1/build/win-x64'
 New-Item -ItemType Directory -Force (Join-Path $target 'runtimes\win-x64') | Out-Null

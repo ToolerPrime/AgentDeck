@@ -47,6 +47,21 @@ internal static class JarvisChecks
         Require(Source("MainWindow.xaml").Contains("x:Name=\"JarvisButton\" Visibility=\"Collapsed\"") && Source("MainWindow.Composer.cs").Contains("ApplyJarvis();")
             && Source("MainWindow.Settings.cs").Contains("Page(\"Jarvis\""), "Jarvis button, startup and Settings page are wired");
         Require(Source("AgentDeck.csproj").Contains(@"voices\bm_*.npy"), "Only Jarvis's British voices ship in the installer");
+        string Repo(string path) => File.ReadAllText(Path.Combine(Path.GetDirectoryName(RoutingIntentChecks.SourceFile("AgentDeck.csproj"))!, "..", "..", path));
+        Require(Repo(@"installer\AgentDeck.iss").Contains(@"publish\voices\bm_*.npy") && Repo(@"installer\AgentDeck.iss").Contains(@"publish\Jarvis\*") && Repo(@"scripts\install.ps1").Contains(@"publish\voices\bm_*.npy"),
+            "Both installers ship the Kokoro voices and the HUD (without voices Jarvis went silent)");
+        Require(Source("AgentDeck.csproj").Contains(@"Jarvis\**") && Source(@"Jarvis\hud.html").Contains("postMessage") && Source("JarvisPanel.cs").Contains("agentdeck.jarvis"), "The WebGL HUD ships and is served to the Jarvis panel");
+        Require(MainWindow.JarvisSleepWords().IsMatch("Do you just hear me whenever I talk? Stop listening") && MainWindow.JarvisSleepWords().IsMatch("go to sleep")
+            && !MainWindow.JarvisSleepWords().IsMatch("what's the listening count on the podcast"), "\"Stop listening\" anywhere in a sentence closes Jarvis's mic; other talk doesn't");
+        Require(Source("MainWindow.xaml").Contains("MouseRightButtonUp=\"JarvisRightClick\"") && Source(@"Jarvis\hud.html").Contains("send(\"mute\")"), "Right-click on the button or the HUD mic button turns listening off and on");
+        var pulse = new SystemPulse(); pulse.Sample(); Thread.Sleep(300); var sample = pulse.Sample();
+        Require(sample.Cpu is >= 0 and <= 100 && sample.MemoryTotalGb > 0 && sample.MemoryUsedGb <= sample.MemoryTotalGb && sample.DiskTotalGb > 0 && sample.Processes > 0 && sample.InKbps >= 0
+            && Source(@"Jarvis\hud.html").Contains("if (m.pulse) dash(m.pulse)"), "Full screen Jarvis shows live CPU, memory, disk, uptime and network readings");
+        var hud = Source(@"Jarvis\hud.html");
+        Require(hud.Contains("feedsIn(m.feeds)") && hud.Contains("send(\"settings\")") && hud.Contains("\"lock\"") && Source("JarvisPanel.cs").Contains("message.StartsWith(\"run:\"")
+            && Source("MainWindow.Jarvis.cs").Contains("JarvisMenu,") && JarvisFeeds.Watchlist.Length == 5, "Full screen Jarvis shows weather, stocks and news, and its command ring and gear reach AgentDeck");
+        Require(MainWindow.Acknowledge("what's on my calendar") == "One moment, let me check." && MainWindow.Acknowledge("open the Compr repo") == "On it.", "Jarvis answers right away while the run works");
+        Require(new Settings() is { JarvisClip: "", JarvisClipText: "" } && Source("MainWindow.Voices.cs").Contains("settings.JarvisClip"), "Voice cloning is off until a clip is chosen");
 
         // Big voices (Fish Audio, Higgs Audio): their WAV comes back as Kokoro-shaped PCM, and the installer stays pinned and local.
         var stereo = new MemoryStream();
