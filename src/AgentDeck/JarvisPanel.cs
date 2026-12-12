@@ -1,82 +1,88 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
-using System.Windows.Shapes;
 using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace AgentDeck;
 
-// Jarvis's HUD: a rotating reactor ring whose core swells with your voice and his, the state, what he heard and what he's saying.
-// Always on top, never steals focus. Click the core to talk, drag to move, Esc or the x to close.
+// Jarvis's HUD: Jarvis\hud.html, a live WebGL energy core in three gyroscope rings, drawn at the screen's native resolution.
+// A small always-on-top panel by default; F11, the full screen button or a double-click fills the monitor. Never steals focus until clicked.
 internal sealed class JarvisPanel : Window
 {
-    private static readonly Color Cyan = Color.FromRgb(0x5C, 0xE1, 0xFF);
-    private readonly ScaleTransform pulse = new(1, 1);
-    private readonly TextBlock state = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Foreground = new SolidColorBrush(Cyan), Margin = new Thickness(0, 14, 0, 0) };
-    private readonly TextBlock heard = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(0x9F, 0xB4, 0xBC)), TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
-    private readonly TextBlock said = new() { FontSize = 14, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 0), MaxHeight = 140, TextTrimming = TextTrimming.WordEllipsis };
+    private static readonly Color Night = Color.FromRgb(0x02, 0x07, 0x0A);
+    private readonly WebView2 web = new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, Night.R, Night.G, Night.B) };
+    private readonly Dictionary<string, object> pending = [];
     private readonly DispatcherTimer hide = new() { Interval = TimeSpan.FromSeconds(6) };
+    private bool ready, full;
+    private Rect panel;
     internal string Current { get; private set; } = "";
+    internal bool FullScreen => full;
 
-    public JarvisPanel(Action talk, Action closed)
+    public JarvisPanel(Task<CoreWebView2Environment> environment, Action talk, Action closed)
     {
-        WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
-        ResizeMode = ResizeMode.NoResize; Width = 340; SizeToContent = SizeToContent.Height; Title = "Jarvis";
+        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
+        Width = 380; Height = 470; Title = "Jarvis"; Background = new SolidColorBrush(Night);
+        Content = web;
         hide.Tick += (_, _) => { hide.Stop(); Close(); };
-        Closed += (_, _) => { hide.Stop(); closed(); };
-
-        var reactor = Reactor();
-        reactor.Cursor = Cursors.Hand;
-        reactor.ToolTip = "Talk to Jarvis";
-        reactor.MouseLeftButtonUp += (_, e) => { e.Handled = true; talk(); };
-        var close = new Button { Content = new Path { Data = Geometry.Parse("M0,0 L9,9 M9,0 L0,9"), Stroke = new SolidColorBrush(Color.FromRgb(0x9F, 0xB4, 0xBC)), StrokeThickness = 1.4 }, Width = 28, Height = 28, Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0), Foreground = new SolidColorBrush(Color.FromRgb(0x9F, 0xB4, 0xBC)), HorizontalAlignment = HorizontalAlignment.Right, Cursor = Cursors.Hand, ToolTip = "Close (Esc)" };
-        AutomationProperties.SetName(close, "Close Jarvis");
-        close.Click += (_, _) => Close();
-        Content = new Border
+        Closed += (_, _) => { hide.Stop(); web.Dispose(); closed(); };
+        SourceInitialized += (_, _) =>
         {
-            Margin = new Thickness(14), Padding = new Thickness(18, 8, 18, 20), CornerRadius = new CornerRadius(22),
-            Background = new SolidColorBrush(Color.FromArgb(0xEE, 0x07, 0x10, 0x14)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, Cyan.R, Cyan.G, Cyan.B)), BorderThickness = new Thickness(1),
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Cyan, BlurRadius = 28, ShadowDepth = 0, Opacity = 0.35 },
-            Child = new StackPanel { Children = { close, reactor, state, heard, said } },
+            var round = 2; // Windows 11 rounded corners; older Windows ignores it
+            _ = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 33, ref round, sizeof(int));
         };
-        MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch (InvalidOperationException) { } };
-        KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
-        Loaded += (_, _) =>
+        Loaded += async (_, _) =>
         {
             var area = SystemParameters.WorkArea;
-            Left = area.Right - ActualWidth - 16; Top = area.Bottom - ActualHeight - 16;
+            Left = area.Right - Width - 16; Top = area.Bottom - Height - 16;
+            try
+            {
+                await web.EnsureCoreWebView2Async(await environment);
+                var core = web.CoreWebView2;
+                core.Settings.AreDefaultContextMenusEnabled = false; core.Settings.IsZoomControlEnabled = false; core.Settings.IsStatusBarEnabled = false;
+                core.SetVirtualHostNameToFolderMapping("agentdeck.jarvis", Path.Combine(AppContext.BaseDirectory, "Jarvis"), CoreWebView2HostResourceAccessKind.Allow);
+                core.WebMessageReceived += (_, e) =>
+                {
+                    switch (e.TryGetWebMessageAsString())
+                    {
+                        case "talk": talk(); break;
+                        case "close": Close(); break;
+                        case "full": ToggleFullScreen(); break;
+                        case "drag" when !full: ReleaseCapture(); _ = SendMessage(new WindowInteropHelper(this).Handle, 0xA1, 2, 0); break; // drag by the caption
+                    }
+                };
+                core.NavigationCompleted += (_, _) => { ready = true; Flush(); };
+                core.Navigate("https://agentdeck.jarvis/hud.html");
+            }
+            catch (Exception ex) when (ex is WebView2RuntimeNotFoundException or COMException or InvalidOperationException or ObjectDisposedException)
+            {
+                Content = new TextBlock { Text = "Jarvis's display needs the WebView2 runtime: " + ex.Message, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(20) };
+            }
         };
         State("Standing by");
     }
 
-    private Grid Reactor()
+    internal void ToggleFullScreen()
     {
-        Ellipse Ring(double size, double thickness, double opacity, DoubleCollection? dash = null) => new()
+        full = !full;
+        hide.Stop();
+        if (full)
         {
-            Width = size, Height = size, Stroke = new SolidColorBrush(Color.FromArgb((byte)(opacity * 255), Cyan.R, Cyan.G, Cyan.B)), StrokeThickness = thickness,
-            StrokeDashArray = dash, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new RotateTransform(),
-        };
-        void Spin(Ellipse ring, double seconds, bool reverse)
-        {
-            if (SystemParameters.ClientAreaAnimation is false) return; // Windows "show animations" off: keep the rings still
-            ((RotateTransform)ring.RenderTransform).BeginAnimation(RotateTransform.AngleProperty,
-                new DoubleAnimation(reverse ? 360 : 0, reverse ? 0 : 360, TimeSpan.FromSeconds(seconds)) { RepeatBehavior = RepeatBehavior.Forever });
+            panel = new Rect(Left, Top, Width, Height);
+            WindowState = WindowState.Maximized; // borderless and not resizable, so this covers the whole monitor, taskbar included
+            Activate(); web.Focus();             // Esc and F11 reach the page
         }
-        var outer = Ring(150, 2, 0.55, [6, 4]);
-        var middle = Ring(118, 6, 0.35, [1, 3]);
-        var inner = Ring(86, 1.5, 0.8, [18, 6]);
-        Spin(outer, 22, false); Spin(middle, 14, true); Spin(inner, 9, false);
-        var core = new Ellipse
+        else
         {
-            Width = 54, Height = 54, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = pulse,
-            Fill = new RadialGradientBrush(Colors.White, Color.FromArgb(0, Cyan.R, Cyan.G, Cyan.B)) { GradientStops = { new GradientStop(Colors.White, 0), new GradientStop(Cyan, 0.45), new GradientStop(Color.FromArgb(0, Cyan.R, Cyan.G, Cyan.B), 1) } },
-        };
-        AutomationProperties.SetName(core, "Talk to Jarvis");
-        return new Grid { Width = 160, Height = 160, HorizontalAlignment = HorizontalAlignment.Center, Background = Brushes.Transparent, Children = { outer, middle, inner, core } };
+            WindowState = WindowState.Normal;
+            (Left, Top, Width, Height) = (panel.Left, panel.Top, panel.Width, panel.Height);
+        }
+        Send("full", full);
     }
 
     // States: Listening, Thinking, Speaking, Standing by.
@@ -84,22 +90,36 @@ internal sealed class JarvisPanel : Window
     {
         hide.Stop();
         Current = name;
-        state.Text = string.Join(" ", name.ToUpperInvariant().ToCharArray()); // letter-spaced label
-        if (name == "Listening") { heard.Text = ""; said.Text = ""; }
-        if (detail is not null) said.Text = detail;
+        Send("state", name);
+        if (name == "Listening") { Send("heard", ""); Send("said", ""); }
+        if (detail is not null) Send("said", detail);
         if (name is "Standing by" or "Thinking") Level(0);
         Reveal();
     }
 
-    public void Heard(string text) => heard.Text = "“" + text + "”";
+    public void Heard(string text) => Send("heard", text);
 
-    public void Level(double level)
-    {
-        var scale = 1 + Math.Min(0.6, level * 6);
-        pulse.ScaleX = pulse.ScaleY = scale;
-    }
+    public void Level(double level) => Send("level", level);
 
-    public void HideSoon() { hide.Stop(); hide.Start(); }
+    public void HideSoon() { hide.Stop(); if (!full) hide.Start(); }
 
     public void Reveal() { if (!IsVisible) Show(); }
+
+    // Latest value per key; sent as one message once the page is up.
+    private void Send(string key, object value)
+    {
+        pending[key] = value;
+        if (ready) Flush();
+    }
+
+    private void Flush()
+    {
+        if (pending.Count == 0 || web.CoreWebView2 is null) return;
+        web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(pending));
+        pending.Clear();
+    }
+
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int message, int wParam, int lParam);
 }

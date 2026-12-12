@@ -176,6 +176,23 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(jarvisServer, "Voice server address");
         var jarvisShare = new CheckBox { Content = Wrapped($"Let my other PCs use this PC's voice over Tailscale (port {VoicePort}, tailnet only)"), IsChecked = settings.JarvisShare };
         var engineInstall = new Button { Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        // Voice cloning: Fish Audio or Higgs Audio copy the voice in a short clip you choose; Whisper writes down what the clip says.
+        var cloneClip = new TextBox { Text = settings.JarvisClip, Margin = new Thickness(0, 4, 0, 6), ToolTip = "A clean 10 to 30 second recording of the voice Jarvis should copy (wav, mp3, m4a or flac). Blank uses the voice picked above." };
+        System.Windows.Automation.AutomationProperties.SetName(cloneClip, "Voice clip to clone");
+        var cloneText = new TextBox { Text = settings.JarvisClipText, Margin = new Thickness(0, 4, 0, 6), TextWrapping = TextWrapping.Wrap, MinHeight = 54, ToolTip = "Exactly what the clip says. Filled in for you; fix any wrong words." };
+        System.Windows.Automation.AutomationProperties.SetName(cloneText, "What the voice clip says");
+        var cloneNote = Note("Pick Fish Audio S1-mini (about 4 GB of graphics memory) or Higgs Audio v2 as the engine to hear the clone; Kokoro can't clone. One speaker, no music or background noise. Only clone a voice you have the right to use, like your own or one you have permission for.");
+        var cloneBrowse = new Button { Content = "Choose a voice clip\u2026", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        cloneBrowse.Click += async (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Voice clip for Jarvis", Filter = "Audio|*.wav;*.mp3;*.m4a;*.flac;*.ogg" };
+            if (dialog.ShowDialog(this) != true) return;
+            cloneClip.Text = dialog.FileName;
+            cloneBrowse.IsEnabled = false; cloneText.Text = "Listening to the clip\u2026";
+            try { cloneText.Text = (await TranscribeAsync(await Task.Run(() => ClipPcm(dialog.FileName, 16000)))).Trim(); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or System.Runtime.InteropServices.COMException or ArgumentException) { cloneText.Text = ""; cloneNote.Text = "That clip couldn't be read: " + ex.Message; }
+            cloneBrowse.IsEnabled = true;
+        };
         void ShowEngine()
         {
             var picked = VoiceEngines.First(v => v.Name == (string)jarvisEngine.SelectedItem);
@@ -215,7 +232,7 @@ public partial class MainWindow
                 LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null,
                 CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true,
                 Jarvis = jarvisOn.IsChecked == true, JarvisVoice = JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)],
-                JarvisEngine = engineOf[(string)jarvisEngine.SelectedItem], JarvisServer = jarvisServer.Text.Trim(), JarvisShare = jarvisShare.IsChecked == true,
+                JarvisEngine = engineOf[(string)jarvisEngine.SelectedItem], JarvisServer = jarvisServer.Text.Trim(), JarvisShare = jarvisShare.IsChecked == true, JarvisClip = cloneClip.Text.Trim(), JarvisClipText = cloneText.Text.Trim(),
                 LocalServers = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(u => LocalServers.Parse(u) is not null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } urls ? urls : null };
             LocalServers.Urls = settings.LocalServers ?? [];
             settings = applyLlm(settings);
@@ -405,7 +422,8 @@ public partial class MainWindow
             Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
 
         Section(Page("Jarvis", "", () => jarvisOn.IsChecked == true ? $"On, {jarvisVoice.SelectedItem} voice" : "Off"), "Voice assistant", jarvisOn, new TextBlock { Text = "Voice" }, jarvisVoice, jarvisTest, jarvisNote,
-            new TextBlock { Text = "Voice engine" }, jarvisEngine, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare);
+            new TextBlock { Text = "Voice engine" }, jarvisEngine, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare,
+            new TextBlock { Text = "Clone a voice (optional)" }, cloneClip, cloneBrowse, new TextBlock { Text = "What the clip says" }, cloneText, cloneNote);
         Section(Page("Updates", "", () => $"{BuildLabel}, update notices {OnOff(notify)}"), "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
 
         var loginsPage = Page("Saved logins", "", () => Vault.Load(store).Count is > 0 and var n ? $"{n} saved" : "None saved");

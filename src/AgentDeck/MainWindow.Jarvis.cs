@@ -47,7 +47,7 @@ public partial class MainWindow
             {
                 if (!IsWake(e.Result)) return;
                 var said = WakeAudio(e.Result.Audio);
-                Dispatcher.BeginInvoke(() => _ = WakeAsync(said));
+                Dispatcher.BeginInvoke(() => Wake(said));
             };
             engine.RecognizeAsync(RecognizeMode.Multiple);
             wake = engine;
@@ -92,7 +92,23 @@ public partial class MainWindow
         catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException or IOException) { return null; }
     }
 
-    private void JarvisClick(object sender, RoutedEventArgs e) => _ = WakeAsync(null);
+    private void JarvisClick(object sender, RoutedEventArgs e)
+    {
+        if (System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift)) { if (!ShowJarvis().FullScreen) jarvisUi!.ToggleFullScreen(); return; } // Shift+click: full screen
+        Wake(null);
+    }
+
+    // Top of every Jarvis turn: a failure shows in the HUD and the status line instead of vanishing in a dropped task.
+    private async void Wake(byte[]? said)
+    {
+        try { await WakeAsync(said); }
+        catch (Exception ex)
+        {
+            jarvisListening = jarvisWorking = false;
+            ComposerStatus.Text = "Jarvis hit a problem: " + ShortError(ex);
+            jarvisUi?.State("Standing by", "Something went wrong. Details are in the status line.");
+        }
+    }
 
     internal async Task WakeAsync(byte[]? said)
     {
@@ -147,6 +163,7 @@ public partial class MainWindow
         if (ActiveAgent is null) AgentPick.SelectedItem = SmartRouting; // a saved agent you picked stays in charge; otherwise smart routing decides
         jarvisWorking = true;
         ui.State("Thinking", "Working on it…");
+        _ = SayAsync(Acknowledge(command)); // speak right away; the real answer follows when the run finishes
         try
         {
             Prompt.Text = command;
@@ -156,6 +173,10 @@ public partial class MainWindow
         var reply = log.Skip(before).LastOrDefault(e => e.Author != "You")?.Text;
         await SayAsync(reply is null ? ComposerStatus.Text is { Length: > 0 } status ? status : "That didn't start. Have a look at the chat." : Spoken(reply));
     }
+
+    // A short spoken "got it" so a long agent run never starts in silence.
+    internal static string Acknowledge(string command) =>
+        Regex.IsMatch(command, @"^(what|who|when|where|why|how|is|are|do|does|can|could|should)\b", RegexOptions.IgnoreCase) ? "One moment, let me check." : "On it.";
 
     // Reply text to read aloud: no markdown or code, first part only; the full answer stays in the chat.
     internal static string Spoken(string reply)
@@ -254,8 +275,15 @@ public partial class MainWindow
         var picked = voice ?? settings.JarvisVoice;
         if (!JarvisVoices.Contains(picked)) picked = JarvisVoices[0];
         // A big voice (Fish or Higgs) when one is picked and its server answers; else Kokoro; else the Windows voice.
-        Task<byte[]> Render(string sentence) => Task.Run(async () => await ServerVoiceAsync(sentence, picked)
-            ?? (model is not null ? await model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(picked)) : WindowsVoice(sentence)));
+        Task<byte[]> Render(string sentence) => Task.Run(async () =>
+        {
+            if (await ServerVoiceAsync(sentence, picked) is { } server) return server;
+            if (model is not null)
+                try { return await model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(picked)); }
+                catch (Exception ex) // any Kokoro failure (a missing voices folder left him mute) still has to speak
+                { _ = Dispatcher.BeginInvoke(() => ComposerStatus.Text = "Kokoro couldn't speak (" + ex.Message + "), so Jarvis is using the Windows voice."); }
+            return WindowsVoice(sentence);
+        });
         try
         {
             var next = sentences.Length > 0 ? Render(sentences[0]) : null;
@@ -305,7 +333,7 @@ public partial class MainWindow
     private JarvisPanel ShowJarvis()
     {
         if (jarvisUi is { IsLoaded: true }) { jarvisUi.Reveal(); return jarvisUi; }
-        jarvisUi = new JarvisPanel(() => _ = WakeAsync(null), () => { StopVoice(); jarvisUi = null; });
+        jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null), () => { StopVoice(); jarvisUi = null; });
         jarvisUi.Show();
         return jarvisUi;
     }
