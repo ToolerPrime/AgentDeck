@@ -66,6 +66,7 @@ internal sealed class JarvisPanel : Window
                         case "close": Close(); break;
                         case "full": ToggleFullScreen(); break;
                         case "mute": mute(); break;
+                        case "calendar": _ = SendCalendarAsync(); break;
                         case "drag" when !full: ReleaseCapture(); _ = SendMessage(new WindowInteropHelper(this).Handle, 0xA1, 2, 0); break; // drag by the caption
                     }
                 };
@@ -134,6 +135,9 @@ internal sealed class JarvisPanel : Window
         var sample = await JarvisFeeds.SampleAsync();
         if (full) Send("feeds", sample);
     }
+
+    // The HUD calendar panel asks for events when it opens; its Google Calendar sync runs on the person's Composio.
+    private async Task SendCalendarAsync() => Send("calendar", await JarvisCalendar.SampleAsync(CancellationToken.None));
 
     public void Asleep(bool asleep) => Send("asleep", asleep);
 

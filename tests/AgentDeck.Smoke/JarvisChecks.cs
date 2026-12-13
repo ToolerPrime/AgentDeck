@@ -60,6 +60,11 @@ internal static class JarvisChecks
         var hud = Source(@"Jarvis\hud.html");
         Require(hud.Contains("feedsIn(m.feeds)") && hud.Contains("send(\"settings\")") && hud.Contains("\"lock\"") && Source("JarvisPanel.cs").Contains("message.StartsWith(\"run:\"")
             && Source("MainWindow.Jarvis.cs").Contains("JarvisMenu,") && JarvisFeeds.Watchlist.Length == 5, "Full screen Jarvis shows weather, stocks and news, and its command ring and gear reach AgentDeck");
+        Require(hud.Contains("function openPanel(") && hud.Contains("\"panel:calendar\"") && hud.Contains("\"panel:weather\"") && hud.Contains("\"panel:stocks\"")
+            && hud.Contains("\"panel:news\"") && hud.Contains("\"panel:map\"") && hud.Contains("if (m.calendar) calIn(m.calendar)") && Source("JarvisPanel.cs").Contains("case \"calendar\":"),
+            "Command-ring buttons open real HUD panels (weather, markets, news, map) and the calendar");
+        Require(System.Text.Json.JsonSerializer.Serialize(JarvisCalendar.SampleAsync(default).GetAwaiter().GetResult()).Contains("Composio"),
+            "Calendar syncs Google Calendar through Composio, with a clear note to connect it when it isn't");
         Require(MainWindow.Acknowledge("what's on my calendar") == "One moment, let me check." && MainWindow.Acknowledge("open the Compr repo") == "On it.", "Jarvis answers right away while the run works");
         Require(new Settings() is { JarvisClip: "", JarvisClipText: "" } && Source("MainWindow.Voices.cs").Contains("settings.JarvisClip"), "Voice cloning is off until a clip is chosen");
 

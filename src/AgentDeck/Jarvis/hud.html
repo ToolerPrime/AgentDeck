@@ -58,6 +58,32 @@
   .pstocks polyline.up, .pstocks .up { stroke: #34d399; color: #34d399; } .pstocks polyline.down, .pstocks .down { stroke: #f87171; color: #f87171; }
   .pnews div { padding: 11px 0; border-bottom: 1px solid rgba(34,211,238,.1); line-height: 1.5; }
   .pnews div:first-child { font-size: 17px; color: #fff; }
+  .pcal { display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px; height: 100%; }
+  .calhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .calhead b { color: #fff; font-size: 16px; letter-spacing: .06em; font-weight: 500; }
+  .calhead button { background: none; border: 1px solid rgba(34,211,238,.3); color: var(--ice); width: 30px; height: 30px; border-radius: 7px; cursor: pointer; font-size: 16px; }
+  .calhead button:hover { background: rgba(34,211,238,.12); }
+  .caldow { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; color: var(--dim); font-size: 10px; letter-spacing: .14em; text-align: center; margin-bottom: 4px; }
+  .calcells { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .calcells .cell { position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; background: rgba(34,211,238,.05); border: 1px solid transparent; border-radius: 7px; color: var(--ink); cursor: pointer; font-variant-numeric: tabular-nums; }
+  .calcells .cell:hover { background: rgba(34,211,238,.14); }
+  .calcells .cell.out { color: rgba(232,246,255,.28); }
+  .calcells .cell.today { border-color: rgba(34,211,238,.6); color: var(--ice); }
+  .calcells .cell.sel { background: rgba(34,211,238,.26); color: #fff; }
+  .calcells .cell i { position: absolute; bottom: 5px; width: 4px; height: 4px; border-radius: 50%; background: var(--ice); }
+  .calside { border-left: 1px solid rgba(34,211,238,.14); padding-left: 22px; overflow: auto; }
+  .calday { color: #fff; font-size: 15px; margin-bottom: 4px; }
+  .calnote { color: var(--dim); font-size: 11px; margin-bottom: 12px; line-height: 1.5; }
+  .calevs .ev { display: flex; gap: 12px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid rgba(34,211,238,.1); }
+  .calevs .ev .t { color: var(--ice); font-size: 11px; min-width: 62px; font-variant-numeric: tabular-nums; }
+  .calevs .ev.task span:nth-child(2) { flex: 1; }
+  .calevs .ev.task button { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 15px; }
+  .calevs .ev.task button:hover { color: #f87171; }
+  .calempty { color: var(--dim); padding: 14px 0; }
+  .caladd { display: flex; gap: 6px; margin-top: 14px; }
+  .caladd input { background: rgba(34,211,238,.06); border: 1px solid rgba(34,211,238,.2); border-radius: 6px; color: var(--ink); padding: 7px 9px; font: inherit; }
+  .caladd input[type=time] { width: 96px; } .caladd input[placeholder] { flex: 1; min-width: 0; }
+  .caladd button { background: rgba(34,211,238,.16); border: 1px solid rgba(34,211,238,.4); color: var(--ice); border-radius: 6px; padding: 0 12px; cursor: pointer; }
   .dash { display: none; position: fixed; top: 12vh; width: min(330px, 21vw); padding: 14px 16px; border: 1px solid rgba(34, 211, 238, .16); border-radius: 10px;
           background: rgba(0, 16, 24, .55); font-variant-numeric: tabular-nums; }
   .full.pulsing .dash { display: block; }
@@ -373,6 +399,7 @@ function apply(m){
     b.title = m.asleep ? "Not listening. Click to listen for \u201CJarvis\u201D again" : "Stop listening for \u201CJarvis\u201D"; b.setAttribute("aria-label", b.title); }
   if (m.pulse) dash(m.pulse);
   if (m.feeds) feedsIn(m.feeds);
+  if (m.calendar) calIn(m.calendar);
 }
 if (host) host.addEventListener("message", (e) => apply(typeof e.data === "string" ? JSON.parse(e.data) : e.data));
 window.jarvis = apply; // for previews without AgentDeck
@@ -439,7 +466,7 @@ const COMMANDS = [
   ["News", "panel:news", G('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>')],
   ["Markets", "panel:stocks", G('<path d="M4 18L9 12l3 3 7-8"/><path d="M15 7h4v4"/>')],
   ["Map", "panel:map", G('<path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>')],
-  ["Calendar", "run:What's on my calendar today?", G('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>')],
+  ["Calendar", "panel:calendar", G('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>')],
   ["Weather", "panel:weather", G('<path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11-1 4 4 0 0 0 1 9z"/>')],
   ["Music", "run:Play some music in the browser", G('<path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/>')],
   ["YouTube", "run:Open YouTube in the browser", G('<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M10 9.5v5l4-2.5z"/>')],
@@ -517,14 +544,61 @@ const PANELS = {
     return `<div class="pnews">` + n.map((h) => `<div>${esc(h)}</div>`).join("") + `</div>`; } },
   map: { label: "Map", flush: true, icon: G('<path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>'), build(){
     return `<iframe title="Map" referrerpolicy="no-referrer" src="https://www.openstreetmap.org/export/embed.html?bbox=-98.70,29.30,-98.30,29.65&amp;layer=mapnik"></iframe>`; } },
+  calendar: { label: "Calendar", icon: G('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>'),
+    build(){ return `<div class="pcal"><div id="calGrid"></div><div class="calside" id="calSide"></div></div>`; },
+    init(){ const now = new Date(); calView = { y: now.getFullYear(), m: now.getMonth(), sel: dkey(now) }; calNote = "Syncing your calendar…"; calRender(); send("calendar"); } },
 };
 function fillPanel(){ const p = PANELS[panelId]; if (p) $("panelBody").innerHTML = p.build(); }
 function openPanel(id){ const p = PANELS[id]; if (!p) { send("run:open " + id); return; } panelId = id;
   $("panelTitle").textContent = p.label; $("panelIcon").innerHTML = p.icon; $("panelBody").className = "pb" + (p.flush ? " flush" : "");
-  fillPanel(); document.body.classList.add("panel"); }
+  fillPanel(); document.body.classList.add("panel"); if (p.init) p.init(); }
 function closePanel(){ document.body.classList.remove("panel"); panelId = null; $("panelBody").innerHTML = ""; }
 $("panelClose").addEventListener("click", closePanel);
 addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("panel")) { e.stopPropagation(); closePanel(); } }, true);
+
+// Calendar: real Google Calendar events (the host fetches them over the person's Composio) plus local quick-tasks kept here.
+let calView = null, calEvents = {}, calNote = null;
+let calTasks = (() => { try { return JSON.parse(localStorage.getItem("jarvis.cal.tasks") || "{}"); } catch (e) { return {}; } })();
+const dkey = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+function calSaveTasks(){ try { localStorage.setItem("jarvis.cal.tasks", JSON.stringify(calTasks)); } catch (e) {} }
+function calIn(c){ calEvents = {}; (c.events || []).forEach((e) => { const k = String(e.start || "").slice(0, 10); if (k) (calEvents[k] = calEvents[k] || []).push(e); });
+  calNote = c.note || null; if (panelId === "calendar") calRender(); }
+function calRender(){
+  const grid = $("calGrid"); if (!grid || !calView) return;
+  const { y, m } = calView, first = new Date(y, m, 1), start = new Date(y, m, 1 - first.getDay()), today = dkey(new Date());
+  const dow = ["S", "M", "T", "W", "T", "F", "S"].map((d) => `<span>${d}</span>`).join("");
+  let cells = "";
+  for (let i = 0; i < 42; i++){ const d = new Date(start); d.setDate(start.getDate() + i); const k = dkey(d);
+    const out = d.getMonth() !== m, has = (calEvents[k] && calEvents[k].length) || (calTasks[k] && calTasks[k].length);
+    cells += `<button class="cell${out ? " out" : ""}${k === today ? " today" : ""}${k === calView.sel ? " sel" : ""}" data-day="${k}">${d.getDate()}${has ? "<i></i>" : ""}</button>`; }
+  grid.innerHTML = `<div class="calhead"><button data-cal="-1" aria-label="Previous month">‹</button>`
+    + `<b>${first.toLocaleString(undefined, { month: "long", year: "numeric" })}</b>`
+    + `<button data-cal="1" aria-label="Next month">›</button></div><div class="caldow">${dow}</div><div class="calcells">${cells}</div>`;
+  calSide();
+}
+function calSide(){
+  const side = $("calSide"); if (!side || !calView) return;
+  const k = calView.sel, d = new Date(k + "T00:00:00");
+  const fmt = (iso, allDay) => allDay ? "All day" : new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const evs = (calEvents[k] || []).slice().sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  const tasks = calTasks[k] || [];
+  const body = evs.map((e) => `<div class="ev"><span class="t">${esc(fmt(e.start, e.allDay))}</span><span>${esc(e.title || "(busy)")}</span></div>`).join("")
+    + tasks.map((t, i) => `<div class="ev task"><span class="t">${esc(t.time || "")}</span><span>${esc(t.text)}</span><button data-del="${i}" aria-label="Remove task">×</button></div>`).join("");
+  side.innerHTML = `<div class="calday">${d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div>`
+    + (calNote ? `<div class="calnote">${esc(calNote)}</div>` : "")
+    + `<div class="calevs">${body || '<div class="calempty">Nothing scheduled</div>'}</div>`
+    + `<form class="caladd"><input id="calTime" type="time" aria-label="Task time"><input id="calText" placeholder="Add a task" aria-label="Task text" maxlength="120"><button type="submit">Add</button></form>`;
+}
+$("panelBody").addEventListener("click", (e) => {
+  if (panelId !== "calendar") return;
+  const nav = e.target.closest("[data-cal]"); if (nav){ calView.m += +nav.dataset.cal; if (calView.m < 0){ calView.m = 11; calView.y--; } else if (calView.m > 11){ calView.m = 0; calView.y++; } calRender(); return; }
+  const day = e.target.closest("[data-day]"); if (day){ calView.sel = day.dataset.day; calRender(); return; }
+  const del = e.target.closest("[data-del]"); if (del){ (calTasks[calView.sel] || []).splice(+del.dataset.del, 1); if (!(calTasks[calView.sel] || []).length) delete calTasks[calView.sel]; calSaveTasks(); calRender(); } });
+$("panelBody").addEventListener("submit", (e) => {
+  e.preventDefault(); if (panelId !== "calendar") return;
+  const text = $("calText").value.trim(); if (!text) return;
+  (calTasks[calView.sel] = calTasks[calView.sel] || []).push({ time: $("calTime").value, text });
+  calTasks[calView.sel].sort((a, b) => String(a.time).localeCompare(String(b.time))); calSaveTasks(); calRender(); });
 addEventListener("keydown", (e) => { if ((e.key === "g" || e.key === "G") && !/^(input|textarea)$/i.test(e.target.tagName)) globe(); });
 $("mute").addEventListener("click", () => send("mute"));
 $("menu").addEventListener("click", () => toggleMenu());
