@@ -68,6 +68,23 @@ var tools = new JsonArray
         ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
         ["description"] = "List installed local Ollama models and their reported capabilities (completion, vision, tools, thinking).",
         ["inputSchema"] = JsonNode.Parse("""{"type":"object","properties":{}}""")
+    },
+    new JsonObject
+    {
+        ["name"] = "jarvis_api",
+        ["annotations"] = JsonNode.Parse("""{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}"""),
+        ["description"] = "Call the Jarvis V5 assistant's local backend, which AgentDeck runs as a localhost sidecar, to use any of its " +
+            "capabilities: web search, weather, geocode, news, stock quotes, memory (remember/recall/forget), system stats, installed apps and " +
+            "media control, automations, document ingestion, image generation, presentations, Home Assistant, 3D printers, CNC, CAD, security " +
+            "cameras and more. Each is an HTTP route under /api. GET reads; POST acts (some actions control real hardware). Start with GET " +
+            "/api/host-check. Needs the Jarvis app installed; set the JARVIS_BUNDLE environment variable if its bundle is not found automatically.",
+        ["inputSchema"] = JsonNode.Parse("""
+            {"type":"object","properties":{
+              "route":{"type":"string","description":"API path, e.g. /api/web-search, /api/memory, /api/system-stats."},
+              "method":{"type":"string","description":"HTTP method: GET (default), POST, etc."},
+              "body":{"type":["object","string"],"description":"JSON request body for POST/PUT, as an object or a JSON string."}},
+             "required":["route"]}
+            """)
     }
 };
 
@@ -148,6 +165,21 @@ async Task<JsonObject> CallAsync(JsonNode? call)
             var lines = McpAgents.Describe(settings, local, chain);
             return Text(string.Join("\n", lines) + $"\n\nDelegation depth {chain.Depth} of {DelegationChain.MaxDepth}" +
                 (chain.Visited.Length > 0 ? $"; already on this job: {string.Join(" > ", chain.Visited)}" : "") + (chain.LocalOnly ? "; local models only" : "") + ".");
+        }
+        if (name == "jarvis_api")
+        {
+            var route = args["route"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(route)) return Text("route is required, e.g. /api/web-search.", true);
+            var httpMethod = args["method"]?.GetValue<string>() ?? "GET";
+            var body = args["body"] switch
+            {
+                JsonValue v when v.TryGetValue<string>(out var s) => s,
+                JsonNode n => n.ToJsonString(),
+                _ => null
+            };
+            var (status, text) = await JarvisBridge.CallAsync(route!, httpMethod, body, timeout.Token);
+            var trimmed = text.Length > 60000 ? text[..60000] + "\n…(truncated)" : text;
+            return Text($"HTTP {status}\n{trimmed}", status >= 400);
         }
         if (name is not ("delegate_local" or "delegate_task"))
             return Text($"Unknown tool '{name}'.", true);

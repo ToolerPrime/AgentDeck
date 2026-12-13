@@ -28,6 +28,11 @@
   .said { font-size: 15px; line-height: 1.45; color: var(--ink); max-width: 62ch; justify-self: center; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; text-wrap: pretty; }
   /* Full screen: bigger type, the core takes the middle of the room. */
   /* Full screen dashboard: live PC readings from AgentDeck (pulse), left column. */
+  #globeView { display: none; position: fixed; inset: 7vh 5vw 7vh 5vw; z-index: 6; pointer-events: auto; border: 1px solid rgba(34, 211, 238, .3); border-radius: 12px; overflow: hidden; background: #02060b; box-shadow: 0 24px 90px rgba(0, 0, 0, .6); }
+  body.globe #globeView { display: block; }
+  #globeView iframe { width: 100%; height: 100%; border: 0; display: block; position: relative; z-index: 1; background: #02060b; }
+  #globeView .hint { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: var(--ice); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
+  #globeClose { position: absolute; top: 10px; right: 10px; z-index: 2; }
   .dash { display: none; position: fixed; top: 12vh; width: min(330px, 21vw); padding: 14px 16px; border: 1px solid rgba(34, 211, 238, .16); border-radius: 10px;
           background: rgba(0, 16, 24, .55); font-variant-numeric: tabular-nums; }
   .full.pulsing .dash { display: block; }
@@ -41,6 +46,7 @@
   .logo { display: none; align-items: center; gap: 10px; }
   .full .logo { display: flex; } .full .brand { display: none; }
   .logo > span { font-size: 13px; letter-spacing: .5em; font-weight: 600; color: #9cc7d6; }
+  .logo > .brandlogo { height: 16px; width: auto; display: block; filter: drop-shadow(0 0 6px rgba(34, 211, 238, .55)); }
   /* The badge: glowing rings that tilt and turn in 3D around a fixed name plate. */
   .badge { --c: 34, 211, 238; position: relative; width: 92px; height: 92px; perspective: 260px; flex: none; }
   .badge i { position: absolute; border-radius: 50%; transform-style: preserve-3d; }
@@ -54,6 +60,31 @@
   @keyframes rock { from { transform: rotateX(18deg) rotateY(-22deg); } to { transform: rotateX(-14deg) rotateY(24deg); } }
   @keyframes flip { from { transform: rotateY(-55deg) rotateZ(0); } to { transform: rotateY(55deg) rotateZ(180deg); } }
   @media (prefers-reduced-motion: reduce) { .badge i { animation: none; } }
+  /* boot intro: Jarvisdesktop-style startup sweep + power-on */
+  @keyframes boot-scan { 0% { transform: translateY(-7vh); opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { transform: translateY(107vh); opacity: 0; } }
+  @keyframes boot-fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes boot-core { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: scale(1); } }
+  .scanline { display: none; position: fixed; left: 0; right: 0; top: 0; height: 2px; z-index: 8; pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(34, 211, 238, .95) 18%, rgba(34, 211, 238, .95) 82%, transparent);
+    box-shadow: 0 0 22px 3px rgba(34, 211, 238, .6); }
+  .booting .scanline { display: block; animation: boot-scan 1.5s cubic-bezier(.4, 0, .2, 1) forwards; }
+  .booting #gl { animation: boot-core 1.3s ease both; }
+  .booting .frame { animation: boot-fade .8s ease .5s both; }
+  .booting .top { animation: boot-fade .7s ease .7s both; }
+  .booting .mark { animation: boot-fade .9s ease .55s both; }
+  .booting .text { animation: boot-fade .7s ease .9s both; }
+  .booting .dash { animation: boot-fade .8s ease 1s both; }
+  /* boot charge overlay: CORE % climb + systems-online log */
+  @keyframes boot-hold { 0%, 66% { opacity: 1; } 100% { opacity: 0; } }
+  .boot { display: none; position: fixed; inset: 0; z-index: 7; pointer-events: none; font-family: "Bahnschrift", "Segoe UI", sans-serif; }
+  .booting .boot { display: block; animation: boot-hold 2.1s ease forwards; }
+  .bootcore { position: fixed; left: 50%; top: calc(50% + 13vmin); transform: translateX(-50%); font-size: 1.5vmin; font-weight: 600; letter-spacing: .5em; color: var(--ice); text-shadow: 0 0 10px rgba(34, 211, 238, .6); white-space: nowrap; }
+  .bootcore b { font-variant-numeric: tabular-nums; }
+  .bootlog { position: fixed; left: 34px; bottom: 7vh; display: grid; gap: .7vmin; font-size: 1.05vmin; font-weight: 600; letter-spacing: .32em; color: var(--dim); }
+  .bootlog span { opacity: 0; animation: boot-fade .4s ease forwards; }
+  .bootlog span::after { content: "  ONLINE"; color: var(--ice); }
+  .bootlog span:nth-child(1) { animation-delay: .2s; } .bootlog span:nth-child(2) { animation-delay: .45s; }
+  .bootlog span:nth-child(3) { animation-delay: .7s; } .bootlog span:nth-child(4) { animation-delay: .95s; } .bootlog span:nth-child(5) { animation-delay: 1.2s; }
   .now { display: none; margin-left: auto; margin-right: 18px; font: 500 13px/1 "Bahnschrift", "Segoe UI", sans-serif; letter-spacing: .24em; color: #5f9fb3; font-variant-numeric: tabular-nums; }
   .now b { margin-left: 1.6em; color: var(--ink); font-weight: 600; }
   .full .now { display: block; }
@@ -61,11 +92,11 @@
   .hint { display: none; font-size: 11px; letter-spacing: .36em; color: var(--dim); }
   .standby .state { justify-self: center; padding: 13px 26px; border: 1px solid rgba(34, 211, 238, .45); background: rgba(0, 16, 24, .75); box-shadow: 0 0 18px rgba(0, 0, 0, .6); }
   .standby .hint { display: block; }
-  .wordmark { font-family: "Arial Black", "Segoe UI Black", sans-serif; font-weight: 900; font-style: italic; letter-spacing: .02em; }
-  .mark { display: none; position: fixed; left: 50%; top: calc(50% - 9vmin); transform: translate(-50%, -50%) scaleX(1.18); pointer-events: none; text-align: center;
+  .wordmark { font-family: "Arial Black", "Segoe UI Black", sans-serif; font-weight: 900; font-style: normal; letter-spacing: .09em; }
+  .mark { display: none; position: fixed; left: 50%; top: calc(50% - 9vmin); transform: translate(-50%, -50%) scaleX(1.04); pointer-events: none; text-align: center;
           font-size: 6.6vmin; line-height: 1; color: #f6feff; -webkit-text-stroke: .04vmin rgba(0, 8, 12, .6);
           text-shadow: 0 .35vmin 0 rgba(0, 8, 12, .55), 0 0 14px rgba(0, 8, 12, .95), 0 0 32px rgba(34, 211, 238, .85); }
-  .mark small { display: block; margin-top: 1.1vmin; font-family: "Bahnschrift", "Segoe UI", sans-serif; font-style: normal; font-size: 1.2vmin; font-weight: 600; letter-spacing: .5em; color: var(--ink); -webkit-text-stroke: 0; text-shadow: 0 0 6px #000, 0 0 12px #000; }
+  .mark small { display: block; margin-top: 1.4vmin; font-family: "Bahnschrift", "Segoe UI", sans-serif; font-style: normal; font-size: 1.3vmin; font-weight: 600; letter-spacing: .46em; color: var(--ice); -webkit-text-stroke: 0; text-shadow: 0 0 6px #000, 0 0 12px rgba(34, 211, 238, .4); }
   .full .mark { display: block; }
   .big { font-size: clamp(60px, 6.4vw, 124px); font-weight: 300; line-height: 1; letter-spacing: .02em; color: var(--ink); text-shadow: 0 0 24px rgba(34, 211, 238, .35); display: flex; align-items: flex-start; }
   .big .colon { color: var(--ice); opacity: .7; } .big sup { font-size: .2em; margin: .35em 0 0 .3em; color: var(--ice); }
@@ -122,16 +153,22 @@
 </head>
 <body class="standby">
 <canvas id="gl" aria-hidden="true"></canvas>
+<div class="scanline" aria-hidden="true"></div>
+<div class="boot" id="boot" aria-hidden="true">
+  <div class="bootlog"><span>NEURAL INTERFACE</span><span>ENVIRONMENTAL SENSORS</span><span>THREAT ASSESSMENT</span><span>SECURE UPLINK</span><span>VOICE SYNTHESIS</span></div>
+  <div class="bootcore">CORE <b id="bootpct">0</b>%</div>
+</div>
 <div class="hud" id="hud">
   <div class="top" id="top">
     <span class="brand">J.A.R.V.I.S.</span>
-<span class="logo" aria-label="J.A.R.V.I.S."><span class="badge" aria-hidden="true"><i class="r1"></i><i class="r2"></i><i class="r3"></i><i class="r4"></i><b>J.A.R.V.I.S.</b></span><span>J.A.R.V.I.S</span></span>
+<span class="logo" aria-label="J.A.R.V.I.S."><span class="badge" aria-hidden="true"><i class="r1"></i><i class="r2"></i><i class="r3"></i><i class="r4"></i><b>J.A.R.V.I.S.</b></span><img class="brandlogo" src="assets/jarvis-logo.png" alt="J.A.R.V.I.S."></span>
     <span class="now" id="now"></span>
     <span class="tools">
       <button id="menu" type="button" aria-label="Command ring (M)" title="Command ring (M)" aria-pressed="false"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5"/></svg></button>
 <button id="mute" type="button" aria-label="Stop listening for Jarvis" title="Stop listening for &ldquo;Jarvis&rdquo;" aria-pressed="false"><svg viewBox="0 0 14 14"><path d="M7 1.5a2 2 0 0 1 2 2v3a2 2 0 0 1-4 0v-3a2 2 0 0 1 2-2zM3 6.5a4 4 0 0 0 8 0M7 10.5V13"/><path class="slash" d="M1.5 1.5l11 11"/></svg></button>
       <button id="copy" type="button" hidden aria-label="Copy the call transcript" title="Copy transcript"><svg viewBox="0 0 14 14"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M2 10V2h8"/></svg></button>
       <button id="keep" type="button" hidden aria-label="Add the call transcript to the chat" title="Add to chat"><svg viewBox="0 0 14 14"><path d="M7 2v10M2 7h10"/></svg></button>
+      <button id="globe" type="button" aria-label="Gods Eye View globe (G)" title="Gods Eye View (G)" aria-pressed="false"><svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="6"/><path d="M1 7h12M7 1c3 2.2 3 9.8 0 12M7 1C4 3.2 4 10.8 7 13"/></svg></button>
       <button id="full" type="button" aria-label="Full screen (F11)" title="Full screen (F11)"><svg viewBox="0 0 14 14"><path d="M1 5V1h4M9 1h4v4M13 9v4H9M5 13H1V9"/></svg></button>
       <button id="close" type="button" aria-label="Close Jarvis (Esc)" title="Close (Esc)"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </span>
@@ -145,7 +182,7 @@
   </div>
 </div>
 <svg class="frame" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M20 0H380L395 10H605L620 0H980L1000 20V420L993 440V560L1000 580V980L980 1000H620L605 990H395L380 1000H20L0 980V580L7 560V440L0 420V20Z"/></svg>
-<div class="mark wordmark" aria-hidden="true">J.A.R.V.I.S.<small>AGENTDECK INTELLIGENCE</small></div>
+<div class="mark wordmark" aria-hidden="true">J.A.R.V.I.S.<small>JUST A RATHER VERY INTELLIGENT SYSTEM</small></div>
 <div class="ring" id="ring"><svg class="spokes" id="spokes" aria-hidden="true"></svg></div>
 <button class="gear" id="gear" type="button" aria-label="Jarvis settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
 <section class="dash l feed wx" id="wx" aria-label="Weather"></section>
@@ -163,6 +200,11 @@
   <h2>Network</h2>
   <div class="legend"><span>In <b id="netIn"></b></span><span class="out">Out <b id="netOut"></b></span></div>
   <canvas id="net" aria-hidden="true"></canvas>
+</section>
+<section id="globeView" aria-label="Gods Eye View globe">
+  <div class="hint">Starting Gods Eye View&hellip;<br>If this stays blank, turn it on in Jarvis settings and install it.</div>
+  <button id="globeClose" type="button" aria-label="Close globe" title="Close globe (Esc)"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+  <iframe id="globeFrame" title="Gods Eye View" allow="fullscreen; xr-spatial-tracking" referrerpolicy="no-referrer"></iframe>
 </section>
 
 <script>
@@ -289,6 +331,7 @@ addEventListener("resize", resize); resize();
 // ---- State from AgentDeck ----------------------------------------------------------------------------------
 const MODES = { "Standing by": 0, "Listening": 1, "Thinking": 2, "Speaking": 3 };
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
+function runBoot(){ const el = $("bootpct"); if(!el) return; const dur = 1450, t0 = performance.now(); requestAnimationFrame(function tick(now){ const p = Math.min(1, (now - t0) / dur); el.textContent = Math.round(p * 100); if (p < 1 && document.body.classList.contains("booting")) requestAnimationFrame(tick); }); }
 let mode = 0, target = 0, level = 0, spin = 1;
 function apply(m){
   if (m.state !== undefined){ mode = MODES[m.state] ?? 0; document.body.classList.toggle("standby", mode === 0);$("state").textContent = m.state.toUpperCase().split("").map((c) => c === " " ? "\u2003" : c).join(" "); }
@@ -296,7 +339,7 @@ function apply(m){
   if (m.said !== undefined) $("said").textContent = m.said;
   if (m.turns !== undefined) { $("copy").hidden = $("keep").hidden = !m.turns; }
   if (m.level !== undefined) target = Math.min(1, m.level * 6);
-  if (m.full !== undefined) { document.body.classList.toggle("full", !!m.full); if (!m.full) { document.body.classList.remove("pulsing"); toggleMenu(false); } }
+  if (m.full !== undefined) { const wasFull = document.body.classList.contains("full"); document.body.classList.toggle("full", !!m.full); if (m.full && !wasFull && !calm.matches) { document.body.classList.add("booting"); runBoot(); setTimeout(() => document.body.classList.remove("booting"), 2200); } if (!m.full) { document.body.classList.remove("pulsing"); toggleMenu(false); } }
   if (m.asleep !== undefined){ const b = $("mute"); b.setAttribute("aria-pressed", m.asleep ? "true" : "false");
     b.title = m.asleep ? "Not listening. Click to listen for \u201CJarvis\u201D again" : "Stop listening for \u201CJarvis\u201D"; b.setAttribute("aria-label", b.title); }
   if (m.pulse) dash(m.pulse);
@@ -409,6 +452,19 @@ $("close").addEventListener("click", () => send("close"));
 $("copy").addEventListener("click", () => send("copy"));
 $("keep").addEventListener("click", () => send("keep"));
 $("full").addEventListener("click", () => send("full"));
+const globe = (on) => {
+  const show = on === undefined ? !document.body.classList.contains("globe") : on;
+  const frame = $("globeFrame");
+  // ?embed=1 is the globe's framable "embed mode"; the server allows our origin only for that document.
+  if (show && !frame.getAttribute("src")) frame.src = "http://127.0.0.1:" + 4173 + "/?embed=1";
+  document.body.classList.toggle("globe", show);
+  $("globe").setAttribute("aria-pressed", show ? "true" : "false");
+};
+$("globe").addEventListener("click", () => globe());
+$("globeClose").addEventListener("click", () => globe(false));
+// Esc closes the globe first (capture), so it doesn't also close Jarvis.
+addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("globe")) { e.stopPropagation(); globe(false); } }, true);
+addEventListener("keydown", (e) => { if ((e.key === "g" || e.key === "G") && !/^(input|textarea)$/i.test(e.target.tagName)) globe(); });
 $("mute").addEventListener("click", () => send("mute"));
 $("menu").addEventListener("click", () => toggleMenu());
 $("gear").addEventListener("click", () => send("settings"));

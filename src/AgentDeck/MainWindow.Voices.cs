@@ -22,6 +22,7 @@ public partial class MainWindow
         new("fish-s1-mini", "Fish Audio S1-mini", "0.5B. Needs about 4 GB of graphics memory and a free Hugging Face read token saved as HF_TOKEN under API keys, after you accept the model's license on huggingface.co/fishaudio/s1-mini. Downloads about 4 GB."),
         new("fish-s2-pro", "Fish Audio S2 Pro", "4B, the most natural Fish voice. Needs a 16 GB+ graphics card. Downloads about 15 GB."),
         new("higgs-v2", "Higgs Audio v2", "3B, very expressive. Needs a 12 GB+ graphics card. Downloads about 14 GB."),
+        new("pocket-jarvis", "Pocket (Jarvis cloned voice)", "0.6B. The actual cloned Jarvis voice from Jarvis V5. Runs on CPU or any graphics card. Downloads about 220 MB."),
     ];
     private const int VoicePort = 7861;
     private string VoiceRoot => Path.Combine(data, "runtimes", "voice");
@@ -56,9 +57,14 @@ public partial class MainWindow
         var listen = $"{host}:{VoicePort}";
         string[] args = engine == "higgs-v2"
             ? [Path.Combine(AppContext.BaseDirectory, "Voice", "higgs_server.py"), "--checkpoints", checkpoints, "--listen", listen]
+            : engine == "pocket-jarvis"
+            ? [Path.Combine(AppContext.BaseDirectory, "Voice", "pocket_server.py"), "--checkpoints", Path.Combine(checkpoints, "pocket"),
+               "--voices", Path.Combine(AppContext.BaseDirectory, "Voice", "voices"), "--listen", listen]
             : ["tools/api_server.py", "--listen", listen, "--llama-checkpoint-path", Path.Combine(checkpoints, engine[5..]),
                "--decoder-checkpoint-path", Path.Combine(checkpoints, engine[5..], "codec.pth"), "--decoder-config-name", "modded_dac_vq", .. gpu == "cpu" ? new[] { "--device", "cpu" } : []];
-        var start = new ProcessStartInfo(python) { WorkingDirectory = Path.Combine(VoiceRoot, engine + "-source"), UseShellExecute = false, CreateNoWindow = true };
+        // Pocket ships its server as an absolute path and keeps no source tree, so it runs from the voice root.
+        var workdir = engine == "pocket-jarvis" ? VoiceRoot : Path.Combine(VoiceRoot, engine + "-source");
+        var start = new ProcessStartInfo(python) { WorkingDirectory = workdir, UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in args) start.ArgumentList.Add(arg);
         start.Environment["PYTHONUTF8"] = "1";
         start.Environment["HF_HUB_OFFLINE"] = "1"; // weights are already on disk; the server never phones home
@@ -128,7 +134,7 @@ public partial class MainWindow
         if (settings.JarvisEngine == "kokoro" || DateTime.UtcNow < voiceDownUntil) return null;
         try
         {
-            var reference = await VoiceReferenceAsync(voice);
+            var reference = settings.JarvisEngine == "pocket-jarvis" ? null : await VoiceReferenceAsync(voice); // Pocket speaks its saved clone; a reference clip would be ignored
             var body = JsonSerializer.Serialize(new Dictionary<string, object>
             {
                 ["text"] = sentence, ["format"] = "wav", ["use_memory_cache"] = "on",

@@ -34,6 +34,7 @@ public partial class MainWindow
     {
         JarvisButton.Visibility = settings.Jarvis ? Visibility.Visible : Visibility.Collapsed;
         ApplyVoiceServer();
+        ApplyGodsEyeServer();
         if (!settings.Jarvis) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); jarvisUi?.Close(); return; }
         _ = LoadVoiceAsync(null);
         if (wake is not null || jarvisAsleep) return;

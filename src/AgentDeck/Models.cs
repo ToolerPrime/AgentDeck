@@ -35,6 +35,8 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool AutoEscalation = true, int MaxFailedAttemptsPerAgent = 2, int MaxTotalAttempts = 4, string[]? LocalServers = null,
     bool Jarvis = false, string JarvisVoice = "bm_george",
     string JarvisEngine = "kokoro", string JarvisServer = "", bool JarvisShare = false, string JarvisClip = "", string JarvisClipText = "",
+    // Gods Eye View: run its Cesium globe as a loopback sidecar and show it in Jarvis's HUD. GodsEyeDir blank = the default install folder.
+    bool GodsEye = false, string GodsEyeDir = "",
     // Computer use on this PC, like Grok Bot's local tool permission: ask (per app, the default), always, or never.
     string ComputerUse = "ask");
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
