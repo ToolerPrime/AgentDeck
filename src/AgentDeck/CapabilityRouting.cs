@@ -169,6 +169,8 @@ internal static class CapabilityRouter
         // A model that keeps failing this kind of task sits out while something else can take it.
         var steady = able.Where(m => !stats.Rested(m.Id, needs.Primary, now)).ToArray();
         var local = steady.Length > 0 || roster.Codex && !settings.CodexPaused ? steady : able;
+        // Quality first, then cost (VRAM GB), then speed (latency, already-loaded), with a nudge for what has proven itself here.
+        double QualityFirst(LocalModel m) => ModelCatalog.Score(m) - (m.Bytes > 0 ? m.Bytes / 1073741824d : 8) * 0.5 - m.LatencyMs / 2000d + (m.Loaded ? 1 : 0) + stats.Score(m.Id, needs.Primary, now) * 4;
         var qualified = needs.Tier == Tier.Heavy ? local.Where(m => m.Parameters >= 20 || m.Parameters == 0).ToArray() : local;
         // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
         // Multi-step browsing (search, pick the link, click, verify) is still unreliable below about 9B.
@@ -178,7 +180,7 @@ internal static class CapabilityRouter
         var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters == 0 || m.Parameters >= minimum).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
         if (capable.Length == 0 && !((needs.Tools || needs.Browser) && cloud)) capable = qualified;
         if (needs.Explicit)
-            return able.OrderByDescending(ModelCatalog.Score).FirstOrDefault() is { } open ? new(Agent.Ollama, open, needs.Describe() + "; uncensored model for an explicit request")
+            return able.OrderByDescending(QualityFirst).FirstOrDefault() is { } open ? new(Agent.Ollama, open, needs.Describe() + "; uncensored model, quality first then cost and speed")
                 : throw new InvalidOperationException("No uncensored model can take this. Install one in Ollama, for example: ollama pull huihui_ai/qwen3-abliterated:8b (it also handles browser tools).");
         if (needs.Pdf)
             return roster.Codex && !settings.CodexPaused ? new(Agent.Codex, null, needs.Describe() + "; Codex opens the extracted PDF text")
@@ -186,7 +188,8 @@ internal static class CapabilityRouter
         // Hard tasks take the smartest eligible model; everything else the cheapest that works.
         // Browsing is many dependent steps (search, pick the link, open, check), where a small model loops, and small vision models misread
         // screenshots: both take the strongest able model too.
-        var candidate = needs.Tier == Tier.Heavy || needs.Browser || needs.Vision ? capable.OrderByDescending(ModelCatalog.Score).FirstOrDefault() : capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)
+        var candidate = settings.Mode == "Quality-first" ? capable.OrderByDescending(QualityFirst).FirstOrDefault()
+            : needs.Tier == Tier.Heavy || needs.Browser || needs.Vision ? capable.OrderByDescending(ModelCatalog.Score).FirstOrDefault() : capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)
             + (1 - stats.Score(m.Id, needs.Primary, now)) * 12).FirstOrDefault(); // what has actually worked here outweighs a few GB of size
         var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
         if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)
@@ -206,7 +209,7 @@ internal static class CapabilityRouter
         }
         catch (InvalidOperationException) when (!strict && local.Length > 0)
         {
-            candidate ??= local.OrderByDescending(m => m.Parameters).First();
+            candidate ??= local.OrderByDescending(QualityFirst).First();
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; best eligible available model, quality review recommended");
         }
     }

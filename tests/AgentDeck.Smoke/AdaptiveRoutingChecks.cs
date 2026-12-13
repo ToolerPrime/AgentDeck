@@ -288,6 +288,16 @@ internal static class AdaptiveRoutingChecks
         Check(ModelCatalog.Score(new LocalModel("qwen4:35b-a3b", ["completion"], Parameters: 35)) > ModelCatalog.Score(new LocalModel("batiai/qwen4-35b:iq3", ["completion"], Parameters: 35))
             && ModelCatalog.Score(new LocalModel("qwen3.5:9b", ["completion"], Parameters: 9)) < ModelCatalog.Score(new LocalModel("batiai/qwen4-35b:iq3", ["completion"], Parameters: 35)), "Measured results on this PC split models of the same size");
 
+        // Quality-first (Cursor Auto style): a capable model always, never a toy, then cheaper, then faster.
+        RouteStats.Current = new([]);
+        var qf = settings with { Mode = "Quality-first" };
+        var repoTask = TaskNeeds.Analyze("check this repo and folder", null, false);
+        var toy = new LocalModel("toy", ["completion", "tools"], Bytes: 1_000_000_000, Parameters: 1);
+        var mid = new LocalModel("mid", ["completion", "tools"], Bytes: 9_000_000_000, Parameters: 14);
+        var midBig = new LocalModel("mid-big", ["completion", "tools"], Bytes: 12_000_000_000, Parameters: 14);
+        Check(CapabilityRouter.Select(qf, new Roster(false, false, [toy, mid]), repoTask, access, [], now).Model == mid, "Quality-first never drops a tool task to a toy model when a capable one exists");
+        Check(CapabilityRouter.Select(qf, new Roster(false, false, [mid, midBig]), repoTask, access, [], now).Model == mid, "Among equal-quality capable models, Quality-first takes the cheaper one");
+
         var trace = new RouteTrace("Download requested file");
         trace.Ok("Task classified: DOWNLOAD"); trace.Skip("qwen excluded: missing execution tools"); trace.Finish("COMPLETED and verified", 0);
         Check(trace.ToString().Contains("[--] qwen excluded") && trace.ToString().Contains("Model tokens used: 0") && trace.Result == "COMPLETED and verified", "The routing trace records exclusions, tokens and the final result");
