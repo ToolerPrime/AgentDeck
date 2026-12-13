@@ -69,7 +69,7 @@ internal static class JarvisChecks
         Require(MainWindow.ToKokoroPcm(stereo.ToArray()).Length is > 47000 and < 49000, "A 44.1 kHz stereo second from a voice server becomes one 24 kHz mono second");
         Require(new Settings() is { JarvisEngine: "kokoro", JarvisServer: "", JarvisShare: false }, "Jarvis starts on Kokoro, with no voice server and nothing shared");
         Require(MainWindow.TailscaleAddress() is null or ['1', '0', '0', '.', ..], "A shared voice listens only on this PC's Tailscale address");
-        Require(MainWindow.VoiceEngines.Select(v => v.Id).SequenceEqual(["kokoro", "fish-s1-mini", "fish-s2-pro", "higgs-v2"]), "Kokoro, Fish S1-mini, Fish S2 Pro and Higgs v2 are the voice engines");
+        Require(MainWindow.VoiceEngines.Select(v => v.Id).SequenceEqual(["kokoro", "fish-s1-mini", "fish-s2-pro", "higgs-v2", "pocket-jarvis"]), "Kokoro, Fish S1-mini, Fish S2 Pro, Higgs v2 and Pocket (cloned Jarvis) are the voice engines");
         var install = Source(@"Voice\install.ps1");
         Require(install.Contains("d3df50503b36314a964f66cac1af1e19e95bcfa3") && install.Contains("1ff3c3ed2f80d3106a83909dd25b83129c3d816f") && install.Contains("05a145bb490501b534563bf51bf2f7aa2326b271")
             && !install.Contains("iex") && install.Contains("repo.radeon.com/rocm/windows/rocm-rel-7.2.1"), "Voice installs use pinned sources and AMD's own ROCm wheels, never a piped script");
