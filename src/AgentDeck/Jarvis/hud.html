@@ -466,6 +466,12 @@ const COMMANDS = [
   ["News", "panel:news", G('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>')],
   ["Markets", "panel:stocks", G('<path d="M4 18L9 12l3 3 7-8"/><path d="M15 7h4v4"/>')],
   ["Map", "panel:map", G('<path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>')],
+  ["Flights", "globe:Show the aircraft flying over my area right now, with flight numbers, on the Gods Eye globe", G('<path d="M2 12l20-7-7 20-3-9-10-4z"/>')],
+  ["Ships", "globe:Show the ships and vessels near the closest coast on the Gods Eye globe", G('<path d="M4 14h16l-2 5H6zM12 3v11M7 8h10"/>')],
+  ["Satellites", "globe:Show the satellites passing overhead in the next hour on the Gods Eye globe", G('<circle cx="12" cy="12" r="3"/><path d="M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/>')],
+  ["Hazards", "globe:Show active wildfires and recent earthquakes near me on the Gods Eye globe", G('<path d="M12 2l3.5 7h-7zM12 22a6 6 0 0 0 6-6c0-3-3-5-6-10-3 5-6 7-6 10a6 6 0 0 0 6 6z"/>')],
+  ["Traffic", "globe:Show live traffic and transit around me on the Gods Eye globe", G('<rect x="7" y="3" width="10" height="18" rx="3"/><path d="M7 9h10M7 15h10"/>')],
+  ["Brief", "globe:Give me a situation brief for my area from Gods Eye live data and show it on the globe", G('<path d="M5 3h9l5 5v13H5z"/><path d="M14 3v5h5M8 13h8M8 17h5"/>')],
   ["Calendar", "panel:calendar", G('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>')],
   ["Weather", "panel:weather", G('<path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11-1 4 4 0 0 0 1 9z"/>')],
   ["Music", "run:Play some music in the browser", G('<path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/>')],
@@ -476,6 +482,8 @@ COMMANDS.forEach(([label, action, icon]) => {
   const b = document.createElement("button"); b.className = "cmd"; b.type = "button"; b.setAttribute("aria-label", label);
   b.innerHTML = icon + `<span>${label}</span>`; b.addEventListener("click", () => {
     if (action.startsWith("panel:")) { toggleMenu(false); openPanel(action.slice(6)); }
+    // "globe:" opens the Gods Eye View globe and asks Jarvis to drive it; the agent's gods-eye MCP shows the data on the live globe.
+    else if (action.startsWith("globe:")) { toggleMenu(false); globe(true); send("run:" + action.slice(6)); }
     else { send(action); if (action.startsWith("run:")) toggleMenu(false); } });
   $("ring").appendChild(b);
 });

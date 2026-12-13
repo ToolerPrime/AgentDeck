@@ -63,6 +63,9 @@ internal static class JarvisChecks
         Require(hud.Contains("function openPanel(") && hud.Contains("\"panel:calendar\"") && hud.Contains("\"panel:weather\"") && hud.Contains("\"panel:stocks\"")
             && hud.Contains("\"panel:news\"") && hud.Contains("\"panel:map\"") && hud.Contains("if (m.calendar) calIn(m.calendar)") && Source("JarvisPanel.cs").Contains("case \"calendar\":"),
             "Command-ring buttons open real HUD panels (weather, markets, news, map) and the calendar");
+        Require(hud.Contains("action.startsWith(\"globe:\")") && hud.Contains("globe(true)") && hud.Contains("\"globe:Show the aircraft")
+            && hud.Contains("\"globe:Show the ships") && hud.Contains("\"globe:Show the satellites") && hud.Contains("globe:Give me a situation brief"),
+            "Command ring has Gods Eye shortcuts (flights, ships, satellites, hazards, traffic, brief) that open the globe and voice-drive its MCP");
         Require(System.Text.Json.JsonSerializer.Serialize(JarvisCalendar.SampleAsync(default).GetAwaiter().GetResult()).Contains("Composio"),
             "Calendar syncs Google Calendar through Composio, with a clear note to connect it when it isn't");
         Require(MainWindow.Acknowledge("what's on my calendar") == "One moment, let me check." && MainWindow.Acknowledge("open the Compr repo") == "On it.", "Jarvis answers right away while the run works");
