@@ -16,7 +16,8 @@ public partial class MainWindow
 
     internal void LinkChatRepository(GitHubLink? link)
     {
-        if (project is null || preparing || activeRun is not null) throw new InvalidOperationException("Finish the active task before changing this chat's repository.");
+        // Block only a live run: changing Root under a running agent is unsafe. `preparing` is the transient submit phase, and the "Choose a project" dialog that first sets a folder runs inside it, so it must be allowed.
+        if (project is null || activeRun is not null) throw new InvalidOperationException("Finish the active task before changing this chat's repository.");
         var next = project with { Repository = link?.Id, Root = link?.Folder ?? project.Root };
         projects[projects.FindIndex(p => p.Id == next.Id)] = next;
         store.Save("projects", projects);
