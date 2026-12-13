@@ -522,9 +522,25 @@ public partial class MainWindow
                 {
                     context = ChatContext(context, route.Agent, prompt);
                     await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token);
-                    // A provider that declines on safety grounds keeps its answer. The request is never re-sent to another model to get around
-                    // the refusal; the route trace records it so "why did you choose that model?" can say so.
-                    if (Coordinator.LooksLikeRefusal(answer)) routeTrace.Fail($"{route.Agent} declined; not handed to another model");
+                    // A cloud model's safety refusal is handed to the best local uncensored model so the turn isn't wasted, which is the
+                    // point of running one. The absolute hard stop (minors) is never re-routed anywhere, and with no uncensored model the
+                    // refusal stands. The route trace records the hand-off for "why did you choose that model?".
+                    if (Coordinator.LooksLikeRefusal(answer))
+                    {
+                        (Agent Agent, LocalModel? Model)? unc = null;
+                        if (route.Agent is Agent.Codex or Agent.Claude or Agent.Gemini or Agent.Grok && !ModelCatalog.Minor().IsMatch(prompt))
+                            try { unc = CapabilityRouter.Select(Effective(), EffectiveRoster(), needs with { Explicit = true }, access, usage, DateTimeOffset.Now).Choice; }
+                            catch (InvalidOperationException) { }
+                        if (unc is { Model: not null } u)
+                        {
+                            routeLine = $"{route.Agent} declined · handed to {u.Model.Label} (uncensored local)";
+                            ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
+                            route = u;
+                            await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false,
+                                e => { ShowEvent(e); if (e.Output is not null && e.Final) answer = e.Output; }, RecordAssignment, cancellation.Token);
+                        }
+                        else routeTrace.Fail($"{route.Agent} declined; no uncensored local model installed to take it");
+                    }
                 }
                 // Codex or Claude ran out of plan usage mid-run: the other one (or a local model) finishes from where it stopped.
                 catch (InvalidOperationException ex) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&

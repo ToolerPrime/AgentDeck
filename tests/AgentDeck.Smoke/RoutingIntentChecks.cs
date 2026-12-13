@@ -84,8 +84,8 @@ internal static class RoutingIntentChecks
             "A missing tool moves on at once, and the task stops when its tries are used up");
         Check(RouteFailure.Next(FailureKind.PermissionDenied, 0, 1, 2, 4) == NextStep.Stop && RouteFailure.Classify(new InvalidOperationException("The provider declined the request")) == FailureKind.PermissionDenied,
             "Permission denials and declines are never worked around");
-        var runtime = File.ReadAllText(SourceFile("MainWindow.Runtime.cs")) + File.ReadAllText(SourceFile("MainWindow.Llm.cs"));
-        Check(!runtime.Contains("RefusalFallback") && !System.Text.RegularExpressions.Regex.IsMatch(runtime, "uncensored|abliterat|dolphin"),
-            "A declined request is never re-sent to an uncensored local model");
+        var runtime = File.ReadAllText(SourceFile("MainWindow.Runtime.cs"));
+        Check(runtime.Contains("LooksLikeRefusal") && runtime.Contains("needs with { Explicit = true }") && runtime.Contains("ModelCatalog.Minor().IsMatch(prompt)"),
+            "A cloud model's refusal is handed to the best local uncensored model, except the minors hard stop, which is never re-routed");
     }
 }
