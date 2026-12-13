@@ -22,7 +22,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.
         var download = !edit && Has(@"\b(download|fetch and save|save a copy of)\b") && !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b");
         if (download && !Has(@"https?://")) browser = true;
-        var files = edit || Has(@"\b(read|inspect|list|open|review)\b.{0,50}\b(files?|folders?|repo|directory|codebase)\b");
+        var files = edit || Has(@"\b(read|inspect|list|open|review|check|scan|audit|examine|explore|look (?:at|through|into|in)|go through)\b.{0,50}\b(files?|folders?|repo|repository|directory|codebase|project)\b");
         var terminal = Has(@"\b(run|execute)\b.{0,50}\b(command|script|tests?|build|powershell|terminal)\b");
         // Everyday requests (watch a movie, book a table, install an app) that need a tool without naming it.
         var intents = Intents.Match(text);
