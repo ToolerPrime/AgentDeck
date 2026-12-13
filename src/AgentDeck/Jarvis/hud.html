@@ -33,6 +33,31 @@
   #globeView iframe { width: 100%; height: 100%; border: 0; display: block; position: relative; z-index: 1; background: #02060b; }
   #globeView .hint { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: var(--ice); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
   #globeClose { position: absolute; top: 10px; right: 10px; z-index: 2; }
+  /* Command-ring panels: a focused overlay the wheel opens, same frame as the globe */
+  #panelView { display: none; position: fixed; inset: 7vh 5vw 7vh 5vw; z-index: 6; pointer-events: auto; flex-direction: column;
+    border: 1px solid rgba(34, 211, 238, .3); border-radius: 12px; overflow: hidden; background: rgba(2, 6, 11, .96); box-shadow: 0 24px 90px rgba(0, 0, 0, .6); }
+  body.panel #panelView { display: flex; }
+  #panelView .ph { display: flex; align-items: center; gap: 14px; padding: 13px 18px; border-bottom: 1px solid rgba(34, 211, 238, .22);
+    color: var(--ice); font-size: 12px; letter-spacing: .34em; text-transform: uppercase; }
+  #panelView .ph b { flex: 1; font-weight: 600; }
+  #panelView .ph svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  #panelView .ph button { background: none; border: 0; color: var(--dim); cursor: pointer; padding: 4px; line-height: 0; }
+  #panelView .ph button:hover { color: var(--ice); }
+  #panelView .pb { flex: 1; overflow: auto; padding: 20px 24px; color: var(--ink); }
+  #panelView .pb.flush { padding: 0; }
+  #panelView iframe { width: 100%; height: 100%; border: 0; display: block; background: #02060b; }
+  .pwx { display: flex; align-items: center; gap: 28px; }
+  .pwx svg { width: 96px; height: 96px; fill: none; stroke: var(--ice); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 10px rgba(34,211,238,.5)); }
+  .pwx .t { font-size: 64px; font-weight: 300; line-height: 1; color: #fff; }
+  .pwx .c { font-size: 16px; letter-spacing: .18em; text-transform: uppercase; color: var(--ice); margin-top: 6px; }
+  .pwx .p { color: var(--dim); margin-top: 4px; letter-spacing: .14em; }
+  .pwx .m { color: var(--ink); opacity: .8; margin-top: 10px; }
+  .pstocks .q { display: grid; grid-template-columns: 70px 1fr auto auto; align-items: center; gap: 16px; padding: 12px 4px; border-bottom: 1px solid rgba(34,211,238,.1); }
+  .pstocks .q b { color: var(--ice); letter-spacing: .1em; } .pstocks .q .px { font-size: 18px; }
+  .pstocks .q svg { width: 100%; height: 26px; } .pstocks polyline { fill: none; stroke-width: 1.6; }
+  .pstocks polyline.up, .pstocks .up { stroke: #34d399; color: #34d399; } .pstocks polyline.down, .pstocks .down { stroke: #f87171; color: #f87171; }
+  .pnews div { padding: 11px 0; border-bottom: 1px solid rgba(34,211,238,.1); line-height: 1.5; }
+  .pnews div:first-child { font-size: 17px; color: #fff; }
   .dash { display: none; position: fixed; top: 12vh; width: min(330px, 21vw); padding: 14px 16px; border: 1px solid rgba(34, 211, 238, .16); border-radius: 10px;
           background: rgba(0, 16, 24, .55); font-variant-numeric: tabular-nums; }
   .full.pulsing .dash { display: block; }
@@ -205,6 +230,10 @@
   <div class="hint">Starting Gods Eye View&hellip;<br>If this stays blank, turn it on in Jarvis settings and install it.</div>
   <button id="globeClose" type="button" aria-label="Close globe" title="Close globe (Esc)"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
   <iframe id="globeFrame" title="Gods Eye View" allow="fullscreen; xr-spatial-tracking" referrerpolicy="no-referrer"></iframe>
+</section>
+<section id="panelView" aria-label="Jarvis panel">
+  <div class="ph"><span id="panelIcon" aria-hidden="true"></span><b id="panelTitle"></b><button id="panelClose" type="button" aria-label="Close panel" title="Close (Esc)"><svg viewBox="0 0 14 14" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
+  <div class="pb" id="panelBody"></div>
 </section>
 
 <script>
@@ -386,6 +415,7 @@ const ICON = { sun: '<circle cx="32" cy="32" r="10"/><path d="M32 8v8M32 48v8M8 
   rain: CLOUD + '<path d="M24 52l-3 6M34 52l-3 6M44 52l-3 6"/>', snow: CLOUD + '<path d="M24 54h.1M34 56h.1M44 54h.1" stroke-width="4" stroke-linecap="round"/>',
   storm: CLOUD + '<path d="M34 48l-5 8h7l-5 8"/>' };
 function feedsIn(f){
+  lastFeeds = f; if (panelId && PANELS[panelId] && PANELS[panelId].live) fillPanel();
   if (f.Weather){ const w = f.Weather, [text, icon] = SKY(w.Code);
     $("wx").innerHTML = `<svg viewBox="0 0 64 64" aria-hidden="true">${ICON[icon]}</svg><div><div class="t">${Math.round(w.Temp)}&deg;</div><div class="c">${text}</div>`
       + `<div class="p">${esc(w.Place)}</div><div class="m">Wind ${w.Wind} mph &nbsp; H ${w.High}&deg; &nbsp; L ${w.Low}&deg;</div></div>`; }
@@ -406,17 +436,20 @@ const COMMANDS = [
   ["Messages", "run:Check my unread messages and summarize them", G('<path d="M4 5h16v11H9l-5 4z"/>')],
   ["Memory", "run:What do you remember about what I'm working on?", G('<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>')],
   ["Projects", "run:Give me a quick status update on this project", G('<path d="M3 6h6l2 2h10v11H3z"/>')],
-  ["News", "run:Read me today's top headlines", G('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>')],
-  ["Map", "run:Open Google Maps in the browser", G('<path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>')],
+  ["News", "panel:news", G('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>')],
+  ["Markets", "panel:stocks", G('<path d="M4 18L9 12l3 3 7-8"/><path d="M15 7h4v4"/>')],
+  ["Map", "panel:map", G('<path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>')],
   ["Calendar", "run:What's on my calendar today?", G('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>')],
-  ["Weather", "run:What's the weather today?", G('<path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11-1 4 4 0 0 0 1 9z"/>')],
+  ["Weather", "panel:weather", G('<path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11-1 4 4 0 0 0 1 9z"/>')],
   ["Music", "run:Play some music in the browser", G('<path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/>')],
   ["YouTube", "run:Open YouTube in the browser", G('<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M10 9.5v5l4-2.5z"/>')],
   ["Skills", "run:What can you do for me?", G('<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>')],
 ];
 COMMANDS.forEach(([label, action, icon]) => {
   const b = document.createElement("button"); b.className = "cmd"; b.type = "button"; b.setAttribute("aria-label", label);
-  b.innerHTML = icon + `<span>${label}</span>`; b.addEventListener("click", () => { send(action); if (action.startsWith("run:")) toggleMenu(false); });
+  b.innerHTML = icon + `<span>${label}</span>`; b.addEventListener("click", () => {
+    if (action.startsWith("panel:")) { toggleMenu(false); openPanel(action.slice(6)); }
+    else { send(action); if (action.startsWith("run:")) toggleMenu(false); } });
   $("ring").appendChild(b);
 });
 function layoutRing(){
@@ -464,6 +497,34 @@ $("globe").addEventListener("click", () => globe());
 $("globeClose").addEventListener("click", () => globe(false));
 // Esc closes the globe first (capture), so it doesn't also close Jarvis.
 addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("globe")) { e.stopPropagation(); globe(false); } }, true);
+
+// ---- Command-ring panels: a focused view the wheel opens, fed by the same live data as the dashboard --------
+let lastFeeds = null, panelId = null;
+const PANELS = {
+  weather: { label: "Weather", live: true, icon: G('<path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11-1 4 4 0 0 0 1 9z"/>'), build(){
+    const w = lastFeeds && lastFeeds.Weather; if (!w) return "Weather loading…";
+    const [text, icon] = SKY(w.Code);
+    return `<div class="pwx"><svg viewBox="0 0 64 64" aria-hidden="true">${ICON[icon]}</svg><div><div class="t">${Math.round(w.Temp)}&deg;</div>`
+      + `<div class="c">${esc(text)}</div><div class="p">${esc(w.Place)}</div><div class="m">Wind ${w.Wind} mph &middot; High ${w.High}&deg; &middot; Low ${w.Low}&deg;</div></div></div>`; } },
+  stocks: { label: "Markets", live: true, icon: G('<path d="M4 18 9 12l3 3 7-8"/><path d="M15 7h4v4"/>'), build(){
+    const qs = (lastFeeds && lastFeeds.Quotes) || []; if (!qs.length) return "Prices loading…";
+    return `<div class="pstocks">` + qs.map((q) => { const dir = q.Change >= 0 ? "up" : "down", pts = q.Points.length > 1 ? q.Points : [q.Price, q.Price];
+      const lo = Math.min(...pts), hi = Math.max(...pts), line = pts.map((v, i) => `${(i / (pts.length - 1) * 100).toFixed(1)},${(20 - (hi > lo ? (v - lo) / (hi - lo) : .5) * 18).toFixed(1)}`).join(" ");
+      return `<div class="q"><b>${esc(q.Symbol)}</b><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline class="${dir}" points="${line}"/></svg>`
+        + `<span class="px">${q.Price.toFixed(2)}</span><span class="ch ${dir}">${dir === "up" ? "▲" : "▼"} ${Math.abs(q.Change).toFixed(2)}%</span></div>`; }).join("") + `</div>`; } },
+  news: { label: "Headlines", live: true, icon: G('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>'), build(){
+    const n = (lastFeeds && lastFeeds.News) || []; if (!n.length) return "Headlines loading…";
+    return `<div class="pnews">` + n.map((h) => `<div>${esc(h)}</div>`).join("") + `</div>`; } },
+  map: { label: "Map", flush: true, icon: G('<path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>'), build(){
+    return `<iframe title="Map" referrerpolicy="no-referrer" src="https://www.openstreetmap.org/export/embed.html?bbox=-98.70,29.30,-98.30,29.65&amp;layer=mapnik"></iframe>`; } },
+};
+function fillPanel(){ const p = PANELS[panelId]; if (p) $("panelBody").innerHTML = p.build(); }
+function openPanel(id){ const p = PANELS[id]; if (!p) { send("run:open " + id); return; } panelId = id;
+  $("panelTitle").textContent = p.label; $("panelIcon").innerHTML = p.icon; $("panelBody").className = "pb" + (p.flush ? " flush" : "");
+  fillPanel(); document.body.classList.add("panel"); }
+function closePanel(){ document.body.classList.remove("panel"); panelId = null; $("panelBody").innerHTML = ""; }
+$("panelClose").addEventListener("click", closePanel);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("panel")) { e.stopPropagation(); closePanel(); } }, true);
 addEventListener("keydown", (e) => { if ((e.key === "g" || e.key === "G") && !/^(input|textarea)$/i.test(e.target.tagName)) globe(); });
 $("mute").addEventListener("click", () => send("mute"));
 $("menu").addEventListener("click", () => toggleMenu());
