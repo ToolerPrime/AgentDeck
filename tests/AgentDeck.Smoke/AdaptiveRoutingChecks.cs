@@ -222,6 +222,12 @@ internal static class AdaptiveRoutingChecks
         RouteStats.Current = new([]);
         Check(CapabilityRouter.Exclusion(qwen, settings, needs) == "missing execution tools", "A model without execution tools is excluded from a download, with the reason");
         Check(CapabilityRouter.Select(settings, new Roster(false, false, [qwen, worker]), needs, access, [], now).Model == worker, "A download never routes to the cheaper model that lacks tools");
+        var tiny = new LocalModel("tiny-tools", ["completion", "tools"], Bytes: 5_000_000_000, Parameters: 8);
+        var on = settings with { CodexPaused = false, Mode = "Automatic balanced" };
+        Check(CapabilityRouter.Select(on, new Roster(true, false, [tiny]), needs, access, [], now).Agent == Agent.Codex
+            && CapabilityRouter.Select(on, new Roster(true, false, [tiny, worker]), needs, access, [], now).Model == worker
+            && CapabilityRouter.Select(on with { Mode = "Local-first" }, new Roster(true, false, [tiny]), needs, access, [], now).Model == tiny,
+            "With Codex on, tool work skips a small local model for a 14B+ one or Codex; Local-first still keeps it local");
         try { CapabilityRouter.Select(settings, new Roster(false, false, [qwen]), needs, access, [], now); Check(false, "no eligible route"); }
         catch (InvalidOperationException) { Check(true, "With no capable route the blocker is reported instead of sending the task to an incapable model"); }
         Check(WorkspaceSession.Names(needs, null).Contains("download_file"), "Download tasks are given the verified download tool");
