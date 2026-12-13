@@ -216,7 +216,8 @@ internal static class OllamaClient
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
             options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = Math.Clamp(Math.Max(8192, EstimateTokens(content, tools) + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException("Ollama: " + TextSafety.Clean(MainWindow.Cap(await response.Content.ReadAsStringAsync(ct), 400)), null, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
         if (body.Str("error") is not null || !response.IsSuccessStatusCode)
             throw new InvalidOperationException($"Ollama: {TextSafety.Clean(body.Str("error") ?? response.StatusCode.ToString())}");
@@ -255,7 +256,9 @@ internal static class OllamaClient
         using var remote = ComputeDevices.Client(model);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
         using var response = await (remote ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
+        // Ollama says why in the body (a full GPU, a missing model); the router needs that to pick the next route.
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException("Ollama: " + TextSafety.Clean(MainWindow.Cap(await response.Content.ReadAsStringAsync(ct), 400)), null, response.StatusCode);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         var text = new StringBuilder();
         while (await reader.ReadLineAsync(ct) is string line)

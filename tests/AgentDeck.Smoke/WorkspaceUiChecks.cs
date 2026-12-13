@@ -460,6 +460,8 @@ internal static class WorkspaceUiChecks
         var window = new MainWindow(store, folder);
         var root = (FrameworkElement)window.Content;
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        Require(!Descendants((DependencyObject)window.FindName("WelcomeGoal")).OfType<Button>().Any(), "A new chat opens straight to the message box, with no setup card");
+        window.AskGoal(); // what /goal does
         var oneOff = Descendants((DependencyObject)window.FindName("WelcomeGoal")).OfType<Button>().Single(b => b.Content as string == "One-off task");
         oneOff.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         root.Measure(new Size(960, 680)); root.Arrange(new Rect(0, 0, 960, 680)); root.UpdateLayout();
@@ -637,7 +639,8 @@ internal static class WorkspaceUiChecks
         ((ComboBox)window.FindName("AgentPick")).SelectedItem = MainWindow.SmartRouting;
         Require(window.ActiveAgent is null && store.Load("active-agent", "") == MainWindow.SmartRouting, "Smart routing switches agents off");
         window.EditAgent(felix);
-        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 10,
+        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 1
+            && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Expander>().Single() is { IsExpanded: true, Content: StackPanel folded } && folded.Children.OfType<Border>().Count() == 9,
             "Agent editor includes approvals, Markdown import, per-agent connections and a GitHub repository alongside its existing sections");
         window.Close();
         store.Save("agents", new List<AgentProfile>());

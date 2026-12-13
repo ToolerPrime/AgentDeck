@@ -95,13 +95,13 @@ public partial class MainWindow : Window
         ApplyAppearance();
         RenderAll();
         SetBusy(activeRun is not null);
+        if (activeRun is null) { routeLine = ""; ComposerStatus.Text = ""; } // the last chat's route line is not this chat's
         selectedSkills = [];
         RefreshSkillsLabel();
         draft.Clear();
         Prompt.Clear();
         RefreshDraft();
         RefreshTool();
-        if (entries.Count == 0 && Goal is null) AskGoal();
         _ = RefreshEnvironmentAsync();
     }
 
@@ -738,7 +738,7 @@ public partial class MainWindow : Window
         row.Children.Add(field);
         body.Children.Add(row);
         body.Children.Add(fresh);
-        return lastQuestion = new Border { Tag = "question", Child = body, MinWidth = 380, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
+        return lastQuestion = new Border { Tag = "question", Child = body, MinWidth = 240, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
             BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
     }
 

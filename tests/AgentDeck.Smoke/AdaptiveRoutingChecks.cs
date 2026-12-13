@@ -222,6 +222,12 @@ internal static class AdaptiveRoutingChecks
         RouteStats.Current = new([]);
         Check(CapabilityRouter.Exclusion(qwen, settings, needs) == "missing execution tools", "A model without execution tools is excluded from a download, with the reason");
         Check(CapabilityRouter.Select(settings, new Roster(false, false, [qwen, worker]), needs, access, [], now).Model == worker, "A download never routes to the cheaper model that lacks tools");
+        var tiny = new LocalModel("tiny-tools", ["completion", "tools"], Bytes: 5_000_000_000, Parameters: 8);
+        var on = settings with { CodexPaused = false, Mode = "Automatic balanced" };
+        Check(CapabilityRouter.Select(on, new Roster(true, false, [tiny]), needs, access, [], now).Agent == Agent.Codex
+            && CapabilityRouter.Select(on, new Roster(true, false, [tiny, worker]), needs, access, [], now).Model == worker
+            && CapabilityRouter.Select(on with { Mode = "Local-first" }, new Roster(true, false, [tiny]), needs, access, [], now).Model == tiny,
+            "With Codex on, tool work skips a small local model for a 14B+ one or Codex; Local-first still keeps it local");
         try { CapabilityRouter.Select(settings, new Roster(false, false, [qwen]), needs, access, [], now); Check(false, "no eligible route"); }
         catch (InvalidOperationException) { Check(true, "With no capable route the blocker is reported instead of sending the task to an incapable model"); }
         Check(WorkspaceSession.Names(needs, null).Contains("download_file"), "Download tasks are given the verified download tool");
@@ -233,6 +239,11 @@ internal static class AdaptiveRoutingChecks
         // Failure classes decide the next step.
         Check(RouteFailure.Classify(new UnexecutedToolTaskException("claimed")) == FailureKind.FalseClaim && RouteFailure.Next(FailureKind.FalseClaim, 0) == NextStep.SwitchRoute, "A false completion claim switches route");
         Check(RouteFailure.Classify(new HttpRequestException("refused")) == FailureKind.Network && RouteFailure.Next(FailureKind.Network, 0) == NextStep.RetrySame && RouteFailure.Next(FailureKind.Network, 1) == NextStep.SwitchRoute, "A passing network error gets exactly one retry on the same route");
+        Check(RouteFailure.Classify(new HttpRequestException("Ollama: cudaMalloc failed: out of memory", null, HttpStatusCode.InternalServerError)) == FailureKind.OutOfMemory && RouteFailure.Next(FailureKind.OutOfMemory, 0) == NextStep.SwitchRoute && !RouteFailure.Blames(FailureKind.OutOfMemory), "A full GPU switches route at once, with no retry on the same model and no blame");
+        var gpu = new Roster(false, false, [new LocalModel("big", ["completion"], Bytes: 9L << 30), new LocalModel("small", ["completion"], Bytes: 2L << 30), new LocalModel("warm", ["completion"], Bytes: 9L << 30, Loaded: true)]);
+        Check(CapabilityRouter.FitsGpu(gpu, 4, false).Models.Select(m => m.Name).SequenceEqual(["small", "warm"]) && CapabilityRouter.FitsGpu(gpu, -1, false).Models.Length == 3
+            && CapabilityRouter.FitsGpu(gpu, 0.5, false).Models.Length == 1 && CapabilityRouter.FitsGpu(gpu with { Models = gpu.Models[..1] }, 4, false).Models.Length == 1 && CapabilityRouter.FitsGpu(gpu with { Models = gpu.Models[..1] }, 4, true).Models.Length == 0,
+            "A local model that cannot fit in the free GPU memory is skipped when a loaded model, a smaller one or a cloud agent can take the task");
         Check(RouteFailure.Classify(new HttpRequestException("bad", null, HttpStatusCode.BadRequest)) == FailureKind.MissingTool && Enumerable.Range(0, 5).All(n => RouteFailure.Next(FailureKind.MissingTool, n) == NextStep.SwitchRoute), "A missing capability can never trigger an identical retry");
         Check(RouteFailure.Next(RouteFailure.Classify(new UnauthorizedAccessException("no")), 0) == NextStep.Stop && RouteFailure.Next(FailureKind.Cancelled, 0) == NextStep.Stop, "Permission refusals and cancellations stop; they are never worked around");
         Check(RouteFailure.Classify(new InvalidOperationException("You have hit your usage limit")) == FailureKind.UsageLimit && RouteFailure.Classify(new InvalidOperationException("The local model reached its output limit before finishing this step.")) == FailureKind.ContextLimit, "Usage and context limits are told apart from other errors");
