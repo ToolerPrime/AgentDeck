@@ -11,6 +11,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed; the installed AgentDeck was not 
 if (-not $SkipEngines) { try { & (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1') } catch { Write-Warning "Local GGUF runtime not installed: $_" } }
 # /T takes Jarvis's voice server down with it; left running, it locks the voice file and the copy below fails.
 Get-Process AgentDeck -ErrorAction SilentlyContinue | ForEach-Object { taskkill /F /T /PID $_.Id | Out-Null; $_.WaitForExit(10000) }
+# A voice server orphaned by an earlier AgentDeck (it ran from the install folder) would still lock the voice file.
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$target\Voice\*" } | ForEach-Object { taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $root 'publish\AgentDeck.exe') $target -Force
 # The terminal page and the Hermes bridge are loose files the app loads from beside the exe.
