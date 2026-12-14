@@ -1024,6 +1024,7 @@ public partial class MainWindow
         }
         contextParts.Add(("Messages", context.Length - mark));
         mark = context.Length;
+        context.AppendLine("Formatting: put anything the user will copy and paste (code, commands, lyrics, emails, texts, posts, prompts) in its own fenced ``` block; AgentDeck shows each one as a box with a Copy button.");
         context.AppendLine($"Current user request:\n{prompt}");
         contextParts.Add(("Your request", context.Length - mark));
         mark = context.Length;

@@ -663,8 +663,9 @@ internal static class WorkspaceUiChecks
             && ((StackPanel)Details(reply).Single(x => (string?)x.Tag == "sources").Child).Children.Count == 2, "Links become numbered citations with a Sources list");
         var worker = (StackPanel)((Border)((StackPanel)((StackPanel)rows[2]).Children[1]).Children[0]).Child;
         Require(((TextBox)worker.Children[0]).Text == "Here is the fix:\n[code 1]"
-            && Details(worker).Select(x => (string)x.Tag).SequenceEqual(["thinking", "code0"]) && Details(worker).All(x => x.Visibility == Visibility.Collapsed),
-            "Thinking and code sit in collapsed sections under the answer");
+            && Details(worker).Select(x => (string)x.Tag).SequenceEqual(["thinking"]) && Details(worker).All(x => x.Visibility == Visibility.Collapsed)
+            && ((System.Windows.Controls.RichTextBox)((TextBox)worker.Children[0]).Tag).Document.Blocks.OfType<System.Windows.Documents.BlockUIContainer>().Count() == 1,
+            "Thinking sits in a collapsed section; code shows in place as a box with a Copy button");
         var asking = (StackPanel)((Border)((StackPanel)((StackPanel)rows[3]).Children[1]).Children[0]).Child;
         var questionCard = asking.Children.OfType<Border>().Single(x => (string?)x.Tag == "question");
         Require(((TextBox)asking.Children[0]).Text == "Two ways to do this." && ((StackPanel)questionCard.Child).Children.OfType<Button>().Count() == 3

@@ -105,5 +105,9 @@ internal static class RoutingIntentChecks
         var cloud = File.ReadAllText(SourceFile("MainWindow.Cloud.cs"));
         Check(cloud.Contains("StopIdleRentalsAsync") && cloud.Contains("\"gpu-idle-minutes\", 15") && cloud.Contains("activeRun is not null || teamWorkerBusy || objectivesRunning > 0") && cloud.Contains("PreviewKeyDown += (_, _) => lastActive"),
             "A rented GPU stops itself after 15 idle minutes by default, never while a chat, routine, worker or objective is running");
+        var reply = File.ReadAllText(SourceFile("MainWindow.xaml.cs"));
+        Check(reply.Contains("BlockUIContainer(CopyBox(") && reply.Contains("if (inlined.Contains(i)) continue;") && reply.Contains("Clipboard.SetText(body)")
+            && File.ReadAllText(SourceFile("MainWindow.Runtime.cs")).Contains("(code, commands, lyrics, emails, texts, posts, prompts) in its own fenced"),
+            "Code, lyrics and other copy-ready text show in place as boxes with a Copy button, not a collapsed Code 1 dropdown");
     }
 }
