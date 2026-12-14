@@ -19,7 +19,8 @@ internal static class JarvisCalendar
             if (accounts.Length == 0)
                 return new { events = Array.Empty<object>(), note = "Connect Google Calendar in Connect apps (top bar) to sync your calendar." };
             // Composio Connect runs app tools through COMPOSIO_MULTI_EXECUTE_TOOL; one item per signed-in calendar account, merged.
-            var args = new { timeMin = now.AddDays(-1).ToString("yyyy-MM-ddTHH:mm:sszzz"), timeMax = now.AddDays(45).ToString("yyyy-MM-ddTHH:mm:sszzz"), singleEvents = true, orderBy = "startTime", maxResults = 100 };
+            var args = new { timeMin = now.AddDays(-1).ToString("yyyy-MM-ddTHH:mm:sszzz"), timeMax = now.AddDays(45).ToString("yyyy-MM-ddTHH:mm:sszzz"), singleEvents = true, orderBy = "startTime", maxResults = 100,
+                fields = "items(summary,start,end)" }; // only what the panel shows: a full response comes back as a cut preview with no events
             var data = await Connectors.ConnectCallAsync(Connectors.ComposioKey, "COMPOSIO_MULTI_EXECUTE_TOOL",
                 new { tools = accounts.Select(a => new { tool_slug = "GOOGLECALENDAR_EVENTS_LIST", arguments = args, account = a }).ToArray(), sync_response_to_workbench = false }, ct);
             var events = Items(data).Select(Parse).Where(e => e is not null).ToArray();
