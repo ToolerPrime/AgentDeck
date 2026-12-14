@@ -304,7 +304,14 @@ public partial class MainWindow
                 context += Vault.Prompt(Vault.Load(store));
             if (skillText.Length > 0)
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
-            if (settings.AutoSkills && selectedSkills.Length < 3 && images.Length == 0)
+            // A spoken command: no auto-attached skills (a style skill like caveman would be read aloud), the strongest Claude unless one was picked, and the HUD's readings.
+            if (jarvisWorking)
+            {
+                ClaudeClient.Model.Value ??= "opus";
+                if (JarvisFeeds.Last is null) await JarvisFeeds.SampleAsync();
+                context += "\n\n" + JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null);
+            }
+            if (settings.AutoSkills && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
             {
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
                 var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);

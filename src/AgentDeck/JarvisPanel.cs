@@ -157,7 +157,7 @@ internal sealed class JarvisPanel : Window
 
     private void Flush()
     {
-        if (pending.Count == 0 || web.CoreWebView2 is null) return;
+        if (gone || pending.Count == 0 || web.CoreWebView2 is null) return; // a feed that lands after the HUD closed has nowhere to go
         web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(pending));
         pending.Clear();
     }

@@ -49,10 +49,16 @@ internal static class BrowserTool
             ? ", " + Server + " = { command = " + System.Text.Json.JsonSerializer.Serialize(proxy) + ", args = [\"--browser-proxy\"], startup_timeout_sec = 60" + (Embedded ? ", env = { AGENTDECK_BROWSER_URL = \"" + BrowserDriver.Url + "\" }" : "") + " }"
             : ", " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"" + Arg + "\"], startup_timeout_sec = 60 }";
 
+    // Gods Eye View's own MCP server, for tasks about the live globe. AgentDeck launches agents with only the servers it names, so it is named here.
+    internal static string? Globe => WorkspaceSession.Current.Value?.Needs.Globe == true ? MainWindow.GodsEyeStdio : null;
+    private static string GlobeArgs(string stdio) => "[" + System.Text.Json.JsonSerializer.Serialize(stdio) + ",\"--api-base\",\"http://localhost:" + MainWindow.GodsEyePort + "\"]";
+    private static string ClaudeGlobe => Globe is { } g ? ",\"gods-eye\":{\"command\":\"node\",\"args\":" + GlobeArgs(g) + "}" : "";
+    private static string CodexGlobe => Globe is { } g ? ", gods-eye = { command = \"node\", args = " + GlobeArgs(g) + ", enabled = true, startup_timeout_sec = 30 }" : "";
+
     // AgentDeck's own Terminal and Browser tools are always on; Chrome when Settings allows it; then the user's connectors.
-    public static string ClaudeConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + ClaudeChrome + (IncludeConnectors ? Connectors.ClaudeServers : "") + "}}";
+    public static string ClaudeConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + ClaudeChrome + ClaudeGlobe + (IncludeConnectors ? Connectors.ClaudeServers : "") + "}}";
 
-    public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (AttachChrome ? ",mcp__" + Server : "") + (IncludeConnectors ? Connectors.ClaudeAllowed : "");
+    public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (AttachChrome ? ",mcp__" + Server : "") + (Globe is null ? "" : ",mcp__gods-eye") + (IncludeConnectors ? Connectors.ClaudeAllowed : "");
 
-    public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + CodexChrome + (IncludeConnectors ? Connectors.CodexServers : "") + " }";
+    public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + CodexChrome + CodexGlobe + (IncludeConnectors ? Connectors.CodexServers : "") + " }";
 }

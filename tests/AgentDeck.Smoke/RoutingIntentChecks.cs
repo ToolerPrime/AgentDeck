@@ -84,6 +84,11 @@ internal static class RoutingIntentChecks
             "A missing tool moves on at once, and the task stops when its tries are used up");
         Check(RouteFailure.Next(FailureKind.PermissionDenied, 0, 1, 2, 4) == NextStep.Stop && RouteFailure.Classify(new InvalidOperationException("The provider declined the request")) == FailureKind.PermissionDenied,
             "Permission denials and declines are never worked around");
+        Check(TaskNeeds.Analyze("Show the aircraft flying over my area right now, with flight numbers, on the Gods Eye globe", null, false) is { Globe: true, Tools: true }
+            && !TaskNeeds.Analyze("Fix the login bug in the app code", null, false).Globe
+            && MainWindow.JarvisBrief(new FeedSample(new WeatherNow(71, 0, 5, 80, 60, "San Antonio"), [new Quote("AAPL", 200, 1.5, [])], ["Headline"], "9:00 AM"), true) is var brief
+            && brief.Contains("read aloud") && brief.Contains("San Antonio 71F") && brief.Contains("AAPL 200 (+1.5%)") && brief.Contains("show_in_gods_eye_view"),
+            "Globe requests carry the Gods Eye tools, and a spoken command tells the agent to answer for the ear with the HUD's readings");
         var runtime = File.ReadAllText(SourceFile("MainWindow.Runtime.cs"));
         Check(runtime.Contains("LooksLikeRefusal") && runtime.Contains("needs with { Explicit = true }") && runtime.Contains("ModelCatalog.Minor().IsMatch(prompt)"),
             "A cloud model's refusal is handed to the best local uncensored model, except the minors hard stop, which is never re-routed");
