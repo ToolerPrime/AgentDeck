@@ -66,6 +66,10 @@ internal static class JarvisChecks
         Require(hud.Contains("action.startsWith(\"globe:\")") && hud.Contains("globe(true)") && hud.Contains("\"globe:Show the aircraft")
             && hud.Contains("\"globe:Show the ships") && hud.Contains("\"globe:Show the satellites") && hud.Contains("globe:Give me a situation brief"),
             "Command ring has Gods Eye shortcuts (flights, ships, satellites, hazards, traffic, brief) that open the globe and voice-drive its MCP");
+        Require(new Settings() is { WorldMonitor: false, WorldMonitorDir: "" } && hud.Contains("\"panel:world\"") && hud.Contains("action.startsWith(\"world:\")")
+            && hud.Contains("127.0.0.1:${4180}") && MainWindow.WorldMonitorPort == 4180 && Source("AgentDeck.csproj").Contains(@"WorldMonitor\mcp.mjs")
+            && Source(@"WorldMonitor\mcp.mjs").Contains("world_monitor_data") && Source(@"WorldMonitor\install.ps1").Contains("worldmonitor-free"),
+            "World Monitor is off by default, opens as a HUD panel on its loopback port, and Jarvis queries it through the key-free worldmonitor MCP");
         Require(System.Text.Json.JsonSerializer.Serialize(JarvisCalendar.SampleAsync(default).GetAwaiter().GetResult()).Contains("Composio"),
             "Calendar syncs Google Calendar through Composio, with a clear note to connect it when it isn't");
         Require(MainWindow.Acknowledge("what's on my calendar") == "One moment, let me check." && MainWindow.Acknowledge("open the Compr repo") == "On it.", "Jarvis answers right away while the run works");

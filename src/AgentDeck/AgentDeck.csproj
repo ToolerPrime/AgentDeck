@@ -20,6 +20,8 @@
     <Content Include="Voice\pocket_warmup.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Voice\voices\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="GodsEye\install.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="WorldMonitor\install.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="WorldMonitor\mcp.mjs" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Jarvis\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="SecondBrain\template\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- Jarvis's British voices only; KokoroSharp's other 50+ voices stay out of the installer. -->
