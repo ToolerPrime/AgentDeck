@@ -286,6 +286,7 @@ public partial class MainWindow
         string context;
         WorkspaceAccess access = new();
         Roster? capabilityRoster = null;
+        var directImage = false; // an image-only ask goes straight to the image provider, with no chat model in between
         var autoCli = false; // Smart routing chose Gemini CLI or Grok Build as a category leader, so a failure may move the task on
         try
         {
@@ -378,7 +379,11 @@ public partial class MainWindow
                 if (needs.Connector) inventory = inventory with { Codex = inventory.Codex && Connectors.AvailableTo("Codex", agent?.Connections), Claude = inventory.Claude && Connectors.AvailableTo("Claude", agent?.Connections) };
                 capabilityRoster = inventory;
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
-                if ((agent?.Thinker == "Hermes" || agent?.Thinker.StartsWith("Grok · ") == true) && !needs.Explicit && !needs.Pdf && !strict && HermesClient.Supports(needs))
+                // A chat model in between adds a GPU swap and can describe the image instead of calling the tool.
+                directImage = needs.ImageGeneration && agent is null && routed.Pick is null && !strict
+                    && !(needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
+                if (directImage) routeLine = "Image provider · direct, no chat model";
+                else if ((agent?.Thinker == "Hermes" || agent?.Thinker.StartsWith("Grok · ") == true) && !needs.Explicit && !needs.Pdf && !strict && HermesClient.Supports(needs))
                 {
                     HermesClient.Validate(hermesOptions);
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
@@ -532,7 +537,13 @@ public partial class MainWindow
                     context = ChatContext(context, route.Agent, prompt);
                     // A provider's safeguard block arrives as an error, not an answer; it is handed off the same way a refusal is.
                     InvalidOperationException? blocked = null;
-                    try { await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token); }
+                    if (directImage)
+                    {
+                        var ask = new System.Text.Json.Nodes.JsonObject { ["prompt"] = System.Text.RegularExpressions.Regex.Replace(prompt, @"^\s*(please\s+)?(can you\s+)?(generate|draw|render|make|create|design)\s+(me\s+)?(an?\s+)?(image|picture|illustration)\s+(of\s+)?", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
+                        await GenerateImageForTask(ask, cancellation.Token);
+                        answer = "Here's your image.";
+                    }
+                    else try { await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token); }
                     catch (InvalidOperationException ex) when (answer is null && Coordinator.IsSafeguardBlock(ex.Message)) { blocked = ex; }
                     // A cloud model's safety refusal is handed to the best local uncensored model so the turn isn't wasted, which is the
                     // point of running one. The absolute hard stop (minors) is never re-routed anywhere, and with no uncensored model the
