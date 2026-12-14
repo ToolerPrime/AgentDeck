@@ -1,0 +1,129 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace AgentDeck;
+
+// Ultron, AgentDeck's primary agent: setup, its Settings page, and the two things it asks the window for (approval, a stronger agent).
+public partial class MainWindow
+{
+    internal UltronOptions UltronSettings => store.Load("ultron-runtime", new UltronOptions());
+    private string UltronHome => Path.Combine(data, "ultron");
+    private Button? ultronRow;
+    private string UltronSummary() { var o = UltronSettings; return !UltronClient.Installed(o) ? "Not set up" : !o.On ? "Off" : (o.Primary ? "Primary agent · " : "On · ") + o.Model; }
+
+    private void ShowUltron(object sender, RoutedEventArgs e)
+    {
+        EditSettings(false);
+        ultronRow?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    /// <summary>The approval gate for an engine's own tools. The session is set here because the call comes from the engine's reader, not the chat's flow.</summary>
+    private async Task<(bool Ok, string Why)> ApproveForAsync(WorkspaceSession session, string title, string detail, bool ask)
+    {
+        if (!session.Active) return (false, "Error: this task has ended.");
+        WorkspaceSession.Current.Value = session;
+        return await ApproveAsync(title, detail, ask);
+    }
+
+    /// <summary>Claude Code or Codex, when signed in, not paused and allowed in this delegation chain.</summary>
+    private McpPick? StrongerAgent() => new[] { (Id: "claude", On: roster.Claude), (Id: "codex", On: roster.Codex) }.Where(a => a.On)
+        .Select(a => McpAgents.Resolve(a.Id, Effective(), roster.Models, DelegationChain.Current, ToolPath.Find)).FirstOrDefault(p => p.Refusal is null);
+
+    private async Task<string> AskStrongerAgentAsync(WorkspaceSession session, string task, CancellationToken ct)
+    {
+        if (!session.Active || StrongerAgent() is not { } pick) return "Error: no stronger agent is available right now. Answer with what you know and say what is missing.";
+        if (string.IsNullOrWhiteSpace(task) || task.Length > 12000) return "Error: task is required and must be under 12,000 characters.";
+        WorkspaceSession.Current.Value = session;
+        Log($"Ultron asked {pick.Label}");
+        routeTrace?.Ok($"Ultron handed part of this to {pick.Label}");
+        var reply = await Coordinator.ExecuteAsync(pick.Agent, null, "Asked by Ultron", TextSafety.Clean(task), [], null, Workspace, _ => { }, RecordAssignment, ct);
+        return $"{pick.Label} answered:\n{reply.Text}";
+    }
+
+    /// <summary>One step for the user: install the pinned runtime if missing, pick a local model, check it starts, turn it on.</summary>
+    internal async Task<UltronOptions> SetUpUltronAsync(Action<string> report, UltronOptions wanted, CancellationToken ct)
+    {
+        var options = wanted;
+        if (!UltronClient.Installed(options))
+        {
+            var destination = Path.Combine(data, "runtimes", "ultron"); Directory.CreateDirectory(destination);
+            report("Installing Ultron. This takes a minute or two and needs internet, Git and uv.");
+            using var cli = new ProviderProcess("powershell", destination, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "Ultron", "install.ps1"), "-Destination", destination]);
+            await cli.ReadAllAsync(ct); if (await cli.ExitAsync(ct) != 0) throw await cli.FailureAsync("Ultron installation", ct);
+            options = options with { Source = Path.Combine(destination, "source"), Python = Path.Combine(destination, "python", "Scripts", "python.exe") };
+            store.Save("ultron-runtime", UltronSettings with { Source = options.Source, Python = options.Python }); // the install is kept even if a step below fails
+        }
+        if (options.Model.Length == 0)
+            options = options with { Model = HermesClient.Pick(roster.Models.Where(m => m.Source == "local").ToArray(), settings.LocalModel) ?? throw new InvalidOperationException("Ultron is installed but needs a local model that can use tools. Add one with /model in any chat, then come back.") };
+        options = options with { On = true };
+        report("Checking Ultron…");
+        await UltronClient.CheckAsync(options, UltronHome, ct);
+        store.Save("ultron-runtime", options);
+        return options;
+    }
+
+    private void BuildUltronPage(StackPanel body)
+    {
+        var saved = UltronSettings;
+        TextBlock Note(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 4, 0, 8) };
+        TextBox Field(string label, string value) { var field = new TextBox { Text = value, MinHeight = 34, Margin = new Thickness(0, 4, 0, 10) }; AutomationProperties.SetName(field, label); return field; }
+        CheckBox Switch(string text, bool on) => new() { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, IsChecked = on, Margin = new Thickness(0, 6, 0, 2) };
+        string Ready() => !UltronClient.Installed(saved) ? "Ultron is AgentDeck's primary agent: it opens apps, works websites in its own browser window, finds files and remembers what you ask it to. It is not set up on this PC yet."
+            : !saved.On ? "Ultron is installed but turned off. AgentDeck routes work as it did before."
+            : saved.Primary ? $"Ultron takes everyday requests first, with {saved.Model}. Coding, images, connected apps and hard tasks go to your other agents."
+            : $"Ultron is on with {saved.Model}. Pick Ultron under the chat to use it.";
+        var status = Note(Ready());
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var names = roster.Models.Where(m => m is { Source: "local", Completion: true, ViaOllama: true } && m.Capabilities.Contains("tools")).Select(m => m.Name).ToArray();
+        var local = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = names, Margin = new Thickness(0, 4, 0, 10) };
+        AutomationProperties.SetName(local, "Model Ultron uses");
+        var primary = Switch("Primary agent: take everyday requests first on Smart routing", saved.Primary);
+        var desktop = Switch("Let Ultron use the mouse and keyboard", saved.Desktop);
+        var endpoint = Field("Ultron model endpoint", saved.BaseUrl); var customModel = Field("Ultron model name", saved.Model);
+        var secret = new PasswordBox { MinHeight = 34, Margin = new Thickness(0, 4, 0, 10) }; AutomationProperties.SetName(secret, "Ultron model API key");
+        var setup = new Button { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 8, 14, 8), Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas") };
+        var off = new Button { Content = "Turn Ultron off", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+        var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("QuietButton"), Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left };
+        var save = new Button { Content = "Save and check", HorizontalAlignment = HorizontalAlignment.Left };
+        CancellationTokenSource? pending = null;
+        cancel.Click += (_, _) => pending?.Cancel();
+        var refreshing = false;
+        void Refresh()
+        {
+            refreshing = true;
+            setup.Content = !UltronClient.Installed(saved) ? "Set up Ultron" : saved.On ? "Check Ultron" : "Turn Ultron on";
+            off.Visibility = saved.On ? Visibility.Visible : Visibility.Collapsed;
+            local.SelectedItem = saved.BaseUrl == UltronClient.OllamaUrl && names.Contains(saved.Model) ? saved.Model : null;
+            primary.IsChecked = saved.Primary; desktop.IsChecked = saved.Desktop;
+            endpoint.Text = saved.BaseUrl; customModel.Text = saved.Model;
+            refreshing = false;
+        }
+        async Task Run(UltronOptions wanted)
+        {
+            if (pending is not null) return;
+            setup.IsEnabled = local.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = false; cancel.Visibility = Visibility.Visible;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15)); pending = deadline;
+            try { saved = await SetUpUltronAsync(text => status.Text = text, wanted, deadline.Token); secret.Clear(); status.Text = Ready(); }
+            catch (Exception ex) { saved = UltronSettings; status.Text = ex is OperationCanceledException ? "Cancelled. Your Ultron settings were not changed." : ShortError(ex); }
+            finally { pending = null; setup.IsEnabled = local.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = true; cancel.Visibility = Visibility.Collapsed; Refresh(); }
+        }
+        setup.Click += async (_, _) => await Run(saved);
+        local.SelectionChanged += async (_, _) => { if (!refreshing && local.SelectedItem is string name) { var next = saved with { Model = name, BaseUrl = UltronClient.OllamaUrl, Secret = null }; if (UltronClient.Installed(saved)) await Run(next); else saved = next; } };
+        void Keep(UltronOptions next) { if (refreshing) return; saved = next; store.Save("ultron-runtime", saved); status.Text = Ready(); Refresh(); }
+        primary.Click += (_, _) => Keep(saved with { Primary = primary.IsChecked == true });
+        desktop.Click += (_, _) => Keep(saved with { Desktop = desktop.IsChecked == true });
+        off.Click += (_, _) => { Keep(saved with { On = false }); UltronClient.Stop(); };
+        save.Click += async (_, _) => await Run(saved with { BaseUrl = endpoint.Text.Trim().TrimEnd('/'), Model = customModel.Text.Trim(), Secret = secret.Password.Length > 0 ? Connectors.Protect(secret.Password)
+            : endpoint.Text.Trim().TrimEnd('/') == saved.BaseUrl ? saved.Secret : null }); // a saved key never goes to a different endpoint
+        body.Children.Add(status);
+        Section(body, "Ultron", setup, cancel, off, Note("Model Ultron uses"), local, Note("Runs on this PC with a 32K context. A stronger model follows long instructions better; 9B or larger is a good start."));
+        Section(body, "What it may do", primary, desktop,
+            Note("Mouse and keyboard control asks once per app and never works in terminals, File Explorer, system windows, code editors or AgentDeck itself. Sites you did not name, closing apps, moving files, purchases and power actions always follow the chat's approval setting."));
+        body.Children.Add(Fold("Advanced", "Another model endpoint", "", Note("OpenAI-compatible endpoint. An endpoint other than Ollama on this PC counts as a cloud model: your messages and tool results go there, and chats set to local models only will not use Ultron."), endpoint,
+            Note("Model name"), customModel, Note("API key (blank keeps the saved one for the same endpoint)"), secret, save));
+        Refresh();
+    }
+}

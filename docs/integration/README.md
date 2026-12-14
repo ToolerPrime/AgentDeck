@@ -10,7 +10,8 @@ Branch `trevor/openjarvis-integration`, merged into `main`. OpenJarvis audited a
 | [test-report.md](test-report.md) | What ran, results, A01 to A20, what was not run |
 | [migration-and-rollback.md](migration-and-rollback.md) | Enable, roll back, what migrates |
 | [remaining-work.md](remaining-work.md) | Ordered open items |
-| [adr/](adr/) | 0001 selective port, 0002 policy gate, 0003 local servers |
+| [ultron.md](ultron.md) | Ultron as the primary agent: comparison, design, safety, tests (December 14) |
+| [adr/](adr/) | 0001 selective port, 0002 policy gate, 0003 local servers, 0004 Ultron |
 | [example-settings.json](example-settings.json) | New Settings fields, no secrets |
 | [../../THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) | Package licenses, bundled files, OpenJarvis provenance |
 
