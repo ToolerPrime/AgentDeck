@@ -200,7 +200,9 @@ internal static class Connectors
         var envelope = JsonNode.Parse(line);
         if (!response.IsSuccessStatusCode || envelope?["error"] is not null)
             throw new InvalidOperationException((int)response.StatusCode is 401 or 403 ? "Composio did not accept that key. Copy it again from dashboard.composio.dev." : "Composio: " + ((envelope?["error"] as JsonObject)?["message"] ?? envelope?["error"] ?? (int)response.StatusCode));
-        var inner = JsonNode.Parse(envelope?["result"]?["content"]?[0]?["text"]?.ToString() ?? "{}");
+        var body = envelope?["result"]?["content"]?[0]?["text"]?.ToString() ?? "{}";
+        if (!body.TrimStart().StartsWith('{')) throw new InvalidOperationException("Composio: " + body); // plain-text MCP errors, e.g. an unknown tool
+        var inner = JsonNode.Parse(body);
         if (inner?["successful"]?.GetValue<bool>() == false) throw new InvalidOperationException("Composio: " + inner["error"]);
         return inner?["data"];
     }
@@ -244,6 +246,22 @@ internal static class Connectors
         var slugs = (await AppsCall(new { action = "connections" }, ct))?["connected"] as JsonArray ?? [];
         return Connected = new(slugs.Select(s => s?.ToString() ?? "").Where(s => s.Length > 0), StringComparer.OrdinalIgnoreCase);
     }
+
+    /// <summary>Signed-in accounts for one app (Composio allows several per app), and whether its last sign-in failed.</summary>
+    public static async Task<(int Active, bool Failed)> AccountsAsync(string slug, CancellationToken ct)
+    {
+        if (!Personal) return ((await RefreshConnectedAsync(ct)).Contains(slug) ? 1 : 0, false);
+        var r = (await Connections([new { name = slug, action = "list" }], ct))?["results"]?[slug];
+        var accounts = (r?["accounts"] as JsonArray ?? []).Select(a => a?["status"]?.ToString() ?? "").ToArray();
+        var active = accounts.Count(s => s.Equals("active", StringComparison.OrdinalIgnoreCase));
+        if (active > 0) Connected.Add(slug);
+        return (active, accounts.Any(s => s.Equals("failed", StringComparison.OrdinalIgnoreCase)) || string.Equals(r?["status"]?.ToString(), "failed", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Ids of the signed-in accounts for one app, through the person's own Composio key.</summary>
+    internal static async Task<string[]> AccountIdsAsync(string slug, CancellationToken ct) =>
+        ((await Connections([new { name = slug, action = "list" }], ct))?["results"]?[slug]?["accounts"] as JsonArray ?? [])
+            .Where(a => string.Equals(a?["status"]?.ToString(), "active", StringComparison.OrdinalIgnoreCase)).Select(a => a?["id"]?.ToString()).OfType<string>().ToArray();
 
     public static async Task<string> AppLinkAsync(string slug, CancellationToken ct) =>
         (Personal ? (await Connections([new { name = slug, action = "add" }], ct))?["results"]?[slug]?["redirect_url"]?.ToString()

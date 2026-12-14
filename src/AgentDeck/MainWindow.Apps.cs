@@ -131,16 +131,26 @@ public partial class MainWindow
         try
         {
             if (!Connectors.Personal) await EnsureAppsServerAsync();
+            int before;
             using (var t = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+            {
+                before = (await Connectors.AccountsAsync(app.Slug, t.Token)).Active; // another account counts as done only once the count goes up
                 Process.Start(new ProcessStartInfo(await Connectors.AppLinkAsync(app.Slug, t.Token)) { UseShellExecute = true });
+            }
             using var wait = new CancellationTokenSource(TimeSpan.FromMinutes(5));
             while (true)
             {
                 await Task.Delay(3000, wait.Token);
-                if ((await Connectors.RefreshConnectedAsync(wait.Token)).Contains(app.Slug)) { Log("Connected " + app.Name); RefreshOverview(); return true; }
+                var (active, failed) = await Connectors.AccountsAsync(app.Slug, wait.Token); // this app only: listing the whole catalog every 3 s was slow
+                if (active > before) { Log("Connected " + app.Name + (active > 1 ? $" ({active} accounts)" : "")); RefreshOverview(); return true; }
+                if (failed && before == 0) throw new InvalidOperationException($"{app.Name} sign-in failed at Composio. Click Connect to try again.");
             }
         }
-        catch (OperationCanceledException) { return false; }
+        catch (OperationCanceledException)
+        {
+            DeckBox.Show(owner, $"Composio still shows {app.Name} as waiting for sign-in, so nothing was connected. Finish every page of the sign-in in your browser (including Allow), then click Connect again.", "Connect " + app.Name, MessageBoxButton.OK, MessageBoxImage.Information);
+            return false;
+        }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException or System.ComponentModel.Win32Exception)
         {
             DeckBox.Show(owner, ShortError(ex), "Connect " + app.Name, MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -288,7 +298,11 @@ public partial class MainWindow
                         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException) { DeckBox.Show(w, ShortError(ex), "Disconnect " + app.Name); }
                         Paint(); Counter();
                     };
-                    action.Content = done;
+                    // Composio keeps several accounts per app (two Gmails, work and personal calendars); each Add opens a fresh sign-in.
+                    var more = Pill("Add account", false);
+                    System.Windows.Automation.AutomationProperties.SetName(more, "Add another " + app.Name + " account");
+                    more.Click += async (_, _) => { if (!ready) { keyBox.Focus(); return; } more.IsEnabled = false; more.Content = "Waiting…"; await ConnectAppAsync(app, w); Paint(); Counter(); };
+                    action.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { more, done } };
                     return;
                 }
                 var connect = Pill("Connect", true);

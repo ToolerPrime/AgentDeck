@@ -94,6 +94,8 @@ internal static class RoutingIntentChecks
         var keyKept = Connectors.ComposioKey == "ck_smoke";
         Connectors.Apply([]);
         Check(keyKept, "A saved Composio key still counts after an agent sign-in is added on top");
+        var nested = System.Text.Json.Nodes.JsonNode.Parse("""{"results":[{"response":{"data":{"items":[{"summary":"A"}]}}},{"response":{"data":{"items":[{"summary":"B"},{"summary":"C"}]}}}]}""");
+        Check(JarvisCalendar.Items(nested).Count() == 3, "The Jarvis calendar merges events from every connected Google account");
         var runtime = File.ReadAllText(SourceFile("MainWindow.Runtime.cs"));
         Check(runtime.Contains("LooksLikeRefusal") && runtime.Contains("needs with { Explicit = true }") && runtime.Contains("ModelCatalog.Minor().IsMatch(prompt)"),
             "A cloud model's refusal is handed to the best local uncensored model, except the minors hard stop, which is never re-routed");
