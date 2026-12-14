@@ -279,6 +279,7 @@ public partial class MainWindow
             try { hermesOptions = await SetUpHermesAsync(line => ComposerStatus.Text = line, hermesOptions.Model.Length > 0 ? hermesOptions.Model : null, repair.Token); }
             catch (Exception ex) when (ex is not OperationCanceledException) { routeTrace.Fail("Hermes repair failed: " + ex.Message); }
         }
+        var ultronOptions = UltronSettings;
         // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
         if (agent?.Thinker.StartsWith("Grok · ") == true)
             hermesOptions = hermesOptions with { On = true, Model = agent.Thinker[7..], BaseUrl = "https://api.x.ai/v1", Secret = store.Load<string?>("xai-key", null) };
@@ -286,6 +287,7 @@ public partial class MainWindow
         string context;
         WorkspaceAccess access = new();
         Roster? capabilityRoster = null;
+        var autoUltron = false; // Ultron took this as the primary agent, so a failure before any action moves the task on
         var autoCli = false; // Smart routing chose Gemini CLI or Grok Build as a category leader, so a failure may move the task on
         try
         {
@@ -378,7 +380,18 @@ public partial class MainWindow
                 if (needs.Connector) inventory = inventory with { Codex = inventory.Codex && Connectors.AvailableTo("Codex", agent?.Connections), Claude = inventory.Claude && Connectors.AvailableTo("Claude", agent?.Connections) };
                 capabilityRoster = inventory;
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
-                if ((agent?.Thinker == "Hermes" || agent?.Thinker.StartsWith("Grok · ") == true) && !needs.Explicit && !needs.Pdf && !strict && HermesClient.Supports(needs))
+                if (routed.Pick == "Ultron" && !UltronClient.Supports(needs, ultronOptions))
+                    throw new InvalidOperationException("Ultron cannot take this task: it needs " + needs.Describe() + ". Name another agent, or send it without one so Smart routing picks one that can.");
+                if (agent?.Thinker == "Ultron" && !strict && UltronClient.Supports(needs, ultronOptions))
+                {
+                    if (UltronClient.Blocker(ultronOptions, Effective(), LocalOnly) is { } off) throw new InvalidOperationException(off);
+                    route = (Agent.Ultron, null); routeLine = "Ultron · " + ultronOptions.Model;
+                }
+                else if (agent is null && !delegated && !strict && !jarvisWorking && UltronClient.Leads(needs, ultronOptions, Effective(), LocalOnly))
+                {
+                    route = (Agent.Ultron, null); autoUltron = true; routeLine = "Ultron · " + ultronOptions.Model + " · primary agent";
+                }
+                else if ((agent?.Thinker == "Hermes" || agent?.Thinker.StartsWith("Grok · ") == true) && !needs.Explicit && !needs.Pdf && !strict && HermesClient.Supports(needs))
                 {
                     HermesClient.Validate(hermesOptions);
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
@@ -412,7 +425,7 @@ public partial class MainWindow
                 foreach (var (name, excluded) in CapabilityRouter.Consider(Effective(), inventory, needs, DateTimeOffset.Now))
                     if (excluded is not null) routeTrace.Skip($"{name} excluded: {excluded}");
                 routeTrace.Ok("Selected: " + routeLine);
-                if (needs.Tools || route.Agent is Agent.Ollama or Agent.Hermes || strict) delegated = false;
+                if (needs.Tools || route.Agent is Agent.Ollama or Agent.Hermes or Agent.Ultron || strict) delegated = false;
                 context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n" + Intents.Hints(prompt);
             }
             if (SwitchNotice() is { } notice) Log(notice);
@@ -440,7 +453,9 @@ public partial class MainWindow
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
         WorkspaceSession? session = null;
-        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token,
+        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome,
+            Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
+            Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token,
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -577,6 +592,16 @@ public partial class MainWindow
                     route = backup;
                     await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
+                // Ultron leads by default, so when its model fails the usual route takes the task. Only while nothing has run: a retry must not repeat an action.
+                catch (Exception ex) when (autoUltron && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && session.Calls == 0)
+                {
+                    var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, needs, access, usage, DateTimeOffset.Now);
+                    routeTrace.Fail("Ultron failed: " + ShortError(ex));
+                    route = fallback.Choice;
+                    routeLine = "Fallback: " + fallback.Describe() + " · Ultron failed";
+                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
+                    await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
+                }
                 // A leader Smart routing picked (Gemini CLI, Grok Build) that fails before answering, often a lapsed sign-in: the next route takes it.
                 catch (Exception ex) when (autoCli && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && partial is null)
                 {
@@ -706,7 +731,7 @@ public partial class MainWindow
         void ShowEvent(RunEvent item)
         {
             // Engine and the model actually used (Smart routing's size pick, the agent's own model, or the CLI default).
-            var label = ModelLabel(item.Agent, route.Model, agent, Smart.Current.Value, item.Agent == Agent.Hermes ? HermesSettings.Model : null) is { Length: > 0 } used ? $"{item.Agent} / {used}" : item.Agent.ToString();
+            var label = ModelLabel(item.Agent, route.Model, agent, Smart.Current.Value, item.Agent == Agent.Hermes ? HermesSettings.Model : item.Agent == Agent.Ultron ? ultronOptions.Model : null) is { Length: > 0 } used ? $"{item.Agent} / {used}" : item.Agent.ToString();
             if (agent is { Id: not "model" } && agent.Name != label) label = $"{agent.Name} · {label}";
             if (item.Output is null)
             {
@@ -953,7 +978,7 @@ public partial class MainWindow
     internal static string ChatContext(string context, Agent agent, string prompt)
     {
         var answer = prompt.Contains(AnswerMark, StringComparison.Ordinal);
-        if (agent != Agent.Ollama || prompt.Trim().Length > 120 && !answer) return context;
+        if (agent is not (Agent.Ollama or Agent.Ultron) || prompt.Trim().Length > 120 && !answer) return context;
         // The question card stays for ordinary messages: it is how any agent asks the user. Given an answer, a small model just asked the
         // same question again (Trevor picked Red, Yellow, Blue and got the color card back each time), so answer turns go without it.
         foreach (var line in answer ? new[] { ContextLead, AdminFormat, TasksFormat, CardInstructions, VisualInstructions, DeckToolsHint, QuestionFormat } : [ContextLead, AdminFormat, TasksFormat, CardInstructions, VisualInstructions, DeckToolsHint])

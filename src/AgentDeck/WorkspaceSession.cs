@@ -17,6 +17,12 @@ internal sealed class WorkspaceSession : IDisposable
     public GitHubLink? Repository { get; init; }
     public HermesOptions? Hermes { get; init; }
     public string? HermesHome { get; init; }
+    public UltronOptions? Ultron { get; init; }
+    public string? UltronHome { get; init; }
+    /// <summary>Asks the user (title, detail, whether this action needs asking) the way every AgentDeck action does.</summary>
+    public Func<string, string, bool, Task<(bool Ok, string Why)>>? Approve { get; init; }
+    /// <summary>Hands a text task to a stronger agent; null when none may be used for this task.</summary>
+    public Func<string, CancellationToken, Task<string>>? Delegate { get; init; }
     public Dictionary<string, CommunicationAccount> Communications { get; init; } = [];
     public Dictionary<string, string> OutboundAttempts { get; } = [];
     public string[]? RestrictTools { get; init; }
@@ -66,6 +72,9 @@ internal sealed class WorkspaceSession : IDisposable
         if (!result.StartsWith("Error:", StringComparison.Ordinal)) SuccessfulCalls++;
         return result;
     }
+    /// <summary>An engine's own tool, outside <see cref="CallAsync"/>: counted before it acts, so a crash half way is never retried as if nothing ran.</summary>
+    public void Began() => Calls++;
+    public void Succeeded() => SuccessfulCalls++;
     public void Dispose() { Active = false; if (Current.Value == this) Current.Value = null; }
 }
 

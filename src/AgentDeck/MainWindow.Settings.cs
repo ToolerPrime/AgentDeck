@@ -407,6 +407,8 @@ public partial class MainWindow
         Section(agentsPage, "Providers", codex, claude, local, Fold("Advanced", "Credit confirmation, limits and local model list", "", [credits, .. llm]),
             Fold("Local servers", "LM Studio, Lemonade or llama.cpp server on this PC", (settings.LocalServers?.Length ?? 0) == 0 ? "Off" : $"{settings.LocalServers!.Length} listed", servers, detect, serversNote));
 
+        BuildUltronPage(Page("Ultron", "\uE945", UltronSummary));
+        ultronRow = (Button)list.Children[^1];
         // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
         BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));
         hermesRow = (Button)list.Children[^1];

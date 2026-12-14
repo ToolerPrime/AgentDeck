@@ -1,0 +1,141 @@
+using AgentDeck;
+using System.IO;
+using System.Reflection;
+using System.Windows.Controls;
+using System.Windows.Threading;
+
+/// <summary>Ultron as the primary agent. Run covers routing rules and policy; Live drives a real window, worker and local model. The worker itself is checked by tests/ultron/host_test.py.</summary>
+internal static class UltronChecks
+{
+    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static void Check(bool ok, string text) { if (!ok) throw new InvalidOperationException(text); Console.WriteLine("PASS: " + text); }
+
+    /// <summary>An install that exists on disk but is never started.</summary>
+    internal static UltronOptions Fake(string folder)
+    {
+        var source = Path.Combine(folder, "ultron-fake");
+        Directory.CreateDirectory(Path.Combine(source, "src", "ultron", "server"));
+        File.WriteAllText(Path.Combine(source, "src", "ultron", "server", "ultron_brain.py"), "");
+        var python = Path.Combine(source, "python.exe"); File.WriteAllText(python, "");
+        return new UltronOptions(true, source, python, "qwen3.5:9b");
+    }
+
+    public static void Run()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "agentdeck-ultron-" + Guid.NewGuid().ToString("N")[..8]); Directory.CreateDirectory(folder);
+        var o = Fake(folder); var s = new Settings();
+        TaskNeeds Needs(string prompt) => TaskNeeds.Analyze(prompt, null, false);
+        bool Leads(string prompt, UltronOptions? options = null, Settings? settings = null, bool localOnly = false) => UltronClient.Leads(Needs(prompt), options ?? o, settings ?? s, localOnly);
+
+        foreach (var everyday in new[] { "Translate hello into Spanish", "What's the weather in Denver right now?", "open spotify", "open notepad", "please close the calculator", "look up the latest news about solar panels", "list my routines" })
+            Check(Leads(everyday), $"Ultron takes everyday work first: {everyday}");
+        foreach (var other in new[] { "fix the login bug in this repo's code", "refactor the whole app across the modules", "send an email in Gmail to Bob", "make a spreadsheet of my sales data", "prove that the square root of 2 is irrational", "do a deep research report on batteries" })
+            Check(!Leads(other), $"Other agents keep work Ultron is not built for: {other}");
+        Check(!UltronClient.Supports(TaskNeeds.Analyze("what is this", null, true), o), "Images go to an agent that can see them");
+        Check(!Leads("click the Save button on my screen") && !Leads("open notepad and type hello in notepad") && Leads("click the Save button on my screen", o with { Desktop = true }), "Mouse and keyboard tasks need the user's own switch");
+
+        Check(!Leads("hi", o with { On = false }) && !Leads("hi", o with { Primary = false }) && !Leads("hi", o with { Python = "missing" }), "Turning Ultron or its primary role off brings the old routing back");
+        Check(!Leads("hi", settings: s with { LocalPaused = true }) && !Leads("hi", settings: s with { OffModels = [o.Model] }), "Paused local models and models turned off in Settings also stop Ultron");
+        Check(Leads("hi", localOnly: true) && !Leads("hi", o with { BaseUrl = "http://127.0.0.1:20128/v1" }, localOnly: true) && !Leads("hi", o with { Model = "glm:cloud" }, localOnly: true) && !Leads("hi", o with { BaseUrl = "https://api.example.com/v1" }, localOnly: true),
+            "A local-only chat refuses a gateway on this PC, an Ollama cloud model and a remote endpoint");
+        foreach (var bad in new[] { "http://example.com/v1", "https://user:pass@example.com/v1", "https://example.com/v1?key=x", "file:///c:/x", "" })
+        {
+            var refused = false; try { UltronClient.Validate(o with { BaseUrl = bad }); } catch (InvalidOperationException) { refused = true; }
+            Check(refused, $"Ultron refuses the endpoint \"{bad}\"");
+        }
+        UltronClient.Validate(o);
+
+        WorkspaceSession Session(string prompt) => new() { Needs = Needs(prompt), Goal = prompt, Invoke = (_, _, _) => Task.FromResult("ok") };
+        Check(!UltronClient.DeckNames(Session("open https://example.com in the browser")).Any(n => n.StartsWith("browser_")) && UltronClient.DeckNames(Session("download the latest 7zip installer")).Contains("browser_download")
+            && UltronClient.DeckNames(Session("list my routines")).Contains("routine_list"), "Ultron uses its own browser, and AgentDeck's verified one for downloads");
+
+        using var store = new DeckStore(Path.Combine(folder, "deck.db"));
+        store.Save("settings", new Settings(SetupComplete: true, AutoSkills: false)); store.Save("ultron-runtime", o);
+        var window = new MainWindow(store, folder);
+        try
+        {
+            var delegated = true;
+            Check(window.AgentRoute(new AgentProfile("model", "Ultron", "Ultron"), false, ref delegated) == (Agent.Ultron, null) && !delegated && window.ModelChoices().Contains("Ultron"), "Ultron can be picked under the chat or be a saved agent's thinker");
+            Check(window.RoutingBlocker("Ultron") is null, "/delegate ultron is open when Ultron is set up");
+            store.Save("ultron-runtime", o with { On = false });
+            Check(window.RoutingBlocker("Ultron")!.Contains("turned off"), "/delegate ultron names why it cannot run");
+            Check(!MainWindow.IsCloudPick("Ultron") && MainWindow.ModelLabel(Agent.Ultron, null, null, null, "qwen3.5:9b") == "qwen3.5:9b", "Replies show the model Ultron used");
+            typeof(MainWindow).GetMethod("ShowUltron", Flags)!.Invoke(window, [window, new System.Windows.RoutedEventArgs()]);
+            Check(Buttons(window).Any(b => b.Content as string == "Turn Ultron on"), "The Ultron page opens in Settings");
+        }
+        finally { window.Close(); }
+    }
+
+    private static IEnumerable<Button> Buttons(System.Windows.DependencyObject root) => System.Windows.LogicalTreeHelper.GetChildren(root).OfType<System.Windows.DependencyObject>().SelectMany(c => c is Button b ? [b, .. Buttons(b)] : Buttons(c));
+
+    /// <summary>--ultron-live source python model [prompt…]: sends real prompts through the composer. Approval cards are denied unless the prompt starts with "+", and a
+    /// prompt that starts with "!" is stopped after three seconds. Source "install" runs the real setup in a temporary folder. AGENTDECK_LIVE_ULTRON_URL sets another endpoint.</summary>
+    public static void Live(string source, string python, string model, string[] prompts)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "agentdeck-ultron-live-" + Guid.NewGuid().ToString("N")[..8]); Directory.CreateDirectory(folder);
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        if (System.Windows.Application.Current is null) { var app = new App { IsTestHost = true, ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; app.InitializeComponent(); }
+        using var store = new DeckStore(Path.Combine(folder, "live.db"));
+        // Cloud agents stay paused unless asked for, so the check costs nothing.
+        var cloud = Environment.GetEnvironmentVariable("AGENTDECK_LIVE_ULTRON_CLOUD") == "1";
+        store.Save("settings", new Settings(SetupComplete: true, CodexPaused: !cloud, ClaudePaused: !cloud, ClaudeCreditsOff: cloud, AutoSkills: false, LocalModel: model));
+        store.Save("ultron-runtime", source == "install" ? new UltronOptions() : new UltronOptions(true, source, python, model, Environment.GetEnvironmentVariable("AGENTDECK_LIVE_ULTRON_URL") ?? UltronClient.OllamaUrl));
+        store.Save("projects", new List<Project> { new("ultron-live", "Ultron live", null, "General") });
+        var window = new MainWindow(store, folder) { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual, Left = -10000, Top = -10000 }; // off screen: the owner may be using this PC
+        window.Show();
+        void Pump(Func<bool> until)
+        {
+            while (!until())
+            {
+                var frame = new DispatcherFrame();
+                Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, () => frame.Continue = false);
+                Dispatcher.PushFrame(frame); Thread.Sleep(15);
+            }
+        }
+        foreach (var extra in System.Windows.Application.Current!.Windows.Cast<System.Windows.Window>().Where(w => w is not MainWindow).ToArray()) extra.Close();
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        Pump(() => window.EffectiveRoster().Models.Length > 0 || wait.Elapsed.TotalSeconds > 60);
+        foreach (var name in new[] { "CodexHealth", "ClaudeHealth" }) Console.WriteLine($"  {name}: {(window.FindName(name) as TextBlock)?.Text}");
+        if (source == "install")
+        {
+            var setup = window.SetUpUltronAsync(line => Console.WriteLine("  setup: " + line), window.UltronSettings with { Model = model }, CancellationToken.None);
+            Pump(() => setup.IsCompleted);
+            Console.WriteLine($"  set up in {wait.Elapsed.TotalSeconds:0}s: {setup.GetAwaiter().GetResult().Python}");
+        }
+        var entries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
+        foreach (var raw in prompts)
+        {
+            var allow = raw.StartsWith('+'); var prompt = raw.TrimStart('+', '!');
+            var before = entries.Count;
+            ((TextBox)window.FindName("Prompt")).Text = prompt;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var run = (Task)typeof(MainWindow).GetMethod("SubmitPromptAsync", Flags)!.Invoke(window, [])!;
+            Pump(() =>
+            {
+                if (raw.StartsWith('!') && watch.Elapsed.TotalSeconds > 3) ((CancellationTokenSource?)typeof(MainWindow).GetProperty("activeRun", Flags)!.GetValue(window))?.Cancel();
+                foreach (var card in ((Panel)window.FindName("Conversation")).Children.OfType<Border>().Where(b => System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("Approval needed")).ToArray())
+                {
+                    Console.WriteLine($"  card: {System.Windows.Automation.AutomationProperties.GetName(card)} -> {(allow ? "Allow" : "Deny")}");
+                    Buttons(card).First(b => b.Content as string == (allow ? "Allow" : "Deny")).RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                }
+                return run.IsCompleted;
+            });
+            run.GetAwaiter().GetResult();
+            entries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
+            Console.WriteLine($"> {prompt}\n  {((TextBlock)window.FindName("ComposerStatus")).Text} · {watch.Elapsed.TotalSeconds:0.0}s");
+            foreach (var e in entries.Skip(before).Where(e => e.Author != "You")) Console.WriteLine($"  [{e.Author}] {e.Text.ReplaceLineEndings(" ")}");
+        }
+        // The hand-off to a stronger agent, with that agent stubbed so no subscription is used.
+        string? asked = null;
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using var handOff = new WorkspaceSession { Needs = TaskNeeds.Analyze("ask", null, false), ProjectId = "hand-off", Goal = "Use ask_agent to ask which is larger, 9.11 or 9.9, and tell me its answer.", Ultron = window.UltronSettings, UltronHome = Path.Combine(folder, "ultron"),
+            Invoke = (_, _, _) => Task.FromResult("Error: unexpected"), Approve = (_, _, _) => Task.FromResult((false, "Error: unexpected")), Stop = limit.Token,
+            Delegate = (task, _) => { asked = task; return Task.FromResult("Stub answered:\n9.9 is larger"); } };
+        WorkspaceSession.Current.Value = handOff;
+        var handed = UltronClient.RunAsync("", _ => { }, limit.Token);
+        Pump(() => handed.IsCompleted);
+        Console.WriteLine($"  handed over: {asked}\n  answer: {handed.GetAwaiter().GetResult().Text}");
+        Check(asked?.Contains("9.11") == true && handed.GetAwaiter().GetResult().Text.Contains("9.9"), "A real local model hands a task to another agent and reports its answer");
+        window.Close();
+    }
+}

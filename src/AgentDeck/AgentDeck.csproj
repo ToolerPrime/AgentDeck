@@ -14,6 +14,7 @@
     <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\bridge.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\install.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Ultron\host.py;Ultron\install.ps1;Ultron\requirements.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Voice\install.ps1" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Voice\higgs_server.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Voice\pocket_server.py" CopyToOutputDirectory="PreserveNewest" />

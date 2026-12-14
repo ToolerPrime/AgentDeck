@@ -32,6 +32,7 @@ WizardStyle=modern
 [Files]
 Source: "..\publish\AgentDeck.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\publish\Hermes\*"; DestDir: "{app}\Hermes"; Flags: ignoreversion recursesubdirs
+Source: "..\publish\Ultron\*"; DestDir: "{app}\Ultron"; Flags: ignoreversion recursesubdirs
 Source: "..\publish\Terminal\*"; DestDir: "{app}\Terminal"; Flags: ignoreversion recursesubdirs
 Source: "..\publish\runtimes\*"; DestDir: "{app}\runtimes"; Flags: ignoreversion recursesubdirs
 ; Jarvis: Kokoro voices, the voice-server scripts and the HUD page load from beside the exe (missing voices left him silent).
