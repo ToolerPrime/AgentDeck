@@ -156,12 +156,12 @@ public partial class MainWindow
         var prompt = args["prompt"]?.GetValue<string>() ?? ""; var model = args["model"]?.GetValue<string>(); var folder = System.IO.Path.Combine(data, "generated");
         var codex = ImageGeneration.UsesCodex(provider, session.Goal, model);
         if (session.ProjectId is { } chat && localOnlyChats.Contains(chat) && (codex || ComputeDevices.Endpoint(provider.Url) is not { IsLoopback: true }))
-            return "Error: this chat is set to local models only, and the image would be made off this PC. Type /routing auto to allow it.";
+            throw new InvalidOperationException("This chat is set to local models only, and the image would be made off this PC. Type /routing auto to allow it.");
         string path;
         if (codex)
         {
-            if (!CodexImages) return "Error: Codex cannot make images right now. Sign in to Codex and turn it on in Settings, or set up an image provider in Settings, Devices and generation.";
-            if (prompt.Trim().Length is < 1 or > 12000) return "Error: image prompts must contain 1 to 12,000 characters.";
+            if (!CodexImages) throw new InvalidOperationException("Codex cannot make images right now. Sign in to Codex and turn it on in Settings, or set up an image provider in Settings, Devices and generation.");
+            if (prompt.Trim().Length is < 1 or > 12000) throw new InvalidOperationException("Image prompts must contain 1 to 12,000 characters.");
             path = await ImageGeneration.SaveAsync(await CodexClient.GenerateImageAsync(Workspace, prompt.Trim(), session.Attachments.Where(a => a.Width > 0).ToArray(), ct), folder, ct);
         }
         else path = await ImageGeneration.GenerateAsync(provider, prompt, folder, ct, model: model);

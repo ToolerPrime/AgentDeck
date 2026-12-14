@@ -82,6 +82,10 @@ internal static class BrowserControlChecks
         Require(!answered.Contains("```question") && MainWindow.AnswerOf(MainWindow.AnswerText("Color?", "Red, then blue")) == "Red, then blue"
             && MainWindow.AnswerOf("Answer to your question \"Color?\": Red") == "Red",
             "Answering a question card sends a local model no question format to copy, so it carries on instead of asking again");
+        // From a real chat: the card's own wording asked for a project folder, so no answer could ever be sent.
+        var donkey = MainWindow.AnswerText("Do you want me to create an embedded SVG vector graphic OR download a PNG file named after your prompt?", "embedded");
+        Require(TaskNeeds.Analyze(donkey, null, false).Files && TaskNeeds.Analyze(MainWindow.AnswerAsk("make me an image of a donkey", donkey), null, false) is { ImageGeneration: true, Files: false, Edits: false, Download: false },
+            "An answer is judged by the user's request and answer, never by the model's question");
         var plain = MainWindow.PlainChoices("Sure!\n\nWhat's your favorite color?\nA) Red\nB) Blue\nC) Green\nD) Yellow\n\n(Pick one!)");
         Require(plain is ({ Text: "What's your favorite color?", Options.Length: 4 }, "Sure!") && MainWindow.PlainChoices("Steps:\n1. Open it\n2. Close it") is null
             && MainWindow.PlainChoices("Options here.\nA) Red\nB) Blue") is null, "Plain-text lettered choices after a question become a question card; numbered steps stay text");

@@ -685,7 +685,7 @@ public partial class MainWindow : Window
                 choice.Opacity = chosen ? 1 : 0.45;
                 if (chosen) { choice.BorderBrush = (Brush)FindResource("Mint"); choice.BorderThickness = new Thickness(2); }
             }
-            else if (child is CheckBox or DockPanel) body.Children.Remove(child);
+            else if (child is CheckBox or DockPanel or TextBlock { Tag: "not-sent" }) body.Children.Remove(child);
         }
         if (!body.Children.OfType<Button>().Any(b => b.Opacity == 1))
             body.Children.Add(new TextBlock { Text = "You answered: " + answer, TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 6, 0, 0) }.Themed(TextBlock.ForegroundProperty, "Muted"));

@@ -117,6 +117,22 @@ internal static class UltronChecks
         }
         foreach (var raw in prompts)
         {
+            // "?question|answer": the agent asks with a card, and the answer is typed into it and sent with its button.
+            if (raw.StartsWith('?') && raw[1..].Split('|') is [var question, var reply])
+            {
+                typeof(MainWindow).GetMethod("AddEntry", Flags)!.Invoke(window, [new Entry("Ollama / test · Response", "```question\n" + System.Text.Json.JsonSerializer.Serialize(new { question, options = new[] { "Download PNG", "Generate Embedded" }, multi = false }) + "\n```", [])]);
+                var drawn = System.Diagnostics.Stopwatch.StartNew(); Pump(() => drawn.ElapsedMilliseconds > 400);
+                var card = (Border)typeof(MainWindow).GetField("lastQuestion", Flags)!.GetValue(window)!;
+                var row = ((Panel)card.Child).Children.OfType<DockPanel>().Single();
+                ((Grid)row.Children.OfType<Border>().Single().Child).Children.OfType<TextBox>().Single().Text = reply;
+                var from = entries.Count;
+                row.Children.OfType<Button>().Single().RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                var busy = (Func<bool>)(() => (bool)typeof(MainWindow).GetField("preparing", Flags)!.GetValue(window)! || typeof(MainWindow).GetProperty("activeRun", Flags)!.GetValue(window) is not null);
+                Pump(() => !busy());
+                Console.WriteLine($"? {question} -> {reply}\n  {((TextBlock)window.FindName("ComposerStatus")).Text}\n  card: {string.Join(" / ", ((Panel)card.Child).Children.OfType<TextBlock>().Skip(1).Select(t => t.Text))}");
+                foreach (var e in entries.Skip(from)) Console.WriteLine($"  [{e.Author}] {e.Text.ReplaceLineEndings(" ")}{(e.Attachments.Length > 0 ? " + picture" : "")}");
+                continue;
+            }
             var allow = raw.StartsWith('+'); var prompt = raw.TrimStart('+', '!');
             var before = entries.Count;
             ((TextBox)window.FindName("Prompt")).Text = prompt;

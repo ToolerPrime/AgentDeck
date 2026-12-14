@@ -245,17 +245,20 @@ public partial class MainWindow
         if (routed.Stop) return;
         prompt = routed.Prompt;
         if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
-        if (!AskForFolder(prompt)) return;
+        // What the user wants, in their own words. A question card's text is the model's: "create ... a file?" must not turn an image request into file work.
+        var ask = answerPrompt is null ? prompt : AnswerAsk(entries.LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text, prompt);
+        if (!AskForFolder(ask)) return;
         project = this.project ?? project; // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
         Attachment[] sent = answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
-        var needs = TaskNeeds.Analyze(prompt, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
+        var needs = TaskNeeds.Analyze(ask, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
+        if (answerPrompt is not null && needs.Tools) prompt = prompt.Replace(AnswerBrief, AnswerFinish); // a brief reply would leave the task undone
         routeTrace = new RouteTrace(prompt); downloadVerified = false;
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         if (uncensoredChats.Contains(project.Id) && !ModelCatalog.Minor().IsMatch(prompt)) needs = needs with { Explicit = true };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
-        if (!routineRunning && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
+        if (!routineRunning && answerPrompt is null && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
         if (needs.Routines && !needs.Edits) mode = "Ask"; // One scheduler operation, including when a multi-agent mode was selected.
         var orchestrate = mode == "Orchestrate";
@@ -460,7 +463,7 @@ public partial class MainWindow
         WorkspaceSession? session = null;
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome,
             Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
-            Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token,
+            Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token,
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -554,8 +557,8 @@ public partial class MainWindow
                     InvalidOperationException? blocked = null;
                     if (directImage)
                     {
-                        var ask = new System.Text.Json.Nodes.JsonObject { ["prompt"] = System.Text.RegularExpressions.Regex.Replace(prompt, @"^\s*(please\s+)?(can you\s+)?(generate|draw|render|make|create|design)\s+(me\s+)?(an?\s+)?(image|picture|illustration)\s+(of\s+)?", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
-                        await GenerateImageForTask(ask, cancellation.Token);
+                        var request = new System.Text.Json.Nodes.JsonObject { ["prompt"] = System.Text.RegularExpressions.Regex.Replace(ask, @"^\s*(please\s+)?(can you\s+)?(generate|draw|render|make|create|design)\s+(me\s+)?(an?\s+)?(image|picture|illustration)\s+(of\s+)?", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
+                        await GenerateImageForTask(request, session, cancellation.Token);
                         answer = "Here's your image.";
                     }
                     else try { await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token); }
@@ -1005,9 +1008,11 @@ public partial class MainWindow
     // Like Grok Bot: picking an answer goes straight back to the model. The composer is never touched; the card shows what you chose.
     private async void AnswerQuestion(string question, string answer, bool fresh)
     {
+        var card = lastQuestion;
         if (activeRun is not null || preparing)
         {
             ComposerStatus.Text = "Wait for the current run to finish, then answer.";
+            NotSent(card);
             return;
         }
         answerPrompt = AnswerText(question, answer);
@@ -1015,11 +1020,28 @@ public partial class MainWindow
         silentPrompt = true;
         try { await SubmitAsync(); }
         finally { silentPrompt = false; answerPrompt = null; }
+        if (card is not null && ReferenceEquals(card, lastQuestion)) NotSent(card); // still open, so nothing was sent
+    }
+
+    /// <summary>Says on the card itself why an answer did not go out; the line under the composer is easy to miss.</summary>
+    private void NotSent(Border? card)
+    {
+        if (card?.Child is not StackPanel body) return;
+        var note = body.Children.OfType<TextBlock>().FirstOrDefault(t => (string?)t.Tag == "not-sent");
+        if (note is null)
+        {
+            note = new TextBlock { Tag = "not-sent", TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 8, 0, 0) }.Themed(TextBlock.ForegroundProperty, "Muted");
+            System.Windows.Automation.AutomationProperties.SetLiveSetting(note, System.Windows.Automation.AutomationLiveSetting.Polite);
+            body.Children.Add(note);
+        }
+        note.Text = "Not sent. " + ComposerStatus.Text;
     }
 
     // Answer first, then an explicit "reply briefly" ("carry on" sent an 8B model into an endless monologue): "Answer to your question X: Red" read to a small model as a cue to ask X again.
     private const string AnswerMark = " (my answer to your question \"";
-    internal static string AnswerText(string question, string answer) => $"{answer}{AnswerMark}{question}\"). Reply to my answer briefly, then stop; do not ask that question again.";
+    internal static string AnswerText(string question, string answer) => $"{answer}{AnswerMark}{question}\"). {AnswerBrief}";
+    internal const string AnswerBrief = "Reply to my answer briefly, then stop; do not ask that question again.", AnswerFinish = "Now finish my request with that answer; do not ask that question again.";
+    internal static string AnswerAsk(string? request, string answered) => $"{request}\n{AnswerOf(answered)}".Trim();
     internal static string? AnswerOf(string text) => text.IndexOf(AnswerMark, StringComparison.Ordinal) is var mark and > 0 ? text[..mark]
         : text.IndexOf("\": ", StringComparison.Ordinal) is var at and >= 0 ? text[(at + 3)..] : null; // chats saved before the change
 

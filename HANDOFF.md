@@ -5,6 +5,8 @@
 - `image_generate` can use Codex's built-in image tool on the ChatGPT plan (`CodexClient.GenerateImageAsync`). It is used when no image provider is set up, when the message names Codex or ChatGPT, or when the agent passes model `codex`. Attached pictures go along as edits or references. Every agent with the tool gets it, Ultron included.
 - Codex chat runs still pause when the account holds purchased credits. Image runs are allowed then only while every plan window is under 90% used, so credits are not spent. Chats set to local models only refuse images made off this PC.
 - Ultron setup no longer picks a DeepSeek R1 or uncensored model by itself: they list tools but do not call them. Default is the user's own, then `qwen3.5:9b`.
+- Merged main `9e8eca3`: image-only requests skip the chat model, and go to Codex when it is the image source.
+- Question cards: an answer is now judged by the user's own request plus the answer. The model's question used to be analyzed too, so wording like "create ... file" demanded a project folder and no answer could be sent. A rejected answer now says why on the card.
 - Run live: new image through Ultron, an edit of an existing picture through the Codex client, and the local-only refusal. Not run live: an attachment sent through the chat box.
 
 ## December 14, 2026: Ultron as the primary agent
