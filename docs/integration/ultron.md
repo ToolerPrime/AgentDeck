@@ -1,6 +1,6 @@
 # Ultron as the primary agent
 
-Date: 2026-12-14. Branch `claude/ultron-primary`, from main `14c730d` (0.7.175). OpenUltron audited and pinned at `f40261a0b023b43c7fd39e9307f86046c9c84319` (Apache-2.0). Decision record: [ADR 0004](adr/0004-ultron-primary-agent.md).
+Date: 2026-12-14. Branch `ultron`, from main `14c730d` (0.7.175). OpenUltron audited and pinned at `f40261a0b023b43c7fd39e9307f86046c9c84319` (Apache-2.0). Decision record: [ADR 0004](adr/0004-ultron-primary-agent.md).
 
 ## OpenUltron or OpenJarvis?
 

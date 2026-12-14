@@ -2,7 +2,7 @@
 
 ## December 14, 2026: Ultron as the primary agent
 
-- Branch `claude/ultron-primary`, not merged or pushed. OpenUltron at `f40261a` runs as a pinned Python worker (`Ultron/host.py`, `UltronClient.cs`) and takes everyday requests first on Smart routing, on a local model. Everything else routes as before. Off until set up in Settings, Ultron.
+- Branch `ultron`, not merged into main. OpenUltron at `f40261a` runs as a pinned Python worker (`Ultron/host.py`, `UltronClient.cs`) and takes everyday requests first on Smart routing, on a local model. Everything else routes as before. Off until set up in Settings, Ultron.
 - Full smoke suite 856 PASS. Also run live with `qwen3.5:9b` on the RX 9070 XT. Not tested: mouse and keyboard control on a real app, a real Claude or Codex hand-off, the Inno Setup build.
 - Comparison, safety changes, rollback and limits are in `docs/integration/ultron.md`.
 

@@ -1,6 +1,6 @@
 # ADR 0004: Ultron is the primary agent, run as a pinned worker
 
-Date: 2026-12-14. Status: accepted on branch `claude/ultron-primary`, not merged.
+Date: 2026-12-14. Status: accepted on branch `ultron`, not merged into main.
 
 ## Context
 
