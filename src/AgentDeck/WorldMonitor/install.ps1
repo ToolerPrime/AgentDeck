@@ -27,14 +27,18 @@ if (Test-Path (Join-Path $Dir '.git')) {
   New-Item -ItemType Directory -Force (Split-Path $Dir) | Out-Null
   git clone --depth 1 --branch $Branch $Repo $Dir
 }
+if ($LASTEXITCODE -ne 0) { throw "git failed (exit $LASTEXITCODE) for $Dir" }
 
 Push-Location $Dir
 try {
   Write-Output 'Installing dependencies (npm ci)'
   if (Test-Path 'package-lock.json') { npm ci } else { npm install }
+  if ($LASTEXITCODE -ne 0) { throw "npm install failed (exit $LASTEXITCODE) in $Dir" }
 } finally { Pop-Location }
 
-$free = Join-Path $PSScriptRoot 'mcp.mjs'
+# Copy the key-free MCP beside the checkout so its registration survives AgentDeck updates and moves.
+$free = Join-Path (Split-Path $Dir) 'mcp.mjs'
+Copy-Item (Join-Path $PSScriptRoot 'mcp.mjs') $free -Force
 foreach ($cli in 'claude', 'codex') {
   if (-not (Get-Command $cli -ErrorAction SilentlyContinue)) { Write-Output "$cli CLI not found; skipping its MCP registration."; continue }
   Write-Output "Registering World Monitor with $cli"
