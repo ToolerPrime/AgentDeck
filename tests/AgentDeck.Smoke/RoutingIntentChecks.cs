@@ -95,5 +95,8 @@ internal static class RoutingIntentChecks
         Check(CodexClient.IsUnsupportedModel("The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.") && !CodexClient.IsUnsupportedModel("You have hit your usage limit")
             && runtime.Contains("uncensoredChats.Add(project.Id)") && Coordinator.IsSafeguardBlock("API Error: Opus 5's safeguards flagged this message") && !Coordinator.IsSafeguardBlock("file not found"),
             "A Codex default the sign-in can't run falls to a listed model, and a chat handed to the uncensored model stays on it");
+        var cloud = File.ReadAllText(SourceFile("MainWindow.Cloud.cs"));
+        Check(cloud.Contains("StopIdleRentalsAsync") && cloud.Contains("\"gpu-idle-minutes\", 15") && cloud.Contains("activeRun is not null || teamWorkerBusy || objectivesRunning > 0") && cloud.Contains("PreviewKeyDown += (_, _) => lastActive"),
+            "A rented GPU stops itself after 15 idle minutes by default, never while a chat, routine, worker or objective is running");
     }
 }

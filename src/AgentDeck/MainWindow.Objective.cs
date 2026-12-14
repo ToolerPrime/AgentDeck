@@ -13,7 +13,16 @@ public partial class MainWindow
         await RunObjectiveAsync(project, null);
     }
 
+    private int objectivesRunning; // a rented GPU is not idle while one runs
+
     private async Task RunObjectiveAsync(Project owner, string? context)
+    {
+        objectivesRunning++;
+        try { await RunObjectiveCoreAsync(owner, context); }
+        finally { objectivesRunning--; }
+    }
+
+    private async Task RunObjectiveCoreAsync(Project owner, string? context)
     {
         string key = ObjectiveKey(owner.Id);
         try

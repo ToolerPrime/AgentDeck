@@ -31,12 +31,34 @@ public partial class MainWindow
     private static string SpaceId(string team) => team["cloud:".Length..];
     private List<BorrowGrant> BorrowGrants() => store.Load<List<BorrowGrant>>("borrow-grants", []);
     private List<RentedGpu> Rentals() => store.Load<List<RentedGpu>>("gpu-rentals", []);
+    private DateTimeOffset lastActive = DateTimeOffset.Now;
+    private DispatcherTimer? idleGpuClock;
+    private bool stoppingIdle;
 
     private void InitCloud()
     {
         Cloud.Load(store);
         devicePrefs = store.Load("compute-prefer", new Dictionary<string, string>());
         cloudTimer = new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, async (_, _) => await PollCloudAsync(), Dispatcher);
+        PreviewKeyDown += (_, _) => lastActive = DateTimeOffset.Now; // typing a message or a command counts as use
+        idleGpuClock = new DispatcherTimer(TimeSpan.FromMinutes(1), DispatcherPriority.Background, async (_, _) => await StopIdleRentalsAsync(), Dispatcher);
+    }
+
+    // A rented GPU bills by the hour, so it is stopped once nothing has been typed and no chat, routine or worker has run for the idle limit.
+    private async Task StopIdleRentalsAsync()
+    {
+        if (routineRunning || preparing || activeRun is not null || teamWorkerBusy || objectivesRunning > 0) { lastActive = DateTimeOffset.Now; return; }
+        var limit = store.Load("gpu-idle-minutes", 15);
+        if (stoppingIdle || limit <= 0 || DateTimeOffset.Now - lastActive < TimeSpan.FromMinutes(limit) || Rentals() is not { Count: > 0 } rentals) return;
+        stoppingIdle = true;
+        try
+        {
+            foreach (var rental in rentals)
+                try { await StopRentalAsync(rental); Notify(NotifyEvent.Notification, $"Stopped the rented {rental.Gpu} after {limit} idle minutes. Billing has ended."); }
+                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or System.Security.Cryptography.CryptographicException)
+                { Log($"Could not stop the idle {rental.Gpu}: {ShortError(ex)} Stop it on the {rental.Provider} website so billing ends."); }
+        }
+        finally { stoppingIdle = false; lastActive = DateTimeOffset.Now; } // a failed stop is retried after another idle period, not every minute
     }
 
     // "Run local models on": per project first, then the account-wide choice. An offline device does not hide every model.
@@ -555,7 +577,11 @@ public partial class MainWindow
             };
             rentals.Children.Add(row);
         }
-        Section(page, "Compute", new TextBlock { Text = "Run local models on" }, device, Muted("Projects can override this from their right-click menu."), fit, find, rentals);
+        var idle = new TextBox { Text = store.Load("gpu-idle-minutes", 15).ToString(), Width = 80, HorizontalAlignment = HorizontalAlignment.Left };
+        System.Windows.Automation.AutomationProperties.SetName(idle, "Stop rented GPUs after this many idle minutes");
+        idle.LostFocus += (_, _) => { if (int.TryParse(idle.Text, out var minutes) && minutes >= 0) store.Save("gpu-idle-minutes", minutes); else idle.Text = store.Load("gpu-idle-minutes", 15).ToString(); };
+        Section(page, "Compute", new TextBlock { Text = "Run local models on" }, device, Muted("Projects can override this from their right-click menu."), fit, find, rentals,
+            new TextBlock { Text = "Stop rented GPUs after this many idle minutes (no typing, chats, routines or workers; 0 = never)" }, idle);
     }
 
     private string AccountSummary() => Cloud.Session is { } s ? $"{s.Login}{(Rentals().Count > 0 ? $", {Rentals().Count} rented GPU" : "")}" : "Not signed in";
