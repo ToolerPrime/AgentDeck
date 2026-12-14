@@ -69,6 +69,15 @@ internal static class GeneralWorkspaceChecks
         using var handler = new ImageFixture();
         var image = await ImageGeneration.GenerateAsync(new ImageProvider(true, "http://127.0.0.1:51234/v1/", "fixture"), "A diagram", folder, CancellationToken.None, handler);
         Check(File.Exists(image) && handler.Path == "/v1/images/generations", "Image requests call the configured provider and save a real PNG artifact");
+        var own = new ImageProvider(true, "http://127.0.0.1:8188", "auto");
+        Check(ImageGeneration.UsesCodex(new ImageProvider(), "make an image of a boat", null) && !ImageGeneration.UsesCodex(own, "make an image of a boat", null)
+            && ImageGeneration.UsesCodex(own, "use codex to make an image of a boat", null) && ImageGeneration.UsesCodex(own, "make an image", "codex"), "Codex makes images when asked for by name, or when no image provider is set up");
+        LimitWindow Used(double percent) => new("window", percent, null);
+        Check(CodexClient.PlanHasRoom([Used(40), Used(89)]) && !CodexClient.PlanHasRoom([Used(5), Used(90)]) && !CodexClient.PlanHasRoom([]), "Codex images stop before the plan runs out, so purchased credits are not spent");
+        try { await ImageGeneration.SaveAsync("not a picture"u8.ToArray(), folder, CancellationToken.None); Check(false, "bad image"); } catch (InvalidOperationException) { Check(true, "Anything that is not a PNG is refused"); }
+        foreach (var ask in new[] { "make an image of a red boat", "use codex's image gen skill to make a mascot", "draw me a cat", "design a poster for my yard sale" })
+            Check(TaskNeeds.Analyze(ask, null, false).ImageGeneration, $"An image request gets the image tool: {ask}");
+        Check(!TaskNeeds.Analyze("add a wallpaper picker file to the app code", null, false).ImageGeneration && !TaskNeeds.Analyze("draw a conclusion from this", null, false).ImageGeneration, "Coding and ordinary wording do not trigger image generation");
     }
 
     public static async Task UiAsync(string folder)

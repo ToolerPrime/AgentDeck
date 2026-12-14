@@ -147,13 +147,27 @@ public partial class MainWindow
         return text;
     }
 
-    private async Task<string> GenerateImageForTask(JsonObject args, CancellationToken ct)
+    /// <summary>Codex is signed in and not paused, so its image tool can be used.</summary>
+    private bool CodexImages => codexUsage is not null && !settings.CodexPaused;
+
+    private async Task<string> GenerateImageForTask(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         var provider = store.Load("image-provider", new ImageProvider());
-        var path = await ImageGeneration.GenerateAsync(provider, args["prompt"]?.GetValue<string>() ?? "", System.IO.Path.Combine(data, "generated"), ct, model: args["model"]?.GetValue<string>());
+        var prompt = args["prompt"]?.GetValue<string>() ?? ""; var model = args["model"]?.GetValue<string>(); var folder = System.IO.Path.Combine(data, "generated");
+        var codex = ImageGeneration.UsesCodex(provider, session.Goal, model);
+        if (session.ProjectId is { } chat && localOnlyChats.Contains(chat) && (codex || ComputeDevices.Endpoint(provider.Url) is not { IsLoopback: true }))
+            return "Error: this chat is set to local models only, and the image would be made off this PC. Type /routing auto to allow it.";
+        string path;
+        if (codex)
+        {
+            if (!CodexImages) return "Error: Codex cannot make images right now. Sign in to Codex and turn it on in Settings, or set up an image provider in Settings, Devices and generation.";
+            if (prompt.Trim().Length is < 1 or > 12000) return "Error: image prompts must contain 1 to 12,000 characters.";
+            path = await ImageGeneration.SaveAsync(await CodexClient.GenerateImageAsync(Workspace, prompt.Trim(), session.Attachments.Where(a => a.Width > 0).ToArray(), ct), folder, ct);
+        }
+        else path = await ImageGeneration.GenerateAsync(provider, prompt, folder, ct, model: model);
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
         var attachment = new Attachment(System.IO.Path.GetFileName(path), path, new System.IO.FileInfo(path).Length, image.PixelWidth, image.PixelHeight);
-        AddEntry(new Entry("AgentDeck", "Generated image", [attachment]));
+        AddEntry(new Entry("AgentDeck", codex ? "Generated image · Codex" : "Generated image", [attachment]));
         AgentActivity.Report(ActivityKind.File, path);
         return JsonSerializer.Serialize(new { path, image.PixelWidth, image.PixelHeight });
     }
@@ -230,7 +244,7 @@ public partial class MainWindow
             }
             catch (Exception ex) { state.Text = ShortError(ex); }
         };
-        Section(body, "Image generation", enabled, Hint("OpenAI-compatible API base URL, including /v1/ if required. The provider must support images/generations with PNG base64 output. Free on this PC: ComfyUI at http://127.0.0.1:8188 (no key)."), endpoint,
+        Section(body, "Image generation", enabled, Hint("OpenAI-compatible API base URL, including /v1/ if required. The provider must support images/generations with PNG base64 output. Free on this PC: ComfyUI at http://127.0.0.1:8188 (no key). Without a provider, images come from Codex on your ChatGPT plan; say \"use Codex\" to pick it any time."), endpoint,
             Hint("Model. With ComfyUI: auto (FLUX 3 Klein), ideogram (words in the image), flux-schnell, sdxl or a checkpoint file name. The agent can pick per image."), model, Hint("API key (leave blank to keep saved key)"), imageKey, saveImage);
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
     }

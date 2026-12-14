@@ -9,6 +9,10 @@ namespace AgentDeck;
 internal sealed record ImageProvider(bool On = false, string Url = "", string Model = "", string ProtectedKey = "");
 internal static class ImageGeneration
 {
+    /// <summary>Codex draws when the user names it or the agent picks it, and whenever no image provider is set up.</summary>
+    internal static bool UsesCodex(ImageProvider provider, string goal, string? model) =>
+        !provider.On || model == "codex" || System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(codex|chatgpt)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     public static async Task<string> GenerateAsync(ImageProvider provider, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler = null, string? model = null)
     {
         if (prompt.Trim().Length is < 1 or > 12000) throw new InvalidOperationException("Image prompts must contain 1 to 12,000 characters.");
@@ -29,7 +33,11 @@ internal static class ImageGeneration
         }
         using var json = JsonDocument.Parse(buffer.ToArray());
         var encoded = json.RootElement.Get("data").Items().FirstOrDefault().Str("b64_json") ?? throw new InvalidOperationException("The image provider must return base64 image data.");
-        var png = Convert.FromBase64String(encoded);
+        return await SaveAsync(Convert.FromBase64String(encoded), folder, ct);
+    }
+
+    internal static async Task<string> SaveAsync(byte[] png, string folder, CancellationToken ct)
+    {
         if (png.Length > 20 * 1024 * 1024 || png.Length < 8 || !png.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })) throw new InvalidOperationException("The provider did not return a supported PNG image.");
         Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
         await File.WriteAllBytesAsync(path, png, ct); return path;

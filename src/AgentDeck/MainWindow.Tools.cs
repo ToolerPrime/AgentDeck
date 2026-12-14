@@ -61,7 +61,7 @@ public partial class MainWindow
     private WorkspaceAccess WorkspaceAccessFor(string? root)
     {
         var remote = computeProbes.FirstOrDefault(p => p.Node.Id == store.Load("compute-tool-target", ""))?.Manifest;
-        return new WorkspaceAccess(Browser: true, Files: root is not null, Terminal: true, ImageGeneration: store.Load("image-provider", new ImageProvider()).On,
+        return new WorkspaceAccess(Browser: true, Files: root is not null, Terminal: true, ImageGeneration: store.Load("image-provider", new ImageProvider()).On || CodexImages && !LocalOnly,
             Routines: true, PersonalBrowser: settings.BrowserAccess, RemoteComputer: remote is { Browser: true }, Connectors: Connectors.Active.Count > 0, Desktop: settings.ComputerUse != "never");
     }
     private Task<string> SessionTool(string name, JsonObject args, string? session)
@@ -204,7 +204,7 @@ public partial class MainWindow
                         return "Error: " + TextSafety.Clean(ex.Message);
                     }
                 }
-                case "image_generate": return await GenerateImageForTask(args, ct);
+                case "image_generate": return await GenerateImageForTask(args, session, ct);
                 case "speech_generate": return await Task.Run(() => SpeakToFile(args["text"]?.GetValue<string>() ?? ""), ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);
                 case "mesh_list_nodes" or "mesh_find_best_agent": return await MeshTool(name, args);

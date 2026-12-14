@@ -15,7 +15,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (goal is not null && Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|start|yes|pause it|resume it|change that|update it)\b", RegexOptions.IgnoreCase)) text += "\n" + goal;
         bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline);
         var edit = Has(@"\b(fix|edit|change|implement|refactor|build|write|create)\b.{0,100}\b(code|app|component|repo|script|function|website|frontend|backend|file)\b");
-        var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork)\b");
+        var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b");
         var browser = Has(@"\b(scrape|browse|look up|look online|search online|find online|google|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
             || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |agentdeck'?s? )*(browser|br(?:ow|wo|o)s?w?e?r|site|website)\b")
             || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
@@ -104,7 +104,7 @@ internal static class CapabilityRouter
         if (needs.Target == ToolTarget.RemoteComputer && !access.RemoteComputer) throw new InvalidOperationException("Pair a remote device and obtain its browser/computer-control permission in Settings.");
         if (needs.Files && !access.Files) throw new InvalidOperationException("Choose a project folder before reading or editing its files.");
         if (needs.Terminal && !access.Terminal) throw new InvalidOperationException("Terminal tools are not enabled for this task.");
-        if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Configure and enable an image-generation provider in Settings first.");
+        if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Sign in to Codex to make images on your ChatGPT plan, or set up an image provider in Settings, Devices and generation. A chat set to local models only needs a provider on this PC.");
         if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
         // Signed in to AgentDeck: the agent raises a Connect card (app_connect) instead of failing.
         if (needs.App is { } app && !Connectors.Covers(app) && Cloud.Session is null && !Connectors.Personal)

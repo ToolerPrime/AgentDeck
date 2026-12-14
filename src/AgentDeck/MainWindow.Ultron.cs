@@ -43,6 +43,14 @@ public partial class MainWindow
         return $"{pick.Label} answered:\n{reply.Text}";
     }
 
+    /// <summary>The user's own default, else the model Ultron was tested with, else the smallest fit. DeepSeek R1 and uncensored remixes list tools but rarely call them.</summary>
+    internal static string? PickUltronModel(LocalModel[] models, string? preferred)
+    {
+        var local = models.Where(m => m.Source == "local").ToArray();
+        var able = local.Where(m => m.Name == preferred || !m.Name.Contains("deepseek-r1", StringComparison.OrdinalIgnoreCase) && !ModelCatalog.Uncensored(m.Name)).ToArray();
+        return HermesClient.Pick(able, preferred ?? "qwen3.5:9b") ?? HermesClient.Pick(local, preferred);
+    }
+
     /// <summary>One step for the user: install the pinned runtime if missing, pick a local model, check it starts, turn it on.</summary>
     internal async Task<UltronOptions> SetUpUltronAsync(Action<string> report, UltronOptions wanted, CancellationToken ct)
     {
@@ -57,7 +65,7 @@ public partial class MainWindow
             store.Save("ultron-runtime", UltronSettings with { Source = options.Source, Python = options.Python }); // the install is kept even if a step below fails
         }
         if (options.Model.Length == 0)
-            options = options with { Model = HermesClient.Pick(roster.Models.Where(m => m.Source == "local").ToArray(), settings.LocalModel) ?? throw new InvalidOperationException("Ultron is installed but needs a local model that can use tools. Add one with /model in any chat, then come back.") };
+            options = options with { Model = PickUltronModel(roster.Models, settings.LocalModel) ?? throw new InvalidOperationException("Ultron is installed but needs a local model that can use tools. Add one with /model in any chat, then come back.") };
         options = options with { On = true };
         report("Checking Ultron…");
         await UltronClient.CheckAsync(options, UltronHome, ct);

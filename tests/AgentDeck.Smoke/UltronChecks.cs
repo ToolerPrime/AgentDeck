@@ -45,6 +45,11 @@ internal static class UltronChecks
         }
         UltronClient.Validate(o);
 
+        LocalModel Tooled(string name, long bytes) => new(name, ["completion", "tools"]) { Bytes = bytes };
+        LocalModel[] shelf = [Tooled("huihui_ai/deepseek-r1-abliterated:8b", 5), Tooled("reviewer-qwen:latest", 6), Tooled("qwen3.5:9b", 7)];
+        Check(MainWindow.PickUltronModel(shelf, null) == "qwen3.5:9b" && MainWindow.PickUltronModel(shelf, "reviewer-qwen:latest") == "reviewer-qwen:latest" && MainWindow.PickUltronModel(shelf[..1], null) == shelf[0].Name,
+            "Setup gives Ultron the user's default or a model that really calls tools, and a weak one only when nothing else is there");
+
         WorkspaceSession Session(string prompt) => new() { Needs = Needs(prompt), Goal = prompt, Invoke = (_, _, _) => Task.FromResult("ok") };
         Check(!UltronClient.DeckNames(Session("open https://example.com in the browser")).Any(n => n.StartsWith("browser_")) && UltronClient.DeckNames(Session("download the latest 7zip installer")).Contains("browser_download")
             && UltronClient.DeckNames(Session("list my routines")).Contains("routine_list"), "Ultron uses its own browser, and AgentDeck's verified one for downloads");
@@ -103,6 +108,13 @@ internal static class UltronChecks
             Console.WriteLine($"  set up in {wait.Elapsed.TotalSeconds:0}s: {setup.GetAwaiter().GetResult().Python}");
         }
         var entries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
+        // AGENTDECK_LIVE_CODEX_EDIT names a PNG: Codex edits it on the ChatGPT plan, which uses a little of its quota.
+        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_CODEX_EDIT") is { Length: > 0 } picture)
+        {
+            var edited = CodexClient.GenerateImageAsync(Path.Combine(folder, "codex"), "Change only the robot's color to bright orange. Keep everything else the same.", [new Attachment("robot.png", picture, new FileInfo(picture).Length, 1, 1)], CancellationToken.None);
+            Pump(() => edited.IsCompleted);
+            File.WriteAllBytes(Path.ChangeExtension(picture, ".edited.png"), edited.GetAwaiter().GetResult());
+        }
         foreach (var raw in prompts)
         {
             var allow = raw.StartsWith('+'); var prompt = raw.TrimStart('+', '!');

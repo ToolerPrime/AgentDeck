@@ -1,5 +1,12 @@
 # AgentDeck development handoff
 
+## December 14, 2026: images from Codex
+
+- `image_generate` can use Codex's built-in image tool on the ChatGPT plan (`CodexClient.GenerateImageAsync`). It is used when no image provider is set up, when the message names Codex or ChatGPT, or when the agent passes model `codex`. Attached pictures go along as edits or references. Every agent with the tool gets it, Ultron included.
+- Codex chat runs still pause when the account holds purchased credits. Image runs are allowed then only while every plan window is under 90% used, so credits are not spent. Chats set to local models only refuse images made off this PC.
+- Ultron setup no longer picks a DeepSeek R1 or uncensored model by itself: they list tools but do not call them. Default is the user's own, then `qwen3.5:9b`.
+- Run live: new image through Ultron, an edit of an existing picture through the Codex client, and the local-only refusal. Not run live: an attachment sent through the chat box.
+
 ## December 14, 2026: Ultron as the primary agent
 
 - Branch `ultron`, not merged into main. OpenUltron at `f40261a` runs as a pinned Python worker (`Ultron/host.py`, `UltronClient.cs`) and takes everyday requests first on Smart routing, on a local model. Everything else routes as before. Off until set up in Settings, Ultron.
