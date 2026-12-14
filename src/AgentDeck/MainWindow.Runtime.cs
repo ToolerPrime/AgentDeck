@@ -523,11 +523,14 @@ public partial class MainWindow
                 try
                 {
                     context = ChatContext(context, route.Agent, prompt);
-                    await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token);
+                    // A provider's safeguard block arrives as an error, not an answer; it is handed off the same way a refusal is.
+                    InvalidOperationException? blocked = null;
+                    try { await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token); }
+                    catch (InvalidOperationException ex) when (answer is null && Coordinator.IsSafeguardBlock(ex.Message)) { blocked = ex; }
                     // A cloud model's safety refusal is handed to the best local uncensored model so the turn isn't wasted, which is the
                     // point of running one. The absolute hard stop (minors) is never re-routed anywhere, and with no uncensored model the
                     // refusal stands. The route trace records the hand-off for "why did you choose that model?".
-                    if (Coordinator.LooksLikeRefusal(answer))
+                    if (blocked is not null || Coordinator.LooksLikeRefusal(answer))
                     {
                         (Agent Agent, LocalModel? Model)? unc = null;
                         if (route.Agent is Agent.Codex or Agent.Claude or Agent.Gemini or Agent.Grok && !ModelCatalog.Minor().IsMatch(prompt))
@@ -541,7 +544,11 @@ public partial class MainWindow
                             await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false,
                                 e => { ShowEvent(e); if (e.Output is not null && e.Final) answer = e.Output; }, RecordAssignment, cancellation.Token);
                         }
-                        else routeTrace.Fail($"{route.Agent} declined; no uncensored local model installed to take it");
+                        else
+                        {
+                            routeTrace.Fail($"{route.Agent} declined; no uncensored local model installed to take it");
+                            if (blocked is not null) throw blocked;
+                        }
                     }
                 }
                 // Codex's config default (or a picked model) that this sign-in can't run: the best model the sign-in does list takes it, and
