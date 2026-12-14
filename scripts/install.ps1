@@ -9,7 +9,8 @@ dotnet publish (Join-Path $root 'src\AgentDeck') -c Release -r win-x64 --self-co
 if ($LASTEXITCODE -ne 0) { throw 'Build failed; the installed AgentDeck was not changed.' }
 # AgentDeck's own llama.cpp runtime runs .gguf files from %LOCALAPPDATA%\AgentDeck\models without Ollama.
 if (-not $SkipEngines) { try { & (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1') } catch { Write-Warning "Local GGUF runtime not installed: $_" } }
-Get-Process AgentDeck -ErrorAction SilentlyContinue | ForEach-Object { $_.Kill(); $_.WaitForExit(10000) }
+# /T takes Jarvis's voice server down with it; left running, it locks the voice file and the copy below fails.
+Get-Process AgentDeck -ErrorAction SilentlyContinue | ForEach-Object { taskkill /F /T /PID $_.Id | Out-Null; $_.WaitForExit(10000) }
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $root 'publish\AgentDeck.exe') $target -Force
 # The terminal page and the Hermes bridge are loose files the app loads from beside the exe.
