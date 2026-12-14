@@ -30,6 +30,7 @@ public partial class MainWindow
     private static Process? voiceServer;
     private static string? voiceServerEngine;
     private DateTime voiceDownUntil;
+    private static DateTime voiceStarted;
     private static readonly HttpClient voiceHttp = new() { Timeout = TimeSpan.FromSeconds(90) };
 
     /// <summary>The voice server this PC talks to: the one typed in Settings, else the one AgentDeck runs here.</summary>
@@ -73,7 +74,7 @@ public partial class MainWindow
         try
         {
             voiceServer = Process.Start(start);
-            voiceServerEngine = engine + "@" + host;
+            voiceServerEngine = engine + "@" + host; voiceStarted = DateTime.UtcNow;
             Dispatcher.ShutdownStarted -= OnShutdownStopVoice;
             Dispatcher.ShutdownStarted += OnShutdownStopVoice;
         }
@@ -136,6 +137,12 @@ public partial class MainWindow
         if (settings.JarvisEngine == "kokoro" || DateTime.UtcNow < voiceDownUntil) return null;
         try
         {
+            // A server AgentDeck just started is still loading its model: wait for it (up to 20 s) rather than answer in Kokoro.
+            for (var i = 0; i < 40 && voiceServer is { HasExited: false } && DateTime.UtcNow - voiceStarted < TimeSpan.FromSeconds(60); i++)
+            {
+                try { using var health = await voiceHttp.GetAsync(VoiceServerUrl + "/v1/health"); if (health.IsSuccessStatusCode) break; } catch (HttpRequestException) { }
+                await Task.Delay(500);
+            }
             var reference = settings.JarvisEngine == "pocket-jarvis" ? null : await VoiceReferenceAsync(voice); // Pocket speaks its saved clone; a reference clip would be ignored
             var body = JsonSerializer.Serialize(new Dictionary<string, object>
             {
