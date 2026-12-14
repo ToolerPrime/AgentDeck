@@ -228,6 +228,9 @@ internal static class AdaptiveRoutingChecks
         Check(CapabilityRouter.Select(settings, new Roster(true, true, [Lm("qwen4-35b-a3b"), Lm("huihui-qwen3.8-27b-abliterated"), Lm("gemma-4-12b-it-abliterated-uncensored"), Lm("qwen4-35b-a3b-uncensored")]), handoff, access, [], now).Model?.Name == "LM Studio · qwen4-35b-a3b-uncensored"
             && ModelCatalog.Uncensored("huihui-qwen3.8-27b:latest") && !ModelCatalog.Uncensored("qwen4:35b-a3b"),
             "A refused task is handed to the largest uncensored model installed (Qwen4 35B uncensored here)");
+        var rented = new LocalModel("huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M", ["completion", "tools"], Source: "rabc123", Device: "RTX 5090 (rented, RunPod)", Bytes: 22_000_000_000, Parameters: LocalServers.Size("34.7B"), ContextTokens: 65536);
+        Check(CapabilityRouter.Select(settings, new Roster(true, true, [Lm("qwen4-35b-a3b-uncensored"), rented]), handoff, access, [], now).Model == rented,
+            "While a rented GPU runs the same uncensored model, the hand-off goes there instead of squeezing it onto this PC");
         var tiny = new LocalModel("tiny-tools", ["completion", "tools"], Bytes: 5_000_000_000, Parameters: 8);
         var on = settings with { CodexPaused = false, Mode = "Automatic balanced" };
         Check(CapabilityRouter.Select(on, new Roster(true, false, [tiny]), needs, access, [], now).Agent == Agent.Codex

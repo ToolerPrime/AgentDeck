@@ -342,13 +342,17 @@ public partial class MainWindow
         var provider = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = new[] { "RunPod", "Vast.ai" }, SelectedIndex = 0, Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
         var key = new PasswordBox { MinHeight = 30, Margin = new Thickness(0, 6, 0, 6) };
         System.Windows.Automation.AutomationProperties.SetName(key, "Provider API key");
-        var vram = new TextBox { Text = Math.Max(8, Math.Ceiling(need)).ToString("0"), Width = 80, HorizontalAlignment = HorizontalAlignment.Left };
+        var vram = new TextBox { Text = (model is null ? 32 : Math.Max(8, Math.Ceiling(need))).ToString("0"), Width = 80, HorizontalAlignment = HorizontalAlignment.Left };
+        // Opened from Settings there is no model yet: offer the uncensored one the refusal hand-off wants, so the rented GPU has something to run.
+        var rentModel = new TextBox { Text = model?.Name ?? "huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M", MinHeight = 30, Margin = new Thickness(0, 4, 0, 6) };
+        System.Windows.Automation.AutomationProperties.SetName(rentModel, "Ollama model to put on it");
         System.Windows.Automation.AutomationProperties.SetName(vram, "Minimum GPU memory in GB");
         var prices = Quiet("Show prices");
         var offers = new StackPanel(); var rentState = Muted("");
         body.Children.Add(provider);
         body.Children.Add(new TextBlock { Text = "API key (saved encrypted for your Windows account; leave empty to reuse)", Margin = new Thickness(0, 6, 0, 0) }); body.Children.Add(key);
         body.Children.Add(new TextBlock { Text = "Minimum GPU memory (GB)" }); body.Children.Add(vram);
+        body.Children.Add(new TextBlock { Text = "Ollama model to put on it (any name from ollama.com, for example huihui_ai/gemma-4-abliterated:26b)", Margin = new Thickness(0, 6, 0, 0) }); body.Children.Add(rentModel);
         body.Children.Add(prices); body.Children.Add(rentState); body.Children.Add(offers);
         var dialog = Dialog("Find compute", body, 680);
 
@@ -377,7 +381,7 @@ public partial class MainWindow
                         if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (here or in Settings > Account).",
                             "Rent a GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
                         offers.IsEnabled = false;
-                        try { await RentAsync(offer, apiKey, model?.Name, text => rentState.Text = text); dialog.Close(); }
+                        try { await RentAsync(offer, apiKey, rentModel.Text.Trim() is { Length: > 0 } name ? name : null, text => rentState.Text = text); dialog.Close(); }
                         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException) { rentState.Text = ShortError(ex); }
                         finally { offers.IsEnabled = true; }
                     };

@@ -172,8 +172,9 @@ internal static class CapabilityRouter
         // A model that keeps failing this kind of task sits out while something else can take it.
         var steady = able.Where(m => !stats.Rested(m.Id, needs.Primary, now)).ToArray();
         var local = steady.Length > 0 || roster.Codex && !settings.CodexPaused ? steady : able;
-        // Quality first, then cost (VRAM GB), then speed (latency, already-loaded), with a nudge for what has proven itself here.
-        double QualityFirst(LocalModel m) => ModelCatalog.Score(m) - (m.Bytes > 0 ? m.Bytes / 1073741824d : 8) * 0.5 - m.LatencyMs / 2000d + (m.Loaded ? 1 : 0) + stats.Score(m.Id, needs.Primary, now) * 4;
+        // Quality first, then cost (VRAM GB on this PC; another machine's memory costs this PC nothing), then speed (latency, already-loaded),
+        // with a nudge for what has proven itself here. So a rented or borrowed GPU wins over the same model squeezed onto this PC.
+        double QualityFirst(LocalModel m) => ModelCatalog.Score(m) - (m.Source != "local" ? 0 : m.Bytes > 0 ? m.Bytes / 1073741824d : 8) * 0.5 - m.LatencyMs / 2000d + (m.Loaded ? 1 : 0) + stats.Score(m.Id, needs.Primary, now) * 4;
         var qualified = needs.Tier == Tier.Heavy ? local.Where(m => m.Parameters >= 20 || m.Parameters == 0).ToArray() : local;
         // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
         // Multi-step browsing (search, pick the link, click, verify) is still unreliable below about 9B.
