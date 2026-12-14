@@ -33,7 +33,7 @@ public partial class MainWindow
     private static readonly HttpClient voiceHttp = new() { Timeout = TimeSpan.FromSeconds(90) };
 
     /// <summary>The voice server this PC talks to: the one typed in Settings, else the one AgentDeck runs here.</summary>
-    private string VoiceServerUrl => settings.JarvisServer.Trim() is { Length: > 0 } url ? url.TrimEnd('/') : $"http://127.0.0.1:{VoicePort}";
+    private string VoiceServerUrl => settings.JarvisServer.Trim() is { Length: > 0 } url ? url.TrimEnd('/') : $"http://{(settings.JarvisShare ? TailscaleAddress() ?? "127.0.0.1" : "127.0.0.1")}:{VoicePort}";
 
     /// <summary>This PC's Tailscale address (100.64.0.0/10), so a shared server is reachable from the tailnet and nowhere else.</summary>
     internal static string? TailscaleAddress() => NetworkInterface.GetAllNetworkInterfaces()
@@ -68,6 +68,8 @@ public partial class MainWindow
         foreach (var arg in args) start.ArgumentList.Add(arg);
         start.Environment["PYTHONUTF8"] = "1";
         start.Environment["HF_HUB_OFFLINE"] = "1"; // weights are already on disk; the server never phones home
+        // Install keeps Pocket's weights here, so the offline server finds them whatever HF_HOME the PC had at install time.
+        if (Directory.Exists(Path.Combine(checkpoints, "hf"))) start.Environment["HF_HOME"] = Path.Combine(checkpoints, "hf");
         try
         {
             voiceServer = Process.Start(start);

@@ -84,6 +84,7 @@ foreach ($repo in $weights[$Engine]) {
 }
 if ($family -eq 'pocket') {
     Write-Output 'Downloading Pocket public weights (about 220 MB the first time)…'
+    $env:HF_HOME = Join-Path $root 'checkpoints\hf'  # AgentDeck points the offline server at this same folder
     & $python (Join-Path $PSScriptRoot 'pocket_warmup.py')
     if ($LASTEXITCODE) { throw 'Pocket public weights download failed.' }
 }
