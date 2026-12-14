@@ -64,7 +64,7 @@ internal static partial class ModelCatalog
         m.ContextTokens >= 1000 ? $"{m.ContextTokens / 1000}K" : null,
     }.OfType<string>().ToArray();
 
-    [GeneratedRegex("uncensored|abliterat|dolphin|venice|nsfw|lexi|tiger-gemma|wizard-vicuna", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("uncensored|abliterat|huihui|dolphin|venice|nsfw|lexi|tiger-gemma|wizard-vicuna", RegexOptions.IgnoreCase)]
     private static partial Regex UncensoredName();
 
     // Adult requests go to an uncensored model instead of being refused by a filtered one.
