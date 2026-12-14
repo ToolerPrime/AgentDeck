@@ -13,6 +13,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     {
         var text = prompt.Trim();
         if (goal is not null && Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|start|yes|pause it|resume it|change that|update it)\b", RegexOptions.IgnoreCase)) text += "\n" + goal;
+        // A picture from ComfyUI is one job with words about anything in it ("a boy reading files"), so no other tool is read into them.
+        if (ComfyUi.Asks(text)) return new(false, images, false, false, true, false, false, Tier.Standard, ToolTarget.Embedded, (contextChars + 3) / 4, Explicit: ModelCatalog.Explicit().IsMatch(text));
         bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline);
         var edit = Has(@"\b(fix|edit|change|implement|refactor|build|write|create)\b.{0,100}\b(code|app|component|repo|script|function|website|frontend|backend|file)\b");
         var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b");

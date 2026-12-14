@@ -1,4 +1,5 @@
 using AgentDeck;
+using NAudio.Wave;
 using System.IO;
 using System.Reflection;
 using System.Windows.Controls;
@@ -131,6 +132,37 @@ internal static class UltronChecks
                 Pump(() => !busy());
                 Console.WriteLine($"? {question} -> {reply}\n  {((TextBlock)window.FindName("ComposerStatus")).Text}\n  card: {string.Join(" / ", ((Panel)card.Child).Children.OfType<TextBlock>().Skip(1).Select(t => t.Text))}");
                 foreach (var e in entries.Skip(from)) Console.WriteLine($"  [{e.Author}] {e.Text.ReplaceLineEndings(" ")}{(e.Attachments.Length > 0 ? " + picture" : "")}");
+                continue;
+            }
+            // "~request": said out loud by the Windows voice, heard by the wake recognizer and Whisper, answered by Ultron through the speakers.
+            if (raw.StartsWith('~'))
+            {
+                typeof(MainWindow).GetField("kokoro", Flags | BindingFlags.Static)!.SetValue(null, Task.FromResult<KokoroSharp.KokoroWavSynthesizer?>(null)); // no 164 MB download for a check
+                var wav = Path.Combine(folder, "said.wav");
+                using (var voice = new System.Speech.Synthesis.SpeechSynthesizer()) { voice.SetOutputToWaveFile(wav, new(16000, System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono)); voice.Speak("Ultron, " + raw[1..]); }
+                using var ear = MainWindow.WakeEngine(System.Speech.Recognition.SpeechRecognitionEngine.InstalledRecognizers().First(r => r.Culture.TwoLetterISOLanguageName == "en"), "jarvis", "ultron");
+                ear.SetInputToWaveFile(wav); var said = ear.Recognize();
+                Check(said is not null && MainWindow.IsWake(said) && MainWindow.Called(said.Text) == "Ultron", "A spoken request wakes Ultron");
+                var start = entries.Count; var clock = System.Diagnostics.Stopwatch.StartNew();
+                var answer = window.WakeAsync(MainWindow.WakeAudio(said!.Audio), "Ultron");
+                JarvisPanel Hud() => (JarvisPanel)typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window)!;
+                var web = (Microsoft.Web.WebView2.Wpf.WebView2?)null;
+                Pump(() => { web ??= typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window) is JarvisPanel ui ? (Microsoft.Web.WebView2.Wpf.WebView2)typeof(JarvisPanel).GetField("web", Flags)!.GetValue(ui)! : null; return answer.IsCompleted || web?.CoreWebView2 is not null && clock.Elapsed.TotalSeconds > 6; });
+                if (web?.CoreWebView2 is { } core)
+                {
+                    using var shot = File.Create(Path.Combine(folder, "hud.png")); var capture = core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, shot);
+                    Pump(() => capture.IsCompleted); Console.WriteLine("  HUD: " + shot.Name);
+                }
+                Pump(() => answer.IsCompleted); answer.GetAwaiter().GetResult();
+                entries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
+                foreach (var e in entries.Skip(start)) Console.WriteLine($"  [{e.Author}] {e.Text.ReplaceLineEndings(" ")}");
+                Console.WriteLine($"  spoken in {clock.Elapsed.TotalSeconds:0}s:\n  {Hud().TranscriptText().ReplaceLineEndings("\n  ")}");
+                // Whisper understands his voice, so a person can too.
+                var sound = MainWindow.UltronTone((byte[])typeof(MainWindow).GetMethod("WindowsVoice", Flags | BindingFlags.Static)!.Invoke(null, ["The calculator is open. Tell me what you want done."])!);
+                var sixteen = new NAudio.Wave.SampleProviders.WdlResamplingSampleProvider(new NAudio.Wave.RawSourceWaveStream(sound, 0, sound.Length, new NAudio.Wave.WaveFormat(24000, 16, 1)).ToSampleProvider(), 16000).ToWaveProvider16();
+                using var small = new MemoryStream(); var part = new byte[16000]; for (int n; (n = sixteen.Read(part, 0, part.Length)) > 0;) small.Write(part, 0, n);
+                var understood = Task.Run(() => MainWindow.Transcribe(small.ToArray())); Pump(() => understood.IsCompleted);
+                Check(understood.Result.Contains("calculator is open", StringComparison.OrdinalIgnoreCase) && understood.Result.Contains("want done", StringComparison.OrdinalIgnoreCase), "Ultron's voice is understood: " + understood.Result);
                 continue;
             }
             var allow = raw.StartsWith('+'); var prompt = raw.TrimStart('+', '!');

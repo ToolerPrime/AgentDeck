@@ -64,6 +64,9 @@ internal static class RenderAudit
             }
             Call("EditSettings", true);
             Snap(root, w, h, Path.Combine(output, $"settings-setup-{w}.png"));
+            typeof(MainWindow).GetMethod("EditCompute", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(window, []);
+            ((System.Windows.Controls.Panel)window.FindName("SettingsBody")).Children.OfType<System.Windows.FrameworkElement>().Last().BringIntoView();
+            Snap(root, w, h, Path.Combine(output, $"settings-devices-and-generation-{w}.png"));
             Call("ShowConnectors", window, new RoutedEventArgs());
             Snap(root, w, h, Path.Combine(output, $"connectors-{w}.png"));
             ((FrameworkElement)window.FindName("SettingsPanel")).Visibility = Visibility.Collapsed;

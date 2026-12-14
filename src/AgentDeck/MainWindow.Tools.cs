@@ -61,7 +61,7 @@ public partial class MainWindow
     private WorkspaceAccess WorkspaceAccessFor(string? root)
     {
         var remote = computeProbes.FirstOrDefault(p => p.Node.Id == store.Load("compute-tool-target", ""))?.Manifest;
-        return new WorkspaceAccess(Browser: true, Files: root is not null, Terminal: true, ImageGeneration: store.Load("image-provider", new ImageProvider()).On || CodexImages && !LocalOnly,
+        return new WorkspaceAccess(Browser: true, Files: root is not null, Terminal: true, ImageGeneration: store.Load("image-provider", new ImageProvider()).On || CodexImages && !LocalOnly || ComfyFolder is not null,
             Routines: true, PersonalBrowser: settings.BrowserAccess, RemoteComputer: remote is { Browser: true }, Connectors: Connectors.Active.Count > 0, Desktop: settings.ComputerUse != "never");
     }
     private Task<string> SessionTool(string name, JsonObject args, string? session)

@@ -8,6 +8,8 @@
 <title>Jarvis</title>
 <style>
   :root { --ice: #22d3ee; --dim: #4f8a9c; --ink: #e8f6ff; color-scheme: dark; }
+  html.ultron { filter: hue-rotate(172deg) saturate(1.35); } /* Ultron: the same HUD, red */
+  html.ultron .brandlogo { display: none; }
   * { box-sizing: border-box; margin: 0; }
   html, body { height: 100%; background: #000; overflow: hidden; font-family: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif; color: var(--ink); user-select: none; }
   #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
@@ -388,7 +390,16 @@ const MODES = { "Standing by": 0, "Listening": 1, "Thinking": 2, "Speaking": 3 }
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 function runBoot(){ const el = $("bootpct"); if(!el) return; const dur = 1450, t0 = performance.now(); requestAnimationFrame(function tick(now){ const p = Math.min(1, (now - t0) / dur); el.textContent = Math.round(p * 100); if (p < 1 && document.body.classList.contains("booting")) requestAnimationFrame(tick); }); }
 let mode = 0, target = 0, level = 0, spin = 1;
+let who = "Jarvis";
+function persona(name){
+  who = name; const ultron = name === "Ultron", label = ultron ? "ULTRON" : "J.A.R.V.I.S.";
+  document.documentElement.classList.toggle("ultron", ultron); document.title = name;
+  document.querySelectorAll(".brand, .badge b").forEach((e) => e.textContent = label);
+  const mark = document.querySelector(".wordmark"); mark.firstChild.data = label; mark.querySelector("small").textContent = ultron ? "PRIMARY AGENT" : "JUST A RATHER VERY INTELLIGENT SYSTEM";
+  [["talk", "Talk to " + name], ["close", "Close " + name + " (Esc)"], ["gear", name + " settings"]].forEach(([id, text]) => { $(id).title = text; $(id).setAttribute("aria-label", text); });
+}
 function apply(m){
+  if (m.persona !== undefined) persona(m.persona);
   if (m.state !== undefined){ mode = MODES[m.state] ?? 0; document.body.classList.toggle("standby", mode === 0);$("state").textContent = m.state.toUpperCase().split("").map((c) => c === " " ? "\u2003" : c).join(" "); }
   if (m.heard !== undefined) $("heard").textContent = m.heard ? "“" + m.heard + "”" : "";
   if (m.said !== undefined) $("said").textContent = m.said;
@@ -396,7 +407,7 @@ function apply(m){
   if (m.level !== undefined) target = Math.min(1, m.level * 6);
   if (m.full !== undefined) { const wasFull = document.body.classList.contains("full"); document.body.classList.toggle("full", !!m.full); if (m.full && !wasFull && !calm.matches) { document.body.classList.add("booting"); runBoot(); setTimeout(() => document.body.classList.remove("booting"), 2200); } if (!m.full) { document.body.classList.remove("pulsing"); toggleMenu(false); } }
   if (m.asleep !== undefined){ const b = $("mute"); b.setAttribute("aria-pressed", m.asleep ? "true" : "false");
-    b.title = m.asleep ? "Not listening. Click to listen for \u201CJarvis\u201D again" : "Stop listening for \u201CJarvis\u201D"; b.setAttribute("aria-label", b.title); }
+    b.title = m.asleep ? "Not listening. Click to listen for \u201C" + who + "\u201D again" : "Stop listening for \u201C" + who + "\u201D"; b.setAttribute("aria-label", b.title); }
   if (m.pulse) dash(m.pulse);
   if (m.feeds) feedsIn(m.feeds);
   if (m.calendar) calIn(m.calendar);

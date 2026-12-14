@@ -238,6 +238,7 @@ public partial class MainWindow
         var source = answerPrompt ?? Prompt.Text; // a question-card answer never passes through the composer
         if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(source))
             return;
+        if (!jarvisWorking && !routineRunning) StopVoice(); // a new typed message ends an answer still being read out
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(source.Trim());
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
@@ -273,6 +274,10 @@ public partial class MainWindow
         if (preferred is not null) routeTrace.Ok($"Saved preference: {preferred.Agent} for \"{preferred.Topic}\" (capability checks still apply)");
         // "/delegate codex …" picks the agent for this one run; a saved preference is the weakest pick and never counts as a named one.
         var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
+        // "make it darker" right after a ComfyUI picture changes that picture.
+        var alone = TaskNeeds.Analyze(ask, null, images.Length > 0);
+        var change = agent is null && answerPrompt is null && images.Length == 0 && !(alone with { ImageGeneration = false }).Tools && !alone.Edits && !alone.CodeRun && !ComfyUi.Asks(ask) ? ComfyUi.FollowUp(ask, entries) : null;
+        if (change is not null) needs = alone with { ImageGeneration = true, Tier = Tier.Standard };
         var hermesOptions = HermesSettings;
         // uv moved or removed the Python Hermes's environment was built on: rebuild it once (the pinned source and settings stay) instead of failing every run.
         if (hermesOptions.On && File.Exists(hermesOptions.Python) && !HermesClient.BaseInterpreter(hermesOptions.Python))
@@ -313,9 +318,12 @@ public partial class MainWindow
             // A spoken command: no auto-attached skills (a style skill like caveman would be read aloud), the strongest Claude unless one was picked, and the HUD's readings.
             if (jarvisWorking)
             {
-                ClaudeClient.Model.Value ??= "opus";
-                if (JarvisFeeds.Last is null) await JarvisFeeds.SampleAsync();
-                context += "\n\n" + JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null);
+                if (speaker != "Ultron")
+                {
+                    ClaudeClient.Model.Value ??= "opus";
+                    if (JarvisFeeds.Last is null) await JarvisFeeds.SampleAsync();
+                }
+                context += "\n\n" + (speaker == "Ultron" ? UltronBrief : JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null));
             }
             if (settings.AutoSkills && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
             {
@@ -395,7 +403,7 @@ public partial class MainWindow
                     if (UltronClient.Blocker(ultronOptions, Effective(), LocalOnly) is { } off) throw new InvalidOperationException(off);
                     route = (Agent.Ultron, null); routeLine = "Ultron · " + ultronOptions.Model;
                 }
-                else if (agent is null && !delegated && !strict && !jarvisWorking && UltronClient.Leads(needs, ultronOptions, Effective(), LocalOnly))
+                else if (agent is null && !delegated && !strict && (!jarvisWorking || speaker == "Ultron") && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly))
                 {
                     route = (Agent.Ultron, null); autoUltron = true; routeLine = "Ultron · " + ultronOptions.Model + " · primary agent";
                 }
@@ -558,6 +566,7 @@ public partial class MainWindow
                     if (directImage)
                     {
                         var request = new System.Text.Json.Nodes.JsonObject { ["prompt"] = System.Text.RegularExpressions.Regex.Replace(ask, @"^\s*(please\s+)?(can you\s+)?(generate|draw|render|make|create|design)\s+(me\s+)?(an?\s+)?(image|picture|illustration)\s+(of\s+)?", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
+                        if (change is not null) request["previous"] = System.Text.Json.JsonSerializer.SerializeToNode(change);
                         await GenerateImageForTask(request, session, cancellation.Token);
                         answer = "Here's your image.";
                     }
@@ -727,6 +736,8 @@ public partial class MainWindow
                 Notify(lastText.Contains("```question") || status.StartsWith("Plan") ? NotifyEvent.Question : status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification,
                     $"{project.Name}: {status}");
                 if (status == "Completed" && Visible()) AskFinished();
+                if (status == "Completed" && route.Agent == Agent.Ultron && !jarvisWorking && !routineRunning && Visible() && UltronSettings.ReadReplies && entries.LastOrDefault(e => e.Author != "You") is { Text.Length: > 0 } said)
+                    _ = SayAsync(Spoken(said.Text), who: "Ultron", show: false);
                 if (status is "Completed" or "Failed" && !routineRunning) _ = SuggestModelAsync(needs, prompt);
                 MarkUnread(run.Project, agent);
                 RefreshSidebar();

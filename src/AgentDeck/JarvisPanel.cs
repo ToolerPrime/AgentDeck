@@ -101,6 +101,10 @@ internal sealed class JarvisPanel : Window
         else { pulse.Stop(); feeds.Stop(); }
     }
 
+    private string persona = "Jarvis";
+    /// <summary>Who is talking: the name on the HUD and in the transcript, and its color (Ultron's is red).</summary>
+    public void Persona(string name) { persona = name; Title = name; Send("persona", name); }
+
     // States: Listening, Thinking, Speaking, Standing by.
     public void State(string name, string? detail = null)
     {
@@ -109,7 +113,7 @@ internal sealed class JarvisPanel : Window
         Send("state", name);
         if (name == "Listening") { Send("heard", ""); Send("said", ""); }
         if (detail is not null) Send("said", detail);
-        if (name == "Speaking" && !string.IsNullOrWhiteSpace(detail)) Turn("Jarvis", detail);
+        if (name == "Speaking" && !string.IsNullOrWhiteSpace(detail)) Turn(persona, detail);
         if (name is "Standing by" or "Thinking") Level(0);
         Reveal();
     }

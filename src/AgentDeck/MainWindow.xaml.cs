@@ -937,6 +937,8 @@ public partial class MainWindow : Window
             Prompt.Text = asked.Text;
             Submit(this, new RoutedEventArgs());
         }));
+        if (ComfyUi.Read(current) is { } prompts)
+            bar.Children.Add(Tool("M4,20 L5,15 L16,4 L20,8 L9,19 Z M13,7 L17,11", "Edit the prompts and make it again", () => EditImagePrompts(prompts)));
         Button? pin = null;
         void PinIcon() => pin!.Content = Tool("M12,16 V22 M8,3 H16 L15,10 L18,13 H6 L9,10 Z", "", () => { }, current.Pinned).Content;
         pin = Tool("M12,16 V22 M8,3 H16 L15,10 L18,13 H6 L9,10 Z", "Pin or unpin", () =>

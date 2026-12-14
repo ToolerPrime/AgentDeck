@@ -1,5 +1,13 @@
 # AgentDeck development handoff
 
+## December 14, 2026: ComfyUI from chat, and a voice for Ultron
+
+- `ComfyUi.cs`: "use ComfyUI to make ..." starts ComfyUI when needed (found by folder, or set in Settings, Devices and generation; closed with AgentDeck if AgentDeck started it), has a local model write the positive and negative prompts, and renders. The prompts, shape and seed stay under the picture.
+- A short follow-up right after a ComfyUI picture ("make it night", "another one") changes or repeats that picture. `positive: ... negative: ...` in a message is used word for word; `/image` and the pencil under a picture open both prompts in the composer.
+- Added graphs for FLUX.2 Klein 4B and Z-Image Turbo. Measured: at guidance 1 both ignore the negative prompt completely, and above 2 (Klein) or 1.5 (Z-Image) quality drops. Guidance is raised only when there is a negative prompt, and the writer also states an exclusion in the positive prompt, which is what these models follow.
+- Ultron talks (Settings, Ultron, Voice; off by default): own wake word, red HUD, own voice made from a Kokoro voice (`UltronTone`). He shares Jarvis's mic, Whisper and HUD code. What is said to Ultron is led by Ultron, not Opus. An ElevenLabs voice would go in `SayAsync`'s `Render`, as 24 kHz PCM, for `name == "Ultron"`.
+- Run live on the RX 9070 XT: start, write, render, change, repeat, typed prompts, stop mid-render, and a spoken request answered out loud. Not run live: Ultron on the Kokoro voice (the checks used the Windows voice, to avoid the 164 MB download), a real microphone, and SDXL (no checkpoint on this PC). Attached pictures are not sent to ComfyUI.
+
 ## December 14, 2026: images from Codex
 
 - `image_generate` can use Codex's built-in image tool on the ChatGPT plan (`CodexClient.GenerateImageAsync`). It is used when no image provider is set up, when the message names Codex or ChatGPT, or when the agent passes model `codex`. Attached pictures go along as edits or references. Every agent with the tool gets it, Ultron included.

@@ -6,7 +6,10 @@ namespace AgentDeck;
 
 /// <param name="Primary">Smart routing gives Ultron everyday work first.</param>
 /// <param name="Desktop">Ultron may use the real mouse and keyboard, one approved app at a time.</param>
-internal sealed record UltronOptions(bool On = false, string Source = "", string Python = "", string Model = "", string BaseUrl = UltronClient.OllamaUrl, string? Secret = null, bool Primary = true, bool Desktop = false);
+/// <param name="Talk">Saying "Ultron" wakes him, and he answers out loud.</param>
+/// <param name="ReadReplies">He also reads out his answers to typed messages.</param>
+internal sealed record UltronOptions(bool On = false, string Source = "", string Python = "", string Model = "", string BaseUrl = UltronClient.OllamaUrl, string? Secret = null, bool Primary = true, bool Desktop = false,
+    bool Talk = false, bool ReadReplies = false, string Voice = "bm_lewis");
 
 /// <summary>
 /// Ultron (OpenUltron's assistant core) as an AgentDeck engine. Ultron/host.py runs it in one long-lived worker process and talks

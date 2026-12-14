@@ -37,9 +37,29 @@ internal static class JarvisChecks
             Require(Hear("Jarvis") is { } name && MainWindow.IsWake(name), "\"Jarvis\" on its own wakes him");
             var withCommand = Hear("Jarvis, check my email and summarize anything important from today");
             Require(withCommand is not null && MainWindow.IsWake(withCommand) && MainWindow.WakeAudio(withCommand.Audio) is { Length: > 16000 }, "\"Jarvis, <request>\" in one breath wakes him and keeps the request audio");
+            // Ultron answers to his own name on the same mic, whether or not Jarvis is on.
+            string? Who(string words, params string[] names)
+            {
+                var wav = Path.Combine(folder, "ultron-" + Guid.NewGuid().ToString("N") + ".wav");
+                using (var voice = new SpeechSynthesizer()) { voice.SetOutputToWaveFile(wav, new SpeechAudioFormatInfo(16000, AudioBitsPerSample.Sixteen, AudioChannel.Mono)); voice.Speak(words); }
+                using var engine = MainWindow.WakeEngine(english, names); engine.SetInputToWaveFile(wav);
+                return engine.Recognize() is { } r && MainWindow.IsWake(r) ? MainWindow.Called(r.Text) : null;
+            }
+            Require(Who("Hey Ultron, what time is it in Tokyo right now", "jarvis", "ultron") == "Ultron" && Who("Jarvis, what time is it in Tokyo right now", "jarvis", "ultron") == "Jarvis" && Who("Ultron", "ultron") == "Ultron",
+                "Ultron and Jarvis each answer to their own name");
+            Require(Who("Please pass me the salt and pepper", "ultron") is null && Who("The weather is nice today in San Antonio", "jarvis", "ultron") is null, "Other speech does not wake Ultron");
             foreach (var other in new[] { "Please pass me the salt and pepper", "The weather is nice today in San Antonio", "Can you send the contract over by Friday" })
                 Require(Hear(other) is not { } r || !MainWindow.IsWake(r), $"Other speech does not wake him: \"{other}\"");
         }
+
+        Require(MainWindow.SpokenCommand("Ultron, open the calculator.") == "open the calculator" && MainWindow.SpokenCommand("Hey Altron, stop.") == "stop", "Ultron's name is dropped from the command, also when Whisper misspells it");
+        Require(MainWindow.Spoken("I need one thing.\n```question\n{\"question\": \"Which file?\", \"options\": [\"a\", \"b\"]}\n```") == "I need one thing. Which file?", "A question card is read as its question");
+        var plain = new byte[48000]; // one second of a 220 Hz tone
+        for (var i = 0; i < plain.Length / 2; i++) BitConverter.TryWriteBytes(plain.AsSpan(i * 2), (short)(8000 * Math.Sin(i * 2 * Math.PI * 220 / 24000)));
+        int Crossings(byte[] pcm) { var n = 0; for (var i = 12002; i < 42000; i += 2) if (BitConverter.ToInt16(pcm, i) >= 0 != BitConverter.ToInt16(pcm, i - 2) >= 0) n++; return n; }
+        var tone = MainWindow.UltronTone(plain);
+        Require(Crossings(tone) * 100 / Crossings(plain) is > 74 and < 90 && MainWindow.Rms(tone, tone.Length) > 0.1 && MainWindow.UltronTone(new byte[4800]).All(b => b == 0), "Ultron's voice is the plain voice about a fifth lower, at full level, and silence stays silent");
+        Require(new UltronOptions() is { Talk: false, ReadReplies: false } && System.Text.Json.JsonSerializer.Deserialize<UltronOptions>("{\"On\":true,\"Model\":\"qwen3.5:9b\"}") is { On: true, Talk: false, Voice: "bm_lewis" }, "Ultron stays silent until he is told to talk, also after an update");
 
         string Source(string file) => File.ReadAllText(RoutingIntentChecks.SourceFile(file));
         var jarvis = Source("MainWindow.Jarvis.cs");

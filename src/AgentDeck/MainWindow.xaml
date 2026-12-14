@@ -25,6 +25,13 @@
               <Ellipse Width="9" Height="9"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#7FE9FF" Offset="0.5"/><GradientStop Color="#005CE1FF" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             </Grid>
           </Button>
+          <Button x:Name="UltronButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="UltronClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Ultron: click, or say &#x201C;Ultron&#x201D;. Right-click to stop listening." AutomationProperties.Name="Talk to Ultron">
+            <Grid Width="24" Height="24">
+              <Ellipse Fill="#FF4438" Opacity="0.18"><Ellipse.Effect><BlurEffect Radius="6"/></Ellipse.Effect></Ellipse>
+              <Ellipse Stroke="#FF6A5E" StrokeThickness="1.2" StrokeDashArray="5 2.2" Opacity="0.9"/>
+              <Ellipse Width="9" Height="9"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#FF6A5E" Offset="0.5"/><GradientStop Color="#00FF4438" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
+            </Grid>
+          </Button>
           <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsage" AutomationProperties.Name="Usage limits" Margin="0,0,6,0"/>
           <Popup x:Name="UsagePopup" PlacementTarget="{Binding ElementName=UsageButton}" Placement="Bottom" HorizontalOffset="-260" VerticalOffset="6"
                  StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade" KeyDown="UsageKeyDown">
