@@ -94,6 +94,8 @@ internal sealed class CodexClient : IDisposable
     // Set per run by Smart routing; null keeps the old fixed medium effort.
     public static readonly AsyncLocal<string?> Effort = new();
     public static readonly AsyncLocal<string?> Model = new(); // the model picked in the composer; null lets Codex choose
+    public static string? Fallback; // set once Codex's own default turned out unsupported for this sign-in
+    internal static bool IsUnsupportedModel(string message) => message.Contains("model is not supported", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The models this Codex sign-in offers, from the app-server's model/list.</summary>
     public async Task<(string Id, string Label)[]> ListModelsAsync(CancellationToken ct)
@@ -114,7 +116,7 @@ internal sealed class CodexClient : IDisposable
         var limits = await GetLimitsAsync(ct);
         if (!limits.CanRun)
             throw new InvalidOperationException(limits.Display);
-        var started = await RequestAsync("thread/start", Model.Value is { } model
+        var started = await RequestAsync("thread/start", (Model.Value ?? Fallback) is { } model
             ? new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only", model }
             : (object)new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only" }, ct);
         var id = started.Get("thread").Str("id") ?? throw new InvalidOperationException("Codex did not return a thread ID.");

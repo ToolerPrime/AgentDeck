@@ -51,6 +51,7 @@ public partial class MainWindow
     }
     private bool preparing;
     internal (string Id, string Label)[] codexModels = [];
+    readonly HashSet<string> uncensoredChats = []; // chats a cloud model declined in; later turns go straight to the uncensored local model (until restart)
     private bool largePdf;
     private int healthGeneration;
     private string Workspace => Path.Combine(data, "provider-workspace");
@@ -252,6 +253,7 @@ public partial class MainWindow
         routeTrace = new RouteTrace(prompt); downloadVerified = false;
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
+        if (uncensoredChats.Contains(project.Id) && !ModelCatalog.Minor().IsMatch(prompt)) needs = needs with { Explicit = true };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!routineRunning && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
@@ -535,12 +537,22 @@ public partial class MainWindow
                         {
                             routeLine = $"{route.Agent} declined · handed to {u.Model.Label} (uncensored local)";
                             ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
-                            route = u;
+                            route = u; uncensoredChats.Add(project.Id);
                             await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false,
                                 e => { ShowEvent(e); if (e.Output is not null && e.Final) answer = e.Output; }, RecordAssignment, cancellation.Token);
                         }
                         else routeTrace.Fail($"{route.Agent} declined; no uncensored local model installed to take it");
                     }
+                }
+                // Codex's config default (or a picked model) that this sign-in can't run: the best model the sign-in does list takes it, and
+                // stays the default for the session so the next turn doesn't fail first.
+                catch (Exception ex) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex && answer is null && CodexClient.IsUnsupportedModel(ex.Message) &&
+                    codexModels.Where(m => !ex.Message.Contains(m.Id, StringComparison.OrdinalIgnoreCase)).MaxBy(m => ModelCatalog.CodexScore(m.Id)) is { Id.Length: > 0 } ok)
+                {
+                    CodexClient.Fallback = CodexClient.Model.Value = ok.Id;
+                    routeLine = $"Codex model not available on this sign-in · using {ok.Label}";
+                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
+                    await Coordinator.RunAsync(Workspace, route, context, images, delegated, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 // Codex or Claude ran out of plan usage mid-run: the other one (or a local model) finishes from where it stopped.
                 catch (InvalidOperationException ex) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&

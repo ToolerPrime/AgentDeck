@@ -52,10 +52,12 @@ public partial class MainWindow
             renamed = true;
         }
         if (renamed) store.Save("projects", projects);
+        var talked = new HashSet<string>();
         foreach (var p in projects)
         {
             var list = p.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{p.Id}", []);
             SidebarState.Preview[p.Id] = (p.Archived ? "Archived \u00b7 " : "") + (list.LastOrDefault(e => e.Text.Trim().Length > 0) is { } last ? PreviewOf(last) : p.Root ?? p.Profile);
+            if (list.Count > 0) talked.Add(p.Id);
             if (LatestPull(list) is { } pull) SidebarState.Pulls[p.Id] = pull; else SidebarState.Pulls.Remove(p.Id);
             SidebarState.AgentNames[p.Id] = string.Join(", ", (p.Agents ?? []).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)?.Name).OfType<string>());
         }
@@ -65,7 +67,7 @@ public partial class MainWindow
             if (p.Parent is { } parent && projects.Any(x => x.Id == parent)) SidebarState.Sessions.Add(p.Id);
             else if (p.Root is not null) SidebarState.Folders.Add(p.Id);
         SidebarState.Empty.Clear();
-        foreach (var folder in SidebarState.Folders) if (!projects.Any(c => c.Parent == folder && (showArchived || !c.Archived))) SidebarState.Empty.Add(folder);
+        foreach (var folder in SidebarState.Folders) if (!talked.Contains(folder) && !projects.Any(c => c.Parent == folder && (showArchived || !c.Archived))) SidebarState.Empty.Add(folder);
         // Codex order: project folders (each followed by its sessions) first, then loose chats.
         var ordered = projects.Where(p => !SidebarState.Sessions.Contains(p.Id)).OrderBy(p => SidebarState.Folders.Contains(p.Id) ? 0 : 1)
             .SelectMany(top => projects.Where(c => c.Parent == top.Id).Prepend(top)).ToList();

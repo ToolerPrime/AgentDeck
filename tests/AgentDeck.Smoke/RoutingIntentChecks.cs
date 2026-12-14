@@ -87,5 +87,8 @@ internal static class RoutingIntentChecks
         var runtime = File.ReadAllText(SourceFile("MainWindow.Runtime.cs"));
         Check(runtime.Contains("LooksLikeRefusal") && runtime.Contains("needs with { Explicit = true }") && runtime.Contains("ModelCatalog.Minor().IsMatch(prompt)"),
             "A cloud model's refusal is handed to the best local uncensored model, except the minors hard stop, which is never re-routed");
+        Check(CodexClient.IsUnsupportedModel("The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.") && !CodexClient.IsUnsupportedModel("You have hit your usage limit")
+            && runtime.Contains("uncensoredChats.Add(project.Id)"),
+            "A Codex default the sign-in can't run falls to a listed model, and a chat handed to the uncensored model stays on it");
     }
 }
