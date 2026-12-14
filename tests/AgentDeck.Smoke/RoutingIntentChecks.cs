@@ -89,6 +89,11 @@ internal static class RoutingIntentChecks
             && MainWindow.JarvisBrief(new FeedSample(new WeatherNow(71, 0, 5, 80, 60, "San Antonio"), [new Quote("AAPL", 200, 1.5, [])], ["Headline"], "9:00 AM"), true) is var brief
             && brief.Contains("read aloud") && brief.Contains("San Antonio 71F") && brief.Contains("AAPL 200 (+1.5%)") && brief.Contains("show_in_gods_eye_view"),
             "Globe requests carry the Gods Eye tools, and a spoken command tells the agent to answer for the ear with the HUD's readings");
+        var before = Connectors.ComposioKey;
+        Connectors.Apply([new ConnectorState("composio", true, Connectors.Protect("ck_smoke"), SignedIn: true)]);
+        var keyKept = Connectors.ComposioKey == "ck_smoke";
+        Connectors.Apply([]);
+        Check(keyKept, "A saved Composio key still counts after an agent sign-in is added on top");
         var runtime = File.ReadAllText(SourceFile("MainWindow.Runtime.cs"));
         Check(runtime.Contains("LooksLikeRefusal") && runtime.Contains("needs with { Explicit = true }") && runtime.Contains("ModelCatalog.Minor().IsMatch(prompt)"),
             "A cloud model's refusal is handed to the best local uncensored model, except the minors hard stop, which is never re-routed");

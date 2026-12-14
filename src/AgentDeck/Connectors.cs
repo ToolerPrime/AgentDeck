@@ -64,7 +64,8 @@ internal static class Connectors
             string? url;
             try
             {
-                if (state.SignedIn)
+                // A pasted key wins over an agent sign-in: signing in after saving a key used to hide the key (Connect apps and the Jarvis calendar asked for it again).
+                if (state.SignedIn && state.Secret is null && state.Headers is not { Count: > 0 })
                 {
                     (headers, url) = ([], def?.SignIn ?? state.Url);
                     if (state.OAuthProviders is { } providers) OAuth[state.Id] = providers;
