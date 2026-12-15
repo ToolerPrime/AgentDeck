@@ -16,7 +16,10 @@ internal static class AdminShell
         await File.WriteAllTextAsync(script, command, new System.Text.UTF8Encoding(true));
         using var shell = Process.Start(new ProcessStartInfo("powershell.exe", Arguments(script, log))
         {
-            UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Minimized,
+            // No WindowStyle.Minimized: it made the UAC consent prompt come up minimized/behind the app
+            // (an invisible modal with the error ding) when the secure desktop is off. The console is hidden
+            // after approval by -WindowStyle Hidden in the PowerShell arguments instead.
+            UseShellExecute = true, Verb = "runas",
         }) ?? throw new InvalidOperationException("Windows did not start PowerShell.");
         try
         {
@@ -37,6 +40,6 @@ internal static class AdminShell
     {
         // A script made only of cmdlets leaves $LASTEXITCODE empty even when they fail, so an error that reached the output also counts.
         var wrapper = $"$failed = $false; & '{script.Replace("'", "''")}' *>&1 | ForEach-Object {{ if ($_ -is [System.Management.Automation.ErrorRecord]) {{ $failed = $true }}; $_ }} | Out-File -Encoding utf8 -Width 400 '{log.Replace("'", "''")}'; if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; if ($failed) {{ exit 1 }}; exit 0";
-        return "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(wrapper));
+        return "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(wrapper));
     }
 }
