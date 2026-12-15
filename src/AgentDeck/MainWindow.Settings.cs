@@ -127,7 +127,7 @@ public partial class MainWindow
             : "Let Jev judge task difficulty (save a TYPESAFE_API_KEY under API keys first)"), IsChecked = settings.JevRouting,
             ToolTip = "Used by Smart (Jev) and Token-max modes. Without it, built-in rules judge difficulty on this PC." };
         var jevPrivacy = new CheckBox { Content = Wrapped("Jev: if a task looks like it holds private data (keys, accounts, medical or personal details), ask before sending it to a cloud model"), IsChecked = settings.JevPrivacy,
-            ToolTip = "Needs Jev difficulty routing on. Jev itself still sees the start of the prompt, as it does for routing. Saying yes keeps this chat on local models; /routing auto undoes it." };
+            ToolTip = "Works in Smart (Jev) and Token-max modes with Jev difficulty routing on; it saves as off without Jev routing. If Jev doesn't answer, you are asked anyway. Jev itself still sees the start of the prompt, as it does for routing. Saying yes keeps this chat on local models; /routing auto undoes it." };
         var jevScreen = new CheckBox { Content = Wrapped("Jev: warn the agent when a page, file or message it read looks like it is giving the AI instructions (sends up to 6,000 characters of that result to TypeSafe)"), IsChecked = settings.JevScreen,
             ToolTip = "Prompt-injection screen. It only adds a warning in front of the result; nothing is blocked. Needs a TYPESAFE_API_KEY." };
         var codeMode = new CheckBox { Content = Wrapped("Code mode: give agents a run_code tool that chains several workspace tools in one short sandboxed script"), IsChecked = settings.CodeMode,
@@ -245,7 +245,7 @@ public partial class MainWindow
                 MaxTotalAttempts = totalTries.SelectedItem is int total ? total : settings.MaxTotalAttempts,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
-                JevPrivacy = jevPrivacy.IsChecked == true, JevScreen = jevScreen.IsChecked == true, CodeMode = codeMode.IsChecked == true,
+                JevPrivacy = jevPrivacy.IsChecked == true && jev.IsChecked == true, JevScreen = jevScreen.IsChecked == true, CodeMode = codeMode.IsChecked == true,
                 UpdateNotify = notify.IsChecked == true, UpdateFolder = updateFolder.Text.Trim(),
                 UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = chosenTheme,
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,

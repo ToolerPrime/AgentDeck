@@ -13,7 +13,10 @@ internal static class JevChecks
         Require(Jev.Score(root, "difficulty") == (1.4, 0.5), "Jev score answers read with confidence");
         Require(Jev.ApprovalVerdict(0.95).Allow && !Jev.ApprovalVerdict(0.89).Allow && !Jev.ApprovalVerdict(null).Allow, "Jev review allows only at 0.9 or above, and never when Jev is silent");
         Require(Jev.Flag("page text", 0.8).StartsWith(Jev.InjectionWarning) && Jev.Flag("page text", 0.5) == "page text" && Jev.Flag("page text", null) == "page text", "Injection screen warns at 0.7 and leaves text alone otherwise");
-        Require(await Jev.ScreenAsync("browser_open", "opened https://example.com, a long enough result to screen", default) == "opened https://example.com, a long enough result to screen", "Only tools that bring back outside content are screened");
+        Require(await Jev.InjectionAsync("browser_open", "opened https://example.com", default) is null && await Jev.InjectionAsync("terminal_read", "PS> dir", default) is null, "Only pages, files and messages are screened; terminal output never leaves");
+        Require(Jev.ScreenedTools.Order().SequenceEqual(new[] { "browser_read", "browser_run_js", "communications", "file_read" }), "Pages, page scripts, files and messages are all screened");
+        var reshaped = JsonDocument.Parse("{\"answers\":{\"safe\":0.9,\"injection\":[1]}}").RootElement;
+        Require(Jev.Noul(reshaped, "safe") is null && Jev.Score(reshaped, "injection") is null && Jev.Noul(JsonDocument.Parse("[]").RootElement, "safe") is null, "A reshaped Jev reply reads as no answer instead of throwing");
 
         // Code mode: tools are fakes that echo, count, or fail.
         var calls = new List<string>();
@@ -45,6 +48,16 @@ internal static class JevChecks
         Require((await CodeRunner.RunAsync("typeof System + typeof importNamespace + typeof require + typeof fetch", tools, Fake, default)).EndsWith("undefinedundefinedundefinedundefined"), "Scripts get no .NET, module or network access");
         Require((await CodeRunner.RunAsync("typeof tools.run_code + typeof tools.terminal_run", ["files_list", CodeRunner.Tool], Fake, default)).EndsWith("undefinedundefined"), "Scripts see only the task's tools and never run_code itself");
         Require((await CodeRunner.RunAsync("tools.terminal_run", tools, Fake, default)).EndsWith("(no result)") , "A tool outside the task is simply absent");
+        var chatty = await CodeRunner.RunAsync("for (let i = 0; i < 100000; i++) console.log('x'.repeat(100)); 'done'", tools, Fake, default);
+        Require(chatty.Contains("[log truncated]") && chatty.Length <= CodeRunner.MaxOutput + 20, "console.log is capped while the script runs");
+        Task<string> Hang(string tool, JsonObject args, CancellationToken ct) => new TaskCompletionSource<string>().Task; // a tool that ignores its token
+        using (var soon = new CancellationTokenSource(TimeSpan.FromMilliseconds(300)))
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var hung = "";
+            try { hung = await CodeRunner.RunAsync("tools.files_list({})", tools, Hang, soon.Token); } catch (OperationCanceledException) { hung = "cancelled"; }
+            Require(watch.Elapsed < TimeSpan.FromSeconds(5) && (hung == "cancelled" || hung.Contains("stopped")), "Stopping the task ends a script stuck in a tool that ignores cancellation");
+        }
         using var stopped = new CancellationTokenSource(); stopped.Cancel();
         var cancelled = "";
         try { cancelled = await CodeRunner.RunAsync("1", tools, Fake, stopped.Token); } catch (OperationCanceledException) { cancelled = "cancelled"; }
@@ -55,11 +68,16 @@ internal static class JevChecks
         var plain = new WorkspaceSession { Needs = FilesOnly(), Root = System.IO.Path.GetTempPath(), Invoke = (_, _, _) => Task.FromResult("") };
         var coded = new WorkspaceSession { Needs = FilesOnly(), Root = System.IO.Path.GetTempPath(), CodeMode = true, Invoke = (n, a, c) => Fake(n, a, c) };
         Require(!plain.Allowed.Contains(CodeRunner.Tool) && coded.Allowed.Contains(CodeRunner.Tool), "run_code is offered only when code mode is on");
+        var shots = new WorkspaceSession { Needs = new(true, false, false, false, false, false, false, Tier.Light, ToolTarget.Embedded), CodeMode = true, Invoke = (n, a, c) => Fake(n, a, c) };
+        Require(shots.Allowed.Contains("browser_screenshot") && (await shots.CallAsync(CodeRunner.Tool, new JsonObject { ["code"] = "typeof tools.browser_screenshot + typeof tools.browser_read" }, default)).EndsWith("undefinedfunction"), "Screenshots stay direct calls, outside run_code");
         calls.Clear();
         var viaSession = await coded.CallAsync(CodeRunner.Tool, new JsonObject { ["code"] = "tools.file_read({ path: 'x' }).path" }, default);
         Require(viaSession.EndsWith("Result:\nx") && coded.Calls == 1, "run_code goes through the session, so each inner call is counted and scoped");
         Require(DeckTools.Definitions([CodeRunner.Tool]).Count == 1, "run_code is in the MCP tool list for Codex and Claude");
-        Require(LocalServers.ProfileOf(LocalServers.Parse("http://127.0.0.1:8080/v1")!) == "llama.cpp / Magnitude", "Magnitude's port is named");
+        string Code(string file) => System.IO.File.ReadAllText(RoutingIntentChecks.SourceFile(file));
+        Require(Code("MainWindow.Runtime.cs").Contains("LocalOnly ? settings with { JevRouting = false } : settings") && Code("MainWindow.Tools.cs").Contains("!Jev.Ready || DelegationChain.LocalOnlyRun.Value")
+            && Code("MainWindow.Approvals.cs").Contains("mode == Approvals.JevReview && DelegationChain.LocalOnlyRun.Value"), "A local-only chat never sends its prompt, pages or actions to Jev");
+        Require(LocalServers.ProfileOf(LocalServers.Parse("http://127.0.0.1:8080/v1")!) == "llama.cpp server", "The 8080 profile name, part of saved model ids, is unchanged");
 #endif
     }
 

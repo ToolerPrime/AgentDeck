@@ -389,7 +389,7 @@ public partial class MainWindow
         new CoreWebView2EnvironmentOptions(BrowserDriver.Control ? $"--remote-debugging-port={BrowserDriver.Port}" : ""));
 
     // Tool calls from agents (DeckTools): they run in the visible Terminal and Browser tabs.
-    private async Task<string> AgentTool(string name, System.Text.Json.Nodes.JsonObject args)
+    private async Task<string> AgentTool(string name, System.Text.Json.Nodes.JsonObject args, CancellationToken ct = default)
     {
         string Arg(string key) => args[key]?.GetValue<string>() ?? throw new InvalidOperationException($"{key} is required.");
         int Num(string key, int fallback, int max) => Math.Clamp(args[key]?.GetValue<int>() ?? fallback, 1, max);
@@ -441,7 +441,7 @@ public partial class MainWindow
                 var json = await web.CoreWebView2.ExecuteScriptAsync(BrowserReadScript);
                 var page = System.Text.Json.JsonSerializer.Deserialize<string>(json) ?? "";
                 var max = Num("max_chars", 20_000, 100_000);
-                return (page.Length > max ? page[..max] + "\n[truncated]" : page) + await SignInHint(web);
+                return await JevScreenAsync(name, page.Length > max ? page[..max] + "\n[truncated]" : page, ct) + await SignInHint(web);
             }
             case "browser_run_js" or "browser_sign_in":
             {
