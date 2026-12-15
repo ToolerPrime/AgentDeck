@@ -483,6 +483,8 @@ const COMMANDS = [
   ["Hazards", "globe:Show active wildfires and recent earthquakes near me on the Gods Eye globe", G('<path d="M12 2l3.5 7h-7zM12 22a6 6 0 0 0 6-6c0-3-3-5-6-10-3 5-6 7-6 10a6 6 0 0 0 6 6z"/>')],
   ["Traffic", "globe:Show live traffic and transit around me on the Gods Eye globe", G('<rect x="7" y="3" width="10" height="18" rx="3"/><path d="M7 9h10M7 15h10"/>')],
   ["Brief", "globe:Give me a situation brief for my area from Gods Eye live data and show it on the globe", G('<path d="M5 3h9l5 5v13H5z"/><path d="M14 3v5h5M8 13h8M8 17h5"/>')],
+  ["World", "panel:world", G('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>')],
+  ["Intel", "world:Give me a world situation brief from World Monitor: top risks, conflict, markets and hazards right now", G('<path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/>')],
   ["Calendar", "panel:calendar", G('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>')],
   ["Weather", "panel:weather", G('<path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11-1 4 4 0 0 0 1 9z"/>')],
   ["Music", "run:Play some music in the browser", G('<path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/>')],
@@ -495,6 +497,8 @@ COMMANDS.forEach(([label, action, icon]) => {
     if (action.startsWith("panel:")) { toggleMenu(false); openPanel(action.slice(6)); }
     // "globe:" opens the Gods Eye View globe and asks Jarvis to drive it; the agent's gods-eye MCP shows the data on the live globe.
     else if (action.startsWith("globe:")) { toggleMenu(false); globe(true); send("run:" + action.slice(6)); }
+    // "world:" opens the World Monitor panel and asks Jarvis, whose worldmonitor MCP answers from the same live data.
+    else if (action.startsWith("world:")) { toggleMenu(false); openPanel("world"); send("run:" + action.slice(6)); }
     else { send(action); if (action.startsWith("run:")) toggleMenu(false); } });
   $("ring").appendChild(b);
 });
@@ -563,6 +567,8 @@ const PANELS = {
     return `<div class="pnews">` + n.map((h) => `<div>${esc(h)}</div>`).join("") + `</div>`; } },
   map: { label: "Map", flush: true, icon: G('<path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>'), build(){
     return `<iframe title="Map" referrerpolicy="no-referrer" src="https://www.openstreetmap.org/export/embed.html?bbox=-98.70,29.30,-98.30,29.65&amp;layer=mapnik"></iframe>`; } },
+  world: { label: "World Monitor", flush: true, icon: G('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'), build(){
+    return `<iframe title="World Monitor" referrerpolicy="no-referrer" allow="fullscreen" src="http://127.0.0.1:${4180}/"></iframe>`; } },
   calendar: { label: "Calendar", icon: G('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>'),
     build(){ return `<div class="pcal"><div id="calGrid"></div><div class="calside" id="calSide"></div></div>`; },
     init(){ const now = new Date(); calView = { y: now.getFullYear(), m: now.getMonth(), sel: dkey(now) }; calNote = "Syncing your calendar…"; calRender(); send("calendar"); } },

@@ -41,6 +41,7 @@ public partial class MainWindow
         UltronButton.Visibility = ultron ? Visibility.Visible : Visibility.Collapsed;
         ApplyVoiceServer();
         ApplyGodsEyeServer();
+        ApplyWorldMonitorServer();
         if (!names.SequenceEqual(wakeNames)) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; }
         wakeNames = names;
         if (names.Length == 0) { StopVoice(); jarvisUi?.Close(); return; }
