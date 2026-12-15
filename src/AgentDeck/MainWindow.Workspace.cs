@@ -441,7 +441,7 @@ public partial class MainWindow
                 var json = await web.CoreWebView2.ExecuteScriptAsync(BrowserReadScript);
                 var page = System.Text.Json.JsonSerializer.Deserialize<string>(json) ?? "";
                 var max = Num("max_chars", 20_000, 100_000);
-                return (page.Length > max ? page[..max] + "\n[truncated]" : page) + await SignInHint(web);
+                return await JevScreenAsync(name, page.Length > max ? page[..max] + "\n[truncated]" : page, WorkspaceSession.Current.Value?.Stop ?? default) + await SignInHint(web);
             }
             case "browser_run_js" or "browser_sign_in":
             {

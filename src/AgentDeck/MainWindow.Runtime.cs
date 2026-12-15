@@ -352,7 +352,7 @@ public partial class MainWindow
                     plan = await Smart.PlanAsync(settings, prompt, images.Length > 0, judging.Token);
                     ComposerStatus.Text = plan.Describe();
                     // Jev thinks the task holds private data: the user decides, once per chat, whether it stays on this PC.
-                    if (plan.Private && !LocalOnly && await AskInChatAsync("Keep this chat on local models?",
+                    if (plan.Private && !LocalOnly && privacyAnswered.Add(project.Id) && await AskInChatAsync("Keep this chat on local models?",
                         "Jev thinks this task holds private data (keys, accounts, medical or personal details). Allow keeps this chat on models that run on this PC; /routing auto undoes it. Deny sends it as usual."))
                     {
                         localOnlyChats.Add(project.Id);
@@ -407,7 +407,7 @@ public partial class MainWindow
                     if (excluded is not null) routeTrace.Skip($"{name} excluded: {excluded}");
                 routeTrace.Ok("Selected: " + routeLine);
                 if (needs.Tools || route.Agent is Agent.Ollama or Agent.Hermes || strict) delegated = false;
-                if (settings.CodeMode && Smart.Current.Value?.Script == true)
+                if (settings.CodeMode && Smart.Current.Value?.Script == true && WorkspaceSession.Names(needs, project.Root).Length >= 2)
                     context += "\nThis looks like a batch of similar steps: the run_code tool can make the repeated tool calls in one script.";
                 context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n" + Intents.Hints(prompt);
             }

@@ -37,15 +37,22 @@ internal static class Smart
     {
         var (tier, source, mechanical) = Heuristic(prompt);
         bool privateData = false, script = false;
-        if (s.JevRouting && JevReady && !vision)
+        if (s.JevRouting && JevReady)
             try
             {
                 var root = await JevAsync(prompt, s, ct);
-                (tier, mechanical) = ParseJev(root, tier);
                 (privateData, script) = ParseFlags(root, s);
-                source = "Jev";
+                if (!vision) // an image task keeps the rules tier: Jev reads only the text, which undersells it
+                {
+                    (tier, mechanical) = ParseJev(root, tier);
+                    source = "Jev";
+                }
             }
-            catch (Exception) { source += ", Jev unavailable"; } // network, quota or shape change: the local rules above still decide
+            catch (Exception)
+            {
+                source += ", Jev unavailable"; // network, quota or shape change: the local rules above still decide
+                privateData = s.JevPrivacy;     // privacy fails closed: with no answer, the user is asked
+            }
         return Decide(s, tier, source, mechanical, stageFloor: false) with { Private = privateData, Script = script };
     }
 

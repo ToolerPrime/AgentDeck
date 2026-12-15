@@ -75,10 +75,16 @@ public partial class MainWindow
         // The shimmering status line says what the agent is doing right now, not just that it is busy.
         _ = Dispatcher.InvokeAsync(() => { if (project?.Id == session.ProjectId && ThinkingRow.IsVisible) ThinkingLabel.Text = Doing(name, args); });
         var result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
-        if (!settings.JevScreen || !Jev.Ready) return result;
+        return name == "browser_read" ? result : await JevScreenAsync(name, result, ct); // browser_read screens its page text before AgentDeck's own sign-in hint
+    }
+
+    /// <summary>Jev's injection warning in front of untrusted tool content, when Settings turns it on. Secrets are scrubbed before the text leaves.</summary>
+    private async Task<string> JevScreenAsync(string tool, string content, CancellationToken ct)
+    {
+        if (!settings.JevScreen || !Jev.Ready) return content;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(8)); // a slow screen must not stall the agent; no answer means no warning, as before Jev
-        return await Jev.ScreenAsync(name, result, limit.Token);
+        return Jev.Flag(content, await Jev.InjectionAsync(tool, Vault.Scrub(content, Vault.Secrets(store)), limit.Token));
     }
 
     internal static string Doing(string tool, JsonObject args)

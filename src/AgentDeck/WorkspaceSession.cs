@@ -68,7 +68,8 @@ internal sealed class WorkspaceSession : IDisposable
         if (name == CodeRunner.Tool)
         {
             // Each tool the script calls comes back through this method, so it is counted, scoped and approved like a direct call.
-            var inner = Allowed.Where(n => n != CodeRunner.Tool).ToArray();
+            // Screenshots stay direct calls: their image rides on the call that took it, which a script's text result cannot carry.
+            var inner = Allowed.Where(n => n is not CodeRunner.Tool and not "browser_screenshot").ToArray();
             var code = arguments["code"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : "";
             if (code.Trim().Length == 0) return "Error: run_code needs a code string.";
             return await CodeRunner.RunAsync(code, inner, (tool, args, token) => tool == CodeRunner.Tool

@@ -6,6 +6,8 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private readonly HashSet<string> localOnlyChats = [];
+    // Chats already asked the Jev privacy question this session: one answer per chat, Allow or Deny.
+    private readonly HashSet<string> privacyAnswered = [];
 
     /// <summary>This chat is limited to local models ("use only local models"), until /routing auto.</summary>
     internal bool LocalOnly => project is { } p && localOnlyChats.Contains(p.Id);
