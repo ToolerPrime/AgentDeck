@@ -52,6 +52,10 @@ internal static class JarvisChecks
                 Require(Hear(other) is not { } r || !MainWindow.IsWake(r), $"Other speech does not wake him: \"{other}\"");
         }
 
+        Require(JarvisPanel.FromHud("https://agentdeck.jarvis/hud.html") && !JarvisPanel.FromHud("http://127.0.0.1:4180/") && !JarvisPanel.FromHud("https://agentdeck.jarvis.evil.com/x") && !JarvisPanel.FromHud(null),
+            "Only the HUD page itself can send the display commands");
+        Require(Source("Jarvis/hud.html") is var page && System.Text.RegularExpressions.Regex.Matches(page, "<iframe ").Count == System.Text.RegularExpressions.Regex.Matches(page, "<iframe [^>]*sandbox=\"[^\"]*\"").Count && !page.Contains("allow-top-navigation"),
+            "Every page embedded in the HUD is sandboxed and cannot take it over");
         Require(MainWindow.SpokenCommand("Ultron, open the calculator.") == "open the calculator" && MainWindow.SpokenCommand("Hey Altron, stop.") == "stop", "Ultron's name is dropped from the command, also when Whisper misspells it");
         Require(MainWindow.Spoken("I need one thing.\n```question\n{\"question\": \"Which file?\", \"options\": [\"a\", \"b\"]}\n```") == "I need one thing. Which file?", "A question card is read as its question");
         var plain = new byte[48000]; // one second of a 220 Hz tone

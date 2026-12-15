@@ -92,7 +92,8 @@ public partial class MainWindow
         foreach (var file in agent.Files ?? [])
         {
             var full = Path.GetFullPath(Path.Combine(Library, file));
-            if (full.StartsWith(Path.GetFullPath(Library), StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+            var inside = Path.GetRelativePath(Library, full); // a bare prefix test let "Library-old\x" through
+            if (inside != ".." && !inside.StartsWith(".." + Path.DirectorySeparatorChar) && !Path.IsPathRooted(inside) && CapabilityRegistry.SafePath(full) && File.Exists(full))
                 parts.Add($"Library file {file}:\n{Cap(File.ReadAllText(full).Trim(), 6000)}");
         }
         var folder = AgentFolder(agent);

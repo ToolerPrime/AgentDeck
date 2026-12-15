@@ -1,5 +1,12 @@
 # AgentDeck development handoff
 
+## December 15, 2026: security sweep before going public
+
+- No secrets in any branch's history (all blobs, deleted files included). Saved keys are DPAPI-encrypted; every local server binds 127.0.0.1 and needs a key or the Tailscale check; tool file paths, zip installs and download names are confined.
+- Fixed: the Jarvis/Ultron HUD took commands (`run:`, `lock`) from any page on top and let embedded frames navigate it. Messages now count only from `https://agentdeck.jarvis/`, the HUD cannot navigate away or open windows, and the map, World Monitor and Gods Eye frames are sandboxed without top navigation.
+- Fixed: agent library files used a bare prefix test (`Library-old\x` passed) and no junction check.
+- Open, by design or out of reach: the updater runs the latest release's installer without a signature check; rented GPU pods expose Ollama on RunPod's public proxy with no key; phone access accepts any Tailscale login on the tailnet, not only the owner; the Supabase publishable key relies on row-level security; visual previews load mermaid/KaTeX from jsDelivr by major version without SRI; the HUD map is centred on San Antonio.
+
 ## December 14, 2026: ComfyUI from chat, and a voice for Ultron
 
 - `ComfyUi.cs`: "use ComfyUI to make ..." starts ComfyUI when needed (found by folder, or set in Settings, Devices and generation; closed with AgentDeck if AgentDeck started it), has a local model write the positive and negative prompts, and renders. The prompts, shape and seed stay under the picture.

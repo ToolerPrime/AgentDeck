@@ -257,7 +257,7 @@
 <section id="globeView" aria-label="Gods Eye View globe">
   <div class="hint">Starting Gods Eye View&hellip;<br>If this stays blank, turn it on in Jarvis settings and install it.</div>
   <button id="globeClose" type="button" aria-label="Close globe" title="Close globe (Esc)"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
-  <iframe id="globeFrame" title="Gods Eye View" allow="fullscreen; xr-spatial-tracking" referrerpolicy="no-referrer"></iframe>
+  <iframe id="globeFrame" title="Gods Eye View" allow="fullscreen; xr-spatial-tracking" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-pointer-lock"></iframe>
 </section>
 <section id="panelView" aria-label="Jarvis panel">
   <div class="ph"><span id="panelIcon" aria-hidden="true"></span><b id="panelTitle"></b><button id="panelClose" type="button" aria-label="Close panel" title="Close (Esc)"><svg viewBox="0 0 14 14" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
@@ -566,9 +566,9 @@ const PANELS = {
     const n = (lastFeeds && lastFeeds.News) || []; if (!n.length) return "Headlines loading…";
     return `<div class="pnews">` + n.map((h) => `<div>${esc(h)}</div>`).join("") + `</div>`; } },
   map: { label: "Map", flush: true, icon: G('<path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>'), build(){
-    return `<iframe title="Map" referrerpolicy="no-referrer" src="https://www.openstreetmap.org/export/embed.html?bbox=-98.70,29.30,-98.30,29.65&amp;layer=mapnik"></iframe>`; } },
+    return `<iframe title="Map" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" src="https://www.openstreetmap.org/export/embed.html?bbox=-98.70,29.30,-98.30,29.65&amp;layer=mapnik"></iframe>`; } },
   world: { label: "World Monitor", flush: true, icon: G('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'), build(){
-    return `<iframe title="World Monitor" referrerpolicy="no-referrer" allow="fullscreen" src="http://127.0.0.1:${4180}/"></iframe>`; } },
+    return `<iframe title="World Monitor" referrerpolicy="no-referrer" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-popups allow-forms" src="http://127.0.0.1:${4180}/"></iframe>`; } },
   calendar: { label: "Calendar", icon: G('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>'),
     build(){ return `<div class="pcal"><div id="calGrid"></div><div class="calside" id="calSide"></div></div>`; },
     init(){ const now = new Date(); calView = { y: now.getFullYear(), m: now.getMonth(), sel: dkey(now) }; calNote = "Syncing your calendar…"; calRender(); send("calendar"); } },
