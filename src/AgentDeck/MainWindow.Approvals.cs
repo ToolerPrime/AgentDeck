@@ -89,7 +89,8 @@ public partial class MainWindow
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(session?.Stop ?? default);
             limit.CancelAfter(TimeSpan.FromSeconds(8));
-            var (allow, verdict) = await Jev.ReviewActionAsync(session?.Goal ?? "", title, Vault.Scrub(detail, Vault.Secrets(store)), limit.Token);
+            var secrets = Vault.Secrets(store);
+            var (allow, verdict) = await Jev.ReviewActionAsync(Vault.Scrub(session?.Goal ?? "", secrets), title, Vault.Scrub(detail, secrets), limit.Token);
             if (allow) { Log($"Jev review allowed {title}: {verdict}"); return (true, ""); }
             note = verdict;
         }

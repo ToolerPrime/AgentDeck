@@ -31,6 +31,14 @@ internal static class CodeRunner
     static string Run(string code, IReadOnlyCollection<string> tools, Func<string, JsonObject, CancellationToken, Task<string>> invoke, CancellationToken ct)
     {
         var log = new List<string>();
+        var logged = 0;
+        void Note(string line)
+        {
+            // Capped as it grows: a looping console.log must not hold memory until the final truncation.
+            if (logged > MaxOutput) return;
+            logged += line.Length + 1;
+            log.Add(logged > MaxOutput ? "[log truncated]" : line);
+        }
         var calls = 0;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(Limit);
@@ -52,10 +60,11 @@ internal static class CodeRunner
                     ? JsonNode.Parse(Stringify(engine, args[0])) as JsonObject ?? []
                     : new JsonObject();
                 string result;
-                try { result = invoke(tool, input, limit.Token).GetAwaiter().GetResult(); }
+                // WaitAsync holds the 2-minute and Stop deadline even for a tool that ignores its token.
+                try { result = invoke(tool, input, limit.Token).WaitAsync(limit.Token).GetAwaiter().GetResult(); }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { result = "Error: " + TextSafety.Clean(ex.Message); }
-                log.Add($"[{tool}] {(result.StartsWith("Error:", StringComparison.Ordinal) ? "failed" : "ok")}");
+                Note($"[{tool}] {(result.StartsWith("Error:", StringComparison.Ordinal) ? "failed" : "ok")}");
                 return Parse(engine, result);
             }));
         }
@@ -63,7 +72,7 @@ internal static class CodeRunner
         var console = new JsObject(engine);
         console.Set("log", new Jint.Runtime.Interop.ClrFunction(engine, "log", (_, args) =>
         {
-            log.Add(string.Join(' ', args.Select(a => a.IsString() ? a.AsString() : Stringify(engine, a))));
+            Note(string.Join(' ', args.Select(a => a.IsString() ? a.AsString() : Stringify(engine, a))));
             return JsValue.Undefined;
         }));
         engine.SetValue("console", console);

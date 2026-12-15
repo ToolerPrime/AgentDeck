@@ -30,6 +30,7 @@ internal static class VaultChecks
         Require(log.Count(a => a.Allowed) == 2 && log.Count(a => !a.Allowed) == 3, "Every fill and refusal is audited");
         Require(!Vault.Prompt(entries).Contains(secret) && Vault.Prompt(entries).Contains("{{vault:github.password}}"), "Model prompt lists placeholders, not passwords");
         Require(Vault.Scrub($"value is {secret}!", [secret]) == "value is [vault secret]!", "Replies are scrubbed of saved passwords");
+        Require(Vault.Scrub("{\"v\":\"pa\\\"ss\\\\word\"}", ["pa\"ss\\word"]) == "{\"v\":\"[vault secret]\"}", "A password with a quote or backslash is scrubbed from JSON script results too");
         Vault.Remove(store, "GitHub");
         Require(Vault.Load(store).Count == 0, "Entry can be removed");
         TwoFactor(store, db);

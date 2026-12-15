@@ -196,11 +196,19 @@ internal static partial class Vault
         })()
         """;
 
+    static readonly System.Text.Json.JsonSerializerOptions RelaxedJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     /// <summary>Removes every saved password from text on its way back to a model.</summary>
     public static string Scrub(string text, IReadOnlyList<string> secrets)
     {
         foreach (var secret in secrets)
-            if (secret.Length >= 4) text = text.Replace(secret, "[vault secret]");
+            if (secret.Length >= 4)
+            {
+                text = text.Replace(secret, "[vault secret]");
+                // Page scripts come back JSON-encoded, where a quote or backslash in a password is escaped and the raw match misses.
+                var escaped = System.Text.Json.JsonSerializer.Serialize(secret, RelaxedJson)[1..^1];
+                if (escaped != secret) text = text.Replace(escaped, "[vault secret]");
+            }
         return text;
     }
 

@@ -40,7 +40,8 @@ public partial class MainWindow
                     if (!ReviewToolAction("Remote browser request", "A paired computer requests " + name + " in this computer's browser.", args, ct)) return "Error: the owner declined this action.";
                     await OpenBrowserForAgentAsync();
                     if (name == "browser_screenshot") return await CaptureBrowserToolAsync(true);
-                    return await AgentTool(name, args);
+                    // This PC's own saved secrets come out here, before the page leaves for the paired PC (and any screen it runs).
+                    return Vault.Scrub(await AgentTool(name, args, ct), Vault.Secrets(store));
                 }).Task.Unwrap()
             };
         }
