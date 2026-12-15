@@ -1,5 +1,13 @@
 # AgentDeck development handoff
 
+## December 15, 2026: sweep fixes on branch `merge`
+
+- Branch `merge` = `ultron` plus main's back-out of Jev routing, code mode, the UAC fix and emoji (Neal moved those to trevor/main). Only conflict: the run session line; kept `Goal = ask` (question-card fix) without `CodeMode`.
+- Updater: downloads the exact installer the release lists (github.com, this repo only), checks it against GitHub's SHA-256 asset digest, and runs it from a fresh temp folder; no digest or a mismatch means it is not run. A stolen release account still gets through: sign the installer to close that.
+- Phone access: only the Tailscale login that turned it on (`remote-owner`, read from `tailscale status --json`); installs that had it on learn the owner at startup and refuse everyone until then.
+- Visual previews load mermaid 11.17.2 and KaTeX 0.16.47 with SRI hashes. The HUD map follows the weather's city instead of a hard-coded San Antonio box.
+- Not done: an auth proxy for rented GPU pods (needs a live RunPod/Vast rental to test). Supabase row-level security is not checked from here.
+
 ## December 15, 2026: security sweep before going public
 
 - No secrets in any branch's history (all blobs, deleted files included). Saved keys are DPAPI-encrypted; every local server binds 127.0.0.1 and needs a key or the Tailscale check; tool file paths, zip installs and download names are confined.

@@ -127,6 +127,16 @@ internal static class BrowserControlChecks
         Directory.CreateDirectory(Path.GetDirectoryName(oldExe)!); Directory.CreateDirectory(Path.GetDirectoryName(newExe)!);
         File.WriteAllText(oldExe, "a"); File.WriteAllText(newExe, "b");
         File.SetLastWriteTimeUtc(oldExe, DateTime.UtcNow.AddHours(-2)); File.SetLastWriteTimeUtc(newExe, DateTime.UtcNow);
+        var setupBytes = System.Text.Encoding.UTF8.GetBytes("installer");
+        var setupHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(setupBytes)).ToLowerInvariant();
+        System.Text.Json.JsonElement Release(string url, string? digest) => System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(new { assets = new[] { new { name = "AgentDeck-Setup.exe", browser_download_url = url, digest } } })).RootElement;
+        var good = "https://github.com/nealcaffery2/AgentDeck/releases/download/v1.2.3/AgentDeck-Setup.exe";
+        Require(MainWindow.SetupAsset(Release(good, "sha256:" + setupHash), "nealcaffery2/AgentDeck") is { } setup && setup.Url == good && MainWindow.SetupMatches(setupBytes, setup.Sha256)
+            && !MainWindow.SetupMatches(System.Text.Encoding.UTF8.GetBytes("tampered"), setup.Sha256)
+            && MainWindow.SetupAsset(Release(good, null), "nealcaffery2/AgentDeck") is null
+            && MainWindow.SetupAsset(Release("https://evil.example/AgentDeck-Setup.exe", "sha256:" + setupHash), "nealcaffery2/AgentDeck") is null
+            && MainWindow.SetupAsset(Release("https://github.com/someone/else/releases/download/v1/AgentDeck-Setup.exe", "sha256:" + setupHash), "nealcaffery2/AgentDeck") is null,
+            "The updater runs only the release's own installer, and only when it matches GitHub's digest");
         Require(UpdateCheck.Newer(oldExe, null) == newExe && UpdateCheck.Newer(newExe, null) is null && UpdateCheck.Newer(oldExe, Path.Combine(repo, "missing")) is null, "Update check offers only a clearly newer build from the source folder");
 
         // Codex and Claude Code detection reads state folders without starting anything.

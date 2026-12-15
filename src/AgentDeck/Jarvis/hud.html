@@ -566,7 +566,10 @@ const PANELS = {
     const n = (lastFeeds && lastFeeds.News) || []; if (!n.length) return "Headlines loading…";
     return `<div class="pnews">` + n.map((h) => `<div>${esc(h)}</div>`).join("") + `</div>`; } },
   map: { label: "Map", flush: true, icon: G('<path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>'), build(){
-    return `<iframe title="Map" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" src="https://www.openstreetmap.org/export/embed.html?bbox=-98.70,29.30,-98.30,29.65&amp;layer=mapnik"></iframe>`; } },
+    // Centred on wherever the weather comes from (this PC's city), or the whole world until that is known.
+    const w = lastFeeds && lastFeeds.Weather, at = w && typeof w.Lat === "number" && typeof w.Lon === "number";
+    const box = at ? [w.Lon - .2, w.Lat - .17, w.Lon + .2, w.Lat + .17].map((v) => v.toFixed(2)).join(",") : "-170,-60,170,75";
+    return `<iframe title="Map" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" src="https://www.openstreetmap.org/export/embed.html?bbox=${box}&amp;layer=mapnik"></iframe>`; } },
   world: { label: "World Monitor", flush: true, icon: G('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'), build(){
     return `<iframe title="World Monitor" referrerpolicy="no-referrer" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-popups allow-forms" src="http://127.0.0.1:${4180}/"></iframe>`; } },
   calendar: { label: "Calendar", icon: G('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>'),

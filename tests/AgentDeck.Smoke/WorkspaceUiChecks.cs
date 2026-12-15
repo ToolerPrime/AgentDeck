@@ -591,6 +591,9 @@ internal static class WorkspaceUiChecks
         Require(window.NoAgentReason().StartsWith("No agent") && window.NoAgentReason().Contains("Settings"), "With no agent available the composer says which providers are out and why");
         Require(window.FindName("VersionText") is null && MainWindow.BuildLabel.StartsWith("v0.") && MainWindow.BuildLabel.Contains(" · ")
             && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Settings.cs")).Contains("$\"{BuildLabel}, update notices"), "The version and build live in Settings, Updates, not the top bar");
+        window.RemoteOwner = "you@example.com";
+        Require(MainWindow.TailscaleSelf("""{"Self":{"DNSName":"pc.tail1.ts.net.","UserID":42},"User":{"42":{"LoginName":"you@example.com"},"7":{"LoginName":"guest@example.com"}}}""") == ("https://pc.tail1.ts.net/", "you@example.com")
+            && !MainWindow.RemoteAllowed("you@example.com", null) && MainWindow.RemoteAllowed(" YOU@example.com", "you@example.com"), "Phone access knows the signed-in Tailscale account and refuses everyone until it does");
         window.StartRemote();
         using (var http = new System.Net.Http.HttpClient())
         {
@@ -601,6 +604,9 @@ internal static class WorkspaceUiChecks
             forged.Headers.Add("Tailscale-User-Login", "you@example.com");
             Require(http.Send(forged).StatusCode == System.Net.HttpStatusCode.Forbidden, "Phone access refuses a local program that types the Tailscale header itself");
             window.RemotePeerTrusted = (_, _) => true; // stand in for the Tailscale service, which the test cannot be
+            using var stranger = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{MainWindow.RemotePort}/thread");
+            stranger.Headers.Add("Tailscale-User-Login", "guest@example.com");
+            Require(http.Send(stranger).StatusCode == System.Net.HttpStatusCode.Forbidden, "Phone access refuses other people on the tailnet");
             var page = http.Send(asked);
             Require(blocked == System.Net.HttpStatusCode.Forbidden && page.IsSuccessStatusCode && page.Content.ReadAsStringAsync().GetAwaiter().GetResult().Contains("AgentDeck"),
                 "Phone access page answers only requests that come through Tailscale serve");

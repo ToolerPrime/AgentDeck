@@ -44,9 +44,9 @@ public partial class MainWindow
         return v.Kind switch
         {
             "mermaid" => "<!doctype html><meta charset=utf-8>" + style + "<pre class=mermaid>" + text + "</pre>" +
-                "<script src=\"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js\"></script><script>mermaid.initialize({startOnLoad:true,theme:'dark',securityLevel:'strict'})</script>",
-            "math" => "<!doctype html><meta charset=utf-8>" + style + "<link rel=stylesheet href=\"https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.css\"><div id=m style=\"font-size:18px\"></div>" +
-                "<script src=\"https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.js\"></script><script>try{katex.render(" + System.Text.Json.JsonSerializer.Serialize(v.Source) +
+                "<script src=\"https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js\" integrity=\"sha256-WB7X10vZBI0OOpE2OSfXLvIpQtdyJUayf3zCnjU5Drg=\" crossorigin=\"anonymous\"></script><script>mermaid.initialize({startOnLoad:true,theme:'dark',securityLevel:'strict'})</script>",
+            "math" => "<!doctype html><meta charset=utf-8>" + style + "<link rel=stylesheet href=\"https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.css\" integrity=\"sha256-AomgLPRRpE3XOt1oOglkQlI2OHGsEXE6ZHtzLO6LHuM=\" crossorigin=\"anonymous\"><div id=m style=\"font-size:18px\"></div>" +
+                "<script src=\"https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.js\" integrity=\"sha256-op0pYdMUbeWUnXisfBqdk65UlVutIqbbT76Dbojov0g=\" crossorigin=\"anonymous\"></script><script>try{katex.render(" + System.Text.Json.JsonSerializer.Serialize(v.Source) +
                 ",document.getElementById('m'),{displayMode:true,throwOnError:false})}catch(e){document.getElementById('m').textContent=" + System.Text.Json.JsonSerializer.Serialize(v.Source) + "}</script>",
             "svg" => "<!doctype html><meta charset=utf-8>" + style + v.Source,
             _ => v.Source,

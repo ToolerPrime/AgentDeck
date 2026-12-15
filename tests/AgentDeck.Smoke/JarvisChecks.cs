@@ -56,6 +56,8 @@ internal static class JarvisChecks
             "Only the HUD page itself can send the display commands");
         Require(Source("Jarvis/hud.html") is var page && System.Text.RegularExpressions.Regex.Matches(page, "<iframe ").Count == System.Text.RegularExpressions.Regex.Matches(page, "<iframe [^>]*sandbox=\"[^\"]*\"").Count && !page.Contains("allow-top-navigation"),
             "Every page embedded in the HUD is sandboxed and cannot take it over");
+        Require(!Source("Jarvis/hud.html").Contains("-98.70,29.30") && System.Text.Json.JsonSerializer.Serialize(new WeatherNow(70, 0, 5, 80, 60, "Here", 29.4, -98.5)).Contains("\"Lat\":29.4"),
+            "The HUD map follows the weather's location instead of a city written into the code");
         Require(MainWindow.SpokenCommand("Ultron, open the calculator.") == "open the calculator" && MainWindow.SpokenCommand("Hey Altron, stop.") == "stop", "Ultron's name is dropped from the command, also when Whisper misspells it");
         Require(MainWindow.Spoken("I need one thing.\n```question\n{\"question\": \"Which file?\", \"options\": [\"a\", \"b\"]}\n```") == "I need one thing. Which file?", "A question card is read as its question");
         var plain = new byte[48000]; // one second of a 220 Hz tone

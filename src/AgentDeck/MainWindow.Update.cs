@@ -53,6 +53,23 @@ public partial class MainWindow
     // Installed copies have no source folder to watch, so also ask GitHub for the newest public installer (each main commit is a release).
     private const string Releases = "nealcaffery2/AgentDeck";
     private Version? onlineVersion;
+    private (string Url, string Sha256)? onlineSetup;
+
+    /// <summary>The release's installer and its SHA-256 from GitHub's asset digest, or null when either is missing or points elsewhere.</summary>
+    internal static (string Url, string Sha256)? SetupAsset(System.Text.Json.JsonElement release, string repo)
+    {
+        if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != System.Text.Json.JsonValueKind.Array) return null;
+        foreach (var asset in assets.EnumerateArray())
+            if (asset.TryGetProperty("name", out var name) && name.GetString() == "AgentDeck-Setup.exe"
+                && asset.TryGetProperty("browser_download_url", out var url) && Uri.TryCreate(url.GetString(), UriKind.Absolute, out var link)
+                && link.Scheme == "https" && link.Host == "github.com" && link.AbsolutePath.StartsWith($"/{repo}/releases/download/", StringComparison.Ordinal)
+                && asset.TryGetProperty("digest", out var digest) && digest.GetString() is { } d && System.Text.RegularExpressions.Regex.IsMatch(d, "^sha256:[0-9a-f]{64}$"))
+                return (link.AbsoluteUri, d[7..]);
+        return null;
+    }
+
+    internal static bool SetupMatches(byte[] file, string sha256) =>
+        System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Security.Cryptography.SHA256.HashData(file), Convert.FromHexString(sha256));
     private static Version Running => typeof(MainWindow).Assembly.GetName().Version is { } v ? new Version(v.Major, v.Minor, Math.Max(0, v.Build)) : new Version(0, 0, 0);
     private bool OnlineNewer => onlineVersion is not null && onlineVersion > Running;
 
@@ -63,7 +80,7 @@ public partial class MainWindow
             using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("AgentDeck");
             using var doc = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync($"https://api.github.com/repos/{Releases}/releases/latest"));
-            if (Version.TryParse(doc.RootElement.GetProperty("tag_name").GetString()?.TrimStart('v'), out var latest)) onlineVersion = latest;
+            if (Version.TryParse(doc.RootElement.GetProperty("tag_name").GetString()?.TrimStart('v'), out var latest)) { onlineVersion = latest; onlineSetup = SetupAsset(doc.RootElement, Releases); }
         }
         catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { } // offline: keep the last answer
         CheckForUpdate(false);
@@ -85,13 +102,19 @@ public partial class MainWindow
     private async void RestartForUpdate(object sender, RoutedEventArgs e)
     {
         if (pendingUpdate is not null || !OnlineNewer) { Relaunch(pendingUpdate ?? RunningExe); return; }
+        if (onlineSetup is not { } asset) { UpdateText.Text = "This release has no verifiable installer. Get it from agentdeck-preview.pages.dev."; return; }
         UpdateButton.IsEnabled = false;
         UpdateText.Text = $"Downloading AgentDeck v{onlineVersion}…";
         try
         {
-            var setup = Path.Combine(Path.GetTempPath(), "AgentDeck-Setup.exe");
+            // The exact file the release lists, checked against GitHub's digest, in a folder of its own so nothing can swap it before it runs.
+            // shortcut: a digest catches a broken or swapped download, not a stolen release account; sign the installer to close that.
             using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-            await File.WriteAllBytesAsync(setup, await http.GetByteArrayAsync($"https://github.com/{Releases}/releases/latest/download/AgentDeck-Setup.exe"));
+            var bytes = await http.GetByteArrayAsync(asset.Url);
+            if (!SetupMatches(bytes, asset.Sha256)) { UpdateText.Text = "The download did not match the release, so it was not run. Try again later."; return; }
+            var setup = Path.Combine(Path.GetTempPath(), "AgentDeck-update-" + Guid.NewGuid().ToString("N"), "AgentDeck-Setup.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(setup)!);
+            await File.WriteAllBytesAsync(setup, bytes);
             Relaunch(setup); // the installer replaces this install in place and reopens AgentDeck
         }
         catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException)
