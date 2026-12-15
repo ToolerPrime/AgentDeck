@@ -375,13 +375,6 @@ public partial class MainWindow
                     using var judging = new CancellationTokenSource(TimeSpan.FromSeconds(6));
                     plan = await Smart.PlanAsync(settings, prompt, images.Length > 0, judging.Token);
                     ComposerStatus.Text = plan.Describe();
-                    // Jev thinks the task holds private data: the user decides, once per chat, whether it stays on this PC.
-                    if (plan.Private && !LocalOnly && await AskInChatAsync("Keep this chat on local models?",
-                        "Jev thinks this task holds private data (keys, accounts, medical or personal details). Allow keeps this chat on models that run on this PC; /routing auto undoes it. Deny sends it as usual."))
-                    {
-                        localOnlyChats.Add(project.Id);
-                        DelegationChain.LocalOnlyRun.Value = true;
-                    }
                     // Capability routing selects an eligible worker directly; no automatic text-only handoff.
                 }
                 Smart.Current.Value = plan;
@@ -449,8 +442,6 @@ public partial class MainWindow
                     if (excluded is not null) routeTrace.Skip($"{name} excluded: {excluded}");
                 routeTrace.Ok("Selected: " + routeLine);
                 if (needs.Tools || route.Agent is Agent.Ollama or Agent.Hermes or Agent.Ultron || strict) delegated = false;
-                if (settings.CodeMode && Smart.Current.Value?.Script == true)
-                    context += "\nThis looks like a batch of similar steps: the run_code tool can make the repeated tool calls in one script.";
                 context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n" + Intents.Hints(prompt);
             }
             if (SwitchNotice() is { } notice) Log(notice);
@@ -480,7 +471,7 @@ public partial class MainWindow
         WorkspaceSession? session = null;
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome,
             Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
-            Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode,
+            Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token,
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -549,7 +540,7 @@ public partial class MainWindow
                     route = researcher.Choice;
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
                     WorkspaceSession? research = null;
-                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token, CodeMode = settings.CodeMode,
+                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token,
                         Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, research!, ct)).Task.Unwrap() };
                     workspaceSession = research; WorkspaceSession.Current.Value = research;
                     var findings = "";

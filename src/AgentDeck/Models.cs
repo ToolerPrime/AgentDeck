@@ -40,8 +40,7 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // World Monitor: run its dashboard as a loopback sidecar for the HUD's World panel. WorldMonitorDir blank = the default install folder.
     bool WorldMonitor = false, string WorldMonitorDir = "",
     // Computer use on this PC, like Grok Bot's local tool permission: ask (per app, the default), always, or never.
-    string ComputerUse = "ask",
-    bool JevPrivacy = false, bool JevScreen = false, bool CodeMode = false);
+    string ComputerUse = "ask");
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

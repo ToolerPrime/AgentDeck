@@ -8,12 +8,11 @@ namespace AgentDeck;
 /// <summary>How an agent's actions (terminal commands, downloads, page scripts) get approved, per agent, like Grok Bot's approval modes.</summary>
 internal static class Approvals
 {
-    public const string Ask = "ask", AutoReview = "auto_review", JevReview = "jev_review", RunEverything = "run_everything", ReadOnly = "read_only";
+    public const string Ask = "ask", AutoReview = "auto_review", RunEverything = "run_everything", ReadOnly = "read_only";
     public static readonly (string Key, string Label, string Hint)[] Modes =
     [
         (Ask, "Ask me in the chat", "Each command, download or page script waits for Allow or Deny in the chat."),
         (AutoReview, "Auto review", "A local model allows actions that clearly serve your request and asks you about the rest."),
-        (JevReview, "Jev review", "Jev (TypeSafe) allows actions it is sure are safe and on task and asks you about the rest. Sends the request and the action to TypeSafe."),
         (RunEverything, "Run everything", "Runs commands, downloads and page scripts without asking."),
         (ReadOnly, "Read only", "Never runs commands, downloads or page scripts. It can still open and read pages."),
     ];
@@ -84,14 +83,6 @@ public partial class MainWindow
             var (allow, reason) = await AutoReviewAsync(Approvals.ReviewPrompt(session?.Goal ?? "", title, detail, agent?.AllowRules, agent?.BlockRules), session?.Stop ?? default);
             if (allow) { Log($"Auto review allowed {title}: {reason}"); return (true, ""); }
             note = "Auto review didn't allow this: " + reason;
-        }
-        else if (mode == Approvals.JevReview)
-        {
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(session?.Stop ?? default);
-            limit.CancelAfter(TimeSpan.FromSeconds(8));
-            var (allow, verdict) = await Jev.ReviewActionAsync(session?.Goal ?? "", title, Vault.Scrub(detail, Vault.Secrets(store)), limit.Token);
-            if (allow) { Log($"Jev review allowed {title}: {verdict}"); return (true, ""); }
-            note = verdict;
         }
         return await AskInChatAsync(title, detail, note, key) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
     }

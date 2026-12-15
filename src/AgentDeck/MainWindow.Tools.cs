@@ -74,11 +74,7 @@ public partial class MainWindow
     {
         // The shimmering status line says what the agent is doing right now, not just that it is busy.
         _ = Dispatcher.InvokeAsync(() => { if (project?.Id == session.ProjectId && ThinkingRow.IsVisible) ThinkingLabel.Text = Doing(name, args); });
-        var result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
-        if (!settings.JevScreen || !Jev.Ready) return result;
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(8)); // a slow screen must not stall the agent; no answer means no warning, as before Jev
-        return await Jev.ScreenAsync(name, result, limit.Token);
+        return Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
     }
 
     internal static string Doing(string tool, JsonObject args)
