@@ -48,6 +48,7 @@ static async Task<int> RunAsync(string[] args)
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO_KEY") is { Length: > 0 } composioKey) await ConnectorChecks.LiveComposioKeyAsync(composioKey);
         LocalSkillChecks.Run();
         SmartChecks.Run();
+        await JevChecks.RunAsync();
         CapabilityChecks.Run();
         RoutingIntentChecks.Run();
         await DelegationChecks.RunAsync();

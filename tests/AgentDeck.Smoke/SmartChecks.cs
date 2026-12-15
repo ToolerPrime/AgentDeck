@@ -24,6 +24,9 @@ internal static class SmartChecks
             $"{{\"answers\":{{\"difficulty\":{{\"type\":\"score\",\"score\":{score},\"confidence\":{confidence}}},\"mechanical\":{{\"type\":\"noul\",\"noul\":{noul}}}}}}}").RootElement;
         Require(Smart.ParseJev(Reply(0.1, 0.9, 0.95), Tier.Standard) == (Tier.Light, true), "Confident Jev answer sets the tier and mechanical flag");
         Require(Smart.ParseJev(Reply(0.1, 0.3, 0.2), Tier.Standard) == (Tier.Standard, false), "Low-confidence Jev answer rounds up to the rules tier");
+        var flags = JsonDocument.Parse("{\"answers\":{\"private\":{\"type\":\"noul\",\"noul\":0.85},\"script\":{\"type\":\"noul\",\"noul\":0.75}}}").RootElement;
+        Require(Smart.ParseFlags(flags, smart with { JevPrivacy = true, CodeMode = true }) == (true, true), "Jev private and script flags read at their thresholds");
+        Require(Smart.ParseFlags(flags, smart) == (false, false), "Jev private and script flags stay off while their switches are off");
 
         Require(Smart.Compact("a\r\n\r\n\r\n\r\nb  \nx\nx\nx\nx\n\u001b[31mred\u001b[0m", false) == "a\n\n\nb\nx\n[line repeated 4 times]\nred", "Compaction is lossless tidying");
         var log = string.Join('\n', Enumerable.Range(0, 900).Select(i => "line " + i));
