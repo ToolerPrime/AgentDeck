@@ -38,16 +38,17 @@ public partial class MainWindow
         if (Directory.Exists(Path.Combine(Library, "wiki")))
             context += $"Second brain (the user's Obsidian vault): {Library}. Read wiki/personal/profile.md and wiki/index.md first, and follow the vault's CLAUDE.md if it has one. Search its wiki/ for background before asking; save notes worth keeping there as markdown, one idea per note.\n";
         return context + "To record a lasting lesson for all agents, add a ```field-guide block (one short line per lesson). " +
-            "When you plan and make a design decision for this project, add a ```decision block; AgentDeck appends it to DECISIONS.md.\n";
+            "When you plan and make a design decision for this project, add a ```decision block; AgentDeck appends it to DECISIONS.md. " +
+            "To leave a fact later agents in this project should know, add a ```finding block; for an unresolved problem, an ```issue block.\n";
     }
 
     private const int GuideLines = 60;
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"```(field-guide|decision)[^\n]*\n([\s\S]*?)```")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"```(field-guide|decision|finding|issue)[^\n]*\n([\s\S]*?)```")]
     private static partial System.Text.RegularExpressions.Regex LessonBlocks();
 
     // Cursor's swarm lessons: one shared, line-capped field guide for every agent, and a planner-owned DECISIONS.md per project.
-    internal void Learn(string output)
+    internal void Learn(string output, string? projectId = null)
     {
         foreach (System.Text.RegularExpressions.Match m in LessonBlocks().Matches(output))
         {
@@ -60,10 +61,16 @@ public partial class MainWindow
                 File.WriteAllLines(file, old.Where(l => l.Trim().Length > 0).Concat(lines).TakeLast(GuideLines).Prepend("# Field guide")); // oldest lessons fall off
                 Log($"Field guide learned {lines.Length} {(lines.Length == 1 ? "lesson" : "lessons")}");
             }
-            else if (Root is { } root)
+            else
             {
-                File.AppendAllLines(Path.Combine(root, "DECISIONS.md"), lines.Select(l => $"{l} ({DateTime.Now:yyyy-MM-dd})"));
-                Log($"Recorded {lines.Length} {(lines.Length == 1 ? "decision" : "decisions")} in DECISIONS.md");
+                // Project memory works without a folder; DECISIONS.md stays for projects that have one.
+                if (FamilyOf(projectId ?? project?.Id) is { } family)
+                    foreach (var line in lines) ProjectMemory.Add(store, family, m.Groups[1].Value, line[2..], "agent");
+                if (m.Groups[1].Value == "decision" && Root is { } root)
+                {
+                    File.AppendAllLines(Path.Combine(root, "DECISIONS.md"), lines.Select(l => $"{l} ({DateTime.Now:yyyy-MM-dd})"));
+                    Log($"Recorded {lines.Length} {(lines.Length == 1 ? "decision" : "decisions")} in DECISIONS.md");
+                }
             }
         }
     }

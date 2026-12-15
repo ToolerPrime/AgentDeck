@@ -47,13 +47,13 @@ internal static partial class TaskGraph
     public static WorkTask[] Set(WorkTask[] tasks, string id, string status, string? result = null)
     {
         var updated = tasks.Select(t => t.Id == id ? t with { Status = status, Result = result ?? t.Result } : t).ToArray();
-        if (status is not ("Failed" or "Interrupted")) return updated;
+        if (status is not ("Failed" or "Interrupted" or "Cancelled")) return updated;
         // Block every task that transitively depends on the failed one.
         for (var changed = true; changed;)
         {
             changed = false;
             for (var i = 0; i < updated.Length; i++)
-                if (updated[i].Status == "Pending" && updated[i].DependsOn.Any(d => updated.Any(x => x.Id == d && x.Status is "Failed" or "Blocked" or "Interrupted")))
+                if (updated[i].Status == "Pending" && updated[i].DependsOn.Any(d => updated.Any(x => x.Id == d && x.Status is "Failed" or "Blocked" or "Interrupted" or "Cancelled")))
                 {
                     updated[i] = updated[i] with { Status = "Blocked" };
                     changed = true;

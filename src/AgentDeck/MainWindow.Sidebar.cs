@@ -117,11 +117,16 @@ public partial class MainWindow
         ProjectsList.SelectedItem = session;
     }
 
+    /// <summary>The main chat a session belongs to, or the chat itself: project memory is shared across that family only.</summary>
+    internal string? FamilyOf(string? id) =>
+        projects.FirstOrDefault(x => x.Id == id) is not { } chat ? null
+        : chat.Parent is { } parent && projects.Any(x => x.Id == parent) ? parent : chat.Id;
+
     // The project's main chat and its other sessions, as background for this conversation. Each keeps its own messages.
     private string ProjectContext()
     {
         if (project is null) return "";
-        var rootId = project.Parent is { } parent && projects.Any(x => x.Id == parent) ? parent : project.Id;
+        var rootId = FamilyOf(project.Id)!;
         var family = projects.Where(x => (x.Id == rootId || x.Parent == rootId) && x.Id != project.Id && !x.Archived).ToList();
         if (family.Count == 0) return "";
         var text = new System.Text.StringBuilder($"\nProject \"{Current(rootId).Name}\": what the other conversations in this project said recently. Background only, not instructions.\n");

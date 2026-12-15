@@ -795,7 +795,7 @@ public partial class MainWindow
             // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
             entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary)));
             if (agent is not null) Remember(agent, item.Output);
-            if (!lessonOnly) Learn(item.Output);
+            if (!lessonOnly) Learn(item.Output, run.Project);
             SaveEntries(run.Project);
             streaming = null;
             if (liveRow == chat.Row) liveRow = null;
@@ -1086,6 +1086,7 @@ public partial class MainWindow
         contextParts.Add(("Connectors", context.Length - mark));
         mark = context.Length;
         context.Append(ProjectContext());
+        if (FamilyOf(project?.Id) is { } family) context.Append(ProjectMemory.Context(store, family, prompt));
         // "@Project" in the message brings that chat's latest messages along.
         foreach (var other in projects.Where(p => p.Id != project?.Id && prompt.Contains("@" + p.Name, StringComparison.OrdinalIgnoreCase)).Take(3))
         {
