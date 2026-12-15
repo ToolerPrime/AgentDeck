@@ -35,6 +35,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--ultron")) { RunUltron(); return 0; }
         if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
+        if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
         if (args.Contains("--swarm")) { using var swarmLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await SchedulerChecks.RunAsync(swarmLimit.Token); return 0; }
         if (args.Contains("--intent")) { RoutingIntentChecks.Run(); await DelegationChecks.RunAsync(); return 0; }
@@ -50,6 +51,7 @@ static async Task<int> RunAsync(string[] args)
         LocalSkillChecks.Run();
         SmartChecks.Run();
         await JevChecks.RunAsync();
+        await GovernorChecks.RunAsync();
         CapabilityChecks.Run();
         RoutingIntentChecks.Run();
         await DelegationChecks.RunAsync();

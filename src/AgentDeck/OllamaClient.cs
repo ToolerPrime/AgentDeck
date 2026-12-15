@@ -96,6 +96,18 @@ internal static class OllamaClient
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException) { }
     }
 
+    /// <summary>Names of the models Ollama holds in memory now; empty when Ollama is not answering within 1.5 s.</summary>
+    internal static async Task<string[]> LoadedModelsAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(1.5));
+            return (await Http.GetFromJsonAsync<JsonElement>("api/ps", timeout.Token)).Get("models").Items().Select(m => m.Str("name")).OfType<string>().ToArray();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException) { return []; }
+    }
+
     internal static async Task PullAsync(string model, Action<string> report, CancellationToken ct, HttpClient? client = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "api/pull") { Content = JsonContent.Create(new { model, stream = true }) };

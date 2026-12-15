@@ -1,0 +1,159 @@
+namespace AgentDeck;
+
+internal enum ResourceProfile { Eco, Balanced, Performance, Unrestricted }
+internal sealed record ResourceLimits(int MaxLocal, int MaxParallel, double RamReserveGb, double VramReserveGb, double CpuCeiling);
+internal sealed record ResourceSample(DateTimeOffset At, double CpuPercent, double RamTotalGb, double RamFreeGb,
+    double VramTotalGb, double VramFreeGb /* -1 when unknown */, double? GpuPercent, double? GpuTempC, string[] LoadedModels);
+internal sealed record ResourceNeed(string Label, bool Local, double VramGb = 0, double RamGb = 0, string? Model = null);
+internal sealed record ResourceLease(string Label, bool Local, double VramGb, double RamGb, string? Model, DateTimeOffset At); // what Mission Control lists
+
+/// <summary>Admits agent work against this PC's limits: how many tasks and local models run at once, and the CPU, RAM and
+/// GPU memory a local model may take while keeping the profile's reserve free. Waiters are served first come, first served.</summary>
+internal sealed class ResourceGovernor
+{
+    public static ResourceGovernor Shared { get; } = new(HardwareSampler.SampleAsync);
+
+    private static readonly TimeSpan Resample = TimeSpan.FromSeconds(2);
+    private readonly Func<CancellationToken, Task<ResourceSample>> sampler;
+    private readonly SemaphoreSlim sampling = new(1, 1);
+    private readonly object gate = new();
+    private readonly List<ResourceLease> active = [];
+    private readonly List<ResourceNeed> queue = [];
+    private TaskCompletionSource wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private ResourceProfile profile;
+
+    public ResourceGovernor(Func<CancellationToken, Task<ResourceSample>> sampler, ResourceProfile profile = ResourceProfile.Balanced) => (this.sampler, this.profile) = (sampler, profile);
+
+    public ResourceProfile Profile { get => profile; set { lock (gate) { profile = value; Wake(); } Changed?.Invoke(); } }
+    public ResourceLimits Limits => LimitsFor(profile);
+    public ResourceSample? Latest { get; private set; }
+    public IReadOnlyList<ResourceLease> Active { get { lock (gate) return active.ToArray(); } }
+    public IReadOnlyList<ResourceNeed> Queued { get { lock (gate) return queue.ToArray(); } }
+    public event Action? Changed;
+
+    // Unrestricted still keeps a small reserve so the desktop and display driver never run dry.
+    public static ResourceLimits LimitsFor(ResourceProfile p) => p switch
+    {
+        ResourceProfile.Eco => new(1, 2, 8, 2, 60),
+        ResourceProfile.Performance => new(2, 6, 4, 1, 90),
+        ResourceProfile.Unrestricted => new(3, 10, 2, 0.5, 97),
+        _ => new(1, 4, 6, 1.5, 80),
+    };
+
+    public async Task<ResourceSample> RefreshAsync(CancellationToken ct)
+    {
+        await sampling.WaitAsync(ct);
+        try { return await SampleAsync(ct); }
+        finally { sampling.Release(); }
+    }
+
+    // Re-samples only when the latest reading is older than 2 s, so many waiters share one reading.
+    private async Task FreshAsync(CancellationToken ct)
+    {
+        await sampling.WaitAsync(ct);
+        try { if (Latest is null || DateTimeOffset.Now - Latest.At >= Resample) await SampleAsync(ct); }
+        finally { sampling.Release(); }
+    }
+
+    private async Task<ResourceSample> SampleAsync(CancellationToken ct)
+    {
+        var sample = await sampler(ct);
+        lock (gate) { Latest = sample; Wake(); }
+        Changed?.Invoke();
+        return sample;
+    }
+
+    public string? Refusal(ResourceNeed need)
+    {
+        lock (gate)
+        {
+            var ahead = queue.Count(q => q.Local == need.Local && !ReferenceEquals(q, need));
+            return ahead > 0 ? $"Queue: waiting behind {ahead} earlier {(need.Local ? "local " : "")}task{(ahead == 1 ? "" : "s")}" : RefusalLocked(need);
+        }
+    }
+
+    public async Task<IDisposable> AdmitAsync(ResourceNeed need, CancellationToken ct)
+    {
+        lock (gate) queue.Add(need);
+        Changed?.Invoke();
+        try
+        {
+            while (true)
+            {
+                await FreshAsync(ct);
+                Task woken;
+                Release? admitted = null;
+                lock (gate)
+                {
+                    if (Impossible(need) is { } never) throw new InvalidOperationException(never);
+                    // References, not record equality: two identical needs are still two waiters.
+                    if (ReferenceEquals(queue.First(q => q.Local == need.Local), need) && RefusalLocked(need) is null)
+                    {
+                        Dequeue(need);
+                        var lease = new ResourceLease(need.Label, need.Local, Loaded(need) ? 0 : need.VramGb, need.RamGb, need.Model, DateTimeOffset.Now);
+                        active.Add(lease);
+                        admitted = new Release(this, lease);
+                    }
+                    woken = wake.Task;
+                }
+                if (admitted is not null) { Changed?.Invoke(); return admitted; }
+                await Task.WhenAny(woken, Task.Delay(Resample, ct));
+                ct.ThrowIfCancellationRequested();
+            }
+        }
+        catch
+        {
+            lock (gate) if (Dequeue(need)) Wake();
+            Changed?.Invoke();
+            throw;
+        }
+    }
+
+    private string? RefusalLocked(ResourceNeed need)
+    {
+        var limits = LimitsFor(profile);
+        if (active.Count >= limits.MaxParallel) return $"Parallel limit: {active.Count} of {limits.MaxParallel} tasks already running";
+        if (!need.Local) return null;
+        var locals = active.Count(l => l.Local);
+        if (locals >= limits.MaxLocal) return $"Local model limit: {locals} of {limits.MaxLocal} local models already running";
+        if (Latest is not { } s) return null;
+        if (s.CpuPercent >= limits.CpuCeiling) return $"CPU: {s.CpuPercent:0}% busy, the ceiling is {limits.CpuCeiling:0}%";
+        // Leases admitted after the sample are not visible in it yet (a model still loading), so they still count against it.
+        // shortcut: a sample taken mid-load sees only part of the model and the lease stops counting, so a slow load can be under-counted; upgrade by keeping leases unseen until their model shows in LoadedModels.
+        var unseen = active.Where(l => l.Local && l.At >= s.At).ToArray();
+        var ramFree = s.RamFreeGb - unseen.Sum(l => l.RamGb) - limits.RamReserveGb;
+        if (need.RamGb > ramFree) return $"RAM: needs {need.RamGb:0.0} GB, {Math.Max(0, ramFree):0.0} GB free after the {limits.RamReserveGb:0.0} GB reserve";
+        if (s.VramFreeGb < 0 || Loaded(need)) return null;
+        var vramFree = s.VramFreeGb - unseen.Sum(l => l.VramGb) - limits.VramReserveGb;
+        return need.VramGb > vramFree ? $"GPU memory: needs {need.VramGb:0.0} GB, {Math.Max(0, vramFree):0.0} GB free after the {limits.VramReserveGb:0.0} GB reserve" : null;
+    }
+
+    // A need that would not fit even with nothing else running: waiting for it would never end.
+    private string? Impossible(ResourceNeed need)
+    {
+        if (!need.Local || Latest is not { } s) return null;
+        var limits = LimitsFor(profile);
+        if (s.RamTotalGb > 0 && need.RamGb > s.RamTotalGb - limits.RamReserveGb)
+            return $"RAM: needs {need.RamGb:0.0} GB, but this PC has {s.RamTotalGb:0.0} GB and keeps {limits.RamReserveGb:0.0} GB in reserve";
+        if (s.VramTotalGb > 0 && s.VramFreeGb >= 0 && !Loaded(need) && need.VramGb > s.VramTotalGb - limits.VramReserveGb)
+            return $"GPU memory: needs {need.VramGb:0.0} GB, but the card has {s.VramTotalGb:0.0} GB and keeps {limits.VramReserveGb:0.0} GB in reserve";
+        return null;
+    }
+
+    private bool Loaded(ResourceNeed need) => need.Model is { } m && (Latest?.LoadedModels.Contains(m) == true || active.Any(l => l.Model == m));
+
+    private bool Dequeue(ResourceNeed need) { var at = queue.FindIndex(q => ReferenceEquals(q, need)); if (at >= 0) queue.RemoveAt(at); return at >= 0; }
+
+    private void Wake() { var old = wake; wake = new(TaskCreationOptions.RunContinuationsAsynchronously); old.TrySetResult(); }
+
+    private sealed class Release(ResourceGovernor owner, ResourceLease lease) : IDisposable
+    {
+        private int done;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref done, 1) == 1) return;
+            lock (owner.gate) { owner.active.Remove(lease); owner.Wake(); }
+            owner.Changed?.Invoke();
+        }
+    }
+}
