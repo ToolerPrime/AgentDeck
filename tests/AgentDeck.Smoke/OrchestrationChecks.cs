@@ -1,0 +1,153 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using AgentDeck;
+
+/// <summary>Project orchestration around the scheduler: when a swarm starts, project memory, isolated code tasks that merge
+/// without overwriting each other, and Mission Control showing the saved run state and changing it.</summary>
+internal static class OrchestrationChecks
+{
+    public static async Task RunAsync(CancellationToken ct)
+    {
+        Check(!Orchestration.Starts("Automatic", "what time is it?") && !Orchestration.Starts("Automatic", "Fix the typo in README.md"),
+            "Automatic keeps simple requests on one agent");
+        Check(Orchestration.Starts("Automatic", "Ship the export feature:\n1. research how other apps export\n2. add the CSV writer\n3. write tests\n4. review security"),
+            "Automatic starts a swarm for a request with several independent parts");
+        Check(Orchestration.Starts("Hybrid", "Use multiple agents to compare these three libraries") && Orchestration.Starts("Swarm", "hi") &&
+            !Orchestration.Starts("Single agent", "1. a thing to do\n2. another thing to do\n3. a third thing to do here, in parallel"),
+            "Swarm always plans, Single agent never does, and an explicit ask for several agents counts");
+
+        var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-orchestration", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        using (var store = new DeckStore(Path.Combine(folder, "memory.db")))
+        {
+            ProjectMemory.Add(store, "alpha", "decision", "Use SQLite for the task table", "agent");
+            ProjectMemory.Add(store, "alpha", "finding", "The exporter writes CSV through CsvWriter.cs", "qwen", "scan");
+            ProjectMemory.Add(store, "alpha", "finding", "The exporter writes CSV through CsvWriter.cs", "qwen", "scan");
+            ProjectMemory.Add(store, "alpha", "issue", "Unicode file names break the zip step", "agent");
+            ProjectMemory.Add(store, "alpha", "instruction", "Never touch the billing module", "You");
+            ProjectMemory.Add(store, "beta", "finding", "Beta's secret plan lives in plan.md", "agent");
+            var alpha = ProjectMemory.Context(store, "alpha", "how does the CSV exporter work?");
+            var beta = ProjectMemory.Context(store, "beta", "how does the CSV exporter work?");
+            Check(ProjectMemory.All(store, "alpha").Count == 4, "A repeated memory item is stored once");
+            Check(alpha.Contains("CsvWriter.cs") && alpha.Contains("Never touch the billing module") && alpha.Contains("Use SQLite") && !alpha.Contains("Beta's secret"),
+                "A project's prompt gets its instructions, decisions and the relevant findings, and nothing from another project");
+            Check(!beta.Contains("CsvWriter") && !beta.Contains("billing"), "Another project's memory stays out of this one");
+            var ranked = ProjectMemory.Recall(ProjectMemory.All(store, "alpha"), "zip unicode names", 2, DateTimeOffset.Now);
+            Check(ranked.FirstOrDefault()?.Kind == "issue", "Recall ranks the item that matches the request first");
+            for (var i = 0; i < 420; i++) ProjectMemory.Add(store, "alpha", "note", $"note {i}", "agent");
+            Check(ProjectMemory.All(store, "alpha").Count == 400 && ProjectMemory.All(store, "alpha").Any(m => m.Kind == "instruction"),
+                "Memory is capped and keeps standing instructions when old notes fall off");
+        }
+
+        await IsolatedCodeAsync(folder, ct);
+    }
+
+    // Three tasks change the repository in their own worktrees. Two touch different files and both land; the third changes the
+    // same lines as the first, so it is left out and nothing is half-applied or overwritten.
+    private static async Task IsolatedCodeAsync(string folder, CancellationToken ct)
+    {
+        var repo = Path.Combine(folder, "repo");
+        var storage = Path.Combine(folder, "worktrees");
+        Directory.CreateDirectory(repo);
+        await File.WriteAllTextAsync(Path.Combine(repo, "a.txt"), "a\n", ct);
+        await File.WriteAllTextAsync(Path.Combine(repo, "b.txt"), "b\n", ct);
+        Git(repo, "init", "-q", "-b", "main");
+        Git(repo, "add", ".");
+        Git(repo, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "-m", "base");
+        var head = await GitWorkspace.HeadCommitAsync(repo, ct);
+
+        async Task<string> TaskCommit(string file, string content)
+        {
+            var tree = await GitWorkspace.CreateAtHeadAsync(repo, head, storage, ct);
+            var box = new WorkerSandbox(tree, storage, null);
+            box.Write(file, content);
+            await GitWorkspace.CommitAsync(tree, storage, "task " + file, box.Changed, ct);
+            return await GitWorkspace.HeadCommitAsync(tree, ct);
+        }
+        var first = await TaskCommit("a.txt", "a from task one\n");
+        var second = await TaskCommit("b.txt", "b from task two\n");
+        var clash = await TaskCommit("a.txt", "a from task three\n");
+        var integration = await GitWorkspace.CreateAtHeadAsync(repo, head, storage, ct);
+        await GitWorkspace.CherryPickAsync(integration, storage, first, ct);
+        await GitWorkspace.CherryPickAsync(integration, storage, second, ct);
+        var conflict = false;
+        try { await GitWorkspace.CherryPickAsync(integration, storage, clash, ct); }
+        catch (InvalidOperationException) { conflict = true; }
+        string Read(string tree, string file) => File.ReadAllText(Path.Combine(tree, file)).Replace("\r\n", "\n"); // checkouts may use CRLF
+        Check(conflict && Read(integration, "a.txt") == "a from task one\n" && Read(integration, "b.txt") == "b from task two\n"
+            && Git(integration, "status", "--porcelain").Trim().Length == 0,
+            "Parallel code tasks merge one at a time; a conflicting task is left out and overwrites nothing");
+        Check(Read(repo, "a.txt") == "a\n", "The user's own checkout is untouched by swarm tasks");
+        await GitWorkspace.UnstageCommitsAsync(integration, storage, head, ct);
+        var staged = Git(integration, "status", "--porcelain");
+        Check(staged.Contains("M  a.txt") && staged.Contains("M  b.txt"), "The combined result waits as staged changes for the review card");
+    }
+
+    /// <summary>Mission Control on a real window: it shows the saved run and memory, and its controls change the checkpoint.</summary>
+    public static void RunUi(string folder)
+    {
+        using var store = new DeckStore(Path.Combine(folder, "mission.db"));
+        store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, LocalPaused: true));
+        store.Save("projects", new List<Project> { new("main", "Exporter", null, "General"), new("side", "Side session", null, "General", Parent: "main"), new("other", "Other", null, "General") });
+        store.Save("selected-project", "side");
+        WorkTask Task(string id, string status, params string[] after) => new(id, id, "Do " + id, id + " done", after, status, status == "Done" ? id + " output" : "boom");
+        store.Save("objective:side", new ObjectiveRun("r1", "Build the exporter", [
+            new(Task("scan", "Done"), ObjectiveRole.Routine, 1, Agent.Ollama, Assigned: "qwen3.5:9b"),
+            new(Task("write", "Failed"), ObjectiveRole.Implementation, 3, Agent.Codex, Assigned: "Codex", TriedNames: ["qwen3.5:9b"]),
+            new(Task("check", "Blocked", "write"), ObjectiveRole.Review)], [], "Partial", Calls: 5, CloudCalls: 2));
+        var window = new MainWindow(store, folder);
+        try
+        {
+            Check(window.FamilyOf("side") == "main" && window.FamilyOf("other") == "other", "A session shares its main project's memory family");
+            window.Learn("Done.\n```finding\n- The exporter streams rows to keep memory flat\n```", "side");
+            Check(ProjectMemory.All(store, "main").Any(m => m.Kind == "finding" && m.Text.Contains("streams rows")) && ProjectMemory.All(store, "other").Count == 0,
+                "A finding block from an agent lands in its own project's memory only");
+
+            window.ShowTool("Mission", animate: false);
+            string Texts() => string.Join("\n", Walk(window).OfType<TextBlock>().Select(t => t.Text));
+            var shown = Texts();
+            Check(shown.Contains("Mission Control") && shown.Contains("Partial") && shown.Contains("write · write") && shown.Contains("replaced: qwen3.5:9b") &&
+                shown.Contains("5/24 calls") && shown.Contains("streams rows") && (shown.Contains("CPU") || shown.Contains("Measuring")),
+                "Mission Control shows the saved run, its tasks, who did them, usage, hardware and project memory");
+            bool HasButton(string text) => Walk(window).OfType<Button>().Any(b => b.Content as string == text);
+            Check(HasButton("Retry") && !HasButton("Resume"), "A failed task offers Retry; with nothing left to run the run offers no Resume");
+
+            window.ControlObjective("side", new ObjectiveControl("retry", "write"));
+            var saved = store.Load<ObjectiveRun?>("objective:side", null)!;
+            Check(saved.Steps.Single(s => s.Task.Id == "write").Task.Status == "Pending" && saved.Steps.Single(s => s.Task.Id == "check").Task.Status == "Pending" &&
+                Texts().Contains("Pending") && HasButton("Resume"), "Retry from Mission Control reopens the task and its dependent, and the view offers Resume");
+            window.ControlObjective("side", new ObjectiveControl("reassign", "write", "Claude Code"));
+            Check(store.Load<ObjectiveRun?>("objective:side", null)!.Steps.Single(s => s.Task.Id == "write").Pinned == "Claude Code", "Reassigning a task saves the user's choice");
+
+            window.SaveRunSettings("side", new ProjectRunSettings("Local only"));
+            Check(window.IsLocalOnly("main") && window.IsLocalOnly("side") && !window.IsLocalOnly("other"), "A Local only project keeps all its chats on this PC, and only that project");
+        }
+        finally { window.Close(); }
+    }
+
+    private static IEnumerable<object> Walk(object node)
+    {
+        yield return node;
+        if (node is DependencyObject parent)
+            foreach (var child in LogicalTreeHelper.GetChildren(parent))
+                foreach (var item in Walk(child)) yield return item;
+    }
+
+    private static string Git(string cwd, params string[] args)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = cwd, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return output;
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException("FAIL: " + message);
+        Console.WriteLine("PASS: " + message);
+    }
+}

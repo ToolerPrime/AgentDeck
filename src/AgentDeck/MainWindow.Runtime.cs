@@ -38,7 +38,7 @@ public partial class MainWindow
     {
         var chat = live[owner.Id] = new LiveChat(stop, chatEntries, locked);
         RunChat.Value = owner.Id;
-        DelegationChain.LocalOnlyRun.Value = localOnlyChats.Contains(owner.Id); // child agents and their MCP calls stay local
+        DelegationChain.LocalOnlyRun.Value = IsLocalOnly(owner.Id); // child agents and their MCP calls stay local
         SetBusy(true);
         return chat;
     }
@@ -60,6 +60,7 @@ public partial class MainWindow
     {
         usage = store.Load<List<Assignment>>("assignments", []);
         InitializeRouting();
+        ResourceGovernor.Shared.Profile = store.Load("resource-profile", ResourceProfile.Balanced);
         runs = store.Load<List<RunRecord>>("runs", []);
         for (var i = 0; i < runs.Count; i++)
         {
@@ -264,6 +265,14 @@ public partial class MainWindow
         if (needs.Routines && !needs.Edits) mode = "Ask"; // One scheduler operation, including when a multi-agent mode was selected.
         var orchestrate = mode == "Orchestrate";
         var swarm = mode == "Swarm";
+        // The project's execution mode: Automatic sends only a request with several independent parts to the scheduler.
+        var autoSwarm = false;
+        if (!orchestrate && !swarm && !routineRunning && answerPrompt is null && images.Length == 0 && routed.Pick is null && ActiveAgent is null &&
+            !needs.Routines && mode is "Ask" or "Build" or "Full" && Orchestration.Starts(RunSettingsFor(project.Id).Execution, ask))
+        {
+            orchestrate = autoSwarm = true;
+            routeTrace.Ok($"Project execution {RunSettingsFor(project.Id).Execution}: Ultron plans this as parallel tasks");
+        }
         var planOnly = mode == "Plan";
         var worktreeRun = mode is "Build" or "Full";
         var delegated = DelegateTask.IsChecked == true || worktreeRun || planOnly;
@@ -350,6 +359,7 @@ public partial class MainWindow
                 throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
             if (swarm && (SwarmMembers().Length < 2 || images.Length > 0))
                 throw new InvalidOperationException("Swarm needs at least two saved agents (use + under the chat) and text only.");
+            if (autoSwarm && context.Length > 20000) orchestrate = false; // too long to plan: the normal single-agent path takes it
             if (orchestrate)
             {
                 if (images.Length > 0 || context.Length > 20000)

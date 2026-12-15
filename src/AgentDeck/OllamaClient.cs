@@ -66,14 +66,35 @@ internal static class OllamaClient
 
     /// <summary>One local generation at a time, and one runtime's model in memory: switching between Ollama and a local server
     /// unloads the other first, so two big models never share 12-16 GB of VRAM.</summary>
-    internal static async Task<FileStream> AcquireInferenceSlotAsync(CancellationToken ct, string runtime = "ollama")
+    internal static async Task<IDisposable> AcquireInferenceSlotAsync(CancellationToken ct, string runtime = "ollama")
     {
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
-        Directory.CreateDirectory(folder);
-        var slot = await LocalLease.AcquireAsync(Path.Combine(folder, "ollama-inference.lock"), ct);
-        if (residentRuntime != runtime) await (runtime == "ollama" ? LocalServers.UnloadAsync() : UnloadAllAsync());
-        residentRuntime = runtime;
-        return slot;
+        var admitted = await AdmitLocalAsync(ct);
+        try
+        {
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
+            Directory.CreateDirectory(folder);
+            var slot = await LocalLease.AcquireAsync(Path.Combine(folder, "ollama-inference.lock"), ct);
+            if (residentRuntime != runtime) await (runtime == "ollama" ? LocalServers.UnloadAsync() : UnloadAllAsync());
+            residentRuntime = runtime;
+            return new Slot(slot, admitted);
+        }
+        catch { admitted?.Dispose(); throw; }
+    }
+
+    private sealed class Slot(FileStream file, IDisposable? lease) : IDisposable
+    {
+        public void Dispose() { file.Dispose(); lease?.Dispose(); }
+    }
+
+    // The resource governor gates every local generation. A swarm task already holds its lease; the user's own chat waits
+    // at most 30 s for the PC to free up and then runs anyway (the file lock still keeps it to one generation).
+    private static async Task<IDisposable?> AdmitLocalAsync(CancellationToken ct)
+    {
+        if (ResourceGovernor.Covered.Value) return null;
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        wait.CancelAfter(TimeSpan.FromSeconds(30));
+        try { return await ResourceGovernor.Shared.AdmitAsync(new ResourceNeed("Local model", true), wait.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
     }
 
     /// <summary>Frees the GPU from both chat runtimes before another program (ComfyUI) needs it; the next chat call loads its model again.</summary>

@@ -206,7 +206,7 @@ public partial class MainWindow
         tool = name;
         if (name != "Activity" && !tools.ContainsKey(name))
         {
-            var view = name switch { "Files" => FilesView(), "Changes" => ChangesView(), "Browser" => BrowserView(), _ => TerminalView() };
+            var view = name switch { "Files" => FilesView(), "Changes" => ChangesView(), "Browser" => BrowserView(), "Mission" => MissionView(), _ => TerminalView() };
             tools[name] = view;
             ToolHost.Children.Add(view);
         }
@@ -239,6 +239,7 @@ public partial class MainWindow
     {
         if (tool == "Files" && fileTree is not null) LoadTree();
         if (tool == "Changes" && changeList is not null) _ = LoadChanges();
+        if (tool == "Mission") RefreshMission();
         if (pty is not null && terminalRoot != Root)
         {
             terminalRoot = Root;

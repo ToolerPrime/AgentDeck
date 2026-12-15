@@ -1,3 +1,4 @@
+using System.IO;
 using AgentDeck;
 
 /// <summary>The project scheduler (ObjectiveWorkflow): several local models and cloud agents in one run, the resource lease,
@@ -176,6 +177,90 @@ internal static class SchedulerChecks
             return Fake(duplicate, (_, task, _) => Task.FromResult(new AgentResult(task, 1, 1)))(p, s, prompt, schema, token);
         })).RunAsync(new ObjectiveRun("plan", "Plan it.", [], []), ct);
         Check(planner.SequenceEqual(["qwen-27b"]), "The configured planner (Ultron's model when it is on) writes the plan");
+    }
+
+    /// <summary>Live acceptance run with real agents: Codex and two local Ollama models, the real resource governor and SQLite.
+    /// Interrupts the run after its first finished task, resumes it from the database, and includes a provider that cannot work.</summary>
+    public static async Task RunLiveAsync(string directory, CancellationToken ct)
+    {
+        var models = await OllamaClient.DiscoverAsync(ct);
+        var small = models.First(m => m.Name == "qwen3.5:4b");
+        var agent = models.FirstOrDefault(m => m.Name == "qwen9b-agent:latest") ?? models.First(m => m.Name.StartsWith("qwen") && m.Name != small.Name && m.Completion);
+        var broken = new LocalModel("agentdeck-missing-model:1b", ["completion"]);
+        ObjectiveProvider[] providers = [new(Agent.Codex, "Codex"), new(Agent.Ollama, small.Name, small), new(Agent.Ollama, agent.Name, agent), new(Agent.Ollama, broken.Name, broken)];
+        var governor = ResourceGovernor.Shared;
+        var sample = await governor.RefreshAsync(ct);
+        Console.WriteLine($"LIVE: VRAM {sample.VramFreeGb:0.0}/{sample.VramTotalGb:0.0} GB free, RAM {sample.RamFreeGb:0.0}/{sample.RamTotalGb:0.0} GB, CPU {sample.CpuPercent:0}%, loaded [{string.Join(", ", sample.LoadedModels)}]");
+
+        var huge = new ResourceNeed("70B model", true, VramGb: 64, Model: "llama-70b");
+        var refused = false;
+        try { using var never = await governor.AdmitAsync(huge, ct); } catch (InvalidOperationException) { refused = true; }
+        Check(refused && governor.Refusal(huge) is { } why && why.Contains("GB"), $"Live: a model that cannot fit this GPU is refused before it loads ({governor.Refusal(huge)})");
+        using (var first = await governor.AdmitAsync(new ResourceNeed("first local", true, 1), ct))
+        {
+            var second = governor.Refusal(new ResourceNeed("second local", true, 1));
+            Check(second is not null, $"Live: while the PC's local slot is busy a second local model is held back ({second})");
+        }
+        Check(governor.Refusal(new ResourceNeed("second local", true, 1)) is null, "Live: the held-back model is admitted once the slot frees");
+
+        var db = Path.Combine(directory, "swarm-live.db");
+        using var store = new DeckStore(db);
+        var calls = new List<string>();
+        var leases = 0;
+        ObjectiveOptions Options() => new(
+            Run: async (p, step, prompt, schema, token) =>
+            {
+                lock (calls) calls.Add($"{step?.Task.Id ?? "-"}:{p.Name}");
+                ResourceGovernor.Covered.Value = p.Model is not null;
+                return await Coordinator.ExecuteAsync(p.Agent, p.Model, "live", prompt, [], schema, directory, _ => { }, _ => { }, token);
+            },
+            Lease: async (p, token) =>
+            {
+                Interlocked.Increment(ref leases);
+                return await governor.AdmitAsync(new ResourceNeed(p.Name, p.Model is not null, p.Model is { Bytes: > 0 } m ? m.Bytes / 1e9 * 1.15 + 1 : 0, p.Model is null ? 0 : 2, p.Model?.Name), token);
+            },
+            // The missing model looks best on paper, so the scheduler tries it first and has to replace it.
+            Bias: (p, role) => p.Name == broken.Name && role is ObjectiveRole.Routine or ObjectiveRole.Implementation ? 50 : 0,
+            PlanGuidance: "Agents have only the supplied context. They must not edit, run commands, use tools or contact services. Use 3 or 4 tasks: " +
+                "the independent explanations as routine tasks that do not depend on each other, and one review task that depends on them.",
+            MaxCalls: 30, MaxTokens: 400_000);
+        const string objective = "Write a short engineering note on choosing a sorting algorithm. Explain the time complexity and stability of quicksort, " +
+            "of merge sort, and of heapsort, each in two or three sentences, then recommend one for sorting a nearly sorted list of 10 million records and say why.";
+        using var interrupt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        void Save(ObjectiveRun r)
+        {
+            store.Save("live-objective", r);
+            if (r.Steps.Count(s => s.Task.Status == "Done") >= 1 && !interrupt.IsCancellationRequested) interrupt.Cancel(); // stop after the first finished task
+        }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try { await new ObjectiveWorkflow(providers, "Automatic balanced", (_, _, _, _) => throw new InvalidOperationException(), Save, [], 4, TimeSpan.FromMinutes(4), options: Options())
+            .RunAsync(new ObjectiveRun("live", objective, [], []), interrupt.Token); }
+        catch (OperationCanceledException) when (interrupt.IsCancellationRequested) { }
+        var stopped = store.Load<ObjectiveRun?>("live-objective", null)!;
+        var doneBefore = stopped.Steps.Where(s => s.Task.Status == "Done").Select(s => s.Task.Id).ToArray();
+        Check(stopped.Status == "Interrupted" && doneBefore.Length >= 1 && stopped.Steps.Length >= 3,
+            $"Live: the run was interrupted after {doneBefore.Length} of {stopped.Steps.Length} tasks and its state was saved ({stopped.Status})");
+
+        using var reopened = new DeckStore(db);
+        var resumeFrom = reopened.Load<ObjectiveRun?>("live-objective", null)!;
+        calls.Clear();
+        var finished = await new ObjectiveWorkflow(providers, "Automatic balanced", (_, _, _, _) => throw new InvalidOperationException(),
+            r => reopened.Save("live-objective", r), [], 4, TimeSpan.FromMinutes(4), options: Options()).RunAsync(resumeFrom, ct);
+        Console.WriteLine($"LIVE: {finished.Status} in {clock.Elapsed.TotalSeconds:0}s · {finished.Calls} calls ({finished.CloudCalls} cloud) · {finished.ReportedTokens:N0} tokens · {leases} governor leases");
+        foreach (var s in finished.Steps) Console.WriteLine($"LIVE:   {s.Task.Id} · {s.Role} · {s.Task.Status} · {s.Assigned} · after [{string.Join(",", s.Task.DependsOn)}] · tried [{string.Join(",", s.TriedNames ?? [])}]");
+        Console.WriteLine("LIVE: answer: " + (finished.Answer ?? "").Replace("\n", " ")[..Math.Min(400, (finished.Answer ?? "").Length)]);
+        Check(finished.Steps.All(s => s.Task.Status == "Done") && finished.Status is "Completed" or "Needs correction",
+            $"Live: the resumed run finished every task and reached independent review ({finished.Status})");
+        Check(!calls.Any(c => doneBefore.Any(d => c.StartsWith(d + ":"))), "Live: resuming did not redo tasks that finished before the interruption");
+        var names = finished.Events.Select(e => e.Name).Where(n => n is not null).Distinct().ToArray();
+        Check(names.Contains("Codex") && names.Any(n => n == small.Name || n == agent.Name), $"Live: local and cloud agents both worked on the run ({string.Join(", ", names)})");
+        Check(finished.Steps.Any(s => s.TriedNames?.Contains(broken.Name) == true) || stopped.Steps.Any(s => s.TriedNames?.Contains(broken.Name) == true),
+            "Live: the provider that could not run was replaced automatically");
+        Check(finished.Events.Any(e => e.Stage == "Independent review" && e.Name != finished.AuthorName && e.Detail == "Succeeded"),
+            $"Live: a different model ({finished.Events.Last(e => e.Stage == "Independent review").Name}) verified the result written by {finished.AuthorName}");
+        var parallel = finished.Steps.Concat(stopped.Steps).Where(s => s.Started is not null && s.Finished is not null).ToArray();
+        var overlap = parallel.Any(a => parallel.Any(b => a.Task.Id != b.Task.Id && a.Started < b.Finished && b.Started < a.Finished));
+        Console.WriteLine($"LIVE: tasks overlapped in time: {overlap}");
     }
 
     private static bool Status(ObjectiveRun run, string id, string status) => run.Steps.Single(s => s.Task.Id == id).Task.Status == status;

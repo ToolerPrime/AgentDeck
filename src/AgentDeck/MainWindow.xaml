@@ -254,6 +254,7 @@
             <Border x:Name="ToolIndicator" Height="2" VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="0" Background="{DynamicResource Mint}" CornerRadius="1"><Border.RenderTransform><TranslateTransform x:Name="ToolIndicatorMove"/></Border.RenderTransform></Border>
             <StackPanel x:Name="ToolTabs" Orientation="Horizontal" Margin="0,0,0,4">
               <Button Style="{StaticResource ToolTab}" Tag="Activity" Content="Overview" Click="ShowTool"/>
+              <Button Style="{StaticResource ToolTab}" Tag="Mission" Content="Mission" Click="ShowTool" ToolTip="Mission Control: this project's agents, tasks, hardware and memory"/>
               <Button Style="{StaticResource ToolTab}" Tag="Files" Content="Files" Click="ShowTool"/>
               <Button Style="{StaticResource ToolTab}" Tag="Changes" Content="Changes" Click="ShowTool"/>
               <Button Style="{StaticResource ToolTab}" Tag="Browser" Content="Browser" Click="ShowTool"/>

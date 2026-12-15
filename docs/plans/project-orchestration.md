@@ -45,3 +45,31 @@ several independent parts; everything else keeps the normal single-agent path.
 Studied at commit 9c032d2. No code was copied. Native C# versions of: dependency-aware ready queue, duplicate-job
 rejection, recency-weighted retrieval ranking, per-run budgets, and suspending executors that keep failing. Ruflo's
 swarm topologies, consensus, neural routing and HNSW were left out: in its shipped CLI they record state but do not run work.
+
+## Status (verified December 15, 2026)
+
+Built: everything in the table above, plus `Orchestration.cs` (execution modes and the automatic swarm gate) and the
+Mission Control tab (`MainWindow.MissionControl.cs`). Smoke suite: 995 PASS, 0 FAIL. Checks run with `--swarm`
+(scheduler and orchestration), `--mission` (Mission Control on a real window), `--governor` and `--swarm-live`.
+
+| Acceptance test | How it was shown |
+|---|---|
+| Simple request stays on one agent; complex one is decomposed | `Orchestration.Starts` checks; live run planned 3 parallel tasks |
+| Local and cloud agents collaborate | Live: Codex planned, qwen3.5:4b and qwen9b-agent worked, and a different model reviewed |
+| Failed agent is replaced, not retried | Live: a missing model was tried first (biased on purpose) and replaced automatically |
+| Hardware saturation is blocked | Live governor on the RX 9070 XT: a 64 GB model refused before loading; a second local model held until the slot freed |
+| Recovery after interruption | Live: the run stopped after 1 of 3 tasks, reopened from SQLite, and finished without redoing the finished task |
+| Parallel code tasks do not overwrite each other | Temp git repo: two tasks land, the conflicting third is left out and rolled back, the user's checkout untouched |
+| Project memory is isolated and recalled | Two projects; recall ranks the matching item; instructions survive trimming |
+| Live controls | Cancel, retry, reassign, note, approve, pause and resume in the scheduler checks and from Mission Control |
+| Budgets | Calls, tokens and cloud calls stop the run with the counts |
+| Local only | A Local only project gets no cloud provider, its sessions included |
+| Independent review | The author's own model never reviews its result |
+| Mission Control shows real state | Read from the saved checkpoint and the live governor; checked on a real window |
+
+Limits:
+- Paired PCs join the swarm only through models that appear in the roster; no new remote scheduling was added.
+- GPU temperature is not read (no vendor-neutral API without extra drivers).
+- An interactive chat waits at most 30 seconds for the governor, then runs anyway so the user is never stuck.
+- Ultron plans one run at a time (its worker is shared).
+- Subscriptions and local models have no per-call price, so usage is counted in calls and tokens, not money.

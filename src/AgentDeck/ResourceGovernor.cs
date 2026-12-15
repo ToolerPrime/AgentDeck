@@ -12,6 +12,8 @@ internal sealed record ResourceLease(string Label, bool Local, double VramGb, do
 internal sealed class ResourceGovernor
 {
     public static ResourceGovernor Shared { get; } = new(HardwareSampler.SampleAsync);
+    /// <summary>True inside a swarm task that already holds a lease, so its own model call is not admitted twice.</summary>
+    public static readonly AsyncLocal<bool> Covered = new();
 
     private static readonly TimeSpan Resample = TimeSpan.FromSeconds(2);
     private readonly Func<CancellationToken, Task<ResourceSample>> sampler;

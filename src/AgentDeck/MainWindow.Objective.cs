@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 
 namespace AgentDeck;
@@ -6,11 +7,54 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private static string ObjectiveKey(string projectId) => $"objective:{projectId}";
+    private static string CodeStepsKey(string runId) => $"objective-code:{runId}";
+
+    /// <summary>A swarm implementation task's isolated worktree and the commit it left there.</summary>
+    internal sealed record CodeStep(string Worktree, string? Commit, string[] Changed);
+
+    private readonly Dictionary<string, ObjectiveWorkflow> liveObjectives = [];
+    private readonly Dictionary<string, CancellationTokenSource> objectiveStops = [];
+    private readonly Dictionary<string, ProjectRunSettings> runSettings = [];
+
+    internal event Action<string, ObjectiveRun>? ObjectiveChanged; // project id, latest checkpoint: Mission Control redraws from it
+
+    internal ProjectRunSettings RunSettingsFor(string? projectId)
+    {
+        if (FamilyOf(projectId) is not { } family) return new();
+        if (!runSettings.TryGetValue(family, out var saved))
+            runSettings[family] = saved = store.Load($"project-run:{family}", new ProjectRunSettings());
+        return saved;
+    }
+
+    internal void SaveRunSettings(string projectId, ProjectRunSettings value)
+    {
+        if (FamilyOf(projectId) is not { } family) return;
+        runSettings[family] = value;
+        store.Save($"project-run:{family}", value);
+    }
+
+    // The chat's own local-only switch, or a project set to run on local models only.
+    internal bool IsLocalOnly(string id) => localOnlyChats.Contains(id) || RunSettingsFor(id).Execution == "Local only";
 
     private async void ResumeObjective(object sender, RoutedEventArgs e)
     {
         if (project is null || activeRun is not null) return;
         await RunObjectiveAsync(project, null);
+    }
+
+    /// <summary>Applies a Mission Control action: to the live engine when the run is executing, otherwise to the saved checkpoint.</summary>
+    internal void ControlObjective(string projectId, ObjectiveControl control)
+    {
+        if (liveObjectives.TryGetValue(projectId, out var engine)) { engine.Control(control); return; }
+        if (store.Load<ObjectiveRun?>(ObjectiveKey(projectId), null) is not { } saved) return;
+        var changed = ObjectiveWorkflow.Apply(saved, control);
+        store.Save(ObjectiveKey(projectId), changed);
+        ObjectiveChanged?.Invoke(projectId, changed);
+    }
+
+    internal void PauseObjective(string projectId)
+    {
+        if (objectiveStops.TryGetValue(projectId, out var stop)) stop.Cancel();
     }
 
     private int objectivesRunning; // a rented GPU is not idle while one runs
@@ -31,28 +75,42 @@ public partial class MainWindow
             using var lease = new FileStream(Path.Combine(data, $"objective-{owner.Id}.lock"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
             var previous = store.Load<ObjectiveRun?>(key, null);
-            if (context is null && (previous is null || previous.Status is "Completed" or "Failed" or "Needs correction"))
+            if (context is null && (previous is null || previous.Status is "Completed" or "Needs correction" ||
+                previous.Status is "Failed" or "Partial" && !previous.Steps.Any(s => s.Task.Status == "Pending")))
             {
                 ComposerStatus.Text = "There is no resumable objective for this project.";
                 return;
             }
-            if (context is not null && previous?.Status is "Running" or "Planning" or "Interrupted" &&
+            if (context is not null && previous?.Status is "Running" or "Planning" or "Interrupted" or "Awaiting approval" &&
                 DeckBox.Show(this, "Replace the latest resumable objective? AgentDeck will archive its checkpoint.",
                     "Start a new objective", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
+            var plan = RunSettingsFor(owner.Id);
+            var localOnly = IsLocalOnly(owner.Id);
             var snapshot = Effective(); // local-only and over-limit providers count as paused here too
+            var ultron = UltronSettings;
             var (providers, model) = SelectObjectiveProviders(snapshot, EffectiveRoster(),
-                !LocalOnly && ToolPath.Find("gemini") is not null, !LocalOnly && ToolPath.Find("grok") is not null);
+                !localOnly && ToolPath.Find("gemini") is not null, !localOnly && ToolPath.Find("grok") is not null,
+                ultron is { On: true } && (!localOnly || UltronClient.Blocker(ultron, snapshot, true) is null));
             if (providers.Length == 0)
             {
                 ComposerStatus.Text = "No eligible providers. Check Settings and refresh provider health.";
                 return;
             }
 
+            var family = FamilyOf(owner.Id) ?? owner.Id;
+            if (context is not null)
+            {
+                var memory = ProjectMemory.Context(store, family, context);
+                context = context.Length + memory.Length <= 20000 ? context + memory : context;
+            }
             var current = context is null ? previous! : new ObjectiveRun(Guid.NewGuid().ToString("N"), context, [], []);
             if (context is not null && previous is not null)
                 store.Save($"objective-run:{previous.Id}", previous);
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(12));
+            // Code tasks get a worktree each, so a run that edits can take much longer than a text one.
+            var code = owner.Root is { } folder && (Directory.Exists(Path.Combine(folder, ".git")) || File.Exists(Path.Combine(folder, ".git")));
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(code ? 90 : 30));
+            objectiveStops[owner.Id] = cancellation;
             BeginRun(owner, entries, cancellation, true);
             ProjectsList.IsEnabled = false;
             try
@@ -70,40 +128,71 @@ public partial class MainWindow
                 var eventCount = context is null ? current.Events.Length : 0;
                 if (context is null)
                     foreach (var item in current.Events.TakeLast(16))
-                        Log($"{item.Stage} Â· {item.Provider} Â· {item.Detail}");
+                        Log($"{item.Stage} · {item.Name ?? item.Provider.ToString()} · {item.Detail}");
 
                 void Save(ObjectiveRun state)
                 {
                     store.Save(key, state);
                     current = state;
-                    ExecutionStatus.Text = $"{state.Status} Â· {state.Calls}/{ObjectiveWorkflow.MaxCalls} calls";
+                    ExecutionStatus.Text = $"{state.Status} · {state.Calls}/{plan.MaxCalls} calls";
                     foreach (var item in state.Events.Skip(eventCount))
-                        Log($"{item.Stage} Â· {item.Provider} Â· {item.Detail}" +
-                            (item.ElapsedMs is long elapsed ? $" Â· {elapsed:N0} ms" : ""));
+                        Log($"{item.Stage} · {item.Name ?? item.Provider.ToString()} · {item.Detail}" +
+                            (item.ElapsedMs is long elapsed ? $" · {elapsed:N0} ms" : ""));
                     eventCount = state.Events.Length;
                     ObjectiveTasks.Text = string.Join("\n", state.Steps.Select(s =>
-                        $"{s.Task.Id} Â· {s.Task.Status}{(s.Provider is Agent agent ? $" Â· {agent}" : "")}" +
-                        (s.Task.DependsOn.Length > 0 ? $" Â· after {string.Join(", ", s.Task.DependsOn)}" : "")));
+                        $"{s.Task.Id} · {s.Task.Status}{(s.Assigned is { } who ? $" · {who}" : "")}" +
+                        (s.Task.DependsOn.Length > 0 ? $" · after {string.Join(", ", s.Task.DependsOn)}" : "")));
+                    ObjectiveChanged?.Invoke(owner.Id, state);
                 }
 
+                var codeSteps = store.Load<Dictionary<string, CodeStep>>(CodeStepsKey(current.Id), []);
+                var options = new ObjectiveOptions(
+                    Run: (provider, step, prompt, schema, ct) => RunObjectiveStepAsync(owner, current.Id, code, provider, step, prompt, schema, codeSteps, ct),
+                    Lease: LeaseFor,
+                    Bias: (provider, role) =>
+                    {
+                        var (executor, capability, now) = (RouteStats.Key(provider.Agent, provider.Model), SwarmCapability(role), DateTimeOffset.Now);
+                        return RouteStats.Current.Rested(executor, capability, now) ? double.NegativeInfinity
+                            : (RouteStats.Current.Score(executor, capability, now) - 0.5) * 6;
+                    },
+                    Observed: (provider, step, error, ms, tokens) => RecordOutcome(RouteStats.Key(provider.Agent, provider.Model), SwarmCapability(step.Role),
+                        error is null, error is null && codeSteps.ContainsKey(step.Task.Id),
+                        error is null ? FailureKind.None : RouteFailure.Classify(new InvalidOperationException(error)), ms / 1000.0, tokens),
+                    Planner: providers.FirstOrDefault(p => p.Agent == Agent.Ultron)?.Name,
+                    PlanGuidance: code ? "Implementation tasks run in their own isolated Git worktree of the project and may change files there; " +
+                        "give parallel implementation tasks separate files so their changes merge cleanly. Routine and review tasks are read-only and see only the supplied context." : null,
+                    Manual: plan.Execution == "Manual",
+                    MaxCalls: plan.MaxCalls, MaxTokens: plan.MaxTokens, MaxCloudCalls: localOnly ? 0 : plan.MaxCloudCalls);
                 var engine = new ObjectiveWorkflow(providers, snapshot.Mode,
                     (agent, prompt, schema, ct) => Coordinator.ExecuteAsync(agent, agent == Agent.Ollama ? model : null,
                         "Objective", prompt, [], schema, Workspace, _ => { }, RecordAssignment, ct),
-                    Save, usage.ToArray(), Math.Clamp(snapshot.ObjectiveConcurrency, 1, 3),
-                    priorEvents: context is null ? [] : previous?.Events);
+                    Save, usage.ToArray(), Math.Clamp(ResourceGovernor.Shared.Limits.MaxParallel, 1, ObjectiveWorkflow.MaxConcurrency),
+                    code ? TimeSpan.FromMinutes(15) : null, context is null ? [] : previous?.Events, options);
+                liveObjectives[owner.Id] = engine;
                 try { await engine.RunAsync(current, cancellation.Token); }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+                finally { liveObjectives.Remove(owner.Id); }
 
-                var status = $"{current.Status} Â· {current.ReportedTokens:N0} reported tokens";
+                if (current.Status is "Completed" or "Partial" or "Needs independent review" or "Needs correction")
+                {
+                    foreach (var step in current.Steps.Where(s => s.Task.Status == "Done"))
+                        ProjectMemory.Add(store, family, "finding", $"{step.Task.Title}: {step.Task.Result![..Math.Min(600, step.Task.Result!.Length)]}", step.Assigned ?? "agent", step.Task.Id);
+                    if (current.Answer is { } answer) ProjectMemory.Add(store, family, "artifact", answer[..Math.Min(1500, answer.Length)], current.AuthorName ?? "agent");
+                }
+                if (code && current.Status is not ("Interrupted" or "Running" or "Planning" or "Awaiting approval"))
+                    await IntegrateCodeStepsAsync(owner, current, codeSteps, family);
+
+                var status = $"{current.Status} · {current.Calls} calls ({current.CloudCalls} cloud) · {current.ReportedTokens:N0} reported tokens";
                 var details = string.Join("\n", current.Steps.Select(s =>
-                    $"{s.Task.Id} Â· {s.Task.Status} Â· {s.Provider}\n{s.Task.Result}"));
+                    $"{s.Task.Id} · {s.Task.Status} · {s.Assigned ?? s.Provider?.ToString()}\n{s.Task.Result}"));
                 var summary = string.Join("\n\n", new[] { status, current.Answer, current.Feedback, details }
                     .Where(part => !string.IsNullOrWhiteSpace(part)));
                 AddEntry(new Entry("AgentDeck · Orchestrate", summary, []));
-                ComposerStatus.Text = status;
+                ComposerStatus.Text = current.Status == "Awaiting approval" ? "Plan ready. Check the assignments in Mission Control, then Approve." : status;
             }
             finally
             {
+                objectiveStops.Remove(owner.Id);
                 EndRun(owner.Id);
                 ProjectsList.IsEnabled = !ChatListLocked;
             }
@@ -111,15 +200,162 @@ public partial class MainWindow
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); }
     }
 
-    // Gemini CLI and Grok Build join when installed: read-only, one-shot agents that suit research and drafting steps.
-    internal static (ObjectiveProvider[] Providers, LocalModel? Model) SelectObjectiveProviders(Settings settings, Roster roster, bool gemini = false, bool grok = false)
+    internal static string SwarmCapability(ObjectiveRole role) => "swarm-" + role.ToString().ToLowerInvariant();
+
+    /// <summary>Every swarm call asks the resource governor first. Models on this PC are local work sized by their file;
+    /// cloud agents and paired PCs only count toward the parallel limit, since their own machine does the work.</summary>
+    private async Task<IDisposable?> LeaseFor(ObjectiveProvider provider, CancellationToken ct)
     {
-        var model = settings.LocalPaused ? null : roster.Models.FirstOrDefault(m => m.Completion &&
-            (m.Id == (settings.LocalModel ?? "qwen3.5:9b") || m.Name == (settings.LocalModel ?? "qwen3.5:9b")));
+        var model = provider.Model ?? (provider.Agent == Agent.Ultron ? roster.Models.FirstOrDefault(m => m.Name == UltronSettings.Model) : null);
+        var local = model is { Source: "local" } || provider.Agent == Agent.Ultron;
+        return await ResourceGovernor.Shared.AdmitAsync(new ResourceNeed(provider.Name, local,
+            local && model is { Bytes: > 0 } ? model.Bytes / 1e9 * 1.15 + 1 : 0, local ? 2 : 0, model?.Name), ct);
+    }
+
+    private async Task<AgentResult> RunObjectiveStepAsync(Project owner, string runId, bool code, ObjectiveProvider provider, ObjectiveStep? step,
+        string prompt, object? schema, Dictionary<string, CodeStep> codeSteps, CancellationToken ct)
+    {
+        ResourceGovernor.Covered.Value = provider.Model is { Source: "local" } || provider.Agent == Agent.Ultron; // the lease above already admitted this call
+        if (code && step is { Role: ObjectiveRole.Implementation })
+            return await RunCodeStepAsync(owner, runId, provider, step, prompt, codeSteps, ct);
+        return await Coordinator.ExecuteAsync(provider.Agent, provider.Model, step is null ? "Objective" : $"Objective · {step.Task.Id}",
+            prompt, [], schema, Workspace, _ => { }, RecordAssignment, ct);
+    }
+
+    private static readonly JsonElement EditSchema = JsonDocument.Parse("""
+        {"type":"object","properties":{"summary":{"type":"string"},"files":{"type":"array","items":{"type":"object","properties":{
+          "path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}}},
+        "required":["summary","files"],"additionalProperties":false}
+        """).RootElement.Clone();
+
+    /// <summary>One implementation task in its own worktree. A local model with tools edits through the sandbox itself; other agents
+    /// stay read-only and return whole files, which the same sandbox writes (so its path, build-file and size rules still apply).</summary>
+    private async Task<AgentResult> RunCodeStepAsync(Project owner, string runId, ObjectiveProvider provider, ObjectiveStep step, string prompt,
+        Dictionary<string, CodeStep> codeSteps, CancellationToken ct)
+    {
+        var root = owner.Root!;
+        if (codeSteps.Remove(step.Task.Id, out var stale)) await GitWorkspace.TryRemoveAsync(root, stale.Worktree, WorktreeStorage); // a retry starts clean
+        var worktree = await GitWorkspace.CreateAtHeadAsync(root, await GitWorkspace.HeadCommitAsync(root, ct), WorktreeStorage, ct);
+        try
+        {
+            var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
+            AgentResult result;
+            if (provider.Model is { } model && LocalWorker.Supports(model))
+                result = await LocalWorker.RunAsync(model, box, step.Task with { Objective = prompt[..Math.Min(6000, prompt.Length)] }, [], line => Log($"{step.Task.Id} · {line}"), ct);
+            else
+            {
+                var mentioned = box.List("").Split('\n').Select(l => l.Trim()).Where(f => f.Length > 0 &&
+                        (prompt.Contains(f, StringComparison.OrdinalIgnoreCase) || prompt.Contains(Path.GetFileName(f), StringComparison.OrdinalIgnoreCase)))
+                    .Take(4).Select(f => { try { return $"--- {f}\n{box.Read(f)}"; } catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or InvalidOperationException) { return ""; } });
+                var ask = $"""
+                    {prompt}
+
+                    You are changing a copy of the project's Git repository. Reply with only JSON: a summary and the files to write,
+                    each with its path relative to the repository root and its complete new content (a listed file is replaced whole).
+                    Change only what this task needs. Build and project definition files cannot be changed.
+                    Project files:
+                    {box.List("")}
+                    {string.Join("\n", mentioned)}
+                    """;
+                var reply = await Coordinator.ExecuteAsync(provider.Agent, provider.Model, $"Objective · {step.Task.Id}", ask, [], EditSchema, worktree, _ => { }, RecordAssignment, ct);
+                using var edits = JsonDocument.Parse(Coordinator.UnwrapJson(reply.Text));
+                foreach (var file in edits.RootElement.Get("files").Items().Take(20))
+                    box.Write(file.Str("path") ?? "", file.Str("content") ?? throw new InvalidOperationException("A file edit had no content."));
+                result = reply with { Text = edits.RootElement.Str("summary") ?? "" };
+            }
+            string? commit = null;
+            if (box.Changed.Count > 0)
+            {
+                await GitWorkspace.CommitAsync(worktree, WorktreeStorage, $"agentdeck swarm {step.Task.Id}: {step.Task.Title}", box.Changed, ct);
+                commit = await GitWorkspace.HeadCommitAsync(worktree, ct);
+            }
+            codeSteps[step.Task.Id] = new CodeStep(worktree, commit, box.Changed.ToArray());
+            store.Save(CodeStepsKey(runId), codeSteps);
+            return result with { Text = $"{result.Text}\nChanged files: {(box.Changed.Count == 0 ? "none" : string.Join(", ", box.Changed))}" };
+        }
+        catch
+        {
+            await GitWorkspace.TryRemoveAsync(root, worktree, WorktreeStorage);
+            throw;
+        }
+    }
+
+    /// <summary>Applies each finished task's commit one at a time in a fresh worktree, so no task overwrites another; a conflicting
+    /// task is left out and reported. The project's validation command runs on the combined result before the user reviews it.</summary>
+    private async Task IntegrateCodeStepsAsync(Project owner, ObjectiveRun run, Dictionary<string, CodeStep> codeSteps, string family)
+    {
+        var root = owner.Root!;
+        var finished = run.Steps.Where(s => s.Task.Status == "Done" && codeSteps.TryGetValue(s.Task.Id, out var c) && c.Commit is not null)
+            .OrderBy(s => s.Finished).ToArray();
+        try
+        {
+            if (finished.Length == 0) return;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+            var head = await GitWorkspace.HeadCommitAsync(root, timeout.Token);
+            var integration = await GitWorkspace.CreateAtHeadAsync(root, head, WorktreeStorage, timeout.Token);
+            var applied = new List<string>();
+            var conflicts = new List<string>();
+            var changed = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var step in finished)
+            {
+                var item = codeSteps[step.Task.Id];
+                try
+                {
+                    await GitWorkspace.CherryPickAsync(integration, WorktreeStorage, item.Commit!, timeout.Token);
+                    applied.Add(step.Task.Id);
+                    changed.UnionWith(item.Changed);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    conflicts.Add($"{step.Task.Id}: {ShortError(ex)}");
+                    ProjectMemory.Add(store, family, "issue", $"Swarm task {step.Task.Id} conflicted with other tasks' changes and was left out: {ShortError(ex)}", "AgentDeck", step.Task.Id);
+                }
+            }
+            var report = new System.Text.StringBuilder($"Integrated {applied.Count} of {finished.Length} code tasks: {string.Join(", ", applied)}");
+            if (conflicts.Count > 0) report.Append("\nLeft out after a conflict:\n- " + string.Join("\n- ", conflicts));
+            if (applied.Count > 0)
+            {
+                var box = new WorkerSandbox(integration, WorktreeStorage, owner.Validation);
+                if (box.Validation is not null)
+                {
+                    var (exit, output) = await box.ValidateAsync(timeout.Token);
+                    report.Append($"\n\nValidation `{box.Validation}` exited {exit}\n{output[^Math.Min(1500, output.Length)..]}");
+                }
+                else report.Append("\n\nNo validation command is set for this project, so the combined changes were not tested. Set one in the project tools.");
+                await GitWorkspace.UnstageCommitsAsync(integration, WorktreeStorage, head, timeout.Token);
+                var review = await GitWorkspace.ReviewAsync(integration, timeout.Token);
+                report.Append($"\n\nWorktree: {integration}\n\n{review[..Math.Min(12000, review.Length)]}");
+                AddReview(new Entry("AgentDeck · Review swarm changes", report.ToString(), []), integration, run.Context[..Math.Min(200, run.Context.Length)],
+                    changed.ToList(), (root, head, null, $"objective-review:{run.Id}"));
+            }
+            else
+            {
+                await GitWorkspace.TryRemoveAsync(root, integration, WorktreeStorage);
+                AddEntry(new Entry("AgentDeck · Swarm changes", report.ToString(), []));
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { AddEntry(new Entry("AgentDeck · Swarm changes", "Integration failed: " + ShortError(ex), [])); }
+        finally
+        {
+            foreach (var item in codeSteps.Values) await GitWorkspace.TryRemoveAsync(root, item.Worktree, WorktreeStorage);
+            store.Save(CodeStepsKey(run.Id), new Dictionary<string, CodeStep>());
+        }
+    }
+
+    // Gemini CLI and Grok Build join when installed: read-only, one-shot agents that suit research and drafting steps.
+    // Several local models can join: the chosen one first, then the largest others, each a slot of its own.
+    internal static (ObjectiveProvider[] Providers, LocalModel? Model) SelectObjectiveProviders(Settings settings, Roster roster, bool gemini = false, bool grok = false, bool ultron = false)
+    {
+        var chosen = settings.LocalModel ?? "qwen3.5:9b";
+        var locals = settings.LocalPaused ? [] : roster.Models.Where(m => m.Completion && !m.Name.Contains("embed", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(m => m.Id == chosen || m.Name == chosen).ThenByDescending(m => m.Parameters).Take(3).ToArray();
+        var model = locals.FirstOrDefault(m => m.Id == chosen || m.Name == chosen) ?? locals.FirstOrDefault();
         var providers = new List<ObjectiveProvider>();
         if (roster.Codex && !settings.CodexPaused) providers.Add(new(Agent.Codex, "Codex"));
         if (roster.Claude && !settings.ClaudePaused && settings.ClaudeCreditsOff) providers.Add(new(Agent.Claude, "Claude Code"));
-        if (model is not null) providers.Add(new(Agent.Ollama, model.Name));
+        foreach (var local in locals)
+            providers.Add(new(Agent.Ollama, local.Source == "local" ? local.Name : $"{local.Name} on {local.Device}", local));
+        if (ultron) providers.Add(new(Agent.Ultron, "Ultron"));
         if (gemini) providers.Add(new(Agent.Gemini, "Gemini CLI"));
         if (grok) providers.Add(new(Agent.Grok, "Grok Build"));
 

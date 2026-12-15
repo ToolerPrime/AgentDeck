@@ -155,7 +155,7 @@ public partial class MainWindow
     {
         var provider = store.Load("image-provider", new ImageProvider());
         var prompt = args["prompt"]?.GetValue<string>() ?? ""; var model = args["model"]?.GetValue<string>(); var folder = System.IO.Path.Combine(data, "generated");
-        var localOnly = session.ProjectId is { } here && localOnlyChats.Contains(here);
+        var localOnly = session.ProjectId is { } here && IsLocalOnly(here);
         var previous = args["previous"] is JsonObject last ? last.Deserialize<ImagePrompts>() : null;
         if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(entries), ComfyFolder is not null, CodexImages && !localOnly))
             try { return await ComfyImageAsync(provider, prompt, args["negative_prompt"]?.GetValue<string>(), model, previous, session, folder, ct); }

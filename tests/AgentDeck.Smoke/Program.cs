@@ -37,7 +37,37 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
-        if (args.Contains("--swarm")) { using var swarmLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await SchedulerChecks.RunAsync(swarmLimit.Token); return 0; }
+        if (args.Contains("--swarm")) { using var swarmLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await SchedulerChecks.RunAsync(swarmLimit.Token); await OrchestrationChecks.RunAsync(swarmLimit.Token); return 0; }
+        if (args.Contains("--swarm-live"))
+        {
+            var liveFolder = Path.Combine(Path.GetTempPath(), "AgentDeck-swarm-live", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(liveFolder);
+            using var liveLimit = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+            await SchedulerChecks.RunLiveAsync(liveFolder, liveLimit.Token);
+            return 0;
+        }
+        if (args.Contains("--mission"))
+        {
+            Exception? missionFailed = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var app = new App { IsTestHost = true, ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                    app.InitializeComponent();
+                    var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-ui-smoke", Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(folder);
+                    OrchestrationChecks.RunUi(folder);
+                    app.Shutdown();
+                }
+                catch (Exception ex) { missionFailed = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (missionFailed is not null) throw missionFailed;
+            return 0;
+        }
         if (args.Contains("--intent")) { RoutingIntentChecks.Run(); await DelegationChecks.RunAsync(); return 0; }
         WorkspaceUiChecks.Run(args.Contains("--browser-local"));
         RunUltron();
@@ -193,6 +223,7 @@ static async Task<int> RunAsync(string[] args)
 
         await ObjectiveChecks.RunAsync(db, Require, ct);
         await SchedulerChecks.RunAsync(ct);
+        await OrchestrationChecks.RunAsync(ct);
         if (args.Contains("--objective-local"))
             await ObjectiveChecks.RunLocalAsync(directory, Require, ct);
 

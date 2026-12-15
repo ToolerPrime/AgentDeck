@@ -1,5 +1,15 @@
 # AgentDeck development handoff
 
+## December 15, 2026: project orchestration (swarm, governor, Mission Control)
+
+- Plan and status: `docs/plans/project-orchestration.md`. Ideas from Ruflo (MIT, ruvnet, commit 9c032d2) reimplemented natively; no code copied.
+- `ObjectiveWorkflow` is now the swarm scheduler: per-provider slots, governor lease per call, live controls, dedup, budgets, partial results, routing history. Ultron plans when on.
+- `ResourceGovernor` + `HardwareSampler`: DXGI/PDH sampling (AMD and NVIDIA), four profiles, FIFO admission; local Ollama calls go through it.
+- `ProjectMemory`: per-project instructions, decisions, findings, issues and artifacts in DeckStore; agents add them with ```finding / ```issue blocks.
+- Code tasks: each in its own worktree; cloud agents stay read-only and return edits the sandbox writes; commits are cherry-picked one at a time, validated, and offered for review with ff-only merge.
+- Mission tab: run state, task graph, per-task controls, hardware, memory, execution mode and limits.
+- Verified: 995 smoke checks; live run with Codex + local Qwen models, interrupted and resumed. Limits listed in the plan doc.
+
 ## December 15, 2026: sweep fixes on branch `merge`
 
 - Branch `merge` = `ultron` plus main's back-out of Jev routing, code mode, the UAC fix and emoji (Neal moved those to trevor/main). Only conflict: the run session line; kept `Goal = ask` (question-card fix) without `CodeMode`.
