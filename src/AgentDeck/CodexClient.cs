@@ -31,6 +31,7 @@ internal sealed class CodexClient : IDisposable
         if (!useTools)
             return "mcp_servers={ " + string.Join(", ", names.Select(name => $"{JsonSerializer.Serialize(name)} = {{ enabled = false }}")) + " }";
         var managed = (BrowserTool.IncludeConnectors ? Connectors.CodexIds : []).Append(DeckTools.Server).Concat(BrowserTool.AttachChrome ? [BrowserTool.Server] : Array.Empty<string>()).ToHashSet();
+        if (BrowserTool.Globe is not null) managed.Add("gods-eye"); // named by BrowserTool.CodexConfig; the person's own entry must not also be switched off
         var extra = connector is { } c && !managed.Contains(c.Id) ? $", {JsonSerializer.Serialize(c.Id)} = {{ url = {JsonSerializer.Serialize(c.Url)}, enabled = true, startup_timeout_sec = 30 }}" : "";
         if (connector is { } candidate) managed.Add(candidate.Id);
         // One override: repeated mcp_servers overrides replace each other. Inline TOML also preserves dotted names.
@@ -94,6 +95,8 @@ internal sealed class CodexClient : IDisposable
     // Set per run by Smart routing; null keeps the old fixed medium effort.
     public static readonly AsyncLocal<string?> Effort = new();
     public static readonly AsyncLocal<string?> Model = new(); // the model picked in the composer; null lets Codex choose
+    public static string? Fallback; // set once Codex's own default turned out unsupported for this sign-in
+    internal static bool IsUnsupportedModel(string message) => message.Contains("model is not supported", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The models this Codex sign-in offers, from the app-server's model/list.</summary>
     public async Task<(string Id, string Label)[]> ListModelsAsync(CancellationToken ct)
@@ -114,7 +117,7 @@ internal sealed class CodexClient : IDisposable
         var limits = await GetLimitsAsync(ct);
         if (!limits.CanRun)
             throw new InvalidOperationException(limits.Display);
-        var started = await RequestAsync("thread/start", Model.Value is { } model
+        var started = await RequestAsync("thread/start", (Model.Value ?? Fallback) is { } model
             ? new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only", model }
             : (object)new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only" }, ct);
         var id = started.Get("thread").Str("id") ?? throw new InvalidOperationException("Codex did not return a thread ID.");

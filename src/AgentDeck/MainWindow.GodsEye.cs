@@ -10,6 +10,8 @@ public partial class MainWindow
 {
     internal const int GodsEyePort = 4173;
     private static Process? godsEye;
+    /// <summary>The globe's shipped MCP server (stdio.js) while Gods Eye is on and installed; agents get it for globe tasks.</summary>
+    internal static string? GodsEyeStdio;
 
     /// <summary>The Gods Eye View checkout to run: the folder typed in Settings, else the default install folder.</summary>
     internal static string GodsEyeDirOrDefault(Settings s) => s.GodsEyeDir.Trim() is { Length: > 0 } dir ? dir
@@ -20,6 +22,7 @@ public partial class MainWindow
     {
         var dir = GodsEyeDirOrDefault(settings);
         var wanted = settings.Jarvis && settings.GodsEye && File.Exists(Path.Combine(dir, "package.json"));
+        GodsEyeStdio = wanted && Path.Combine(dir, "server", "mcp", "stdio.js") is var stdio && File.Exists(stdio) ? stdio : null;
         if (godsEye is { HasExited: false } && !wanted) StopGodsEyeServer();
         if (!wanted || godsEye is { HasExited: false }) return;
         // npm is a .cmd shim on Windows, so go through cmd; `vite preview` serves the built panel on loopback only.

@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace AgentDeck;
 
-internal enum Agent { Codex, Claude, Ollama, Droid, Hermes, Gemini, Grok }
+internal enum Agent { Codex, Claude, Ollama, Droid, Hermes, Gemini, Grok, Ultron }
 internal sealed record Roster(bool Codex, bool Claude, LocalModel[] Models, bool Gemini = false, bool Grok = false);
 internal sealed record Assignment(DateTimeOffset At, Agent Agent, int Weight, bool Succeeded, int? Input, int? Output);
 internal sealed record RunRecord(string Id, string Project, string Objective, string Status, DateTimeOffset Updated);
@@ -72,6 +72,9 @@ internal static class Coordinator
         var permitted = Route(settings, capable, usage, vision, false, false, now);
         return permitted.Agent == Agent.Ollama ? permitted : Route(settings, capable, usage, vision, false, true, now);
     }
+
+    /// <summary>The provider's own filter stopped the message before the model answered (Claude Code's safeguards, a usage-policy block).</summary>
+    public static bool IsSafeguardBlock(string message) => message.Contains("safeguards flagged", StringComparison.OrdinalIgnoreCase) || message.Contains("violate our Usage Policy", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A short answer that opens by declining. Long answers and ones that merely mention limits are not refusals.</summary>
     public static bool LooksLikeRefusal(string? answer) => answer is { Length: > 0 and < 700 } &&
@@ -341,7 +344,7 @@ internal static class Coordinator
                     if (schema is not null)
                         result = result with { Text = UnwrapJson(result.Text) };
                     break;
-                case Agent.Droid or Agent.Hermes or Agent.Gemini or Agent.Grok:
+                case Agent.Droid or Agent.Hermes or Agent.Gemini or Agent.Grok or Agent.Ultron:
                     dispatched = true;
                     var plain = schema is null ? prompt :
                         $"{prompt}\n\nRespond with only one JSON object, no prose or code fences, matching this JSON schema:\n{JsonSerializer.Serialize(schema)}";
@@ -350,6 +353,7 @@ internal static class Coordinator
                         Agent.Droid => await DroidClient.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Gemini => await CliAgent.Gemini.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Grok => await CliAgent.Grok.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
+                        Agent.Ultron => await UltronClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
                         _ => await HermesClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
                     };
                     if (schema is not null)

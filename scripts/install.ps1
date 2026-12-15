@@ -9,14 +9,17 @@ dotnet publish (Join-Path $root 'src\AgentDeck') -c Release -r win-x64 --self-co
 if ($LASTEXITCODE -ne 0) { throw 'Build failed; the installed AgentDeck was not changed.' }
 # AgentDeck's own llama.cpp runtime runs .gguf files from %LOCALAPPDATA%\AgentDeck\models without Ollama.
 if (-not $SkipEngines) { try { & (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1') } catch { Write-Warning "Local GGUF runtime not installed: $_" } }
-Get-Process AgentDeck -ErrorAction SilentlyContinue | ForEach-Object { $_.Kill(); $_.WaitForExit(10000) }
+# /T takes Jarvis's voice server down with it; left running, it locks the voice file and the copy below fails.
+Get-Process AgentDeck -ErrorAction SilentlyContinue | ForEach-Object { taskkill /F /T /PID $_.Id | Out-Null; $_.WaitForExit(10000) }
+# A voice server orphaned by an earlier AgentDeck (it ran from the install folder) would still lock the voice file.
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$target\Voice\*" } | ForEach-Object { taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $root 'publish\AgentDeck.exe') $target -Force
 # The terminal page and the Hermes bridge are loose files the app loads from beside the exe.
 # Jarvis's voice-server scripts and HUD page too, and his British Kokoro voices; without voices he can't speak.
 New-Item -ItemType Directory -Force (Join-Path $target 'voices') | Out-Null
 Copy-Item (Join-Path $root 'publish\voices\bm_*.npy') (Join-Path $target 'voices') -Force
-Copy-Item (Join-Path $root 'publish\Terminal'), (Join-Path $root 'publish\Hermes'), (Join-Path $root 'publish\Voice'), (Join-Path $root 'publish\Jarvis') $target -Recurse -Force
+Copy-Item (Join-Path $root 'publish\Terminal'), (Join-Path $root 'publish\Hermes'), (Join-Path $root 'publish\Ultron'), (Join-Path $root 'publish\Voice'), (Join-Path $root 'publish\Jarvis') $target -Recurse -Force
 # Whisper.net looks for its native DLLs beside the exe, not inside the single-file bundle.
 $whisper = Join-Path $env:USERPROFILE '.nuget/packages/whisper.net.runtime/1.9.1/build/win-x64'
 New-Item -ItemType Directory -Force (Join-Path $target 'runtimes\win-x64') | Out-Null

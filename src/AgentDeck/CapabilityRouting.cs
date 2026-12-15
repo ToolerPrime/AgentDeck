@@ -4,9 +4,9 @@ namespace AgentDeck;
 
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
 internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false,
-    bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null)
+    bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null, bool Globe = false, bool AppOnly = false)
 {
-    public bool Tools => SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    public bool Tools => Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
@@ -72,9 +72,13 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         return new(browser || target != ToolTarget.Embedded, images || desktop, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop,
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
-            personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null, lead);
+            personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null, lead)
+            // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
+            { // Only starting or closing one app: no screen or mouse needed.
+              AppOnly = Regex.IsMatch(prompt, @"^\s*(please |can you |could you )?(open|launch|start|close|quit) (the |up |my )?[\w+.-]+( [\w+.-]+){0,2}[.!?]*\s*$", RegexOptions.IgnoreCase) && !Regex.IsMatch(prompt, @"\b(and|then|in|on|my (screen|desktop|computer|pc))\b", RegexOptions.IgnoreCase),
+              Globe = Has(@"\bgod'?s?.?eye\b|\bon the globe\b|\b(aircraft|flights?|planes?|ships?|vessels?|satellites?|wildfires?|earthquakes?|live traffic)\b.{0,80}\b(near|over|overhead|around|above|my area|right now|passing|flying)\b") };
     }
-    public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null,
+    public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null, Globe ? "Gods Eye" : null,
         Research ? "deep research" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
 }
 internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false, bool Desktop = false);
@@ -115,6 +119,7 @@ internal static class CapabilityRouter
         : needs.Pdf ? "long PDFs go to Codex, which opens the extracted text itself"
         : !m.Completion ? "cannot chat"
         : needs.Connector ? "connected apps need Codex or Claude"
+        : needs.Globe ? "Gods Eye tools need Codex or Claude"
         : needs.Vision && !m.Vision ? "cannot read images"
         : needs.Tools && !m.Capabilities.Contains("tools") ? "missing execution tools"
         : (m.ContextTokens == 0 ? 8192 : m.ContextTokens) < needs.ContextTokens + 2048 ? "context too small for this task"
@@ -169,8 +174,9 @@ internal static class CapabilityRouter
         // A model that keeps failing this kind of task sits out while something else can take it.
         var steady = able.Where(m => !stats.Rested(m.Id, needs.Primary, now)).ToArray();
         var local = steady.Length > 0 || roster.Codex && !settings.CodexPaused ? steady : able;
-        // Quality first, then cost (VRAM GB), then speed (latency, already-loaded), with a nudge for what has proven itself here.
-        double QualityFirst(LocalModel m) => ModelCatalog.Score(m) - (m.Bytes > 0 ? m.Bytes / 1073741824d : 8) * 0.5 - m.LatencyMs / 2000d + (m.Loaded ? 1 : 0) + stats.Score(m.Id, needs.Primary, now) * 4;
+        // Quality first, then cost (VRAM GB on this PC; another machine's memory costs this PC nothing), then speed (latency, already-loaded),
+        // with a nudge for what has proven itself here. So a rented or borrowed GPU wins over the same model squeezed onto this PC.
+        double QualityFirst(LocalModel m) => ModelCatalog.Score(m) - (m.Source != "local" ? 0 : m.Bytes > 0 ? m.Bytes / 1073741824d : 8) * 0.5 - m.LatencyMs / 2000d + (m.Loaded ? 1 : 0) + stats.Score(m.Id, needs.Primary, now) * 4;
         var qualified = needs.Tier == Tier.Heavy ? local.Where(m => m.Parameters >= 20 || m.Parameters == 0).ToArray() : local;
         // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
         // Multi-step browsing (search, pick the link, click, verify) is still unreliable below about 9B.

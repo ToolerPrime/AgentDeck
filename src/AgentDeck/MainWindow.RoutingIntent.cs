@@ -32,6 +32,7 @@ public partial class MainWindow
             "Gemini CLI" => Missing("gemini", "Gemini CLI"),
             "Grok Build" => Missing("grok", "Grok Build"),
             "Factory droid" => Missing("droid", "Factory droid"),
+            "Ultron" => UltronClient.Blocker(UltronSettings, s, LocalOnly),
             "Hermes" => HermesClient.Installed(HermesSettings) ? null : "Hermes is not set up yet (Settings, Hermes).",
             _ when thinker.StartsWith("Ollama · ") || thinker.StartsWith("GGUF · ") => s.LocalPaused ? "Local models are paused in Settings." : null,
             _ => null,

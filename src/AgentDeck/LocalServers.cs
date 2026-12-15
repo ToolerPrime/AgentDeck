@@ -64,7 +64,7 @@ internal static class LocalServers
 
     // LM Studio's own endpoint says which models chat, see images and call tools. Its tool_use flag misses newer templates that call tools fine
     // (Qwen4 reports none), so every chat model is offered tools and the router's size floor and failure stats sort out the weak ones.
-    // ponytail: context capped at 32K, the length AgentDeck's LM Studio load configs use; read the live loaded context if models get larger configs.
+    // Context is offered up to MaxContext, the app-wide ceiling for local models; EnsureContextAsync loads the model at that length before it runs.
     private static async Task<Dictionary<string, (bool Chat, string[] Capabilities, int Context)>> LmStudioDetailsAsync(HttpClient http, CancellationToken ct)
     {
         try
@@ -73,7 +73,7 @@ internal static class LocalServers
             return list.Get("data").Items().Where(m => m.Str("id") is not null).DistinctBy(m => m.Str("id")).ToDictionary(m => m.Str("id")!, m =>
             {
                 var type = m.Str("type");
-                var context = m.Get("max_context_length").ValueKind == JsonValueKind.Number ? Math.Min(m.Get("max_context_length").GetInt32(), 32768) : 8192;
+                var context = m.Get("max_context_length").ValueKind == JsonValueKind.Number ? Math.Min(m.Get("max_context_length").GetInt32(), MaxContext) : 8192;
                 return (type is "llm" or "vlm", type == "vlm" ? new[] { "completion", "tools", "vision" } : ["completion", "tools"], context);
             });
         }
@@ -115,6 +115,7 @@ internal static class LocalServers
         }
         using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct, "server");
         using var http = Client(server.Base, Timeout.InfiniteTimeSpan);
+        await EnsureContextAsync(server, http, ct);
         using var response = await http.PostAsJsonAsync("chat/completions", new { model = server.Model, messages = history, tools, temperature = 0.2, stream = false }, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{server.Profile} returned {(int)response.StatusCode}: {TextSafety.Clean(body.Length > 300 ? body[..300] : body)}");
@@ -123,18 +124,43 @@ internal static class LocalServers
         return (json.RootElement.Get("choices").Items().FirstOrDefault().Get("message").Clone(), usage.Int("prompt_tokens"), usage.Int("completion_tokens"));
     }
 
+    internal const int MaxContext = 65536;
+
+    /// <summary>LM Studio loads a model on first use at its saved context (often 4K to 32K), which cuts long chats off. This loads it at the
+    /// length the router was promised instead. Without the lms tool the saved length stays and an overflow surfaces as its own error.</summary>
+    private static async Task EnsureContextAsync(OpenAiServer server, HttpClient http, CancellationToken ct)
+    {
+        if (server.Profile != "LM Studio" || ToolPath.Find("lms") is not { } lms) return;
+        JsonElement info;
+        try { info = (await http.GetFromJsonAsync<JsonElement>("../api/v0/models", ct)).Get("data").Items().FirstOrDefault(m => m.Str("id") == server.Model); }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or NotSupportedException or InvalidOperationException) { return; }
+        if (info.Get("max_context_length").ValueKind != JsonValueKind.Number) return;
+        var want = Math.Min(info.Get("max_context_length").GetInt32(), MaxContext);
+        if (info.Str("state") == "loaded" && info.Int("loaded_context_length") >= want) return;
+        await LmsAsync(lms, TimeSpan.FromSeconds(15), ct, "unload", "--all"); // one GPU: a second resident model would not fit
+        await LmsAsync(lms, TimeSpan.FromMinutes(5), ct, "load", server.Model, "-c", want.ToString(System.Globalization.CultureInfo.InvariantCulture), "--ttl", "3600", "-y");
+    }
+
+    private static async Task LmsAsync(string lms, TimeSpan limit, CancellationToken ct, params string[] args)
+    {
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(lms) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using var run = System.Diagnostics.Process.Start(start);
+            if (run is null) return;
+            _ = run.StandardOutput.ReadToEndAsync(CancellationToken.None); _ = run.StandardError.ReadToEndAsync(CancellationToken.None); // lms prints load progress; an unread pipe would stall it
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(limit);
+            try { await run.WaitForExitAsync(timeout.Token); } catch (OperationCanceledException) { run.Kill(true); ct.ThrowIfCancellationRequested(); }
+        }
+        catch (System.ComponentModel.Win32Exception) { } // lms not runnable: LM Studio's own settings and idle timeout still apply
+    }
+
     /// <summary>Frees LM Studio's loaded models before Ollama loads one. Lemonade and llama-server have no unload, so they are left alone.</summary>
     public static async Task UnloadAsync()
     {
         if (!Urls.Any(u => Parse(u) is { } server && ProfileOf(server) == "LM Studio") || ToolPath.Find("lms") is not { } lms) return;
-        try
-        {
-            using var unload = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(lms, "unload --all") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
-            if (unload is null) return;
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            try { await unload.WaitForExitAsync(timeout.Token); } catch (OperationCanceledException) { unload.Kill(true); }
-        }
-        catch (System.ComponentModel.Win32Exception) { } // lms not runnable: LM Studio's own idle timeout still applies
+        await LmsAsync(lms, TimeSpan.FromSeconds(15), CancellationToken.None, "unload", "--all");
     }
 
     /// <summary>The known servers that answer right now, for the Detect button.</summary>
@@ -151,6 +177,7 @@ internal static class LocalServers
         if (Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
         using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct, "server"); // one GPU: never two local generations or resident models at once
         using var http = Client(server.Base, Timeout.InfiniteTimeSpan);
+        await EnsureContextAsync(server, http, ct);
         using var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
         {
             Content = JsonContent.Create(new

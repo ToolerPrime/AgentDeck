@@ -211,6 +211,19 @@ public partial class MainWindow
         await SayAsync(reply is null ? ComposerStatus.Text is { Length: > 0 } status ? status : "That didn't start. Have a look at the chat." : Spoken(reply));
     }
 
+    /// <summary>What the agent is told for a spoken command: how to answer for the ear, the readings on the HUD, and the globe tools.</summary>
+    internal static string JarvisBrief(FeedSample? feeds, bool globe)
+    {
+        var brief = "This request was spoken to Jarvis and your answer is read aloud. Answer in plain, natural spoken sentences: brief, no markdown, lists, code or clipped caveman phrasing. Use your tools to do what is asked instead of explaining how.";
+        if (feeds is { } f)
+            brief += $"\nReadings on the HUD as of {f.AsOf}:"
+                + (f.Weather is { } w ? $" weather in {w.Place} {w.Temp}F, high {w.High}, low {w.Low}, wind {w.Wind} mph." : "")
+                + (f.Quotes.Length > 0 ? " Markets: " + string.Join(", ", f.Quotes.Select(q => $"{q.Symbol} {q.Price} ({q.Change:+0.##;-0.##}%)")) + "." : "")
+                + (f.News.Length > 0 ? " Headlines: " + string.Join("; ", f.News) + "." : "");
+        if (globe) brief += "\nThe Gods Eye View globe is in the HUD. For aircraft, ships, satellites, fires, quakes, traffic or a situation brief, use the gods-eye tools, then call show_in_gods_eye_view so the result appears on the globe.";
+        return brief;
+    }
+
     // A short spoken "got it" so a long agent run never starts in silence.
     internal static string Acknowledge(string command) =>
         Regex.IsMatch(command, @"^(what|who|when|where|why|how|is|are|do|does|can|could|should)\b", RegexOptions.IgnoreCase) ? "One moment, let me check." : "On it.";

@@ -30,10 +30,11 @@ public partial class MainWindow
     private static Process? voiceServer;
     private static string? voiceServerEngine;
     private DateTime voiceDownUntil;
+    private static DateTime voiceStarted;
     private static readonly HttpClient voiceHttp = new() { Timeout = TimeSpan.FromSeconds(90) };
 
     /// <summary>The voice server this PC talks to: the one typed in Settings, else the one AgentDeck runs here.</summary>
-    private string VoiceServerUrl => settings.JarvisServer.Trim() is { Length: > 0 } url ? url.TrimEnd('/') : $"http://127.0.0.1:{VoicePort}";
+    private string VoiceServerUrl => settings.JarvisServer.Trim() is { Length: > 0 } url ? url.TrimEnd('/') : $"http://{(settings.JarvisShare ? TailscaleAddress() ?? "127.0.0.1" : "127.0.0.1")}:{VoicePort}";
 
     /// <summary>This PC's Tailscale address (100.64.0.0/10), so a shared server is reachable from the tailnet and nowhere else.</summary>
     internal static string? TailscaleAddress() => NetworkInterface.GetAllNetworkInterfaces()
@@ -68,10 +69,12 @@ public partial class MainWindow
         foreach (var arg in args) start.ArgumentList.Add(arg);
         start.Environment["PYTHONUTF8"] = "1";
         start.Environment["HF_HUB_OFFLINE"] = "1"; // weights are already on disk; the server never phones home
+        // Install keeps Pocket's weights here, so the offline server finds them whatever HF_HOME the PC had at install time.
+        if (Directory.Exists(Path.Combine(checkpoints, "hf"))) start.Environment["HF_HOME"] = Path.Combine(checkpoints, "hf");
         try
         {
             voiceServer = Process.Start(start);
-            voiceServerEngine = engine + "@" + host;
+            voiceServerEngine = engine + "@" + host; voiceStarted = DateTime.UtcNow;
             Dispatcher.ShutdownStarted -= OnShutdownStopVoice;
             Dispatcher.ShutdownStarted += OnShutdownStopVoice;
         }
@@ -134,6 +137,12 @@ public partial class MainWindow
         if (settings.JarvisEngine == "kokoro" || DateTime.UtcNow < voiceDownUntil) return null;
         try
         {
+            // A server AgentDeck just started is still loading its model: wait for it (up to 20 s) rather than answer in Kokoro.
+            for (var i = 0; i < 40 && voiceServer is { HasExited: false } && DateTime.UtcNow - voiceStarted < TimeSpan.FromSeconds(60); i++)
+            {
+                try { using var health = await voiceHttp.GetAsync(VoiceServerUrl + "/v1/health"); if (health.IsSuccessStatusCode) break; } catch (HttpRequestException) { }
+                await Task.Delay(500);
+            }
             var reference = settings.JarvisEngine == "pocket-jarvis" ? null : await VoiceReferenceAsync(voice); // Pocket speaks its saved clone; a reference clip would be ignored
             var body = JsonSerializer.Serialize(new Dictionary<string, object>
             {

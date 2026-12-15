@@ -54,7 +54,7 @@ internal static class WorkspaceUiChecks
             var tour = window.TourSteps();
             var preflight = (Panel)tour[1].Extra!()!;
             var states = preflight.Children.OfType<DockPanel>().Select(row => row.Children[0]).ToList();
-            Require(states.Count == 6 && states.All(state => state is Button { Content: "Get it" or "Set up" } or TextBlock { Text: "Ready" }), "Tour engine rows are Ready or a clickable button");
+            Require(states.Count == 7 && states.All(state => state is Button { Content: "Get it" or "Set up" } or TextBlock { Text: "Ready" }), "Tour engine rows are Ready or a clickable button");
             Require(tour[1].Ready is not null && tour.Count(step => step.Ready is not null) == 1 && states[^1] is Button { Content: "Set up" } or TextBlock, "Hermes is the one required tour step and sets up in place");
             Require(preflight.Children.OfType<DockPanel>().All(row => row.MinHeight == 36 && row.Children[0] is not Button { Margin.Bottom: > 0 } && (row.Children[0] is not TextBlock label || label.Foreground == ((System.Windows.Shapes.Ellipse)row.Children[1]).Fill)), "Tour engine rows stand the same height and every Ready label matches its dot");
             var themes = (WrapPanel)((ScrollViewer)tour[^1].Extra!()!).Content;
@@ -663,8 +663,9 @@ internal static class WorkspaceUiChecks
             && ((StackPanel)Details(reply).Single(x => (string?)x.Tag == "sources").Child).Children.Count == 2, "Links become numbered citations with a Sources list");
         var worker = (StackPanel)((Border)((StackPanel)((StackPanel)rows[2]).Children[1]).Children[0]).Child;
         Require(((TextBox)worker.Children[0]).Text == "Here is the fix:\n[code 1]"
-            && Details(worker).Select(x => (string)x.Tag).SequenceEqual(["thinking", "code0"]) && Details(worker).All(x => x.Visibility == Visibility.Collapsed),
-            "Thinking and code sit in collapsed sections under the answer");
+            && Details(worker).Select(x => (string)x.Tag).SequenceEqual(["thinking"]) && Details(worker).All(x => x.Visibility == Visibility.Collapsed)
+            && ((System.Windows.Controls.RichTextBox)((TextBox)worker.Children[0]).Tag).Document.Blocks.OfType<System.Windows.Documents.BlockUIContainer>().Count() == 1,
+            "Thinking sits in a collapsed section; code shows in place as a box with a Copy button");
         var asking = (StackPanel)((Border)((StackPanel)((StackPanel)rows[3]).Children[1]).Children[0]).Child;
         var questionCard = asking.Children.OfType<Border>().Single(x => (string?)x.Tag == "question");
         Require(((TextBox)asking.Children[0]).Text == "Two ways to do this." && ((StackPanel)questionCard.Child).Children.OfType<Button>().Count() == 3
@@ -784,7 +785,7 @@ internal static class WorkspaceUiChecks
         Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)((StackPanel)window.FindName("SettingsBody")).Children[0]).Children.OfType<Button>().Count(b => b.Content is DockPanel) == 12, "Settings opens to twelve category rows (account, sharing and Jarvis included), devices and tools among them");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)((StackPanel)window.FindName("SettingsBody")).Children[0]).Children.OfType<Button>().Count(b => b.Content is DockPanel) == 13, "Settings opens to thirteen category rows (account, sharing and Jarvis included), devices and tools among them");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

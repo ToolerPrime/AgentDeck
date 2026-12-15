@@ -55,6 +55,7 @@ public partial class MainWindow
             // Gemini and Grok: Set up installs the CLI if needed and runs its own browser sign-in in a console window.
             ("Gemini CLI", ToolPath.Find("gemini") is not null, () => { }),
             ("Grok Build", ToolPath.Find("grok") is not null, () => { }),
+            ("Ultron  ·  primary agent", UltronClient.Installed(UltronSettings), () => { }),
             ("Hermes  ·  built in, required", HermesClient.Installed(HermesSettings), () => { }),
         ];
         static TextBlock ReadyLabel() => new() { Text = "Ready", FontSize = 13, Foreground = TourAccent, VerticalAlignment = VerticalAlignment.Center };
@@ -76,16 +77,21 @@ public partial class MainWindow
                 state = label;
                 dot.Fill = TourAccent;
             }
-            if (state is Button button && name.StartsWith("Hermes"))
+            if (state is Button button && (name.StartsWith("Hermes") || name.StartsWith("Ultron")))
             {
+                var ultron = name.StartsWith("Ultron");
                 button.Content = "Set up";
                 var progress = new TextBlock { FontSize = 12, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(20, -4, 0, 10), Visibility = Visibility.Collapsed };
                 button.Click += async (_, _) =>
                 {
                     button.IsEnabled = false; progress.Visibility = Visibility.Visible;
                     using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(20));
-                    try { var done = await SetUpHermesAsync(text => progress.Text = text, null, deadline.Token); ShowReady(); progress.Text = "Hermes is on and uses " + done.Model + "."; }
-                    catch (Exception ex) { progress.Text = ShortError(ex); button.IsEnabled = !HermesClient.Installed(HermesSettings); if (!button.IsEnabled) button.Content = "Installed"; }
+                    try
+                    {
+                        var model = ultron ? (await SetUpUltronAsync(text => progress.Text = text, UltronSettings, deadline.Token)).Model : (await SetUpHermesAsync(text => progress.Text = text, null, deadline.Token)).Model;
+                        ShowReady(); progress.Text = (ultron ? "Ultron" : "Hermes") + " is on and uses " + model + ".";
+                    }
+                    catch (Exception ex) { progress.Text = ShortError(ex); button.IsEnabled = ultron || !HermesClient.Installed(HermesSettings); if (!button.IsEnabled) button.Content = "Installed"; }
                     tourGate?.Invoke();
                 };
                 list.Children.Add(row); list.Children.Add(progress);

@@ -1,0 +1,25 @@
+# Everything ultron.server.ultron_brain and its tool modules need, fully pinned. Direct needs (ddgs, fastapi, httpx, playwright,
+# psutil, pydantic, uiautomation) are at the versions in OpenUltron's own uv.lock (f40261a); the rest is what they resolve to.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+click==8.5.1
+comtypes==1.5.0
+ddgs==9.16.1
+fastapi==0.136.3
+greenlet==3.5.6
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.28.1
+idna==3.22
+lxml==6.2.1
+playwright==1.65.1
+primp==2.0.2
+psutil==7.2.2
+pydantic==2.14.3
+pydantic-core==2.50.4
+starlette==1.10.0
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+uiautomation==2.0.29

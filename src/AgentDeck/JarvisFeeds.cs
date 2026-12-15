@@ -15,6 +15,7 @@ internal static class JarvisFeeds
     internal static readonly string[] Watchlist = ["AAPL", "TSLA", "NVDA", "MSFT", "SPY"];
     private static readonly HttpClient Http = CreateClient();
     private static (double Lat, double Lon, string Place)? where;
+    internal static FeedSample? Last; // what the HUD last showed; spoken commands get it as context
 
     private static HttpClient CreateClient()
     {
@@ -29,7 +30,7 @@ internal static class JarvisFeeds
         var quotes = Task.WhenAll(Watchlist.Select(s => Safe(() => QuoteAsync(s))));
         var news = Safe(NewsAsync);
         await Task.WhenAll(weather, quotes, news);
-        return new FeedSample(weather.Result, quotes.Result.OfType<Quote>().ToArray(), news.Result ?? [], DateTime.Now.ToString("h:mm tt"));
+        return Last = new FeedSample(weather.Result, quotes.Result.OfType<Quote>().ToArray(), news.Result ?? [], DateTime.Now.ToString("h:mm tt"));
     }
 
     private static async Task<T?> Safe<T>(Func<Task<T>> read) where T : class

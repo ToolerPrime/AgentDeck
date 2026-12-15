@@ -1,5 +1,11 @@
 # AgentDeck development handoff
 
+## December 14, 2026: Ultron as the primary agent
+
+- Branch `ultron`, not merged into main. OpenUltron at `f40261a` runs as a pinned Python worker (`Ultron/host.py`, `UltronClient.cs`) and takes everyday requests first on Smart routing, on a local model. Everything else routes as before. Off until set up in Settings, Ultron.
+- Full smoke suite 856 PASS. Also run live with `qwen3.5:9b` on the RX 9070 XT. Not tested: mouse and keyboard control on a real app, a real Claude or Codex hand-off, the Inno Setup build.
+- Comparison, safety changes, rollback and limits are in `docs/integration/ultron.md`.
+
 ## December 11, 2026: vault sign-in for every model
 
 - Saved logins take an optional 2FA setup key; AgentDeck makes the codes (RFC 6238). `browser_sign_in` fills username, password or code into the Browser tab, only on the saved site, and only puts a password into a password box.

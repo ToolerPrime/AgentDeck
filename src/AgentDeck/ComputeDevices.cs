@@ -64,8 +64,9 @@ internal static class ComputeDevices
             if (model.Str("name") is not { Length: > 0 and <= 180 } name) continue;
             using var shown = await client.PostAsJsonAsync("api/show", new { model = name }, ct);
             var capabilities = shown.IsSuccessStatusCode ? (await shown.Content.ReadFromJsonAsync<JsonElement>(ct)).Get("capabilities").Items().Select(c => c.GetString() ?? "").Where(c => c.Length > 0).Take(32).ToArray() : ["completion"];
-            models.Add(new LocalModel(name, capabilities, Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } size && size.TryGetInt64(out var bytes) ? bytes : 0));
+            models.Add(new LocalModel(name, capabilities, Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } size && size.TryGetInt64(out var bytes) ? bytes : 0,
+                Parameters: LocalServers.Size(model.Get("details").Str("parameter_size") ?? name)));
         }
-        return new ComputeManifest(1, node.Name, node.Gb, node.Gb, false, 32768, false, false, models.ToArray());
+        return new ComputeManifest(1, node.Name, node.Gb, node.Gb, false, 65536, false, false, models.ToArray()); // 64K, the ceiling local models get too
     }
 }

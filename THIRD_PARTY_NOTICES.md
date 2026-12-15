@@ -25,6 +25,13 @@ Licenses read from each package's nuspec in the local NuGet cache on 2026-12-11.
 | `site/assets/Instrument Serif` font | Instrument Serif Project | SIL OFL 1.1 (`site/assets/Instrument-Serif-LICENSE.txt`) |
 | `site/assets/Space Grotesk` font | Space Grotesk Project | SIL OFL 1.1 (`site/assets/Space-Grotesk-LICENSE.txt`) |
 
+## OpenUltron (downloaded at setup, not shipped)
+
+- Source: https://github.com/codeWithNitish01/OpenUltron, commit `f40261a0b023b43c7fd39e9307f86046c9c84319`, Apache-2.0. Copyright 2026 Nitish. A derivative work of OpenJarvis, copyright The OpenJarvis Authors and contributors.
+- `src/AgentDeck/Ultron/install.ps1` fetches that commit, with its LICENSE and NOTICE files, when the user sets Ultron up. No OpenUltron source file is in this repository or the installer.
+- `src/AgentDeck/Ultron/host.py` is AgentDeck's own. It changes OpenUltron's behavior while it runs (model client, approvals, tool list, startup-app listing) and leaves the downloaded files as they are. OpenUltron is not affiliated with AgentDeck.
+- Setup also installs the packages pinned in `src/AgentDeck/Ultron/requirements.txt` from PyPI, each under its own license.
+
 ## OpenJarvis (ideas only, no code)
 
 - Source: https://github.com/open-jarvis/OpenJarvis, commit `5d8352a340a6bf65e0fb3b423d86351ce258a9f3`, Apache-2.0, no NOTICE file at that commit.

@@ -176,6 +176,7 @@ public partial class MainWindow
         var jarvisEngine = Pick(VoiceEngines.Select(v => v.Name).ToArray(), VoiceEngines.FirstOrDefault(v => v.Id == settings.JarvisEngine)?.Name ?? VoiceEngines[0].Name);
         System.Windows.Automation.AutomationProperties.SetName(jarvisEngine, "Voice engine");
         var engineNote = Note("");
+        var voiceLabel = new TextBlock { Text = "Voice" };
         var jarvisServer = new TextBox { Text = settings.JarvisServer, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Blank runs the voice on this PC. To use a voice running on another of your PCs, type its Tailscale address, for example http://100.87.144.23:7861" };
         System.Windows.Automation.AutomationProperties.SetName(jarvisServer, "Voice server address");
         var jarvisShare = new CheckBox { Content = Wrapped($"Let my other PCs use this PC's voice over Tailscale (port {VoicePort}, tailnet only)"), IsChecked = settings.JarvisShare };
@@ -213,6 +214,8 @@ public partial class MainWindow
                 + (installed ? " Installed on this PC." : jarvisServer.Text.Trim().Length > 0 ? " Using the server above." : " Not installed on this PC yet."));
             engineInstall.Content = installed ? "Reinstall on this PC" : "Install on this PC";
             engineInstall.Visibility = picked.Id == "kokoro" ? Visibility.Collapsed : Visibility.Visible;
+            // Pocket speaks its one saved clone, so the list below it is only the Kokoro voice used if the voice server is down.
+            voiceLabel.Text = picked.Id == "pocket-jarvis" ? "Backup voice (Jarvis speaks in the cloned voice)" : "Voice";
         }
         jarvisEngine.SelectionChanged += (_, _) => ShowEngine();
         jarvisServer.TextChanged += (_, _) => ShowEngine();
@@ -408,6 +411,8 @@ public partial class MainWindow
         Section(agentsPage, "Providers", codex, claude, local, Fold("Advanced", "Credit confirmation, limits and local model list", "", [credits, .. llm]),
             Fold("Local servers", "LM Studio, Lemonade or llama.cpp server on this PC", (settings.LocalServers?.Length ?? 0) == 0 ? "Off" : $"{settings.LocalServers!.Length} listed", servers, detect, serversNote));
 
+        BuildUltronPage(Page("Ultron", "\uE945", UltronSummary));
+        ultronRow = (Button)list.Children[^1];
         // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
         BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));
         hermesRow = (Button)list.Children[^1];
@@ -434,7 +439,7 @@ public partial class MainWindow
         Section(Page("Library", "", () => library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder"), "Markdown library folder", library,
             Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
 
-        Section(Page("Jarvis", "", () => jarvisOn.IsChecked == true ? $"On, {jarvisVoice.SelectedItem} voice" : "Off"), "Voice assistant", jarvisOn, new TextBlock { Text = "Voice" }, jarvisVoice, jarvisTest, jarvisNote,
+        Section(Page("Jarvis", "", () => jarvisOn.IsChecked != true ? "Off" : engineOf[(string)jarvisEngine.SelectedItem] == "pocket-jarvis" ? "On, cloned Jarvis voice" : $"On, {jarvisVoice.SelectedItem} voice"), "Voice assistant", jarvisOn, voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
             new TextBlock { Text = "Voice engine" }, jarvisEngine, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare,
             new TextBlock { Text = "Clone a voice (optional)" }, cloneClip, cloneBrowse, new TextBlock { Text = "What the clip says" }, cloneText, cloneNote,
             new TextBlock { Text = "Gods Eye View globe (optional)" }, godsEye, godsEyeDir, godsEyeNote,

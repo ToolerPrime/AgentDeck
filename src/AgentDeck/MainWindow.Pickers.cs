@@ -19,7 +19,7 @@ public partial class MainWindow
     /// <summary>Which LLM a routing choice belongs to.</summary>
     internal static string ProviderOfChoice(string choice) =>
         choice.StartsWith("Codex") ? "ChatGPT" : choice.StartsWith("Claude") ? "Claude" : choice.StartsWith("Grok · ") || choice == "Grok Build" ? "Grok" : choice == "Gemini CLI" ? "Gemini"
-        : choice is "Factory droid" or "Hermes" ? OtherAgents
+        : choice is "Factory droid" or "Hermes" or "Ultron" ? OtherAgents
         : ModelCatalog.ProviderOf(choice.StartsWith("Ollama · ") ? choice[9..] : choice);
 
     internal string[] LlmProviders() => ModelCatalog.Providers
@@ -56,6 +56,7 @@ public partial class MainWindow
                 list.Add(new(provider, "Gemini CLI", "Gemini CLI (your Google sign-in)", ["Web search", "Reasoning"], 88, ToolPath.Find("gemini") is null ? "Gemini CLI is not installed (npm install -g @google/gemini-cli)" : null));
                 break;
             case OtherAgents:
+                list.Add(new(provider, "Ultron", "Ultron (your Ultron model)", ["Tools", "Browse", "Files"], 70, UltronClient.Blocker(UltronSettings, s, false)));
                 list.Add(new(provider, "Hermes", "Hermes (your Hermes model)", ["Tools", "Browse"], 60, HermesClient.Installed(HermesSettings) ? null : "Hermes is not set up (Settings, Hermes)"));
                 list.Add(new(provider, "Factory droid", "Factory droid", ["Tools"], 80, ToolPath.Find("droid") is null ? "droid is not installed" : null));
                 break;

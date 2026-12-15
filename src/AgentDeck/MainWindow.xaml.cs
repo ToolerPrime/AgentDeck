@@ -423,6 +423,7 @@ public partial class MainWindow : Window
         var plan = ReadPlan(raw);
         if (plan is not null) raw = "";
         var code = new List<(string Language, string Body)>();
+        var inlined = new HashSet<int>(); // blocks shown in place as copy boxes; the rest keep the collapsed Code section
         var images = new List<(string Alt, Uri Source)>();
         var sources = new List<(string Title, Uri Url)>();
         Question? question = null;
@@ -498,6 +499,14 @@ public partial class MainWindow : Window
         {
             rich.Document = Markdown.Render(content.Text, (Brush)FindResource("Control"), reveal is null ? null : FadeFor(reveal, content.Text, rich));
             rich.Visibility = content.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            // A fenced block on its own line shows where it was written, as a box with a Copy button, like Claude and ChatGPT.
+            foreach (var para in rich.Document.Blocks.OfType<System.Windows.Documents.Paragraph>().ToArray())
+                if (System.Text.RegularExpressions.Regex.Match(new System.Windows.Documents.TextRange(para.ContentStart, para.ContentEnd).Text.Trim(), @"^\[code (\d+)\]$") is { Success: true } at
+                    && int.TryParse(at.Groups[1].Value, out var n) && n >= 1 && n <= code.Count && inlined.Add(n - 1))
+                {
+                    rich.Document.Blocks.InsertBefore(para, new System.Windows.Documents.BlockUIContainer(CopyBox(code[n - 1].Language, code[n - 1].Body)) { Margin = new Thickness(0, 6, 0, 6) });
+                    rich.Document.Blocks.Remove(para);
+                }
         }
 
         var card = (Panel)content.Parent;
@@ -515,6 +524,7 @@ public partial class MainWindow : Window
                     Background = Brushes.Transparent, BorderThickness = new Thickness(0), MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         for (var i = 0; i < code.Count; i++)
         {
+            if (inlined.Contains(i)) continue;
             var (language, body) = code[i];
             AddSection(details, $"code{i}", $"Code {i + 1}", $"{(language.Length > 0 ? language + " · " : "")}{body.Split('\n').Length} line{(body.Contains('\n') ? "s" : "")}", open,
                 new TextBox { Text = body, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10),
@@ -740,6 +750,25 @@ public partial class MainWindow : Window
         body.Children.Add(fresh);
         return lastQuestion = new Border { Tag = "question", Child = body, MinWidth = 240, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
             BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
+    }
+
+    private Border CopyBox(string language, string body)
+    {
+        var copy = new Button { Content = "Copy", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(10, 2, 10, 2), MinHeight = 26, FontSize = 12 };
+        System.Windows.Automation.AutomationProperties.SetName(copy, "Copy " + (language.Length > 0 ? language : "text"));
+        copy.Click += async (_, _) =>
+        {
+            try { Clipboard.SetText(body); } catch (System.Runtime.InteropServices.COMException) { copy.Content = "Try again"; return; } // another app holds the clipboard
+            copy.Content = "Copied"; await Task.Delay(1500); copy.Content = "Copy";
+        };
+        var top = new DockPanel { Margin = new Thickness(12, 4, 4, 0) };
+        DockPanel.SetDock(copy, Dock.Right); top.Children.Add(copy);
+        top.Children.Add(new TextBlock { Text = language, FontSize = 12, Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center });
+        var text = new TextBox { Text = body, IsReadOnly = true, TextWrapping = language.Length == 0 ? TextWrapping.Wrap : TextWrapping.NoWrap, // prose like lyrics wraps; code scrolls
+            FontFamily = language.Length == 0 ? FontFamily : new FontFamily("Cascadia Mono, Consolas"), FontSize = language.Length == 0 ? ChatSize : 12, Padding = new Thickness(12, 4, 12, 10),
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0), MaxHeight = 420, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var box = new StackPanel(); box.Children.Add(top); box.Children.Add(text);
+        return new Border { Child = box, Background = (Brush)FindResource("Canvas"), CornerRadius = new CornerRadius(8) };
     }
 
     private void AddSection(Panel details, string key, string title, string summary, HashSet<string> open, UIElement body)

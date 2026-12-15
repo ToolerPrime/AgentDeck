@@ -9,9 +9,11 @@ internal sealed class ProviderProcess : IDisposable
 {
     private readonly Process process;
     private readonly Task<string> error;
+    private readonly bool killTree;
 
-    public ProviderProcess(string command, string cwd, IEnumerable<string> args, IReadOnlyDictionary<string, string>? environment = null, bool withoutConnectorSecrets = false)
+    public ProviderProcess(string command, string cwd, IEnumerable<string> args, IReadOnlyDictionary<string, string>? environment = null, bool withoutConnectorSecrets = false, bool killTree = true)
     {
+        this.killTree = killTree; // false for a worker that opens apps for the user: ending it must not close their windows
         var executable = Path.IsPathFullyQualified(command) && File.Exists(command) ? command : ToolPath.Find(command);
         var start = new ProcessStartInfo(executable ?? throw new InvalidOperationException($"{command} executable was not found."))
         {
@@ -72,7 +74,7 @@ internal sealed class ProviderProcess : IDisposable
 
     private void Kill()
     {
-        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        try { if (!process.HasExited) process.Kill(killTree); }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
 

@@ -41,7 +41,8 @@ public partial class App : Application
         // Failures on background tasks used to vanish; they go to errors.log and never close the app.
         TaskScheduler.UnobservedTaskException += (_, error) => { error.SetObserved(); LogError(error.Exception); };
         AppDomain.CurrentDomain.UnhandledException += (_, error) => { if (error.ExceptionObject is Exception ex) LogError(ex); };
-        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+        // The graphics card draws the app (software drawing made the drawers and shadowed sheets lag). AGENTDECK_SOFTWARE_RENDER=1 is the off switch for a bad driver.
+        if (Environment.GetEnvironmentVariable("AGENTDECK_SOFTWARE_RENDER") == "1") System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         try
         {
             desktopInstance = new Mutex(true, "Local\\AgentDeck.Desktop." + Environment.UserName, out var first);

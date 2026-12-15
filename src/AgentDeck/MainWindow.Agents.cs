@@ -21,7 +21,7 @@ public partial class MainWindow
 {
     internal const string SmartRouting = "Smart routing";
     private static readonly string[] Thinkers = [AgentKit.Auto, "Claude Opus", "Claude Sonnet", "Claude", "Codex"];
-    private static readonly string[] ExtraThinkers = ["Factory droid", "Hermes", "Gemini CLI", "Grok Build"];
+    private static readonly string[] ExtraThinkers = ["Ultron", "Factory droid", "Hermes", "Gemini CLI", "Grok Build"];
     private List<AgentProfile> agentProfiles = [];
 
     [GeneratedRegex(@"```memory[^\n]*\n([\s\S]*?)```")]
@@ -354,6 +354,11 @@ public partial class MainWindow
             delegated = delegated && worker is not null;
             return (agent.Thinker == "Factory droid" ? Agent.Droid : Agent.Hermes, worker);
         }
+        if (agent.Thinker == "Ultron")
+        {
+            delegated = false;
+            return (Agent.Ultron, null);
+        }
         if (agent.Thinker is "Gemini CLI" or "Grok Build")
         {
             delegated = delegated && worker is not null;
@@ -371,13 +376,13 @@ public partial class MainWindow
     }
 
     /// <summary>The model behind a reply, for the bubble header. Null when AgentDeck cannot know it (that CLI picks on its own).</summary>
-    internal static string? ModelLabel(Agent engine, LocalModel? local, AgentProfile? profile, SmartPlan? plan, string? hermesModel = null) => engine switch
+    internal static string? ModelLabel(Agent engine, LocalModel? local, AgentProfile? profile, SmartPlan? plan, string? engineModel = null) => engine switch
     {
         Agent.Ollama => local?.Name,
         Agent.Claude => (profile is not null ? ClaudeModel(profile) : null) ?? plan?.ClaudeModel ?? DefaultModel(System.IO.Path.Combine(".claude", "settings.json"), "\"model\"\\s*:\\s*\"([^\"]+)\""),
         Agent.Codex => ((profile?.Thinker.StartsWith("Codex · ") == true ? profile.Thinker[8..] : null) ?? DefaultModel(System.IO.Path.Combine(".codex", "config.toml"), "^model\\s*=\\s*\"([^\"]+)\""))
             is { } codex ? codex + (plan is null ? "" : " · " + plan.CodexEffort) : plan?.CodexEffort is { } effort ? effort + " effort" : null,
-        Agent.Hermes => hermesModel is { Length: > 0 } ? hermesModel : null,
+        Agent.Hermes or Agent.Ultron => engineModel is { Length: > 0 } ? engineModel : null,
         _ => null,
     };
 

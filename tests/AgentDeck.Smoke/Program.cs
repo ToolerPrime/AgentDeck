@@ -32,10 +32,13 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--audit") is var a and >= 0) { Exception? fail = null; var t = new Thread(() => { try { RenderAudit.Run(args[a + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (Array.IndexOf(args, "--voice-live") is var vl and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.VoiceLive(args[vl + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (Array.IndexOf(args, "--jarvis-live") is var j and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.Live(args[j + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
+        if (args.Contains("--ultron")) { RunUltron(); return 0; }
+        if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
         if (args.Contains("--intent")) { RoutingIntentChecks.Run(); await DelegationChecks.RunAsync(); return 0; }
         WorkspaceUiChecks.Run(args.Contains("--browser-local"));
+        RunUltron();
         await GitHubChecks.RunAsync();
         await CommunicationChecks.RunAsync();
         await ModelInstallChecks.RunAsync();
@@ -411,4 +414,20 @@ static void Require(bool condition, string check)
 {
     if (!condition) throw new InvalidOperationException($"FAIL: {check}");
     Console.WriteLine($"PASS: {check}");
+}
+
+static void RunUltron()
+{
+    Exception? fail = null;
+    var thread = new Thread(() =>
+    {
+        try
+        {
+            if (System.Windows.Application.Current is null) { var app = new App { IsTestHost = true, ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; app.InitializeComponent(); }
+            UltronChecks.Run();
+        }
+        catch (Exception e) { fail = e; }
+    });
+    thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
+    if (fail is not null) throw fail;
 }

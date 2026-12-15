@@ -15,20 +15,15 @@ internal static class JarvisCalendar
         try
         {
             var now = DateTimeOffset.Now;
-            // shortcut: Composio GOOGLECALENDAR_EVENTS_LIST argument and response field names are assumed from Google's
-            // events.list; if Composio reports an unknown argument, adjust these names. Parsing below is tolerant.
-            var args = new
-            {
-                calendar_id = "primary",
-                timeMin = now.AddDays(-1).ToString("o"),
-                timeMax = now.AddDays(45).ToString("o"),
-                single_events = true,
-                order_by = "startTime",
-                max_results = 100,
-            };
-            var data = await Connectors.ConnectCallAsync(Connectors.ComposioKey, "GOOGLECALENDAR_EVENTS_LIST", args, ct);
-            var items = (data?["items"] ?? data?["events"] ?? data?["response_data"]?["items"] ?? data) as JsonArray ?? [];
-            var events = items.Select(Parse).Where(e => e is not null).ToArray();
+            var accounts = await Connectors.AccountIdsAsync("googlecalendar", ct);
+            if (accounts.Length == 0)
+                return new { events = Array.Empty<object>(), note = "Connect Google Calendar in Connect apps (top bar) to sync your calendar." };
+            // Composio Connect runs app tools through COMPOSIO_MULTI_EXECUTE_TOOL; one item per signed-in calendar account, merged.
+            var args = new { timeMin = now.AddDays(-1).ToString("yyyy-MM-ddTHH:mm:sszzz"), timeMax = now.AddDays(45).ToString("yyyy-MM-ddTHH:mm:sszzz"), singleEvents = true, orderBy = "startTime", maxResults = 100,
+                fields = "items(summary,start,end)" }; // only what the panel shows: a full response comes back as a cut preview with no events
+            var data = await Connectors.ConnectCallAsync(Connectors.ComposioKey, "COMPOSIO_MULTI_EXECUTE_TOOL",
+                new { tools = accounts.Select(a => new { tool_slug = "GOOGLECALENDAR_EVENTS_LIST", arguments = args, account = a }).ToArray(), sync_response_to_workbench = false }, ct);
+            var events = Items(data).Select(Parse).Where(e => e is not null).ToArray();
             return new { events, note = events.Length == 0 ? "No upcoming events." : null };
         }
         catch (Exception ex)
@@ -36,6 +31,14 @@ internal static class JarvisCalendar
             return new { events = Array.Empty<object>(), note = TextSafety.Clean(ex.Message) };
         }
     }
+
+    // Every "items" array in the response, wherever Composio nests each account's result.
+    internal static IEnumerable<JsonNode?> Items(JsonNode? n) => n switch
+    {
+        JsonObject o => (o["items"] as JsonArray ?? []).Concat(o.Where(p => p.Key != "items").SelectMany(p => Items(p.Value))),
+        JsonArray a => a.SelectMany(Items),
+        _ => [],
+    };
 
     private static object? Parse(JsonNode? n)
     {

@@ -84,8 +84,30 @@ internal static class RoutingIntentChecks
             "A missing tool moves on at once, and the task stops when its tries are used up");
         Check(RouteFailure.Next(FailureKind.PermissionDenied, 0, 1, 2, 4) == NextStep.Stop && RouteFailure.Classify(new InvalidOperationException("The provider declined the request")) == FailureKind.PermissionDenied,
             "Permission denials and declines are never worked around");
+        Check(TaskNeeds.Analyze("Show the aircraft flying over my area right now, with flight numbers, on the Gods Eye globe", null, false) is { Globe: true, Tools: true }
+            && !TaskNeeds.Analyze("Fix the login bug in the app code", null, false).Globe
+            && MainWindow.JarvisBrief(new FeedSample(new WeatherNow(71, 0, 5, 80, 60, "San Antonio"), [new Quote("AAPL", 200, 1.5, [])], ["Headline"], "9:00 AM"), true) is var brief
+            && brief.Contains("read aloud") && brief.Contains("San Antonio 71F") && brief.Contains("AAPL 200 (+1.5%)") && brief.Contains("show_in_gods_eye_view"),
+            "Globe requests carry the Gods Eye tools, and a spoken command tells the agent to answer for the ear with the HUD's readings");
+        var before = Connectors.ComposioKey;
+        Connectors.Apply([new ConnectorState("composio", true, Connectors.Protect("ck_smoke"), SignedIn: true)]);
+        var keyKept = Connectors.ComposioKey == "ck_smoke";
+        Connectors.Apply([]);
+        Check(keyKept, "A saved Composio key still counts after an agent sign-in is added on top");
+        var nested = System.Text.Json.Nodes.JsonNode.Parse("""{"results":[{"response":{"data":{"items":[{"summary":"A"}]}}},{"response":{"data":{"items":[{"summary":"B"},{"summary":"C"}]}}}]}""");
+        Check(JarvisCalendar.Items(nested).Count() == 3, "The Jarvis calendar merges events from every connected Google account");
         var runtime = File.ReadAllText(SourceFile("MainWindow.Runtime.cs"));
         Check(runtime.Contains("LooksLikeRefusal") && runtime.Contains("needs with { Explicit = true }") && runtime.Contains("ModelCatalog.Minor().IsMatch(prompt)"),
             "A cloud model's refusal is handed to the best local uncensored model, except the minors hard stop, which is never re-routed");
+        Check(CodexClient.IsUnsupportedModel("The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.") && !CodexClient.IsUnsupportedModel("You have hit your usage limit")
+            && runtime.Contains("uncensoredChats.Add(project.Id)") && Coordinator.IsSafeguardBlock("API Error: Opus 5's safeguards flagged this message") && !Coordinator.IsSafeguardBlock("file not found"),
+            "A Codex default the sign-in can't run falls to a listed model, and a chat handed to the uncensored model stays on it");
+        var cloud = File.ReadAllText(SourceFile("MainWindow.Cloud.cs"));
+        Check(cloud.Contains("StopIdleRentalsAsync") && cloud.Contains("\"gpu-idle-minutes\", 15") && cloud.Contains("activeRun is not null || teamWorkerBusy || objectivesRunning > 0") && cloud.Contains("PreviewKeyDown += (_, _) => lastActive"),
+            "A rented GPU stops itself after 15 idle minutes by default, never while a chat, routine, worker or objective is running");
+        var reply = File.ReadAllText(SourceFile("MainWindow.xaml.cs"));
+        Check(reply.Contains("BlockUIContainer(CopyBox(") && reply.Contains("if (inlined.Contains(i)) continue;") && reply.Contains("Clipboard.SetText(body)")
+            && File.ReadAllText(SourceFile("MainWindow.Runtime.cs")).Contains("(code, commands, lyrics, emails, texts, posts, prompts) in its own fenced"),
+            "Code, lyrics and other copy-ready text show in place as boxes with a Copy button, not a collapsed Code 1 dropdown");
     }
 }
