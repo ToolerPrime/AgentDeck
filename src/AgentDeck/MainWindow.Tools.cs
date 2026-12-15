@@ -75,7 +75,8 @@ public partial class MainWindow
         // The shimmering status line says what the agent is doing right now, not just that it is busy.
         _ = Dispatcher.InvokeAsync(() => { if (project?.Id == session.ProjectId && ThinkingRow.IsVisible) ThinkingLabel.Text = Doing(name, args); });
         var result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
-        return name == "browser_read" ? result : await JevScreenAsync(name, result, ct); // browser_read screens its page text before AgentDeck's own sign-in hint
+        // Local browser_read screens its page text before AgentDeck's own sign-in hint; a remote PC's page is screened here.
+        return name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
     }
 
     /// <summary>Jev's injection warning in front of untrusted tool content, when Settings turns it on. Secrets are scrubbed before the text leaves.</summary>
@@ -195,7 +196,7 @@ public partial class MainWindow
                 case "speech_generate": return await Task.Run(() => SpeakToFile(args["text"]?.GetValue<string>() ?? ""), ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);
                 case "mesh_list_nodes" or "mesh_find_best_agent": return await MeshTool(name, args);
-                default: return await AgentTool(name, args);
+                default: return await AgentTool(name, args, ct);
             }
         }
         finally { WorkspaceSession.Current.Value = previous; }
