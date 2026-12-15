@@ -30,6 +30,10 @@ internal static class VaultChecks
         Require(log.Count(a => a.Allowed) == 2 && log.Count(a => !a.Allowed) == 3, "Every fill and refusal is audited");
         Require(!Vault.Prompt(entries).Contains(secret) && Vault.Prompt(entries).Contains("{{vault:github.password}}"), "Model prompt lists placeholders, not passwords");
         Require(Vault.Scrub($"value is {secret}!", [secret]) == "value is [vault secret]!", "Replies are scrubbed of saved passwords");
+        Require(Vault.Scrub("{\"v\":\"pa\\\"ss\\\\word\"}", ["pa\"ss\\word"]) == "{\"v\":\"[vault secret]\"}", "A password with a quote or backslash is scrubbed from JSON script results too");
+        var relaxed = new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        var twice = System.Text.Json.JsonSerializer.Serialize(System.Text.Json.JsonSerializer.Serialize(new { v = "pa\"ss\\word" }, relaxed), relaxed); // what ExecuteScriptAsync returns for JSON.stringify
+        Require(!Vault.Scrub(twice, ["pa\"ss\\word"]).Contains("ss") , "A script that returns JSON.stringify(...) is scrubbed through both encodings");
         Vault.Remove(store, "GitHub");
         Require(Vault.Load(store).Count == 0, "Entry can be removed");
         TwoFactor(store, db);
