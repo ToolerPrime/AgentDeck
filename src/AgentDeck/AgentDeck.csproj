@@ -27,6 +27,7 @@
     <Resource Include="artwork\model-icons-local.png" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Jint" Version="4.18.2" />
     <PackageReference Include="KokoroSharp.CPU" Version="0.8.5" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />

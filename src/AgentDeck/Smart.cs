@@ -9,9 +9,9 @@ namespace AgentDeck;
 internal enum Tier { Light, Standard, Heavy }
 
 /// <summary>One routing decision: how hard the task is, which model size and effort that needs, and how terse the answer should be.</summary>
-internal sealed record SmartPlan(Tier Tier, string Source, bool Mechanical, string? ClaudeModel, string CodexEffort, string Style, bool Aggressive = false)
+internal sealed record SmartPlan(Tier Tier, string Source, bool Mechanical, string? ClaudeModel, string CodexEffort, string Style, bool Aggressive = false, bool Private = false, bool Script = false)
 {
-    public string Describe() => $"{Tier} task ({Source}) · Claude {ClaudeModel ?? "default"} · Codex {CodexEffort} effort · {Style} output";
+    public string Describe() => $"{Tier} task ({Source}) · Claude {ClaudeModel ?? "default"} · Codex {CodexEffort} effort · {Style} output" + (Private ? " · private data" : "") + (Script ? " · code mode" : "");
 }
 
 internal static class Smart
@@ -28,24 +28,25 @@ internal static class Smart
     static readonly string[] EffortBySize = ["low", "medium", "high"];
 
     static readonly string[] HeavyWords = ["refactor", "architect", "debug", "investigate", "migrate", "security", "race condition", "root cause", "design", "across the", "multi-file", "end to end", "performance"];
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(4) };
-    // Jev is called on TypeSafe's own API (api.typesafe.ai). The key comes from Settings > API keys, or the TYPESAFE_API_KEY environment variable.
-    static string? Key => Vault.Key("TYPESAFE_API_KEY");
-    public static bool JevReady => !string.IsNullOrWhiteSpace(Key);
+    // Jev is called on TypeSafe's own API (api.typesafe.ai) through Jev.cs. The key comes from Settings > API keys, or the TYPESAFE_API_KEY environment variable.
+    public static bool JevReady => Jev.Ready;
 
     public static bool Active(Settings s) => s.Mode is SmartMode or TokenMax;
 
     public static async Task<SmartPlan> PlanAsync(Settings s, string prompt, bool vision, CancellationToken ct)
     {
         var (tier, source, mechanical) = Heuristic(prompt);
+        bool privateData = false, script = false;
         if (s.JevRouting && JevReady && !vision)
             try
             {
-                (tier, mechanical) = await JevAsync(prompt, tier, ct);
+                var root = await JevAsync(prompt, s, ct);
+                (tier, mechanical) = ParseJev(root, tier);
+                (privateData, script) = ParseFlags(root, s);
                 source = "Jev";
             }
             catch (Exception) { source += ", Jev unavailable"; } // network, quota or shape change: the local rules above still decide
-        return Decide(s, tier, source, mechanical, stageFloor: false);
+        return Decide(s, tier, source, mechanical, stageFloor: false) with { Private = privateData, Script = script };
     }
 
     /// <summary>Mode and output rules on top of a tier. Pure, so it is unit tested.</summary>
@@ -75,43 +76,38 @@ internal static class Smart
         return (tier, "rules", false);
     }
 
-    static async Task<(Tier, bool)> JevAsync(string prompt, Tier fallback, CancellationToken ct)
+    static async Task<JsonElement> JevAsync(string prompt, Settings s, CancellationToken ct)
     {
         // Privacy: only the start of the prompt goes to TypeSafe, and only when the user turned Jev routing on.
-        var state = prompt.Length > 4000 ? prompt[..4000] : prompt;
-        var body = new
+        // The extra questions ride in the same call, so they add no latency; they are asked only when their switch is on.
+        var questions = new Dictionary<string, object>
         {
-            model = "jev-latest",
-            state = new { task = state },
-            questions = new
+            ["difficulty"] = new
             {
-                difficulty = new
+                type = "score",
+                instructions = "How capable a model does this software task need?",
+                criteria = new[]
                 {
-                    type = "score",
-                    instructions = "How capable a model does this software task need?",
-                    criteria = new[]
-                    {
-                        "Simple: summarize, format, extract, rename, a one-spot edit, or a factual question",
-                        "Moderate: a contained change or analysis in a few places",
-                        "Hard: multi-file design, debugging an unknown cause, security or architecture judgment"
-                    }
-                },
-                mechanical = new
-                {
-                    type = "noul",
-                    instructions = "Is the task fully specified and mechanical, so a small model can do it without judgment?",
-                    criteria = new { @true = "Every step is spelled out or obvious.", @false = "It needs judgment, exploration or design choices." }
+                    "Simple: summarize, format, extract, rename, a one-spot edit, or a factual question",
+                    "Moderate: a contained change or analysis in a few places",
+                    "Hard: multi-file design, debugging an unknown cause, security or architecture judgment"
                 }
-            }
+            },
+            ["mechanical"] = Jev.Boolean("Is the task fully specified and mechanical, so a small model can do it without judgment?",
+                "Every step is spelled out or obvious.", "It needs judgment, exploration or design choices."),
         };
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.typesafe.ai/v1/systemone")
-        { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Key);
-        using var response = await Http.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        return ParseJev(doc.RootElement, fallback);
+        if (s.JevPrivacy)
+            questions["private"] = Jev.Boolean("Does this task contain or ask the agent to handle private data: credentials or keys, financial account details, medical or legal records, or someone's personal information?",
+                "Yes, private data is in the task or plainly will be handled.", "No private data beyond ordinary work content.");
+        if (s.CodeMode)
+            questions["script"] = Jev.Boolean("Will this task take many similar tool calls (opening several pages, reading many files, checking a list of items) that a short script could do in one go?",
+                "Yes, it is a batch or loop over many items.", "No, it is a few steps or needs judgment between each step.");
+        return await Jev.AskAsync("routing", new { task = Jev.Bound(prompt, 4000) }, questions, ct) ?? throw new InvalidOperationException("Jev unavailable");
     }
+
+    /// <summary>Private at 0.8 (a false yes only asks the user once), script at 0.7 (a false yes only offers one more tool).</summary>
+    public static (bool Private, bool Script) ParseFlags(JsonElement root, Settings s) =>
+        (s.JevPrivacy && Jev.Noul(root, "private") >= 0.8, s.CodeMode && Jev.Noul(root, "script") >= 0.7);
 
     /// <summary>Reads the Decisions answer. Low confidence rounds the tier up: a bigger model than needed costs less than a wrong answer.</summary>
     public static (Tier, bool) ParseJev(JsonElement root, Tier fallback)

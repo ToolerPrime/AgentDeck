@@ -32,7 +32,16 @@ internal sealed class WorkspaceSession : IDisposable
     public int Calls { get; private set; }
     public int SuccessfulCalls { get; private set; }
     public string? CapturedImage { get; set; }
-    public string[] Allowed => Names(Needs, Root).Where(n => RestrictTools is null || RestrictTools.Contains(n)).ToArray();
+    /// <summary>Code mode (Settings, off by default): adds run_code when the task has at least two other tools to chain.</summary>
+    public bool CodeMode { get; init; }
+    public string[] Allowed
+    {
+        get
+        {
+            var names = Names(Needs, Root).Where(n => RestrictTools is null || RestrictTools.Contains(n)).ToArray();
+            return CodeMode && names.Length >= 2 ? [.. names, CodeRunner.Tool] : names;
+        }
+    }
     public static string[] Names(TaskNeeds needs, string? root)
     {
         var names = new List<string>();
@@ -56,6 +65,15 @@ internal sealed class WorkspaceSession : IDisposable
         if (!Active || Stop.IsCancellationRequested) throw new InvalidOperationException("This task's tool session has ended. Start a new task.");
         if (!Allowed.Contains(name)) throw new UnauthorizedAccessException($"Tool {name} is outside this task's allowed capabilities.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(Stop, ct);
+        if (name == CodeRunner.Tool)
+        {
+            // Each tool the script calls comes back through this method, so it is counted, scoped and approved like a direct call.
+            var inner = Allowed.Where(n => n != CodeRunner.Tool).ToArray();
+            var code = arguments["code"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : "";
+            if (code.Trim().Length == 0) return "Error: run_code needs a code string.";
+            return await CodeRunner.RunAsync(code, inner, (tool, args, token) => tool == CodeRunner.Tool
+                ? Task.FromResult("Error: run_code cannot call itself.") : CallAsync(tool, args, token), linked.Token);
+        }
         Calls++;
         var result = await Invoke(name, arguments, linked.Token);
         if (!result.StartsWith("Error:", StringComparison.Ordinal)) SuccessfulCalls++;

@@ -64,6 +64,7 @@ internal static class DeckTools
         Tool("mesh_find_best_agent", "Show which executor AgentDeck would pick for a task, the capabilities it needs, and why each other executor was left out. Read only: it does not run the task.", """{"type":"object","properties":{"task":{"type":"string"}},"required":["task"]}"""),
         Tool("routine_list", "List the user's saved routines and their next run, status and recent result.", """{"type":"object","properties":{}}"""),
         Tool("routine_update", "Pause, resume, run now, or change a saved routine. No routine is deleted by this tool.", """{"type":"object","properties":{"id":{"type":"string"},"action":{"type":"string","enum":["edit","pause","resume","run_now"]},"title":{"type":"string"},"prompt":{"type":"string"},"every_minutes":{"type":"integer"},"time":{"type":["string","null"]},"timezone":{"type":"string"},"days":{"type":"array","items":{"type":"string"}},"agent":{"type":"string"}},"required":["id","action"]}"""),
+        Tool(CodeRunner.Tool, CodeRunner.Describe(["the other tools listed for this task"]), """{"type":"object","properties":{"code":{"type":"string","description":"JavaScript to run. Call tools as tools.<name>({...}); the last expression is the result."}},"required":["code"]}"""),
     ];
     internal static JsonArray Definitions(string[]? names = null) => names is null ? (JsonArray)Tools.DeepClone() : new JsonArray(Tools.OfType<JsonObject>().Where(t => names.Contains(t["name"]!.GetValue<string>())).Select(t => (JsonNode)t.DeepClone()).ToArray());
 
@@ -71,7 +72,7 @@ internal static class DeckTools
     {
         var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "files_list" or "file_read" or "routine_list" or "github_status";
         return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
-            ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is "terminal_run" or "browser_run_js" or "routine_update" or "github_sync" or "communications",
+            ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is CodeRunner.Tool or "terminal_run" or "browser_run_js" or "routine_update" or "github_sync" or "communications",
                 ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "download_file" or "image_generate" or "github_sync" or "communications" } };
     }
 

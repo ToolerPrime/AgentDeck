@@ -43,7 +43,7 @@ public partial class MainWindow
         var serversNote = Note("Empty means off. Ollama and AgentDeck's own GGUF runtime are unaffected.");
         detect.Click += async (_, _) =>
         {
-            detect.IsEnabled = false; serversNote.Text = "Looking for LM Studio, Lemonade and llama.cpp servers…";
+            detect.IsEnabled = false; serversNote.Text = "Looking for LM Studio, Lemonade, llama.cpp and Magnitude servers…";
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             var found = await LocalServers.DetectAsync(timeout.Token);
             var listed = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -122,6 +122,12 @@ public partial class MainWindow
         var jev = new CheckBox { Content = Wrapped(Smart.JevReady ? "Let Jev judge task difficulty (sends the first 4,000 characters of each prompt to TypeSafe)"
             : "Let Jev judge task difficulty (save a TYPESAFE_API_KEY under API keys first)"), IsChecked = settings.JevRouting,
             ToolTip = "Used by Smart (Jev) and Token-max modes. Without it, built-in rules judge difficulty on this PC." };
+        var jevPrivacy = new CheckBox { Content = Wrapped("Jev: if a task looks like it holds private data (keys, accounts, medical or personal details), ask before sending it to a cloud model"), IsChecked = settings.JevPrivacy,
+            ToolTip = "Needs Jev difficulty routing on. Jev itself still sees the start of the prompt, as it does for routing. Saying yes keeps this chat on local models; /routing auto undoes it." };
+        var jevScreen = new CheckBox { Content = Wrapped("Jev: warn the agent when a page, file or message it read looks like it is giving the AI instructions (sends up to 6,000 characters of that result to TypeSafe)"), IsChecked = settings.JevScreen,
+            ToolTip = "Prompt-injection screen. It only adds a warning in front of the result; nothing is blocked. Needs a TYPESAFE_API_KEY." };
+        var codeMode = new CheckBox { Content = Wrapped("Code mode: give agents a run_code tool that chains several workspace tools in one short sandboxed script"), IsChecked = settings.CodeMode,
+            ToolTip = "Runs JavaScript in a sandbox inside AgentDeck with no file, network or process access of its own. It can only call the tools this task already has, through the same approvals. Up to 30 tool calls and 2 minutes per script." };
         var autoSkills = new CheckBox { Content = Wrapped("Use matching skills from Claude, Codex and shared folders automatically"),
             IsChecked = settings.AutoSkills, ToolTip = "Adds up to two portable skills whose description fits the task (one in Token-max). Skills that need their own tools or scripts stay manual." };
 
@@ -207,6 +213,7 @@ public partial class MainWindow
                 MaxTotalAttempts = totalTries.SelectedItem is int total ? total : settings.MaxTotalAttempts,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
+                JevPrivacy = jevPrivacy.IsChecked == true, JevScreen = jevScreen.IsChecked == true, CodeMode = codeMode.IsChecked == true,
                 UpdateNotify = notify.IsChecked == true, UpdateFolder = updateFolder.Text.Trim(),
                 UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = chosenTheme,
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
@@ -376,7 +383,7 @@ public partial class MainWindow
         var agentsPage = Page("Agents and models", "", () => $"Codex {(codex.IsChecked == true ? "paused" : "on")}, Claude {(claude.IsChecked == true ? "paused" : "on")}, Ollama {(local.IsChecked == true ? "paused" : "on")}");
         agentsPage.Children.Add(intro);
         Section(agentsPage, "Providers", codex, claude, local, Fold("Advanced", "Credit confirmation, limits and local model list", "", [credits, .. llm]),
-            Fold("Local servers", "LM Studio, Lemonade or llama.cpp server on this PC", (settings.LocalServers?.Length ?? 0) == 0 ? "Off" : $"{settings.LocalServers!.Length} listed", servers, detect, serversNote));
+            Fold("Local servers", "LM Studio, Lemonade, llama.cpp or Magnitude on this PC", (settings.LocalServers?.Length ?? 0) == 0 ? "Off" : $"{settings.LocalServers!.Length} listed", servers, detect, serversNote));
 
         // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
         BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));
@@ -386,8 +393,8 @@ public partial class MainWindow
             new TextBlock { Text = "Ollama model" }, model,
             Fold("When a model fails", "Hand off automatically, tries per model and per task", "", escalate,
                 new TextBlock { Text = "Tries per model" }, perAgent, new TextBlock { Text = "Tries per task, all models together" }, totalTries),
-            Fold("Advanced", "Parallel tasks, answer length, difficulty routing, auto skills", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
-                new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, autoSkills));
+            Fold("Advanced", "Parallel tasks, answer length, Jev, code mode, auto skills", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
+                new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, jevPrivacy, jevScreen, codeMode, autoSkills));
 
         var appearancePage = Page("Appearance", "", () => "Theme: " + chosenTheme);
         Section(appearancePage, "You", new TextBlock { Text = "Your name" }, userName);
