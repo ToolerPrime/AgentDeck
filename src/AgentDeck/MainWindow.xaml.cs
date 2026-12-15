@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using iNKORE.UI.WPF.Emojis;
 
 namespace AgentDeck;
 
@@ -498,6 +499,7 @@ public partial class MainWindow : Window
         if (content.Tag is RichTextBox rich)
         {
             rich.Document = Markdown.Render(content.Text, (Brush)FindResource("Control"), reveal is null ? null : FadeFor(reveal, content.Text, rich));
+            rich.Document.SubstituteGlyphs(); // color emoji from the system Segoe UI Emoji font, like Grok
             rich.Visibility = content.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             // A fenced block on its own line shows where it was written, as a box with a Copy button, like Claude and ChatGPT.
             foreach (var para in rich.Document.Blocks.OfType<System.Windows.Documents.Paragraph>().ToArray())
