@@ -82,7 +82,7 @@ public partial class MainWindow
     /// <summary>Jev's injection warning in front of untrusted tool content, when Settings turns it on. Secrets are scrubbed before the text leaves.</summary>
     private async Task<string> JevScreenAsync(string tool, string content, CancellationToken ct)
     {
-        if (!settings.JevScreen || !Jev.Ready) return content;
+        if (!settings.JevScreen || !Jev.Ready || content.StartsWith(Jev.InjectionWarning, StringComparison.Ordinal)) return content; // a paired PC may have screened it already
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(8)); // a slow screen must not stall the agent; no answer means no warning, as before Jev
         return Jev.Flag(content, await Jev.InjectionAsync(tool, Vault.Scrub(content, Vault.Secrets(store)), limit.Token));
