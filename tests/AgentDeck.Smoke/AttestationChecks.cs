@@ -105,6 +105,67 @@ internal static class AttestationChecks
             Check(!RuntimeAttestation.InUse(b.Pid) && RuntimeAttestation.ForModel(b.ModelName) is null && RuntimeAttestation.Classify(b.Endpoint) == EndpointClass.UnknownLoopback, "Clearing a stopped runtime drops its record and leases");
             l4.Dispose();
 
+            // Ultron on the managed server holds the shared inference slot and a lease; it gives the slot back on every path.
+            var srv = RuntimeAttestation.Register(RuntimeAttestation.Gguf, 4242, exe, runtime, model, 50556, Key);
+            var slotsHeld = 0; var slotsTaken = 0;
+            var slotter = UltronClient.ManagedHold.Slot;
+            var waitWas = LocalInference.LeaseWait;
+            try
+            {
+                UltronClient.ManagedHold.Slot = _ => { slotsHeld++; slotsTaken++; return Task.FromResult<IDisposable>(new Releaser(() => slotsHeld--)); };
+                RuntimeAttestation.EnsureRunning = (_, _) => Task.CompletedTask;
+                var ultronB = ultron with { Model = srv.ModelName };
+                var hold = UltronClient.ManagedHold.AcquireAsync(ultronB, CancellationToken.None).GetAwaiter().GetResult();
+                Check(slotsHeld == 1 && hold.HoldsSlot && RuntimeAttestation.InUse(srv.Pid) && hold.Runtime == srv, "A managed Ultron run takes the local inference slot and a lease on the attested runtime");
+                hold.Pause();
+                Check(slotsHeld == 0 && RuntimeAttestation.InUse(srv.Pid), "While Ultron waits for an approval or tool the slot is free (its own calls cannot deadlock) and the lease stays");
+                hold.ResumeAsync(ultronB, CancellationToken.None).GetAwaiter().GetResult();
+                Check(slotsHeld == 1 && slotsTaken == 2, "Ultron takes the slot again when it resumes");
+                hold.Dispose(); hold.Dispose();
+                Check(slotsHeld == 0 && !RuntimeAttestation.InUse(srv.Pid), "Disposing the hold frees the slot and the lease, twice is harmless");
+
+                // A runtime replaced while Ultron waited is refused, and the slot is not left held.
+                var held2 = UltronClient.ManagedHold.AcquireAsync(ultronB, CancellationToken.None).GetAwaiter().GetResult();
+                held2.Pause();
+                running[srv.Pid] = t0.AddHours(2).AddSeconds(99);
+                Check(Refuses(() => held2.ResumeAsync(ultronB, CancellationToken.None).GetAwaiter().GetResult()) && slotsHeld == 0, "A server that restarted while Ultron waited is refused and the slot is released");
+                held2.Dispose(); running[srv.Pid] = t0.AddHours(2);
+                Check(RuntimeAttestation.Classify(srv.Endpoint) == EndpointClass.AttestedManaged, "The runtime record is intact after the refused resume");
+
+                // Exceptions and cancellation never leak the slot or a lease.
+                RuntimeAttestation.EnsureRunning = (_, _) => throw new InvalidOperationException("start failed");
+                var before = slotsTaken;
+                Check(Refuses(() => UltronClient.ManagedHold.AcquireAsync(ultronB, CancellationToken.None).GetAwaiter().GetResult()) && slotsTaken == before + 1 && slotsHeld == 0 && !RuntimeAttestation.InUse(srv.Pid), "A failed start releases the slot");
+                RuntimeAttestation.EnsureRunning = (_, _) => Task.CompletedTask;
+                Check(Refuses(() => UltronClient.ManagedHold.AcquireAsync(ultronB with { Model = "GGUF · other" }, CancellationToken.None).GetAwaiter().GetResult()) && slotsHeld == 0, "A model that did not attest releases the slot");
+                using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+                UltronClient.ManagedHold.Slot = ct => { ct.ThrowIfCancellationRequested(); return Task.FromResult<IDisposable>(new Releaser(() => { })); };
+                var wasCancelled = false; try { UltronClient.ManagedHold.AcquireAsync(ultronB, cancelled.Token).GetAwaiter().GetResult(); } catch (OperationCanceledException) { wasCancelled = true; }
+                Check(wasCancelled && !RuntimeAttestation.InUse(srv.Pid), "A cancelled run never takes a lease");
+
+                // A model switch or GPU release waits for a lease and then refuses; a free runtime does not wait.
+                LocalInference.LeaseWait = TimeSpan.FromMilliseconds(150);
+                var lease = RuntimeAttestation.Acquire(srv);
+                var started = DateTime.UtcNow;
+                Check(Refuses(() => LocalInference.WaitUnleasedAsync(srv.Pid, CancellationToken.None).GetAwaiter().GetResult()) && DateTime.UtcNow - started >= TimeSpan.FromMilliseconds(100), "A restart waits while a lease is held, then refuses");
+                var release = Task.Run(async () => { await Task.Delay(60); lease.Dispose(); });
+                LocalInference.WaitUnleasedAsync(srv.Pid, CancellationToken.None).GetAwaiter().GetResult(); release.GetAwaiter().GetResult();
+                Check(!RuntimeAttestation.InUse(srv.Pid), "A restart goes ahead once the lease is released");
+                LocalInference.WaitUnleasedAsync(srv.Pid, CancellationToken.None).GetAwaiter().GetResult();
+                Check(true, "A runtime nobody holds does not make a restart wait");
+            }
+            finally { UltronClient.ManagedHold.Slot = slotter; LocalInference.LeaseWait = waitWas; RuntimeAttestation.Clear(srv.Pid); }
+
+            // The context Ultron plans for never exceeds what the server was started with.
+            running[4343] = t0; running[4344] = t0; running[4345] = t0;
+            var small = RuntimeAttestation.Register(RuntimeAttestation.Gguf, 4343, exe, runtime, model, 50777, Key, 16384);
+            Check(small.ContextTokens == 16384 && UltronClient.ContextFor(small) == 16384, "Ultron is told the server's real context when it is smaller than its own budget");
+            var large = RuntimeAttestation.Register(RuntimeAttestation.Gguf, 4344, exe, runtime, model, 50778, Key, 65536);
+            Check(UltronClient.ContextFor(large) == 32768 && UltronClient.ContextFor(null) == 32768, "Ultron never plans for more than its own budget, and keeps it when nothing is known");
+            var unknown = RuntimeAttestation.Register(RuntimeAttestation.Gguf, 4345, exe, runtime, model, 50779, Key);
+            Check(unknown.ContextTokens == 0 && UltronClient.ContextFor(unknown) == 32768, "A runtime with no recorded context leaves the default budget");
+            RuntimeAttestation.Clear(4343); RuntimeAttestation.Clear(4344); RuntimeAttestation.Clear(4345);
+
             // No provider in this build: a managed model reports a clear blocker and never invents an endpoint.
             RuntimeAttestation.EnsureRunning = null;
             Check(UltronClient.ManagedBlocker(ultron) is { Length: > 0 }, "Without a live runtime or a way to start one, Ultron reports a blocker");
@@ -116,5 +177,11 @@ internal static class AttestationChecks
             RuntimeAttestation.EnsureRunning = starter; // later groups in the full suite see the app's default
             RuntimeAttestation.ResetForTests();
         }
+    }
+
+    private sealed class Releaser(Action release) : IDisposable
+    {
+        private bool done;
+        public void Dispose() { if (!done) { done = true; release(); } }
     }
 }

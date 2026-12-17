@@ -74,13 +74,17 @@ internal static class OllamaClient
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
             Directory.CreateDirectory(folder);
             var slot = await LocalLease.AcquireAsync(Path.Combine(folder, "ollama-inference.lock"), ct);
-            if (residentRuntime != runtime)
+            try
             {
-                if (residentRuntime == "gguf") LocalInference.Shutdown(force: true); // holding the lease, so no request is using it; the warm llama-server holds its model in GPU memory
-                await (runtime == "ollama" ? LocalServers.UnloadAsync() : runtime == "gguf" ? Task.WhenAll(UnloadAllAsync(), LocalServers.UnloadAsync()) : UnloadAllAsync());
+                if (residentRuntime != runtime)
+                {
+                    if (residentRuntime == "gguf") await LocalInference.StopWhenFreeAsync(force: true, ct); // holding the slot, so no chat request uses it; waits for an Ultron lease; the warm llama-server holds its model in GPU memory
+                    await (runtime == "ollama" ? LocalServers.UnloadAsync() : runtime == "gguf" ? Task.WhenAll(UnloadAllAsync(), LocalServers.UnloadAsync()) : UnloadAllAsync());
+                }
+                residentRuntime = runtime;
+                return new Slot(slot, admitted);
             }
-            residentRuntime = runtime;
-            return new Slot(slot, admitted);
+            catch { slot.Dispose(); throw; }
         }
         catch { admitted?.Dispose(); throw; }
     }
@@ -102,9 +106,9 @@ internal static class OllamaClient
     }
 
     /// <summary>Frees the GPU from both chat runtimes before another program (ComfyUI) needs it; the next chat call loads its model again.</summary>
-    internal static async Task ReleaseGpuAsync()
+    internal static async Task ReleaseGpuAsync(CancellationToken ct = default)
     {
-        LocalInference.Shutdown();
+        await LocalInference.StopWhenFreeAsync(force: false, ct); // refuses while Ultron holds the managed server
         await Task.WhenAll(UnloadAllAsync(), LocalServers.UnloadAsync());
         residentRuntime = null;
     }

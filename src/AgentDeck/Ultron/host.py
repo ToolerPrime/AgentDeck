@@ -380,7 +380,10 @@ class Host:
             for t in self.deck.values()
         ]
         # The user's own words go last and alone: Ultron's checks on what "the user said" read that message.
-        messages = [{"role": "system", "content": "Background from AgentDeck:\n" + task["context"]}] if task.get("context") else []
+        # The server's real context, not the one Ultron would like: background text gets at most a quarter of it (about 4 characters a token).
+        room = int(self.config.get("context_tokens") or 0)
+        background = task["context"][: room] if room and task.get("context") else task.get("context")
+        messages = [{"role": "system", "content": "Background from AgentDeck:\n" + background}] if background else []
         text = ""
         for item in self.brain.reply_events(task["chat"], [*messages, {"role": "user", "content": task["prompt"]}]):
             if isinstance(item, str) and item:

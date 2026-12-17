@@ -19,9 +19,9 @@ internal sealed class RuntimeAttestation
     internal const int OllamaPort = 11434;
     private readonly string key;
 
-    private RuntimeAttestation(string kind, int pid, DateTime startUtc, string executable, string modelFile, int port, string key)
+    private RuntimeAttestation(string kind, int pid, DateTime startUtc, string executable, string modelFile, int port, string key, int contextTokens)
     {
-        Kind = kind; Pid = pid; StartUtc = startUtc; Executable = executable; ModelFile = modelFile; Port = port; this.key = key;
+        Kind = kind; ContextTokens = contextTokens; Pid = pid; StartUtc = startUtc; Executable = executable; ModelFile = modelFile; Port = port; this.key = key;
         KeyFingerprint = Fingerprint(key);
     }
 
@@ -33,6 +33,8 @@ internal sealed class RuntimeAttestation
     public string Scheme => "http";
     public string Host => "127.0.0.1";
     public int Port { get; }
+    /// <summary>The context size the server was started with, or 0 when unknown. Callers size their prompts to this, not to what they would like.</summary>
+    public int ContextTokens { get; }
     /// <summary>First 16 hex characters of a salted SHA-256 of the key. Identifies a start for comparison; cannot be reversed into the key.</summary>
     public string KeyFingerprint { get; }
     public Uri Endpoint => new($"http://127.0.0.1:{Port}/v1");
@@ -65,7 +67,7 @@ internal sealed class RuntimeAttestation
     /// Records a runtime AgentDeck just started. Call it once the server answers its health check. Refuses a program outside the managed runtime
     /// folder, a process that is not running, and anything that is not on 127.0.0.1. A later start on the same port replaces the earlier record.
     /// </summary>
-    internal static RuntimeAttestation Register(string kind, int pid, string executable, string runtimeFolder, string modelFile, int port, string key)
+    internal static RuntimeAttestation Register(string kind, int pid, string executable, string runtimeFolder, string modelFile, int port, string key, int contextTokens = 0)
     {
         if (kind != Gguf) throw new ArgumentException("Only the managed GGUF runtime can be attested.", nameof(kind));
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
@@ -74,7 +76,7 @@ internal sealed class RuntimeAttestation
         if (!exe.StartsWith(folder, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             throw new InvalidOperationException("The runtime is not in AgentDeck's pinned runtime folder.");
         var start = StartTimeOf(pid) ?? throw new InvalidOperationException("The runtime process is not running.");
-        var record = new RuntimeAttestation(kind, pid, start, exe, modelFile, port, key);
+        var record = new RuntimeAttestation(kind, pid, start, exe, modelFile, port, key, Math.Max(contextTokens, 0));
         lock (Gate)
         {
             Live.RemoveAll(r => r.Pid == pid || r.Port == port);

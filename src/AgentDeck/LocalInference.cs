@@ -135,6 +135,7 @@ internal static class LocalInference
         public Process Proc { get; } = process;
         /// <summary>Loopback port and bearer key, kept only to attest this process for local-only policy (RuntimeAttestation). Never logged.</summary>
         public int Port { get; init; }
+        internal int Pid => pid;
         internal string BearerKey { get; init; } = "";
         public HttpClient Http { get; } = http;
         public ServerKey Key { get; } = key;
@@ -189,7 +190,7 @@ internal static class LocalInference
             // Free GPU memory shrinks once the server is loaded, so a running server is reused on model and override alone; replanning would restart it.
             if (current is { } running && running.Key.Model == modelKey && running.RequestedContext == ContextOverride && running.Alive)
                 return running.Enter();
-            Shutdown(force: true); // a different model or settings: the slot lease means no request is using the old server
+            await StopWhenFreeAsync(force: true, ct); // a different model or settings: waits for an Ultron lease, which the slot alone does not cover
             var started = await StartAsync(path, ct);
             current = started;
             _ = WatchIdleAsync(started);
@@ -217,7 +218,7 @@ internal static class LocalInference
             {
                 await WaitUntilReadyAsync(server.Proc, server.Http, ct);
                 // Attest: AgentDeck started this exact process (pid and start time) from the pinned runtime, on this port with this key.
-                RuntimeAttestation.Register(RuntimeAttestation.Gguf, server.Proc.Id, ServerPath, Path.GetDirectoryName(Path.GetDirectoryName(ServerPath))!, path, server.Port, server.BearerKey);
+                RuntimeAttestation.Register(RuntimeAttestation.Gguf, server.Proc.Id, ServerPath, Path.GetDirectoryName(Path.GetDirectoryName(ServerPath))!, path, server.Port, server.BearerKey, plan.ContextTokens);
                 return server;
             }
             catch (ServerExitedException) when (!ct.IsCancellationRequested)
@@ -311,6 +312,27 @@ internal static class LocalInference
             }
             finally { StartGate.Release(); }
         }
+    }
+
+    /// <summary>How long a restart or GPU release waits for an attested lease (Ultron mid-run) before it refuses.</summary>
+    internal static TimeSpan LeaseWait { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Waits until no lease holds this server, or throws once LeaseWait has passed. The idle timer already respects leases; this covers every other way to stop it.</summary>
+    internal static async Task WaitUnleasedAsync(int pid, CancellationToken ct)
+    {
+        var until = DateTime.UtcNow + LeaseWait;
+        while (RuntimeAttestation.InUse(pid))
+        {
+            if (DateTime.UtcNow >= until) throw new InvalidOperationException("Ultron is using the local model right now. Try again when it finishes.");
+            await Task.Delay(50, ct);
+        }
+    }
+
+    /// <summary>Shutdown for a restart, model switch or GPU release: refuses while Ultron holds a lease on the running server. App exit calls Shutdown directly.</summary>
+    internal static async Task StopWhenFreeAsync(bool force, CancellationToken ct)
+    {
+        if (Volatile.Read(ref current) is { } running) await WaitUnleasedAsync(running.Pid, ct);
+        Shutdown(force);
     }
 
     /// <summary>Stops the warm server: on app exit (force), when another runtime takes the GPU, or before the next start with different settings.

@@ -96,14 +96,14 @@ internal static class UltronClient
     private static async Task<ProviderProcess> WorkerAsync(UltronOptions o, string model, string home, RuntimeAttestation? managed, CancellationToken ct)
     {
         // A new port or key (the managed server restarted) gives a new key here, so a worker holding the old key is replaced, never reused.
-        var key = string.Join('\n', o.Source, o.Python, model, o.BaseUrl, o.Secret, o.Desktop, home, managed?.Pid, managed?.StartUtc.Ticks, managed?.Port, managed?.KeyFingerprint);
+        var key = string.Join('\n', o.Source, o.Python, model, o.BaseUrl, o.Secret, o.Desktop, home, managed?.Pid, managed?.StartUtc.Ticks, managed?.Port, managed?.KeyFingerprint, managed?.ContextTokens);
         if (worker is not null && workerKey == key) return worker;
         Stop();
         Directory.CreateDirectory(home);
         var started = new ProviderProcess(o.Python, home, ["-X", "utf8", Path.Combine(AppContext.BaseDirectory, "Ultron", "host.py")],
             WorkerEnvironment(managed), withoutConnectorSecrets: true, killTree: false);
         worker = started; workerKey = key;
-        await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null ? o.BaseUrl : "", model, api_key = managed is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null }, ct);
+        await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null ? o.BaseUrl : "", model, api_key = managed is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null, context_tokens = ContextFor(managed) }, ct);
         using var ready = JsonDocument.Parse(await started.ReadLineAsync(ct) ?? throw await started.FailureAsync("Ultron", ct));
         if (ready.RootElement.Str("type") != "ready") throw new InvalidOperationException("Ultron could not start: " + TextSafety.Clean(ready.RootElement.Str("message") ?? "no details"));
         return started;
@@ -115,6 +115,53 @@ internal static class UltronClient
         var env = new Dictionary<string, string> { ["PYTHONDONTWRITEBYTECODE"] = "1", ["GMAIL_ADDRESS"] = "", ["GMAIL_APP_PASSWORD"] = "" };
         if (managed is not null) { env["AGENTDECK_ULTRON_ENDPOINT"] = managed.Endpoint.AbsoluteUri.TrimEnd('/'); env["AGENTDECK_ULTRON_KEY"] = managed.RevealKey(); }
         return env;
+    }
+
+    /// <summary>The context Ultron may plan for: its own wish, never more than the managed server was actually started with.</summary>
+    internal static int ContextFor(RuntimeAttestation? managed) => managed is { ContextTokens: > 0 } m ? Math.Min(ContextTokens, m.ContextTokens) : ContextTokens;
+
+    /// <summary>
+    /// Everything a managed-GGUF Ultron run holds: the one local inference slot (the same one a GGUF chat takes, so Ollama and other models wait
+    /// instead of killing or displacing the server) and a lease on the attested runtime. The slot is released while Ultron waits for an approval or
+    /// a tool, because those need the GPU or other local models (a second take of the slot by this process would wait forever); the lease stays.
+    /// </summary>
+    internal sealed class ManagedHold : IDisposable
+    {
+        /// <summary>Takes the shared slot. Replaceable so tests need no lock file.</summary>
+        internal static Func<CancellationToken, Task<IDisposable>> Slot { get; set; } = ct => OllamaClient.AcquireInferenceSlotAsync(ct, RuntimeAttestation.Gguf);
+        private IDisposable? slot;
+        private RuntimeAttestation.Lease? lease;
+        public RuntimeAttestation Runtime { get; private set; } = null!;
+        public bool HoldsSlot => slot is not null;
+
+        public static async Task<ManagedHold> AcquireAsync(UltronOptions o, CancellationToken ct)
+        {
+            var hold = new ManagedHold();
+            try
+            {
+                hold.slot = await Slot(ct);
+                hold.Runtime = await ManagedAsync(o, ct);
+                hold.lease = RuntimeAttestation.Acquire(hold.Runtime);
+                return hold;
+            }
+            catch { hold.Dispose(); throw; }
+        }
+
+        public void Pause() { var held = slot; slot = null; held?.Dispose(); }
+
+        /// <summary>Takes the slot again and checks the same server process still runs; a restarted one has a new key and a half-finished run cannot move to it.</summary>
+        public async Task ResumeAsync(UltronOptions o, CancellationToken ct)
+        {
+            slot = await Slot(ct);
+            if (RuntimeAttestation.ForModel(o.Model) is not { } live || live.Pid != Runtime.Pid || live.StartUtc != Runtime.StartUtc)
+            {
+                Pause();
+                throw new InvalidOperationException($"{o.Model} was restarted while Ultron waited, so this run cannot continue. Try again.");
+            }
+        }
+
+        public void Renew() => lease?.Renew();
+        public void Dispose() { Pause(); var held = lease; lease = null; held?.Dispose(); }
     }
 
     /// <summary>Makes sure the managed server is up for this model and still attested, or says why not. Never returns a runtime that failed Classify.</summary>
@@ -131,14 +178,15 @@ internal static class UltronClient
     {
         Validate(options);
         await Gate.WaitAsync(ct);
+        ManagedHold? hold = null;
         try
         {
-            var managed = IsManagedGguf(options) ? await ManagedAsync(options, ct) : null;
-            using var lease = managed is null ? null : RuntimeAttestation.Acquire(managed);
+            hold = IsManagedGguf(options) ? await ManagedHold.AcquireAsync(options, ct) : null;
+            var managed = hold?.Runtime;
             await WorkerAsync(options, UsesOllama(options) ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
         }
         catch { Stop(); throw; }
-        finally { Gate.Release(); }
+        finally { hold?.Dispose(); Gate.Release(); }
     }
 
     internal static async Task<AgentResult> RunAsync(string context, Action<string> delta, CancellationToken ct)
@@ -149,19 +197,19 @@ internal static class UltronClient
         Validate(options);
         await Gate.WaitAsync(ct);
         IDisposable? slot = null;
-        RuntimeAttestation.Lease? lease = null; // keeps the managed server from idling out while this run uses it; other GGUF calls share the server freely
+        ManagedHold? hold = null; // a managed GGUF run: the shared inference slot plus a lease, so nothing else restarts or displaces the server
         var settled = false; // the worker finished its turn, so the next message can reuse it
         try
         {
             var ollama = UsesOllama(options);
             if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
-            var managed = IsManagedGguf(options) ? await ManagedAsync(options, ct) : null;
-            if (managed is not null) lease = RuntimeAttestation.Acquire(managed);
+            if (IsManagedGguf(options)) hold = await ManagedHold.AcquireAsync(options, ct);
+            var managed = hold?.Runtime;
             var process = await WorkerAsync(options, ollama ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
             await process.SendAsync(new { type = "run", chat = session.ProjectId, context, prompt = session.Goal, tools = Tools(session), drop = session.Needs.Download ? OwnBrowser : [] }, ct);
             while (await process.ReadLineAsync(ct) is { } line)
             {
-                lease?.Renew();
+                hold?.Renew();
                 using var parsed = JsonDocument.Parse(line);
                 var item = parsed.RootElement;
                 switch (item.Str("type"))
@@ -175,15 +223,16 @@ internal static class UltronClient
                     case "ask":
                     {
                         // The reviewer model and the agents below need the GPU that Ultron's model is holding.
-                        slot?.Dispose(); slot = null;
+                        slot?.Dispose(); slot = null; hold?.Pause();
                         var (ok, why) = session.Approve is null ? (false, "Error: this task cannot ask for approval.") : await session.Approve(item.Str("title") ?? "Ultron", item.Str("detail") ?? "", item.True("ask"));
                         if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
+                        if (hold is not null) await hold.ResumeAsync(options, ct);
                         await process.SendAsync(new { type = "reply", ok, why }, ct);
                         break;
                     }
                     case "call":
                     {
-                        slot?.Dispose(); slot = null;
+                        slot?.Dispose(); slot = null; hold?.Pause();
                         string text;
                         try
                         {
@@ -198,6 +247,7 @@ internal static class UltronClient
                         }
                         catch (Exception ex) when (ex is InvalidOperationException or JsonException or UnauthorizedAccessException or ArgumentException or IOException) { text = "Error: " + TextSafety.Clean(ex.Message); }
                         if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
+                        if (hold is not null) await hold.ResumeAsync(options, ct);
                         await process.SendAsync(new { type = "reply", text = text.Length > 14000 ? text[..14000] + "\n[truncated]" : text }, ct);
                         break;
                     }
@@ -221,7 +271,7 @@ internal static class UltronClient
         {
             if (!settled) Stop(); // cancelled or crashed half way: never reuse a worker with an answer still in its pipe
             slot?.Dispose();
-            lease?.Dispose();
+            hold?.Dispose();
             Gate.Release();
         }
     }
