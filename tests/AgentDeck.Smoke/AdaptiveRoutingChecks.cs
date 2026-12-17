@@ -13,8 +13,25 @@ internal static class AdaptiveRoutingChecks
     public static async Task RunAsync()
     {
         var before = RouteStats.Current;
-        try { Routing(); LearningGate(); ModelAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
+        try { Routing(); Verification(); LearningGate(); ModelAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
+    }
+
+    // A finished run that nothing confirmed is neither a success nor a blamed failure for tasks that can be checked; plain answers keep counting.
+    private static void Verification()
+    {
+        var now = DateTimeOffset.Now;
+        var stats = new RouteStats([]);
+        for (var i = 0; i < 3; i++) stats.Add(new RouteOutcome(now, "worker", "terminal", true, false, FailureKind.None, 1, null));
+        Check(stats.Count("worker", "terminal", now) == (0, 0) && stats.Unverified("worker", "terminal", now) == 3 && Math.Abs(stats.Score("worker", "terminal", now) - 0.5) < 1e-9, "Unverified tool-task completions stay neutral and are counted apart");
+        stats.Add(new RouteOutcome(now, "worker", "terminal", true, true, FailureKind.None, 1, null));
+        Check(stats.Count("worker", "terminal", now) == (1, 0) && stats.Unverified("worker", "terminal", now) == 3, "A verified tool-task completion counts as a success");
+        for (var i = 0; i < 2; i++) stats.Add(new RouteOutcome(now, "worker", "text", true, false, FailureKind.None, 1, null));
+        Check(stats.Count("worker", "text", now) == (2, 0) && stats.Unverified("worker", "text", now) == 0, "Plain text answers cannot be verified, so they keep counting as before");
+        stats.Add(new RouteOutcome(now, "worker", "download", true, false, FailureKind.None, 1, null));
+        Check(!stats.Rested("worker", "download", now) && stats.Count("worker", "download", now) == (0, 0), "An unverified download is not a success and does not end a rest");
+        var history = Enumerable.Range(0, 40).Select(i => new RouteOutcome(now.AddMinutes(i), "worker", "files", true, i % 2 == 0, FailureKind.None, 1, null)).ToArray();
+        Check(PolicyGate.Evaluate(RoutePolicy.Default, history, now).HeldOut == 5, "The learning gate leaves unverified tool-task completions out of its held-out results");
     }
 
     // Diagrams, math and live HTML come out of a reply as previews; anything malformed stays as text.

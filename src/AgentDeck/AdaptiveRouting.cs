@@ -90,11 +90,21 @@ internal sealed class RouteStats(IEnumerable<RouteOutcome> saved)
         if (items.Count > 2000) items.RemoveRange(0, items.Count - 2000);
     }
 
+    /// <summary>Kinds of task AgentDeck can check for itself (a tool really ran, a download was verified). A plain text answer cannot be checked.</summary>
+    public static bool Verifiable(string capability) => capability is "download" or "apps" or "browser" or "terminal" or "files" or "tools";
+
+    /// <summary>A success for scoring: finished, and for a checkable kind of task also verified. Unverified completions count as neither success nor failure.</summary>
+    public static bool Succeeded(RouteOutcome o) => o.Completed && (o.Verified || !Verifiable(o.Capability));
+
     public (int Completed, int Failed) Count(string executor, string capability, DateTimeOffset now, int? days = null)
     {
         var recent = items.Where(o => o.Executor == executor && o.Capability == capability && o.At >= now.AddDays(-(days ?? Policy.Days))).ToArray();
-        return (recent.Count(o => o.Completed), recent.Count(o => !o.Completed && RouteFailure.Blames(o.Failure)));
+        return (recent.Count(Succeeded), recent.Count(o => !o.Completed && RouteFailure.Blames(o.Failure)));
     }
+
+    /// <summary>Finished runs of a checkable kind of task that nothing confirmed. Kept apart from successes and failures.</summary>
+    public int Unverified(string executor, string capability, DateTimeOffset now, int? days = null) =>
+        items.Count(o => o.Executor == executor && o.Capability == capability && o.At >= now.AddDays(-(days ?? Policy.Days)) && o.Completed && !Succeeded(o));
 
     /// <summary>0 to 1. Starts at 0.5 with no history, and a couple of results move it only a little.</summary>
     public double Score(string executor, string capability, DateTimeOffset now)
@@ -110,7 +120,7 @@ internal sealed class RouteStats(IEnumerable<RouteOutcome> saved)
     public bool Rested(string executor, string capability, DateTimeOffset now)
     {
         var week = items.Where(o => o.Executor == executor && o.Capability == capability && o.At >= now.AddDays(-7)).ToArray();
-        return !week.Any(o => o.Completed) && week.Count(o => o.Failure is FailureKind.MissingTool or FailureKind.FalseClaim) >= 3;
+        return !week.Any(Succeeded) && week.Count(o => o.Failure is FailureKind.MissingTool or FailureKind.FalseClaim) >= 3;
     }
 }
 
@@ -159,7 +169,7 @@ internal static class PolicyGate
     public static Verdict Evaluate(RoutePolicy active, IEnumerable<RouteOutcome> history, DateTimeOffset now)
     {
         // Only results the executor answers for count, the same filter as RouteStats.Count.
-        var scored = history.Where(o => o.Completed || RouteFailure.Blames(o.Failure)).OrderBy(o => o.At).ToArray();
+        var scored = history.Where(o => o.Completed ? RouteStats.Succeeded(o) : RouteFailure.Blames(o.Failure)).OrderBy(o => o.At).ToArray();
         var cut = scored.Length * 3 / 4;
         var held = scored.Length - cut;
         if (held < MinHeldOut) return new(false, active, 0, 0, held, $"Not enough results to judge a change yet ({held} of {MinHeldOut} held-out results).", now);
