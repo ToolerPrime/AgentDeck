@@ -37,8 +37,9 @@ internal static class UltronChecks
 
         Check(!Leads("hi", o with { On = false }) && !Leads("hi", o with { Primary = false }) && !Leads("hi", o with { Python = "missing" }), "Turning Ultron or its primary role off brings the old routing back");
         Check(!Leads("hi", settings: s with { LocalPaused = true }) && !Leads("hi", settings: s with { OffModels = [o.Model] }), "Paused local models and models turned off in Settings also stop Ultron");
-        Check(Leads("hi", localOnly: true) && !Leads("hi", o with { BaseUrl = "http://127.0.0.1:20128/v1" }, localOnly: true) && !Leads("hi", o with { Model = "glm:cloud" }, localOnly: true) && !Leads("hi", o with { BaseUrl = "https://api.example.com/v1" }, localOnly: true),
-            "A local-only chat refuses a gateway on this PC, an Ollama cloud model and a remote endpoint");
+        Check(Leads("hi", localOnly: true) && Leads("hi", o with { BaseUrl = "http://127.0.0.1:20128/v1" }, localOnly: true) && Leads("hi", o with { BaseUrl = "http://localhost:8080/v1" }, localOnly: true) && Leads("hi", o with { BaseUrl = "http://[::1]:8080/v1" }, localOnly: true)
+            && !Leads("hi", o with { Model = "glm:cloud" }, localOnly: true) && !Leads("hi", o with { BaseUrl = "https://api.example.com/v1" }, localOnly: true),
+            "A local-only chat accepts any loopback endpoint, such as the managed llama.cpp server, and refuses an Ollama cloud model and a remote endpoint");
         foreach (var bad in new[] { "http://example.com/v1", "https://user:pass@example.com/v1", "https://example.com/v1?key=x", "file:///c:/x", "" })
         {
             var refused = false; try { UltronClient.Validate(o with { BaseUrl = bad }); } catch (InvalidOperationException) { refused = true; }
