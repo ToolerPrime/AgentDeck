@@ -76,12 +76,19 @@ public partial class MainWindow
             return (true, "", false);
         }
         var task = directive.Task.Trim();
-        // "Use Codex to review what Claude wrote" with nothing running: review the last answer now through /review, which keeps
-        // the reviewer read-only and reports a missing or paused reviewer as a blocker.
+        // "Use Codex to review what Claude wrote" with nothing running: review the latest answer now through /review, which keeps
+        // the reviewer read-only and reports a missing or paused reviewer as a blocker. Never saved for a later, unrelated run.
         if (task.Length == 0 && directive is { Reviewer: { } asked, Lead: null, Advisor: null, Workers: null, Stop: null, Scope: DirectiveScope.Task } &&
-            !liveObjectives.ContainsKey(chat.Id) && Leadership.Resolve(asked, catalog) is { } reviewer &&
-            RoutingIntent.Parse("/review " + reviewer.Choice, RoutingChoices()) is { Target: not null } review)
-            return (false, "/review " + review.Target, false);
+            !liveObjectives.ContainsKey(chat.Id))
+        {
+            var reviewer = Leadership.Resolve(asked, catalog);
+            if (reviewer is not null && ReviewPick(reviewer) is { } pick && RoutingIntent.Parse("/review " + pick, RoutingChoices()) is { Target: not null } review)
+                return (false, "/review " + review.Target, false);
+            Prompt.Clear();
+            Note(reviewer is null ? $"No model called {asked} is installed or signed in, so nothing was reviewed."
+                : $"{reviewer.Label} cannot be picked for a chat review. Name it as a project's reviewer (\"{reviewer.Label} reviews this project\"), or type /review with another agent.");
+            return (true, "", false);
+        }
         var change = ChangeLeadership(chat, directive, catalog);
         if (change is null) { Prompt.Clear(); return (true, "", false); }
         if (task.Length > 0)
@@ -94,6 +101,11 @@ public partial class MainWindow
             _ = RunObjectiveAsync(chat, null);
         return (true, "", false);
     }
+
+    // The /review pick for a catalog model: Claude Opus and Sonnet map to the composer's Claude picks (the CLI's opus and sonnet
+    // aliases, which are those models); a Claude model without a composer pick cannot be reviewed from chat.
+    private static string? ReviewPick(ModelCandidate c) => c.Harness != Agent.Claude || c.ModelId is null ? c.Choice
+        : c.ModelId.Contains("opus") ? "Claude Opus" : c.ModelId.Contains("sonnet") ? "Claude Sonnet" : null;
 
     /// <summary>Applies a directive to the project's policy (and to the live run, if one is executing). Used by chat and by
     /// Mission Control so both share one validation. Returns null when the user declined a confirmation.</summary>
@@ -146,10 +158,11 @@ public partial class MainWindow
             if (value is not null && kind is "lead" or "advisor" or "reviewer" && !names.Contains(value)) { later.Add(value); return; }
             engine.Control(new ObjectiveControl(kind, null, value));
         }
-        if (revert || next.Mode == LeadershipMode.Automatic && before.Mode != LeadershipMode.Automatic) Send("auto", null);
-        if (next.Lead is { } lead && (lead != before.Lead || revert)) Send("lead", lead);
-        if (next.Advisor is { } advisor && advisor != before.Advisor) Send("advisor", advisor);
-        if (next.Reviewer != before.Reviewer && !(revert && next.Reviewer is null)) Send("reviewer", next.Reviewer);
+        var reset = revert || next.Mode != before.Mode;
+        if (reset) Send("auto", null); // clears lead and advisor; the reviewer and stops stay
+        if (next.Mode == LeadershipMode.Advisor && next.Advisor is { } advisor && (reset || advisor != before.Advisor)) Send("advisor", advisor);
+        if (next.Lead is { } lead && (reset || lead != before.Lead)) Send("lead", lead);
+        if (next.Reviewer != before.Reviewer) Send("reviewer", next.Reviewer);
         foreach (var family in (next.Stopped ?? []).Except(before.Stopped ?? [], StringComparer.OrdinalIgnoreCase)) Send("stop", family);
         foreach (var family in (before.Stopped ?? []).Except(next.Stopped ?? [], StringComparer.OrdinalIgnoreCase)) Send("allow", family);
         var text = "The running project picks this up at its next step; finished tasks are kept.";

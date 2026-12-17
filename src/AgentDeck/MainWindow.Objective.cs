@@ -8,6 +8,7 @@ public partial class MainWindow
 {
     private static string ObjectiveKey(string projectId) => $"objective:{projectId}";
     private static string CodeStepsKey(string runId) => $"objective-code:{runId}";
+    private static string RunLeadershipKey(string runId) => $"objective-lead:{runId}";
 
     /// <summary>A swarm implementation task's isolated worktree and the commit it left there.</summary>
     internal sealed record CodeStep(string Worktree, string? Commit, string[] Changed);
@@ -87,6 +88,11 @@ public partial class MainWindow
                 return;
             var plan = RunSettingsFor(owner.Id);
             var policy = LeadershipFor(owner.Id);
+            // Resume or plan approval: keep the leadership the run started with (a one-task choice included) unless the project's
+            // policy was changed after the run began.
+            if (context is null && previous is not null && store.Load<ProjectLeadership?>(RunLeadershipKey(previous.Id), null) is { } atStart &&
+                !(policy.Changed is { } changed && previous.Events.FirstOrDefault()?.At is { } began && changed > began))
+                policy = atStart;
             var localOnly = IsLocalOnly(owner.Id) || policy.Local == LocalPolicy.Strict;
             var snapshot = Effective(); // local-only and over-limit providers count as paused here too
             var ultron = UltronSettings;
@@ -119,6 +125,7 @@ public partial class MainWindow
                 context = context.Length + memory.Length <= 20000 ? context + memory : context;
             }
             var current = context is null ? previous! : new ObjectiveRun(Guid.NewGuid().ToString("N"), context, [], []);
+            if (context is not null) store.Save(RunLeadershipKey(current.Id), policy);
             if (context is not null && previous is not null)
                 store.Save($"objective-run:{previous.Id}", previous);
             // Code tasks get a worktree each, so a run that edits can take much longer than a text one.

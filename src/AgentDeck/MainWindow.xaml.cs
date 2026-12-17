@@ -62,6 +62,8 @@ public partial class MainWindow : Window
     {
         ApplyAppearance();
         Log("AgentDeck " + BuildInfo.Describe() + " started"); // the installed build's commit, for checking a deployment
+        var recorder = Flight; // Flight Recorder retention: 30 days, at most 500 runs
+        _ = Task.Run(() => { try { recorder.Prune(TimeSpan.FromDays(30), 500); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } });
         UpdateHealth();
         StartSync();
         // Tour first, then setup, so setup starts from the theme picked in the tour. Skip setup this launch if the tour opened another drawer (Hermes).

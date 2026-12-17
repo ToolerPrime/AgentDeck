@@ -138,6 +138,12 @@ internal static class LeadershipChecks
         Check(reviewer.Refusal!.Contains("reviewer") && reviewer.Refusal.Contains("not installed"), "A named reviewer that is not installed is refused, not replaced");
         var worker = Leadership.MapRun(new ProjectLeadership(Workers: ["Gemini CLI"]), baseProviders, Catalog, false, _ => true, models, "x");
         Check(worker.Refusal is null && worker.Notes.Single().Contains("Gemini CLI"), "A missing worker is a note (workers are preferences); the run still starts");
+        var executor = Leadership.MapRun(new ProjectLeadership(LeadershipMode.Advisor, Lead: Sonnet.Choice, Advisor: CodexC.Choice), baseProviders.Where(p => p.Agent != Agent.Claude).ToArray(), paused, false, _ => true, models, "x");
+        Check(executor.Refusal is { } ex && ex.Contains("cannot be the executor"), "Advisor mode: a named executor that is paused refuses the run instead of being replaced");
+        var desktop = Catalog.Select(c => c == ClaudeDefault ? c with { Choice = "Claude Code" } : c).ToArray(); // the desktop names the harness default "Claude Code"
+        var codeReviewer = Leadership.MapRun(new ProjectLeadership(LeadershipMode.LeadDirected, Lead: Opus.Choice, Reviewer: "Claude Code"), baseProviders, desktop, false, _ => true, models, "x");
+        Check(codeReviewer.Refusal is null && codeReviewer.Providers.Any(p => p.Name == "Claude Code") && codeReviewer.Providers.Any(p => p.Name == Opus.Choice),
+            "A named Claude Code reviewer stays in the run beside a named Claude lead");
         var advisor = Leadership.MapRun(new ProjectLeadership(LeadershipMode.Advisor, Advisor: Opus.Choice), baseProviders, Catalog, false, _ => true, models, "x");
         Check(advisor.Refusal is null && advisor.Leadership.Advisor == Opus.Choice && advisor.Leadership.Lead is null, "Advisor mode maps the advisor without making it the lead");
     }
@@ -247,8 +253,9 @@ internal static class LeadershipChecks
         Check(!calls3.Any(c => c.Kind == "advice"), "Advisor mode skips the plan review for trivial work");
 
         var (engine4, calls4) = Engine(plan, new RunLeadership(LeadershipMode.Advisor, Lead: PSonnet.Name, Advisor: PSonnet.Name));
-        await engine4.RunAsync(Fresh(), ct);
-        Check(!calls4.Any(c => c.Kind == "advice" && c.Provider == PSonnet.Name), "The same model is never consulted as advisor about its own plan");
+        var run4 = await engine4.RunAsync(Fresh(), ct);
+        Check(run4.Status == "Completed" && run4.Lead is null && calls4.Any(c => c.Kind == "plan") && calls4.Where(c => c.Kind is "plan" or "synthesis" or "task").All(c => c.Provider != PSonnet.Name) &&
+              calls4.Any(c => c.Kind == "advice" && c.Provider == PSonnet.Name), "Advisor mode with one model named as executor and advisor: it only advises, another model plans, so it never judges its own plan");
     }
 
     private static async Task SwitchAndStopAsync(CancellationToken ct)
@@ -294,6 +301,37 @@ internal static class LeadershipChecks
 
     private static async Task ReviewerAndLeadFailureAsync(CancellationToken ct)
     {
+        // Controls never leave one model in two roles, and going back to automatic keeps the named reviewer.
+        var r0 = new ObjectiveRun("r", "x", [], [], Leading: LeadershipMode.Advisor, Advisor: POpus.Name, Reviewer: PCodex.Name);
+        var asLead = ObjectiveWorkflow.Apply(r0, new("lead", null, POpus.Name));
+        Check(asLead.Leading == LeadershipMode.LeadDirected && asLead.Lead == POpus.Name && asLead.Advisor is null, "Making the advisor the lead ends Advisor mode instead of pinning a lead that may not write");
+        var asAdvisor = ObjectiveWorkflow.Apply(asLead, new("advisor", null, POpus.Name));
+        Check(asAdvisor.Leading == LeadershipMode.Advisor && asAdvisor.Lead is null, "Making the lead the advisor clears the lead");
+        Check(ObjectiveWorkflow.Apply(asLead, new("reviewer", null, POpus.Name)).Reviewer == PCodex.Name, "The lead cannot be made the reviewer of its own answer");
+        Check(ObjectiveWorkflow.Apply(asLead, new("auto")).Reviewer == PCodex.Name, "Back to automatic keeps the named reviewer");
+        var switched = Say("Switch the lead to Opus", Say("Use Opus only for planning and final review").Next);
+        Check(switched.Next.Mode == LeadershipMode.LeadDirected && switched.Next.Advisor is null, "Policy: making the advisor the lead clears the advisor seat");
+        var selfReview = Leadership.Apply(Say("Have Opus orchestrate this project").Next, new OrchestrationDirective(false, Reviewer: "Opus"), Catalog, DateTimeOffset.UnixEpoch);
+        Check(selfReview.Next.Reviewer is null && selfReview.Blockers.Any(b => b.Contains("cannot also review")), "Policy: the lead cannot also be the reviewer");
+
+        // Live: Opus leads; mid-run the user makes Opus the advisor (Steer sends auto, then advisor). The run finishes and Opus only advises.
+        ObjectiveWorkflow? live = null;
+        var (steered, steeredCalls) = Engine(Plan(("a", "routine", [], ""), ("b", "routine", ["a"], "")), new RunLeadership(LeadershipMode.LeadDirected, Lead: POpus.Name), (p, kind, prompt) =>
+        {
+            if (kind == "task" && TaskOf(prompt) == "a") { live!.Control(new("auto")); live.Control(new("advisor", null, POpus.Name)); }
+            return null;
+        }, concurrency: 1);
+        live = steered;
+        var steeredRun = await steered.RunAsync(Fresh(), ct);
+        Check(steeredRun.Status == "Completed" && steeredCalls.Single(c => c.Kind == "synthesis").Provider != POpus.Name && steeredRun.Leading == LeadershipMode.Advisor,
+            "Lead to advisor mid-run: the run completes and another model writes the answer");
+
+        // Automatic mode: a named reviewer never writes the answer it reviews.
+        var (auto, autoCalls) = Engine(Plan(("a", "routine", [], "")), new RunLeadership(Reviewer: POpus.Name));
+        var autoRun = await auto.RunAsync(Fresh(), ct);
+        Check(autoRun.Status == "Completed" && autoCalls.Single(c => c.Kind == "synthesis").Provider != POpus.Name && autoCalls.Where(c => c.Kind == "review").All(c => c.Provider == POpus.Name),
+            "The named reviewer does not write the answer; it reviews it");
+
         var plan = Plan(("a", "routine", [], ""), ("b", "routine", [], ""));
         var (engine, calls) = Engine(plan, new RunLeadership(LeadershipMode.LeadDirected, Lead: POpus.Name, Reviewer: PCodex.Name));
         var run = await engine.RunAsync(Fresh(), ct);
@@ -328,8 +366,22 @@ internal static class LeadershipChecks
         }, providers: [POpus, PQwen, PQwenBig, PCodex, PSonnet]);
         var run = await engine.RunAsync(Fresh(), ct);
         var step = run.Steps.Single();
+        Check(run.LeadNotes?.Single() == "a: Keep it short" && run.Notes is null, "The lead's pivot instructions are kept as the lead's guidance, not as the user's instructions");
         Check(calls.Count(c => c.Kind == "pivot" && c.Provider == POpus.Name) == 1 && pivotedTo.Length > 0 && step.Task.Status == "Done" && step.Assigned == pivotedTo &&
               run.Events.Any(e => e.Stage == "Pivot" && e.Detail.Contains("re-routed")), $"A failed task is re-routed once by the lead to an untried worker ({pivotedTo}) and then succeeds");
+
+        // Lead instructions that redaction shortens (a secret-looking token) no longer crash the run; the worker sees them labelled as the lead's.
+        var guided = "";
+        var pivotTo2 = "";
+        var (engine0, _) = Engine(Plan(("a", "routine", [], "")), new RunLeadership(LeadershipMode.LeadDirected, Lead: POpus.Name), (p, kind, prompt) =>
+        {
+            if (kind == "pivot") { pivotTo2 = FirstCandidate(prompt); return new AgentResult($"{{\"action\":\"retry\",\"worker\":\"{pivotTo2}\",\"instructions\":\"use password=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF and be brief\"}}", 5, 2); }
+            if (kind == "task" && p.Name == pivotTo2) { guided = prompt; return null; }
+            return kind == "task" ? throw new InvalidOperationException("worker crashed") : null;
+        }, providers: [POpus, PQwen, PQwenBig, PCodex, PSonnet]);
+        var run0 = await engine0.RunAsync(Fresh(), ct);
+        Check(run0.Status == "Completed" && guided.Contains("Guidance from the project's lead model") && !guided.Contains("Instructions the user added") && !guided.Contains("abcdefghijklmnop"),
+            "Redacted lead instructions do not crash the pivot, stay redacted, and reach the worker labelled as the lead's guidance");
 
         // Every worker keeps failing: the lead may pivot at most twice, then the run ends instead of looping.
         var (engine1, calls1) = Engine(Plan(("a", "routine", [], ""), ("b", "routine", [], ""), ("c", "routine", [], "")), new RunLeadership(LeadershipMode.LeadDirected, Lead: POpus.Name),

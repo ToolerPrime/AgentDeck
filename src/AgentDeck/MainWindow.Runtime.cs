@@ -211,6 +211,15 @@ public partial class MainWindow
     {
         if ((preparing || activeRun is not null) && !silentPrompt && Prompt.Text.Trim() is { Length: > 0 } waiting && !waiting.StartsWith('/'))
         {
+            // Steering a running project ("don't spend any more Claude usage") applies at the run's next step instead of waiting
+            // for the run to end; a task the message also carried waits in the queue as usual.
+            if (!preparing && liveObjectives.ContainsKey(project!.Id))
+            {
+                var clean = TextSafety.Clean(waiting);
+                var steer = ApplyOrchestrationIntent(clean);
+                if (steer.Stop) { ComposerStatus.Text = "Applied to the running project; it takes effect at its next step."; return; }
+                if (steer.Prompt != clean) waiting = steer.Prompt;
+            }
             queuedMessages.Add((project!.Id, TextSafety.Clean(waiting)));
             Prompt.Clear();
             ComposerStatus.Text = queuedMessages.Count == 1 ? "Queued. It sends when the agent finishes this step." : $"{queuedMessages.Count} messages queued. They send in order when the agent finishes.";

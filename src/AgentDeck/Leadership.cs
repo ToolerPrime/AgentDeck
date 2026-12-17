@@ -167,7 +167,12 @@ internal static partial class Leadership
             : !next.Stops(c.Family) && !(c.Cloud && next.Local == LocalPolicy.Strict) ? choice : null;
 
         var lead = Pick(d.Lead, LeadRole.Lead);
-        if (lead is not null) next = next with { Lead = lead.Choice, Mode = d.Mode is LeadershipMode.Advisor ? LeadershipMode.Advisor : LeadershipMode.LeadDirected };
+        if (lead is not null)
+            next = next with
+            {
+                Lead = lead.Choice, Mode = d.Mode is LeadershipMode.Advisor ? LeadershipMode.Advisor : LeadershipMode.LeadDirected,
+                Advisor = d.Mode is not LeadershipMode.Advisor && next.Advisor == lead.Choice ? null : next.Advisor, // it leads now, so it no longer advises
+            };
         var advisor = Pick(d.Advisor, LeadRole.Advisor);
         if (advisor is not null)
         {
@@ -183,7 +188,14 @@ internal static partial class Leadership
             if (picked.Length > 0) next = next with { Workers = picked };
         }
         var reviewer = Pick(d.Reviewer, LeadRole.Verifier);
-        if (reviewer is not null) next = next with { Reviewer = reviewer.Choice };
+        if (reviewer is not null && reviewer.Choice == next.Lead)
+            blockers.Add($"{reviewer.Label} leads this project, so it cannot also review its own answer. Name another reviewer, or change the lead first.");
+        else if (reviewer is not null) next = next with { Reviewer = reviewer.Choice };
+        if (lead is not null && next.Reviewer == lead.Choice)
+        {
+            blockers.Add($"{lead.Label} was the reviewer; it leads now, so AgentDeck picks an independent reviewer unless you name one.");
+            next = next with { Reviewer = null };
+        }
 
         // A stop or local-only rule also applies to roles chosen earlier: those roles fall back to automatic, and the user hears it.
         foreach (var (role, choice) in new[] { ("lead", next.Lead), ("advisor", next.Advisor), ("reviewer", next.Reviewer) })
@@ -218,7 +230,7 @@ internal static partial class Leadership
         var claude = named.Select(Find).OfType<ModelCandidate>().Where(c => c is { Harness: Agent.Claude, ModelId: not null } && Fits(c)).ToArray();
         if (claude.Length > 0 && list.Any(p => p.Agent == Agent.Claude))
         {
-            list.RemoveAll(p => p.Agent == Agent.Claude && p.CloudModel is null);
+            list.RemoveAll(p => p.Agent == Agent.Claude && p.CloudModel is null && !named.Contains(p.Name));
             list.AddRange(claude.Select(c => new ObjectiveProvider(Agent.Claude, c.Choice, null, c.ModelId)));
         }
         foreach (var name in named.Where(n => list.All(p => p.Name != n)))
@@ -229,7 +241,7 @@ internal static partial class Leadership
             ? Problem(c) ?? (policy.Stops(c.Family) ? $"you stopped {c.Family} for this project" : localOnly && c.Cloud ? "this project runs on local models only"
                 : !allowed(c.Harness) ? $"the {modeName} setting leaves it out" : $"{c.Label} is not available for project runs")
             : $"{name} is not installed or signed in";
-        var seats = new[] { ("lead", LeadRole.Lead, policy.Mode == LeadershipMode.Advisor ? null : policy.Lead),
+        var seats = new[] { (policy.Mode == LeadershipMode.Advisor ? "executor" : "lead", LeadRole.Lead, policy.Lead),
             ("advisor", LeadRole.Advisor, policy.Mode == LeadershipMode.Advisor ? policy.Advisor : null), ("reviewer", LeadRole.Verifier, policy.Reviewer) };
         foreach (var (seat, role, name) in seats)
             if (name is not null && list.All(p => p.Name != name))
