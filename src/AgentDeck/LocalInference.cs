@@ -29,7 +29,7 @@ internal static class LocalInference
             ? ExtraFolders.Prepend(ModelDirectory).Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists).SelectMany(folder => Directory.EnumerateFiles(folder, "*.gguf"))
                 .Where(path => !Path.GetFileName(path).StartsWith("mmproj", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-                .Select(path => new LocalModel($"GGUF · {Path.GetFileNameWithoutExtension(path)}", ["completion", "tools"], Bytes: new FileInfo(path).Length, Parameters: LocalServers.Size(Path.GetFileNameWithoutExtension(path)), ContextTokens: ManagedContext) { GgufPath = path })
+                .Select(path => new LocalModel($"GGUF · {Path.GetFileNameWithoutExtension(path)}", ["completion", "tools"], Bytes: new FileInfo(path).Length, Parameters: ParametersBillions(path), ContextTokens: AdvertisedContext(path)) { GgufPath = path })
                 .ToArray()
             : [];
 
@@ -56,14 +56,55 @@ internal static class LocalInference
     /// <summary>Context the managed server loads. Tool schemas alone take several thousand tokens, so chat and tool work share one size and one warm server.</summary>
     internal const int ManagedContext = 16384;
     internal const int MaxStartRetries = 2;
+    /// <summary>Model size in billions: the exact tensor count from the GGUF header, or the NB token in the file name when the header cannot be read.</summary>
+    internal static double ParametersBillions(string path) =>
+        GgufMetadata.ReadCached(path) is { ParameterCount: > 0 } meta ? Math.Round(meta.ParameterCount / 1e9, 1) : LocalServers.Size(Path.GetFileNameWithoutExtension(path));
+
+    /// <summary>The context routing may count on: the managed default, never above what the model was trained for.</summary>
+    internal static int AdvertisedContext(string path) =>
+        GgufMetadata.ReadCached(path)?.ContextLength is { } trained and > 0 ? (int)Math.Min(ManagedContext, trained) : ManagedContext;
+
+    /// <summary>A context size the user chose for the managed server; null lets the planner decide.</summary>
+    public static int? ContextOverride { get; set; }
+
     internal static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(10);
     private static readonly string[] FixedArgs = ["--parallel", "1", "--no-webui", "--no-slots", "--reasoning-budget", "0", "--jinja"];
 
     /// <summary>What decides whether a running server can be reused: the model file, the context size and the other launch arguments.</summary>
     internal sealed record ServerKey(string Model, int Context, string Args)
     {
-        public static ServerKey Of(string path, int context) =>
-            new(Path.GetFullPath(path).ToUpperInvariant(), context, string.Join(' ', FixedArgs));
+        public static ServerKey Of(string path, int context, string[]? planArgs = null) =>
+            new(Path.GetFullPath(path).ToUpperInvariant(), context, string.Join(' ', (planArgs ?? []).Concat(FixedArgs)));
+    }
+
+    /// <summary>Launch arguments the plan decides. With unmeasured GPU memory only the context is passed, as before the planner existed.
+    /// Spellings checked against llama.cpp b13097 common/arg.cpp: -c/--ctx-size N, -ngl/--gpu-layers N|auto|all, -b/--batch-size N,
+    /// -ctk/--cache-type-k and -ctv/--cache-type-v TYPE (q8_0 is allowed), -fa/--flash-attn on|off|auto (a quantized V cache needs it on).</summary>
+    internal static string[] PlanArgs(RuntimePlan plan)
+    {
+        var args = new List<string> { "--ctx-size", plan.ContextTokens.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        if (!plan.Measured) return [.. args];
+        args.AddRange(["--gpu-layers", plan.FullOffload ? "all" : (plan.GpuLayers ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        args.AddRange(["--batch-size", plan.BatchSize.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        if (plan.KvCacheType != "f16")
+            args.AddRange(["--cache-type-k", plan.KvCacheType, "--cache-type-v", plan.KvCacheType, "--flash-attn", "on"]);
+        return [.. args];
+    }
+
+    /// <summary>True when the server's own log says it ran out of memory while loading, so a smaller context is worth one more try.</summary>
+    internal static bool LooksLikeAllocationFailure(string? log) =>
+        !string.IsNullOrEmpty(log) && new[] { "out of memory", "failed to allocate", "unable to allocate", "ErrorOutOfDeviceMemory", "ErrorOutOfHostMemory", "cudaMalloc failed", "failed to create context", "failed to load model" }
+            .Any(marker => log.Contains(marker, StringComparison.OrdinalIgnoreCase));
+
+    private static (long? FreeVram, long FreeRam) FreeMemory() => OperatingSystem.IsWindows() ? FreeMemoryWindows() : (null, long.MaxValue / 2);
+
+    private static (long? FreeVram, long FreeRam) FreeMemoryWindows()
+    {
+        const double Gb = 1073741824d;
+        long? vram = null;
+        try { if (HardwareSampler.Vram() is { Free: >= 0 } v) vram = (long)(v.Free * Gb); } catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { }
+        var ram = ComputeHost.Memory().Available;
+        return (vram, ram > 0 ? (long)(ram * Gb) : long.MaxValue / 2);
     }
 
     /// <summary>True when a server that exited before it answered should be started again on a new port.</summary>
@@ -79,6 +120,14 @@ internal static class LocalInference
         public HttpClient Http { get; } = http;
         public ServerKey Key { get; } = key;
         public DateTime LastUsed { get; private set; } = DateTime.UtcNow;
+        public int? RequestedContext { get; init; }
+        private readonly StringBuilder errorTail = new();
+        /// <summary>The last few KB of the server's error output, kept only to tell an out-of-memory exit from other failures. Never logged.</summary>
+        public string ErrorTail { get { lock (errorTail) return errorTail.ToString(); } }
+        public void AppendError(string line)
+        {
+            lock (errorTail) { errorTail.AppendLine(line); if (errorTail.Length > 8192) errorTail.Remove(0, errorTail.Length - 4096); }
+        }
         public int Users => Volatile.Read(ref users);
         public bool Alive
         {
@@ -113,14 +162,15 @@ internal static class LocalInference
     {
         if (!File.Exists(ServerPath) || !File.Exists(path))
             throw new InvalidOperationException("The portable runtime or GGUF file is missing. Refresh local models.");
-        var key = ServerKey.Of(path, ManagedContext);
+        var modelKey = Path.GetFullPath(path).ToUpperInvariant();
         await StartGate.WaitAsync(ct);
         try
         {
-            if (current is { } running && running.Key == key && running.Alive)
+            // Free GPU memory shrinks once the server is loaded, so a running server is reused on model and override alone; replanning would restart it.
+            if (current is { } running && running.Key.Model == modelKey && running.RequestedContext == ContextOverride && running.Alive)
                 return running.Enter();
             Shutdown(force: true); // a different model or settings: the slot lease means no request is using the old server
-            var started = await StartAsync(path, key, ct);
+            var started = await StartAsync(path, ct);
             current = started;
             _ = WatchIdleAsync(started);
             return started.Enter();
@@ -128,19 +178,39 @@ internal static class LocalInference
         finally { StartGate.Release(); }
     }
 
-    private static async Task<ManagedServer> StartAsync(string path, ServerKey key, CancellationToken ct)
+    private static async Task<ManagedServer> StartAsync(string path, CancellationToken ct)
     {
+        var meta = GgufMetadata.ReadCached(path);
+        var fileBytes = new FileInfo(path).Length;
+        var (freeVram, freeRam) = FreeMemory();
+        var requested = ContextOverride;
+        var plan = RuntimePlanner.Plan(meta, fileBytes, freeVram, freeRam, requested);
+        if (!plan.Fits)
+            throw new InvalidOperationException("This model does not fit in memory: " + plan.Reason);
+        var smallerTried = false;
         for (var attempt = 0; ; attempt++)
         {
-            var server = Launch(path, key);
+            var args = PlanArgs(plan);
+            var key = ServerKey.Of(path, plan.ContextTokens, args);
+            var server = Launch(path, key, args, requested);
             try
             {
                 await WaitUntilReadyAsync(server.Proc, server.Http, ct);
                 return server;
             }
-            catch (ServerExitedException) when (ShouldRetryStart(attempt, true) && !ct.IsCancellationRequested)
+            catch (ServerExitedException) when (!ct.IsCancellationRequested)
             {
-                server.Kill(); // most often the port was taken between ReservePort and the launch
+                try { if (server.Proc.WaitForExit(2000)) server.Proc.WaitForExit(); } catch (InvalidOperationException) { } // lets the error output drain
+                var oom = LooksLikeAllocationFailure(server.ErrorTail);
+                server.Kill();
+                if (oom && !smallerTried && RuntimePlanner.Smaller(plan, meta, fileBytes, freeVram, freeRam, requested) is { Fits: true } smaller)
+                {
+                    smallerTried = true; // one smaller plan only, no loop
+                    plan = smaller;
+                    attempt = -1;
+                    continue;
+                }
+                if (!ShouldRetryStart(attempt, true)) throw; // most often the port was taken between ReservePort and the launch
             }
             catch
             {
@@ -150,7 +220,7 @@ internal static class LocalInference
         }
     }
 
-    private static ManagedServer Launch(string path, ServerKey key)
+    private static ManagedServer Launch(string path, ServerKey key, string[] planArgs, int? requested)
     {
         var apiKey = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         var port = ReservePort();
@@ -158,16 +228,18 @@ internal static class LocalInference
         {
             UseShellExecute = false,
             CreateNoWindow = true,
+            RedirectStandardError = true,
             WorkingDirectory = Path.GetDirectoryName(ServerPath)!
         };
         foreach (var variable in start.Environment.Keys.Where(name => name.StartsWith("LLAMA_", StringComparison.OrdinalIgnoreCase)).ToArray())
             start.Environment.Remove(variable);
         start.Environment["LLAMA_API_KEY"] = apiKey;
         foreach (var arg in new[] { "--host", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "--model", path, "--ctx-size", key.Context.ToString(System.Globalization.CultureInfo.InvariantCulture) }.Concat(FixedArgs))
+            "--model", path }.Concat(planArgs).Concat(FixedArgs))
             start.ArgumentList.Add(arg);
 
         var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start llama.cpp.");
+        ProcessJob.Assign(process); // a failed assignment is not a failed start
         try
         {
             var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
@@ -176,7 +248,10 @@ internal static class LocalInference
                 Timeout = Timeout.InfiniteTimeSpan
             };
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-            return new ManagedServer(process, http, key);
+            var server = new ManagedServer(process, http, key) { RequestedContext = requested };
+            process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) server.AppendError(line); };
+            process.BeginErrorReadLine();
+            return server;
         }
         catch
         {
