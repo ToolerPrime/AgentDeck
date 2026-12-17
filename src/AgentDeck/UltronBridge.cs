@@ -36,8 +36,18 @@ internal sealed class UltronBridge(UltronPick[] picks, string workspace) : IDisp
                 items = new
                 {
                     type = "object",
-                    properties = new { name = new { type = "string" }, arguments = new { type = "string" } },
-                    required = new[] { "name", "arguments" },
+                    // Arguments as key/value pairs of plain strings: a script or a long text is one string, not JSON escaped inside a JSON string,
+                    // which models got wrong often enough that the call arrived empty ("script is required").
+                    properties = new
+                    {
+                        name = new { type = "string" },
+                        args = new
+                        {
+                            type = "array",
+                            items = new { type = "object", properties = new { key = new { type = "string" }, value = new { type = "string" } }, required = new[] { "key", "value" }, additionalProperties = false },
+                        },
+                    },
+                    required = new[] { "name", "args" },
                     additionalProperties = false,
                 },
             },
@@ -86,7 +96,7 @@ internal sealed class UltronBridge(UltronPick[] picks, string workspace) : IDisp
             {
                 var result = pick.Agent == Agent.Codex ? await CodexAsync(pick, prompt, ct) : await ClaudeAsync(pick, prompt, ct);
                 if (!reported) { reported = true; AgentActivity.Report(ActivityKind.Connector, "Ultron is thinking with " + Using); }
-                return (Parse(result.Text), result.InputTokens, result.OutputTokens);
+                return (Parse(result.Text, tools), result.InputTokens, result.OutputTokens);
             }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception && current + 1 < picks.Length)
             {
@@ -136,7 +146,7 @@ internal sealed class UltronBridge(UltronPick[] picks, string workspace) : IDisp
     internal static string? ChooseModel(string[] preferred, string[] offered) => preferred.FirstOrDefault(p => offered.Contains(p, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Reads the model's JSON reply. Anything that is not the expected object is taken as a plain answer, never as a tool call.</summary>
-    internal static JsonObject Parse(string text)
+    internal static JsonObject Parse(string text, JsonElement tools = default)
     {
         JsonObject? reply = null;
         try { reply = JsonNode.Parse(Coordinator.UnwrapJson(text)) as JsonObject; } catch (JsonException) { }
@@ -146,7 +156,7 @@ internal sealed class UltronBridge(UltronPick[] picks, string workspace) : IDisp
         foreach (var call in reply["tool_calls"] as JsonArray ?? [])
         {
             if (call is not JsonObject c || c["name"]?.GetValue<string>() is not { Length: > 0 } name) continue;
-            var arguments = c["arguments"] switch
+            var arguments = c["args"] is JsonArray pairs ? Arguments(pairs, ParameterTypes(tools, name)) : c["arguments"] switch
             {
                 JsonValue v when v.TryGetValue<string>(out var s) => string.IsNullOrWhiteSpace(s) ? "{}" : s,
                 JsonObject o => o.ToJsonString(),
@@ -159,6 +169,35 @@ internal sealed class UltronBridge(UltronPick[] picks, string workspace) : IDisp
         return message;
     }
 
+    /// <summary>The parameter types a tool declares (name to JSON type), so "5" becomes 5 for an integer and stays "5" for a string.</summary>
+    private static Dictionary<string, string> ParameterTypes(JsonElement tools, string name)
+    {
+        var types = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (tools.ValueKind != JsonValueKind.Array) return types;
+        foreach (var tool in tools.EnumerateArray())
+        {
+            var fn = tool.TryGetProperty("function", out var f) ? f : tool;
+            if (!fn.TryGetProperty("name", out var n) || n.GetString() != name || !fn.TryGetProperty("parameters", out var schema) || !schema.TryGetProperty("properties", out var props) || props.ValueKind != JsonValueKind.Object) continue;
+            foreach (var prop in props.EnumerateObject())
+                types[prop.Name] = prop.Value.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString()! : "";
+        }
+        return types;
+    }
+
+    private static string Arguments(JsonArray pairs, Dictionary<string, string> types)
+    {
+        var args = new JsonObject();
+        foreach (var pair in pairs.OfType<JsonObject>())
+        {
+            if (pair["key"]?.GetValue<string>() is not { Length: > 0 } key || args.ContainsKey(key)) continue;
+            var value = pair["value"]?.ToString() ?? "";
+            JsonNode? typed = null;
+            if (types.GetValueOrDefault(key) is not "string") try { typed = JsonNode.Parse(value); } catch (JsonException) { }
+            args[key] = typed is JsonValue or JsonObject or JsonArray ? typed : JsonValue.Create(value);
+        }
+        return args.ToJsonString();
+    }
+
     /// <summary>The whole turn as text: what the model is, the reply format, Ultron's tools, then the conversation with every tool call and result.</summary>
     internal static string Prompt(JsonElement messages, JsonElement tools)
     {
@@ -166,8 +205,9 @@ internal sealed class UltronBridge(UltronPick[] picks, string workspace) : IDisp
         text.AppendLine("You are the language model behind Ultron, the user's assistant agent inside AgentDeck on their Windows PC. You cannot act yourself here: "
             + "AgentDeck runs the tools listed below when you ask for them, and sends you their results in the next turn.");
         text.AppendLine();
-        text.AppendLine("Reply with exactly one JSON object: {\"content\": string, \"tool_calls\": [{\"name\": string, \"arguments\": string}]}.");
-        text.AppendLine("- To act, put one or more calls in tool_calls. \"arguments\" is the tool's arguments as a JSON object encoded in a string, for example \"{\\\"query\\\": \\\"weather in Denver\\\"}\". Leave content empty or write one short line.");
+        text.AppendLine("Reply with exactly one JSON object: {\"content\": string, \"tool_calls\": [{\"name\": string, \"args\": [{\"key\": string, \"value\": string}]}]}.");
+        text.AppendLine("- To act, put one or more calls in tool_calls. \"args\" lists each argument as a key and its value written as plain text, for example "
+            + "{\"name\": \"web_search\", \"args\": [{\"key\": \"query\", \"value\": \"weather in Denver\"}]}. A script or long text is one value. Numbers and true/false are written as text too. Leave content empty or write one short line.");
         text.AppendLine("- To answer the user, write the answer in content and leave tool_calls empty.");
         text.AppendLine("- Only call tools from the list. Never say something was done unless a tool result in the conversation says so.");
         text.AppendLine();

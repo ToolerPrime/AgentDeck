@@ -36,9 +36,10 @@ public partial class MainWindow
         Directory.CreateDirectory(folder);
         var core = (await OpenBrowserForAgentAsync()).CoreWebView2;
         var started = new TaskCompletionSource<CoreWebView2DownloadOperation?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var seen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); // the site started a file; the user may still be deciding
         void Starting(object? sender, CoreWebView2DownloadStartingEventArgs e)
         {
-            if (started.Task.IsCompleted) return; // only the first download belongs to this call
+            if (!seen.TrySetResult()) return; // only the first download belongs to this call
             var operation = e.DownloadOperation;
             var target = DownloadPath(folder, e.ResultFilePath);
             var size = operation.TotalBytesToReceive is > 0 and var total ? $" ({total / 1048576d:0.#} MB)" : "";
@@ -71,9 +72,17 @@ public partial class MainWindow
                     "if(!el)return 'none';el.click();return 'clicked'})(" + JsonSerializer.Serialize(click) + ")");
                 if (clicked.Contains("none")) return $"Error: no element matching \"{click}\" on {core.Source}. Use browser_read to find the link.";
             }
-            if (await Task.WhenAny(started.Task, Task.Delay(TimeSpan.FromSeconds(30))) != started.Task)
-                return $"Error: no download started within 30 seconds. The page is {core.DocumentTitle} at {core.Source}; it may need another click or a sign-in.";
-            var download = await started.Task;
+            // Wait for the site to start a file: up to 30 seconds (download pages count down first), but a click that only opened the next
+            // page ("Manual download" leads to "Slow download") is reported after 10 seconds so the agent clicks on instead of waiting.
+            var before = core.Source;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (!seen.Task.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(30) && !(click is not null && core.Source != before && clock.Elapsed > TimeSpan.FromSeconds(10)))
+                await Task.WhenAny(seen.Task, Task.Delay(500));
+            if (!seen.Task.IsCompleted)
+                return core.Source != before
+                    ? $"No file yet: the click opened another page, {core.DocumentTitle} at {core.Source}. Read it and call browser_download again with the button that downloads (for example \"Slow download\"). A countdown on the page is fine; browser_download waits for it."
+                    : $"Error: no download started within 30 seconds. The page is {core.DocumentTitle} at {core.Source}; it may need another click or a sign-in.";
+            var download = await started.Task; // the approval card, if any, is not on the 30 second clock
             if (download is null) return "Error: the user declined this download.";
             var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             void Changed(object? s, object e) { if (download.State != CoreWebView2DownloadState.InProgress) finished.TrySetResult(); }

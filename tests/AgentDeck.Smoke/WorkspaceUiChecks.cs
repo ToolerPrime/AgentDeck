@@ -313,7 +313,10 @@ internal static class WorkspaceUiChecks
                     System.Net.HttpListenerContext context;
                     try { context = await server.GetContextAsync(); } catch { return; }
                     var file = context.Request.Url!.AbsolutePath.EndsWith(".bin");
-                    var body = file ? payload : System.Text.Encoding.UTF8.GetBytes("<!doctype html><title>Releases</title><a href=\"/tool.bin\">Download installer</a>");
+                    var body = file ? payload : System.Text.Encoding.UTF8.GetBytes(context.Request.Url!.AbsolutePath == "/manual"
+                        // A mod-site download page: the file starts a few seconds after the button, from a script, not a link.
+                        ? "<!doctype html><title>Files</title><button onclick=\"setTimeout(()=>location.href='/tool.bin',3000)\">Slow download</button>"
+                        : "<!doctype html><title>Releases</title><a href=\"/tool.bin\">Download installer</a> <a href=\"/manual\">Manual download</a>");
                     context.Response.ContentType = file ? "application/octet-stream" : "text/html";
                     if (file) context.Response.AddHeader("Content-Disposition", "attachment; filename=\"..\\..\\tool.bin\"");
                     await context.Response.OutputStream.WriteAsync(body);
@@ -332,6 +335,15 @@ internal static class WorkspaceUiChecks
                 "browser_download clicks a link by its text and never overwrites an earlier file");
             var declined = await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/tool.bin", null, _ => Task.FromResult(false), TimeSpan.FromSeconds(30), saved);
             Require(declined.StartsWith("Error: the user declined") && Directory.GetFiles(saved).Length == 2, "A declined download saves nothing");
+            await (await BrowserDriver.Open!()).CoreWebView2.ExecuteScriptAsync($"location.href='http://127.0.0.1:{port}/'");
+            await Task.Delay(1500);
+            var hop = System.Diagnostics.Stopwatch.StartNew();
+            var next = await window.BrowserDownloadAsync(null, "Manual download", _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved);
+            Require(next.StartsWith("No file yet: the click opened another page") && next.Contains("/manual") && hop.Elapsed < TimeSpan.FromSeconds(20),
+                "A click that only opens the next download page says so quickly instead of failing after the full wait");
+            var slow = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync(null, "Slow download", async _ => { await Task.Delay(TimeSpan.FromSeconds(2)); return true; }, TimeSpan.FromSeconds(30), saved)).RootElement;
+            Require(slow.GetProperty("saved").GetString() is { } third && File.ReadAllBytes(third).SequenceEqual(payload),
+                "A countdown button that starts the file from a script is downloaded, with the approval time off the start clock");
             server.Stop();
         }
 

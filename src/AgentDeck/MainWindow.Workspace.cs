@@ -433,7 +433,9 @@ public partial class MainWindow
                 if (Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == WorkspaceSession.Current.Value?.AgentId)) == Approvals.ReadOnly)
                     return "Error: this agent is read only, so it cannot download files.";
                 async Task<bool> Approve(string question) => (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan")).Ok;
-                return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)));
+                var saved = await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)));
+                if (saved.StartsWith("{\"saved\"", StringComparison.Ordinal)) downloadVerified = true; // completed in WebView2, hashed on disk
+                return saved;
             }
             case "browser_read":
             {

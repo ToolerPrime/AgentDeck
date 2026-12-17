@@ -69,6 +69,10 @@ internal static class UltronChecks
         var parsed = UltronBridge.Parse("""Sure: {"content":"","tool_calls":[{"name":"web_search","arguments":"{\"query\":\"x\"}"},{"name":"","arguments":"{}"}]}""");
         Check(parsed["tool_calls"] is System.Text.Json.Nodes.JsonArray { Count: 1 } calls && calls[0]!["function"]!["name"]!.ToString() == "web_search" && calls[0]!["function"]!["arguments"]!.ToString() == """{"query":"x"}""",
             "A bridged reply becomes OpenAI-style tool calls, and a nameless call is dropped");
+        var tools = System.Text.Json.JsonDocument.Parse("""[{"type":"function","function":{"name":"browser_download","parameters":{"type":"object","properties":{"click":{"type":"string"},"timeout_seconds":{"type":"integer"}}}}}]""").RootElement;
+        var pairs = UltronBridge.Parse("""{"content":"","tool_calls":[{"name":"browser_download","args":[{"key":"click","value":"Slow \"download\" 300"},{"key":"timeout_seconds","value":"600"}]}]}""", tools);
+        Check(System.Text.Json.Nodes.JsonNode.Parse(pairs["tool_calls"]![0]!["function"]!["arguments"]!.ToString()) is System.Text.Json.Nodes.JsonObject a && a["click"]!.GetValue<string>() == "Slow \"download\" 300" && a["timeout_seconds"]!.GetValue<int>() == 600,
+            "Key/value arguments reach the tool intact: a text stays text (quotes and all) and an integer becomes a number");
         Check(UltronBridge.Parse("Just text, no JSON.") is var plain && plain["content"]!.ToString() == "Just text, no JSON." && plain["tool_calls"] is null, "A reply that is not the JSON object is a plain answer, never a tool call");
         using (var turn = System.Text.Json.JsonDocument.Parse("""{"m":[{"role":"system","content":"S"},{"role":"user","content":"U"},{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"get_weather","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"sunny"}],"t":[{"type":"function","function":{"name":"get_weather","description":"Weather","parameters":{"type":"object"}}}]}"""))
         {

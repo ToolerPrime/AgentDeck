@@ -92,6 +92,8 @@ def main():
     check(len(seen) == 1 and ev[-1]["text"].count("Hola") == 1, "a closing 'let me know' does not make the model answer twice")
     ev = run("say hi", "Let me do that.", "Hi!")
     check(len(seen) == 2, "an announced action is still pushed to happen")
+    ev = run("check startup twenty times", *[("startup_apps", {})] * 20, "Done.")
+    check(ev[-1]["text"] == "Done." and len([e for e in ev if e.get("phase") == "end"]) == 20, "a long task gets more than upstream's 12 tool rounds")
     ev = run("which apps start with windows", ("startup_apps", {}), "Those.")
     check([e["ok"] for e in ev if e.get("phase") == "end"] == [True], "startup apps are listed")
 
