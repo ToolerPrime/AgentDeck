@@ -263,8 +263,13 @@ internal static class LocalInference
     }
 
     /// <summary>The tool-calling step for this model: llama.cpp for a managed GGUF, the local server's, or Ollama's.</summary>
-    internal static Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>> ChatFor(LocalModel model) =>
-        model.GgufPath is not null ? ToolChatAsync : model.Server is not null ? LocalServers.ToolChatAsync : OllamaClient.ChatAsync;
+    internal static Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>> ChatFor(LocalModel model)
+    {
+        // Separate returns so each method group converts to the declared delegate type (OllamaClient.ChatAsync names its tuple fields).
+        if (model.GgufPath is not null) return ToolChatAsync;
+        if (model.Server is not null) return LocalServers.ToolChatAsync;
+        return OllamaClient.ChatAsync;
+    }
 
     private static int ReservePort()
     {
