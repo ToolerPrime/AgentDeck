@@ -48,8 +48,9 @@ internal sealed record OrchestrationDirective(
     bool Revert = false,            // "go back to automatic"
     bool Headroom = false,          // "I've got plenty of Claude usage left": a preference, never a measured quota
     DirectiveScope Scope = DirectiveScope.Project,
-    string Task = "",               // the work to run after applying, if the message also carried a task
-    string[]? Allow = null);        // provider families to allow again (Mission Control); never from untrusted text
+    string Task = "",               // new work to run after applying, if the message also carried some; never a piece of a consumed clause
+    string[]? Allow = null,         // provider families to allow again (Mission Control); never from untrusted text
+    string ReviewOf = "");          // with Reviewer: what to review ("what Claude wrote", "the parser changes"); empty means the latest answer
 
 /// <summary>A project's leadership policy, saved per project family under project-lead:{family}.</summary>
 internal sealed record ProjectLeadership(
