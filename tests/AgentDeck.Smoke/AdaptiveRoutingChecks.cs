@@ -30,6 +30,8 @@ internal static class AdaptiveRoutingChecks
         Check(stats.Count("worker", "text", now) == (2, 0) && stats.Unverified("worker", "text", now) == 0, "Plain text answers cannot be verified, so they keep counting as before");
         stats.Add(new RouteOutcome(now, "worker", "download", true, false, FailureKind.None, 1, null));
         Check(!stats.Rested("worker", "download", now) && stats.Count("worker", "download", now) == (0, 0), "An unverified download is not a success and does not end a rest");
+        stats.Add(new RouteOutcome(now, nameof(Agent.Codex), "terminal", true, false, FailureKind.None, 1, null));
+        Check(stats.Count(nameof(Agent.Codex), "terminal", now) == (1, 0), "A cloud CLI's completion still counts: it works with its own tools, which AgentDeck cannot see");
         var history = Enumerable.Range(0, 40).Select(i => new RouteOutcome(now.AddMinutes(i), "worker", "files", true, i % 2 == 0, FailureKind.None, 1, null)).ToArray();
         Check(PolicyGate.Evaluate(RoutePolicy.Default, history, now).HeldOut == 5, "The learning gate leaves unverified tool-task completions out of its held-out results");
     }
