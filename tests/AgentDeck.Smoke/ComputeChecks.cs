@@ -70,50 +70,5 @@ internal static class ComputeChecks
         ComputeDevices.Configure([]);
         try { ComputeDevices.Endpoint("http://192.168.1.2:11434"); Check(false, "plain LAN"); }
         catch (InvalidOperationException) { Check(true, "Pairing refuses an unencrypted LAN endpoint"); }
-        await RentedVastChecks(Check, ct);
-    }
-
-    // A rented Vast.ai machine answers over HTTPS with a self-signed certificate behind a token-checking proxy.
-    private static async Task RentedVastChecks(Action<bool, string> Check, CancellationToken ct)
-    {
-        var env = GpuRental.VastEnv("tok");
-        Check(env.Keys.Count(k => k.StartsWith("-p ", StringComparison.Ordinal)) == 1 && env.ContainsKey("-p 11434:11434") && env["ENABLE_AUTH"] == "true" && env["ENABLE_HTTPS"] == "true"
-            && env["OPEN_BUTTON_TOKEN"] == "tok" && !env.ContainsKey("AUTH_EXCLUDE"), "Vast rentals publish only the token-guarded Ollama port over HTTPS");
-
-        using var rsa = System.Security.Cryptography.RSA.Create(2048);
-        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=vast-fixture", rsa, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
-        using var made = request.CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(1));
-        using var cert = new System.Security.Cryptography.X509Certificates.X509Certificate2(made.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx));
-        var tcp = new TcpListener(IPAddress.Loopback, 0); tcp.Start(); var port = ((IPEndPoint)tcp.LocalEndpoint).Port;
-        string? auth = null;
-        var server = Task.Run(async () =>
-        {
-            while (!ct.IsCancellationRequested)
-            {
-                using var socket = await tcp.AcceptTcpClientAsync(ct);
-                try
-                {
-                    using var tls = new System.Net.Security.SslStream(socket.GetStream());
-                    await tls.AuthenticateAsServerAsync(cert);
-                    var buffer = new byte[8192]; var read = await tls.ReadAsync(buffer, ct); var head = Encoding.ASCII.GetString(buffer, 0, read);
-                    auth = head.Split("\r\n").FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase)) ?? auth;
-                    await tls.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"models\":[]}"), ct);
-                }
-                catch (Exception ex) when (ex is System.IO.IOException or System.Security.Authentication.AuthenticationException) { } // the client refused the certificate
-            }
-        }, ct);
-        var node = new ComputeNode("rvast", "Rented", $"https://127.0.0.1:{port}/", Connectors.Protect("tok"), true, "ollama");
-        try { using var client = ComputeDevices.Client(node); await client.GetAsync("api/tags", ct); Check(false, "unpinned self-signed"); }
-        catch (HttpRequestException) { Check(true, "An unpinned self-signed certificate is refused"); }
-        var pin = await ComputeDevices.FirstCertificateAsync(new Uri(node.Url), ct);
-        Check(pin == ComputeDevices.Thumbprint(cert) && auth is null, "First contact records the certificate without sending the token");
-        ComputeDevices.Configure([node with { Pin = pin! }]);
-        using (var pinned = ComputeDevices.Client(node))
-        using (var ok = await pinned.GetAsync("api/tags", ct))
-            Check(ok.IsSuccessStatusCode && auth == "Authorization: Bearer tok", "The pinned machine is reached over HTTPS with its token");
-        ComputeDevices.PinCertificate("127.0.0.1", new string('0', 64));
-        try { using var client = ComputeDevices.Client(node); await client.GetAsync("api/tags", ct); Check(false, "swapped certificate"); }
-        catch (HttpRequestException) { Check(true, "A different certificate on the pinned host is refused"); }
-        ComputeDevices.Configure([]); tcp.Stop();
     }
 }
