@@ -50,12 +50,12 @@ internal static class WorkspaceUiChecks
         Require(LimitHandoff.IsUsageLimit("You have hit your usage limit") && !LimitHandoff.IsUsageLimit("file not found") && ModelBadges.Find("Claude Opus") is null && Brand.Slug("Claude Opus") == "claude" && ModelBadges.Find("Codex") is null && new LocalModel("GGUF · x", ["completion"]) { GgufPath = "x.gguf" }.GgufPath is not null, "Usage-limit handoff, real Claude/Codex marks and GGUF models are wired in");
         Require(MainWindow.RankSkills([new Capability("video-editing", "Cut and caption videos", "Claude", "skill", "Portable", "a", "", ""), new Capability("seo-audit", "Audit a site", "Claude", "skill", "Portable", "b", "", "")], "edit my video")[0].Name == "video-editing" && SkillStack.All.Length >= 8, "Skill search ranks by what you want to do and stacks are defined");
         {
-            // Tour: every missing engine has a clickable Get it button (Hermes opens AgentDeck's own installer) and the last step offers every theme.
+            // Tour: every missing engine has a clickable Get it button (Hermes, optional, opens AgentDeck's own installer) and the last step offers every theme.
             var tour = window.TourSteps();
             var preflight = (Panel)tour[1].Extra!()!;
             var states = preflight.Children.OfType<DockPanel>().Select(row => row.Children[0]).ToList();
             Require(states.Count == 7 && states.All(state => state is Button { Content: "Get it" or "Set up" } or TextBlock { Text: "Ready" }), "Tour engine rows are Ready or a clickable button");
-            Require(tour[1].Ready is not null && tour.Count(step => step.Ready is not null) == 1 && states[^1] is Button { Content: "Set up" } or TextBlock, "Hermes is the one required tour step and sets up in place");
+            Require(tour[1].Ready is not null && tour.Count(step => step.Ready is not null) == 1 && states[^1] is Button { Content: "Set up" } or TextBlock, "The engines tour step is the one gated step (any engine unlocks it) and Hermes sets up in place");
             Require(preflight.Children.OfType<DockPanel>().All(row => row.MinHeight == 36 && row.Children[0] is not Button { Margin.Bottom: > 0 } && (row.Children[0] is not TextBlock label || label.Foreground == ((System.Windows.Shapes.Ellipse)row.Children[1]).Fill)), "Tour engine rows stand the same height and every Ready label matches its dot");
             var themes = (WrapPanel)((ScrollViewer)tour[^1].Extra!()!).Content;
             Require(themes.Children.Count == Appearance.Themes.Length, "Tour offers every theme");

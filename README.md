@@ -7,7 +7,7 @@
 
 **Website:** https://agentdeck-preview.pages.dev
 
-**Easy install:** click **Download for Windows** and run `AgentDeck-Setup.exe`. It installs for your Windows account (no admin), adds Start menu and desktop shortcuts, and opens AgentDeck when it finishes. Right-click either shortcut to pin it to the taskbar. If Windows SmartScreen says it protected your PC, click **More info**, then **Run anyway**. Run the installer again to update. Install Codex, Claude Code, Ollama, and Git separately for the providers you want.
+**Easy install:** click **Download for Windows** and run `AgentDeck-Setup.exe`. It installs for your Windows account (no admin), adds Start menu and desktop shortcuts, and opens AgentDeck when it finishes. Right-click either shortcut to pin it to the taskbar. If Windows SmartScreen says it protected your PC, click **More info**, then **Run anyway**. Run the installer again to update. Source installs (`scripts/install.ps1`) add only the pinned llama.cpp runtime; pass `-WithOllama` or `-WithHermes` (runs Hermes's unpinned remote installer) to add those. Install Codex, Claude Code, Ollama, and Git separately for the providers you want.
 
 To build the installer from a checkout (needs the .NET 8 SDK and Inno Setup 6), run `./scripts/Build-Installer.ps1`.
 
