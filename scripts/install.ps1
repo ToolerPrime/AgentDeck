@@ -1,19 +1,96 @@
 # Publishes AgentDeck as one exe, installs it for this user, and adds Start menu and desktop shortcuts.
 # Data stays in %LOCALAPPDATA%\AgentDeck. Run again to update.
 # Ollama and Hermes are opt-in: -WithOllama installs Ollama with winget; -WithHermes runs Hermes's own unpinned remote installer.
-param([switch]$SkipEngines, [switch]$WithOllama, [switch]$WithHermes)
+# Provenance: refuses a dirty git tree (-AllowDirty overrides), backs up the installed program and AgentDeck's data to
+# %LOCALAPPDATA%\AgentDeck\backups\<timestamp> first, stops (never kills) if AgentDeck is running unless -CloseRunning, and
+# checks that the installed exe reports the commit it was built from.
+param([switch]$SkipEngines, [switch]$WithOllama, [switch]$WithHermes, [switch]$AllowDirty, [switch]$CloseRunning)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $target = Join-Path $env:LOCALAPPDATA 'Programs\AgentDeck'
+$data = Join-Path $env:LOCALAPPDATA 'AgentDeck'
+
+# (a) Source commit. The installed binary must map to a commit that can be pushed and reviewed.
+$commit = 'unknown'
+if (Get-Command git -ErrorAction SilentlyContinue) {
+  $head = (git -C $root rev-parse HEAD 2>$null)
+  if ($LASTEXITCODE -eq 0 -and $head -match '^[0-9a-f]{40}$') {
+    $commit = $head
+    $dirty = @(git -C $root status --porcelain 2>$null)
+    if ($dirty.Count -gt 0 -and -not $AllowDirty) {
+      throw "The working tree has $($dirty.Count) uncommitted change(s), so the installed build could not be traced to a commit. Commit (and push) them, or pass -AllowDirty to install anyway. Nothing was changed."
+    }
+    if ($dirty.Count -gt 0) { Write-Warning "-AllowDirty: installing a build with $($dirty.Count) uncommitted change(s); it will not match commit $commit exactly." }
+  }
+}
+if ($commit -eq 'unknown' -and -not $AllowDirty) { throw 'Could not read the git commit (git missing or not a checkout), so the build cannot be traced. Pass -AllowDirty to install anyway. Nothing was changed.' }
+Write-Output "Source commit: $commit"
+
+# (c) A running AgentDeck is never killed by surprise. Checked before the slow publish so the answer comes fast.
+$running = @(Get-Process AgentDeck -ErrorAction SilentlyContinue)
+if ($running.Count -gt 0 -and -not $CloseRunning) {
+  throw 'AgentDeck is running. Close it (File > Exit, or the window close button) and run this again, or run this with -CloseRunning to ask it to close gracefully first. Nothing was changed.'
+}
 dotnet publish (Join-Path $root 'src\AgentDeck') -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o (Join-Path $root 'publish')
 if ($LASTEXITCODE -ne 0) { throw 'Build failed; the installed AgentDeck was not changed.' }
 # AgentDeck's own llama.cpp runtime runs .gguf files from %LOCALAPPDATA%\AgentDeck\models without Ollama.
 if (-not $SkipEngines) { try { & (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1') } catch { Write-Warning "Local GGUF runtime not installed: $_" } }
+# -CloseRunning: ask the window to close and give it time to save, and only then stop what is left.
 # /T takes Jarvis's voice server down with it; left running, it locks the voice file and the copy below fails.
-Get-Process AgentDeck -ErrorAction SilentlyContinue | ForEach-Object { taskkill /F /T /PID $_.Id | Out-Null; $_.WaitForExit(10000) }
+foreach ($process in @(Get-Process AgentDeck -ErrorAction SilentlyContinue)) {
+  Write-Output "Asking AgentDeck (pid $($process.Id)) to close..."
+  [void]$process.CloseMainWindow()
+  if (-not $process.WaitForExit(30000)) {
+    Write-Warning "AgentDeck (pid $($process.Id)) did not close within 30 seconds; stopping it."
+    taskkill /F /T /PID $process.Id | Out-Null
+    [void]$process.WaitForExit(10000)
+  }
+}
 # A voice server orphaned by an earlier AgentDeck (it ran from the install folder) would still lock the voice file.
 Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$target\Voice\*" } | ForEach-Object { taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
+# (b) Back up before replacing anything. Copies only (never moves). Credentials are copied exactly as stored (DPAPI-protected), not exported or decrypted.
+# Model files and large caches are skipped by folder, extension and size: models and runtime can be re-fetched, and the backup should stay small.
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backup = Join-Path $data "backups\$stamp"
+$skipDirs = @('backups', 'models', 'runtime', 'cache', 'caches', 'node_modules')
+$skipExt = @('.gguf', '.safetensors', '.onnx', '.bin', '.pt', '.ckpt', '.npy', '.zip')
+$skipOver = 200MB
+$skipped = New-Object System.Collections.Generic.List[string]
+function Copy-Backup([string]$From, [string]$To, [bool]$Filter) {
+  if (-not (Test-Path -LiteralPath $From)) { return 0 }
+  New-Item -ItemType Directory -Force $To | Out-Null
+  $prefix = (Resolve-Path -LiteralPath $From).Path.TrimEnd('\') + '\'
+  $count = 0
+  foreach ($file in Get-ChildItem -LiteralPath $From -Recurse -File -Force -ErrorAction SilentlyContinue) {
+    $relative = $file.FullName.Substring($prefix.Length)
+    if ($Filter) {
+      $top = $relative.Split('\')[0]
+      if (($relative.Contains('\') -and $skipDirs -contains $top) -or $skipExt -contains $file.Extension.ToLowerInvariant() -or $file.Length -gt $skipOver) { $skipped.Add($relative); continue }
+    }
+    $destination = Join-Path $To $relative
+    New-Item -ItemType Directory -Force (Split-Path $destination -Parent) | Out-Null
+    Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
+    $count++
+  }
+  return $count
+}
+$programCount = Copy-Backup $target (Join-Path $backup 'Program') $false
+$dataCount = Copy-Backup $data (Join-Path $backup 'Data') $true
+if ($programCount + $dataCount -gt 0 -or $skipped.Count -gt 0) {
+  New-Item -ItemType Directory -Force $backup | Out-Null
+  if ($skipped.Count -gt 0) { $skipped | Set-Content (Join-Path $backup 'SKIPPED.txt') }
+  $restore = @(
+    "# Restores the program and AgentDeck's data from this backup. Close AgentDeck first. Files in the backup overwrite the current ones; nothing else is deleted.",
+    "if (Get-Process AgentDeck -ErrorAction SilentlyContinue) { throw 'Close AgentDeck first.' }",
+    "`$here = Split-Path `$MyInvocation.MyCommand.Path -Parent",
+    "if (Test-Path (Join-Path `$here 'Program')) { Copy-Item (Join-Path `$here 'Program\*') '$target' -Recurse -Force }",
+    "if (Test-Path (Join-Path `$here 'Data')) { Copy-Item (Join-Path `$here 'Data\*') '$data' -Recurse -Force }",
+    "Write-Output ('Restored from ' + `$here)")
+  $restore | Set-Content (Join-Path $backup 'RESTORE.ps1')
+  Write-Output "Backup: $backup ($programCount program file(s), $dataCount data file(s); $($skipped.Count) skipped as models/runtime/caches/large files, listed in SKIPPED.txt)"
+} else { Write-Output 'Backup: nothing installed yet, so nothing to back up.' }
+
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $root 'publish\AgentDeck.exe') $target -Force
 # The terminal page and the Hermes bridge are loose files the app loads from beside the exe.
@@ -50,3 +127,15 @@ if (-not $SkipEngines) {
 # Windows caches shortcut icons; refresh so a new icon shows right away.
 ie4uinit.exe -show
 Write-Output "Installed $exe"
+
+# (d) Prove what was installed: the exe's own version must carry the commit it was built from.
+$installed = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+Write-Output "Installed version: $installed"
+Write-Output "Source commit:     $commit"
+if ($commit -ne 'unknown' -and $installed -notlike "*+$commit*") {
+  throw "The installed exe reports '$installed', which does not carry source commit $commit. The install is NOT the build you meant; roll back with the command below."
+}
+# (e) Rollback.
+if (Test-Path (Join-Path $backup 'RESTORE.ps1')) {
+  Write-Output "Rollback (close AgentDeck first): & '$(Join-Path $backup 'RESTORE.ps1')'"
+}

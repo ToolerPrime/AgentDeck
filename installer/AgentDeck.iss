@@ -4,11 +4,16 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; Optional: pass /DAppCommit=<full sha> so the installer's own name says which commit it carries.
+#ifndef AppCommit
+  #define AppCommit "unknown"
+#endif
 
 [Setup]
 AppId={{664B9DA1-9EC4-4F83-8D34-53AB6F5FC5AF}
 AppName=AgentDeck
 AppVersion={#AppVersion}
+AppVerName=AgentDeck {#AppVersion} ({#AppCommit})
 AppPublisher=AgentDeck
 AppPublisherURL=https://agentdeck-preview.pages.dev
 DefaultDirName={autopf}\AgentDeck
