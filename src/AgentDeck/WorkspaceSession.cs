@@ -23,6 +23,8 @@ internal sealed class WorkspaceSession : IDisposable
     public UltronPick[]? UltronPicks { get; init; }
     /// <summary>The tools this task may use when they differ from what its words asked for (Ultron's everyday kit); null means Needs decides.</summary>
     public TaskNeeds? ToolNeeds { get; set; }
+    /// <summary>The person's own message said to save this task's downloads without review. Set only from what they typed or said, never from a model.</summary>
+    public bool DownloadsUnreviewed { get; init; }
     /// <summary>Asks the user (title, detail, whether this action needs asking) the way every AgentDeck action does.</summary>
     public Func<string, string, bool, Task<(bool Ok, string Why)>>? Approve { get; init; }
     /// <summary>Hands a text task to a stronger agent; null when none may be used for this task.</summary>
@@ -77,6 +79,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Download) names.Add("download_file");
         if (needs.SkillInstall) names.AddRange(["skill_install", "connector_install"]);
         if (needs.Desktop) names.AddRange(["computer_windows", "computer_screenshot", "computer_elements", "computer_action"]);
+        if (needs.Settings) names.AddRange(["settings_list", "settings_update"]);
         return names.ToArray();
     }
     public async Task<string> CallAsync(string name, JsonObject arguments, CancellationToken ct)

@@ -80,6 +80,30 @@ internal static class NativeTools
         return name;
     }
 
+    private static readonly byte[] SevenZip = [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C], Rar = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07], Ole = [0xD0, 0xCF, 0x11, 0xE0], Gzip = [0x1F, 0x8B];
+
+    /// <summary>Why a saved file is not what its name says, from its first bytes: empty, a web page (a sign-in, error or expired-link page saved
+    /// under the file's name), or an archive, program or PDF without that format's header. Null when it looks right or the type is not one checked.</summary>
+    internal static string? NotTheFile(string fileName, ReadOnlySpan<byte> head)
+    {
+        var ext = Path.GetExtension(fileName).ToLowerInvariant();
+        if (ext is ".html" or ".htm" or ".xhtml" or ".mhtml" or ".txt" or ".json" or ".xml" or ".svg" or ".md" or ".csv" or ".log") return null;
+        if (head.Length == 0) return "an empty file";
+        if (LooksLikeHtml(head)) return "a web page";
+        var kind = ext switch
+        {
+            ".zip" or ".jar" or ".apk" or ".nupkg" or ".vsix" or ".docx" or ".xlsx" or ".pptx" when !head.StartsWith("PK"u8) => "zip archive",
+            ".7z" when !head.StartsWith(SevenZip) => "7z archive",
+            ".rar" when !head.StartsWith(Rar) => "rar archive",
+            ".exe" or ".dll" when !head.StartsWith("MZ"u8) => "Windows program",
+            ".msi" when !head.StartsWith(Ole) => "Windows installer",
+            ".gz" or ".tgz" when !head.StartsWith(Gzip) => "gzip archive",
+            ".pdf" when head.IndexOf("%PDF"u8) < 0 => "PDF",
+            _ => null,
+        };
+        return kind is null ? null : "not a real " + kind;
+    }
+
     private static bool LooksLikeHtml(ReadOnlySpan<byte> head)
     {
         var text = Encoding.UTF8.GetString(head).TrimStart('﻿', ' ', '\r', '\n', '\t');
@@ -151,6 +175,8 @@ internal static class NativeTools
                 throw new DownloadVerificationException($"The transfer stopped early ({Size(written)} of {Size(expected)}). Try again; it resumes where it stopped.");
             if (!wantsPage && LooksLikeHtml(head.AsSpan(0, headLength)))
                 throw new DownloadVerificationException("The downloaded content is a web page, not the file. Open the page and copy the direct file link.");
+            if (!wantsPage && NotTheFile(file, head.AsSpan(0, headLength)) is { } wrong)
+                throw new DownloadVerificationException($"The downloaded content is {wrong}, so it was not kept. The link may need a sign-in or may have expired.");
             var sha = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
             if (expectedSha256 is not null && !sha.Equals(expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
                 throw new DownloadVerificationException("The file does not match its published checksum, so it was not kept.");

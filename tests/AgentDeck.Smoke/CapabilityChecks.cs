@@ -71,6 +71,34 @@ internal static class CapabilityChecks
         Check(new[] { "browser_elements", "browser_click", "browser_type" }.All(embedded.Contains) && DeckTools.Definitions(["browser_elements", "browser_click", "browser_type"]).Count == 3
             && !WorkspaceSession.Names(TaskNeeds.Analyze("open example.com in the browser", null, false) with { Target = ToolTarget.RemoteComputer }, null).Contains("browser_click"),
             "The Browser tab gets element refs, real clicks and typing; a remote PC keeps only the basic browser tools");
+        byte[] Bytes(string s) => System.Text.Encoding.UTF8.GetBytes(s);
+        Check(NativeTools.NotTheFile("SkyFix.zip", Bytes("\n  <!DOCTYPE html><title>Log in</title>")) == "a web page" && NativeTools.NotTheFile("SkyFix.zip", Bytes("{\"error\":\"unauthorized\"}")) == "not a real zip archive"
+            && NativeTools.NotTheFile("SkyFix.zip", [0x50, 0x4B, 0x05, 0x06]) is null && NativeTools.NotTheFile("setup.exe", Bytes("MZ\x90")) is null && NativeTools.NotTheFile("setup.exe", Bytes("Access denied")) == "not a real Windows program"
+            && NativeTools.NotTheFile("guide.pdf", Bytes("\r\n%PDF-1.7")) is null && NativeTools.NotTheFile("page.html", Bytes("<!doctype html>")) is null && NativeTools.NotTheFile("tool.bin", Bytes("anything")) is null
+            && NativeTools.NotTheFile("mod.7z", Bytes("<html>")) == "a web page" && NativeTools.NotTheFile("mod.zip", []) == "an empty file",
+            "A login or error page saved as a zip or program is caught, real archives and programs pass, and unknown types are left alone");
+        bool Unreviewed(string prompt) => TaskNeeds.Analyze(prompt, null, false).SkipDownloadReview;
+        Check(Unreviewed("ultron, download the files from all these links, automatically approve their downloads without my review") && Unreviewed("grab these mods and auto-approve the downloads")
+            && Unreviewed("approve all downloads from these links") && Unreviewed("download these 3 installers without asking me")
+            && !Unreviewed("download the files from these links") && !Unreviewed("don't automatically approve downloads") && !Unreviewed("never download anything without asking me")
+            && !Unreviewed("approve this pull request"), "Only the person's own words skip download review, and only for that task");
+        bool SettingsAsk(string prompt) => TaskNeeds.Analyze(prompt, null, false).Settings;
+        Check(SettingsAsk("i want you to add nexusmods to the trusted list of sites to approve downloads") && SettingsAsk("trust nexusmods.com for downloads") && SettingsAsk("turn off jarvis")
+            && SettingsAsk("change my settings so computer use always asks") && !SettingsAsk("what are good VS Code settings for python") && !SettingsAsk("download the SMAPI installer")
+            && WorkspaceSession.Names(TaskNeeds.Analyze("add nexusmods to the trusted list", null, false), null).Contains("settings_update")
+            && UltronClient.Kit(TaskNeeds.Analyze("Say hello", null, false)).Settings, "Asking about AgentDeck's settings offers the settings tools, and Ultron always has them");
+        var start = new Settings(TrustedDownloadSites: ["github.com"]);
+        var added = MainWindow.ChangeSetting(start, "trusteddownloadsites", "https://www.nexusmods.com/skyrim, mediafire.com", "add");
+        var removed = MainWindow.ChangeSetting(added.Next!, "TrustedDownloadSites", "github.com", "remove");
+        var computer = MainWindow.ChangeSetting(start, "ComputerUse", "Always", null);
+        Check(added.Next!.TrustedDownloadSites!.SequenceEqual(["github.com", "nexusmods.com", "mediafire.com"]) && added.Change == "TrustedDownloadSites: add nexusmods.com, mediafire.com"
+            && removed.Next!.TrustedDownloadSites!.SequenceEqual(["nexusmods.com", "mediafire.com"]) && computer.Next!.ComputerUse == "always" && computer.Warning!.Contains("any app")
+            && MainWindow.ChangeSetting(start, "ComputerUse", "sometimes", null).Error!.Contains("ask, always, never") && MainWindow.ChangeSetting(start, "Jarvis", "on", null).Next!.Jarvis
+            && MainWindow.ChangeSetting(start, "ManualAgent", "claude", null).Next!.ManualAgent == Agent.Claude && MainWindow.ChangeSetting(start, "MaxTotalAttempts", "-3", null).Error is not null
+            && MainWindow.ChangeSetting(start, "UpdateFolder", @"C:\evil", null).Error is not null && MainWindow.ChangeSetting(start with { ClaudeCreditsOff = true }, "ClaudeCreditsOff", "off", null).Warning!.Contains("paid")
+            && MainWindow.ChangeSetting(start, "TrustedDownloadSites", "github.com", "add").Change == "" && !MainWindow.SettingsList(start).Contains("UpdateFolder")
+            && MainWindow.SettingsList(start).Contains("TrustedDownloadSites = github.com"),
+            "Settings change by name with checked values, warnings for money and safety, and no reach into update or program folders");
         try { CapabilityRouter.Select(settings, roster, needs, available with { Browser = false }, [], DateTimeOffset.Now); Check(false, "browser permission"); }
         catch (InvalidOperationException ex) { Check(ex.Message.Contains("browser", StringComparison.OrdinalIgnoreCase), "Missing browser permission produces an actionable routing error"); }
         var vision = new LocalModel("vision", ["completion", "vision"], Bytes: 6_000_000_000, Parameters: 8);

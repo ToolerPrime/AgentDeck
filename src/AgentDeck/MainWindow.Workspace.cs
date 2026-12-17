@@ -435,8 +435,16 @@ public partial class MainWindow
                 // Trust goes by the site the agent downloads from (the page it clicked on, or a direct link's site), not the file server, which is often a CDN.
                 var url = args["url"]?.GetValue<string>();
                 var from = DownloadSite(string.IsNullOrWhiteSpace(url) ? (await AgentBrowser()).CoreWebView2.Source : url);
-                async Task<bool> Approve(string question) => TrustedSite(from, settings.TrustedDownloadSites)
-                    || (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan", also: from.Length == 0 ? null : ("Always allow from " + from, () => TrustDownloads(from)))).Ok;
+                // The approval runs in the browser's download event, which does not carry this task: decide and remember the chat now,
+                // or the card loses its chat and becomes a separate dialog.
+                var task = WorkspaceSession.Current.Value;
+                var unreviewed = task?.DownloadsUnreviewed == true;
+                async Task<bool> Approve(string question)
+                {
+                    if (unreviewed || TrustedSite(from, settings.TrustedDownloadSites)) { Log(unreviewed ? "Download saved without review, as asked for this task" : "Download from a trusted site saved without asking"); return true; }
+                    WorkspaceSession.Current.Value = task;
+                    return (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan", also: from.Length == 0 ? null : ("Always allow from " + from, () => TrustDownloads(from)))).Ok;
+                }
                 var saved = await BrowserDownloadAsync(url, args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)), reference: RefArg(args["ref"]));
                 if (saved.StartsWith("{\"saved\"", StringComparison.Ordinal)) downloadVerified = true; // completed in WebView2, hashed on disk
                 return saved;

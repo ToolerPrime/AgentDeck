@@ -119,6 +119,7 @@ public partial class MainWindow
             "skill_install" => "Installing a skill",
             "app_connect" => "Connecting an app",
             "browser_hand_off" => "Waiting for you in the browser",
+            "settings_list" or "settings_update" => "Changing settings",
             "connector_install" => "Adding a connector",
             _ => "Working",
         };
@@ -137,6 +138,7 @@ public partial class MainWindow
                 case "communications": return await CommunicationTool(args, session, ct);
                 case "browser_ask_login": return await AskLoginAsync(args, session, ct);
                 case "browser_hand_off": return await HandOffBrowserAsync(args, ct);
+                case "settings_list" or "settings_update": return await SettingsToolAsync(name, args);
                 case "app_connect": return await AppConnectToolAsync(args, ct);
                 case "files_list":
                 {
@@ -203,7 +205,8 @@ public partial class MainWindow
                     if (!Uri.TryCreate(args["url"]?.GetValue<string>(), UriKind.Absolute, out var link)) return "Error: url must be a full http(s) link.";
                     var folder = NativeTools.DownloadFolder(session.Root);
                     // The shared gate: "Always allow" covers the whole site, and agent rules and auto review apply.
-                    if (await ApproveAsync($"Download from {link.Host}?", $"{args["file_name"]?.GetValue<string>() ?? Path.GetFileName(link.LocalPath)} to {folder}. It is saved only, never opened or run.", session.Permission != "Full") is { Ok: false } no) return no.Why;
+                    var site = DownloadSite(link.AbsoluteUri);
+                    if (!session.DownloadsUnreviewed && !TrustedSite(site, settings.TrustedDownloadSites) && await ApproveAsync($"Download from {link.Host}?", $"{args["file_name"]?.GetValue<string>() ?? Path.GetFileName(link.LocalPath)} to {folder}. It is saved only, never opened or run.", session.Permission != "Full", also: site.Length == 0 ? null : ("Always allow from " + site, () => TrustDownloads(site))) is { Ok: false } no) return no.Why;
                     AgentActivity.Report(ActivityKind.File, "Download · " + link.Host);
                     try
                     {

@@ -351,7 +351,7 @@ internal static class AdaptiveRoutingChecks
                 var path = request.ToString().Split(' ')[1];
                 async Task Send(string head, byte[] body) { await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nConnection: close\r\n" + head + "\r\n\r\n"), stop.Token); await stream.WriteAsync(body, stop.Token); }
                 if (path == "/file.bin") await Send($"Content-Type: application/octet-stream\r\nContent-Length: {payload.Length}", payload);
-                else if (path == "/named") await Send($"Content-Type: application/zip\r\nContent-Disposition: attachment; filename=\"..\\\\up\\\\tool.zip\"\r\nContent-Length: {payload.Length}", payload);
+                else if (path == "/named") await Send("Content-Type: application/zip\r\nContent-Disposition: attachment; filename=\"..\\\\up\\\\tool.zip\"\r\nContent-Length: 22", [0x50, 0x4B, 0x05, 0x06, .. new byte[18]]); // an empty zip
                 else if (path == "/login.zip") await Send("Content-Type: text/html", Encoding.ASCII.GetBytes("<!DOCTYPE html><html><body>Sign in</body></html>"));
                 else if (path == "/sneaky.zip") await Send("Content-Type: application/zip", Encoding.ASCII.GetBytes("  <html><body>Error 403</body></html>"));
                 else if (path == "/short.bin") await Send($"Content-Type: application/octet-stream\r\nContent-Length: {payload.Length}", payload[..1000]);

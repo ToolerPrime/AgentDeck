@@ -313,12 +313,14 @@ internal static class WorkspaceUiChecks
                     System.Net.HttpListenerContext context;
                     try { context = await server.GetContextAsync(); } catch { return; }
                     var file = context.Request.Url!.AbsolutePath.EndsWith(".bin");
-                    var body = file ? payload : System.Text.Encoding.UTF8.GetBytes(context.Request.Url!.AbsolutePath == "/shadow" ? ShadowPage : context.Request.Url!.AbsolutePath == "/manual"
+                    var fake = context.Request.Url!.AbsolutePath == "/fake.zip"; // a sign-in page served under the file's name
+                    var body = file ? payload : System.Text.Encoding.UTF8.GetBytes(fake ? "<!doctype html><title>Log in</title><form>Log in to download</form>" : context.Request.Url!.AbsolutePath == "/shadow" ? ShadowPage : context.Request.Url!.AbsolutePath == "/manual"
                         // A mod-site download page: the file starts a few seconds after the button, from a script, not a link.
                         ? "<!doctype html><title>Files</title><button onclick=\"setTimeout(()=>location.href='/tool.bin',3000)\">Slow download</button>"
                         : "<!doctype html><title>Releases</title><nav><a href=\"/history\">Download history</a></nav><a href=\"/tool.bin\">Download installer</a> <a href=\"/manual\">Manual download</a>");
                     context.Response.ContentType = file ? "application/octet-stream" : "text/html";
                     if (file) context.Response.AddHeader("Content-Disposition", "attachment; filename=\"..\\..\\tool.bin\"");
+                    if (fake) context.Response.AddHeader("Content-Disposition", "attachment; filename=\"SkyFix.zip\"");
                     await context.Response.OutputStream.WriteAsync(body);
                     context.Response.Close();
                 }
@@ -349,6 +351,9 @@ internal static class WorkspaceUiChecks
             var slow = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync(null, "Slow download", async _ => { await Task.Delay(TimeSpan.FromSeconds(2)); return true; }, TimeSpan.FromSeconds(30), saved)).RootElement;
             Require(slow.GetProperty("saved").GetString() is { } third && File.ReadAllBytes(third).SequenceEqual(payload),
                 "A countdown button that starts the file from a script is downloaded, with the approval time off the start clock");
+            var faked = await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/fake.zip", null, _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved);
+            Require(faked.StartsWith("Error: the site sent a web page instead of the file") && !File.Exists(Path.Combine(saved, "SkyFix.zip")),
+                "A sign-in page saved as a zip is deleted and reported as not the file, never as a download: " + faked);
             await ExerciseControls(port, saved, payload);
             server.Stop();
         }

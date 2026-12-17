@@ -117,6 +117,17 @@ public partial class MainWindow
             if (download.State != CoreWebView2DownloadState.Completed)
                 return $"Error: the download failed ({download.InterruptReason}).";
             var path = download.ResultFilePath;
+            // A sign-in, error or expired-link page saved under the file's name is not a download; say so instead of reporting success.
+            var head = new byte[1024];
+            int read;
+            await using (var file = File.OpenRead(path)) read = await file.ReadAsync(head);
+            if (NativeTools.NotTheFile(path, head.AsSpan(0, read)) is { } wrong)
+            {
+                File.Delete(path);
+                Log("Agent download was not the file, deleted");
+                return $"Error: the site sent {wrong} instead of the file, so AgentDeck deleted it. Usually the site wants you signed in, the link expired, or the wrong button was clicked. " +
+                    "Check the page with browser_read or browser_elements, use browser_ask_login if it needs a login, then try again.";
+            }
             string hash;
             await using (var file = File.OpenRead(path)) hash = Convert.ToHexString(await SHA256.HashDataAsync(file)).ToLowerInvariant();
             var bytes = new FileInfo(path).Length;

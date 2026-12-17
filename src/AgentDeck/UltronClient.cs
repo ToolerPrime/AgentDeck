@@ -117,7 +117,7 @@ internal static class UltronClient
     /// Ultron is the user's everyday agent: whatever the words looked like, it may browse in AgentDeck's Browser tab, download and use the
     /// terminal. Each of those still passes WorkspaceSession.CallAsync and asks the user where AgentDeck always asks.
     /// </summary>
-    internal static TaskNeeds Kit(TaskNeeds needs) => needs with { Browser = true, Download = true, Terminal = true };
+    internal static TaskNeeds Kit(TaskNeeds needs) => needs with { Browser = true, Download = true, Terminal = true, Settings = true };
 
     /// <summary>AgentDeck tools Ultron gets for this task. Websites open in AgentDeck's own Browser tab; Ultron's desktop control replaces AgentDeck's computer use.</summary>
     internal static string[] DeckNames(WorkspaceSession session) => session.Allowed.Where(n => !n.StartsWith("computer_", StringComparison.Ordinal)).ToArray();

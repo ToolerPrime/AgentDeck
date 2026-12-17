@@ -53,6 +53,10 @@ internal static class DeckTools
             "Waits until the file is fully saved under Downloads\\AgentDeck and returns its path, size and SHA-256. Only report a download as done when this returns a saved path. In Ask and Plan modes the user approves each file first.",
             """{"type":"object","properties":{"url":{"type":"string"},"ref":{"type":"integer"},"click":{"type":"string"},"timeout_seconds":{"type":"integer","description":"Default 300, max 1800."}}}"""),
         Tool("browser_screenshot", "Capture the selected browser page as a real image artifact.", """{"type":"object","properties":{}}"""),
+        Tool("settings_list", "List AgentDeck's settings with their current values and allowed choices.", """{"type":"object","properties":{}}"""),
+        Tool("settings_update", "Change one AgentDeck setting when the user asks (for example add a site to TrustedDownloadSites, or turn Jarvis off). The user confirms each change on a card. " +
+            "For a list setting, change is add, remove or set; value may hold several entries separated by commas.",
+            """{"type":"object","properties":{"name":{"type":"string","description":"The setting's name from settings_list."},"value":{"type":"string"},"change":{"type":"string","enum":["set","add","remove"]}},"required":["name","value"]}"""),
         Tool("computer_windows", "List the app windows open on this PC (not AgentDeck): handle, app, title and position. Start computer use here.", """{"type":"object","properties":{}}"""),
         Tool("computer_screenshot", "Screenshot the whole screen, or one window by handle (even if covered). Every computer_action x,y is in the pixels of the latest screenshot or computer_elements list.",
             """{"type":"object","properties":{"window":{"type":"integer","description":"Window handle from computer_windows; omit for the whole screen."}}}"""),
@@ -100,7 +104,7 @@ internal static class DeckTools
 
     private static JsonObject Tool(string name, string description, string schema)
     {
-        var readOnly = name is "terminal_read" or "browser_read" or "browser_elements" or "browser_screenshot" or "computer_windows" or "computer_screenshot" or "computer_elements" or "files_list" or "file_read" or "routine_list" or "github_status" or "mesh_list_nodes" or "mesh_find_best_agent";
+        var readOnly = name is "terminal_read" or "browser_read" or "browser_elements" or "browser_screenshot" or "settings_list" or "computer_windows" or "computer_screenshot" or "computer_elements" or "files_list" or "file_read" or "routine_list" or "github_status" or "mesh_list_nodes" or "mesh_find_best_agent";
         return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
             ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is CodeRunner.Tool or "terminal_run" or "browser_run_js" or "computer_action" or "routine_update" or "github_sync" or "communications",
                 ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "download_file" or "image_generate" or "github_sync" or "communications" } };
