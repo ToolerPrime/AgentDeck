@@ -1,5 +1,9 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Http;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -7,7 +11,8 @@ using System.Text.Json;
 namespace AgentDeck;
 
 // Kind "ollama" is a plain Ollama server (a rented GPU machine): no AgentDeck manifest, so its inventory comes from /api/tags and Gb is its VRAM.
-internal sealed record ComputeNode(string Id, string Name, string Url, string ProtectedKey, bool On = true, string Kind = "agentdeck", double Gb = 0);
+// Pin is the SHA-256 of a self-signed certificate seen on first contact (Vast.ai rentals); only that certificate is accepted for the node's host.
+internal sealed record ComputeNode(string Id, string Name, string Url, string ProtectedKey, bool On = true, string Kind = "agentdeck", double Gb = 0, string Pin = "");
 internal sealed record ComputeShare(bool On = false, string[]? Models = null, int ContextTokens = 16384, bool Browser = false, bool Computer = false);
 internal sealed record ComputeManifest(int Protocol, string Device, double RamGb, double AvailableRamGb, bool Busy, int ContextTokens, bool Browser, bool Computer, LocalModel[] Models);
 internal sealed record ComputeProbe(ComputeNode Node, ComputeManifest? Manifest, string Status, double LatencyMs);
@@ -15,8 +20,33 @@ internal sealed record ComputeProbe(ComputeNode Node, ComputeManifest? Manifest,
 internal static class ComputeDevices
 {
     private static IReadOnlyDictionary<string, ComputeNode> nodes = new Dictionary<string, ComputeNode>();
-    private static readonly SocketsHttpHandler Handler = new() { UseProxy = false, AllowAutoRedirect = false };
-    public static void Configure(IEnumerable<ComputeNode> saved) => nodes = saved.Where(n => n.On).ToDictionary(n => n.Id);
+    private static readonly ConcurrentDictionary<string, string> pins = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly SocketsHttpHandler Handler = new()
+    {
+        UseProxy = false, AllowAutoRedirect = false,
+        SslOptions = new SslClientAuthenticationOptions { RemoteCertificateValidationCallback = (sender, cert, _, errors) => errors == SslPolicyErrors.None ||
+            cert is not null && (sender as SslStream)?.TargetHostName is { Length: > 0 } host && pins.TryGetValue(host, out var pin) && pin == Thumbprint(cert) }
+    };
+    public static void Configure(IEnumerable<ComputeNode> saved)
+    {
+        nodes = saved.Where(n => n.On).ToDictionary(n => n.Id);
+        foreach (var node in nodes.Values.Where(n => n.Pin.Length > 0)) PinCertificate(new Uri(node.Url).Host, node.Pin);
+    }
+    public static string Thumbprint(X509Certificate cert) => Convert.ToHexString(SHA256.HashData(cert.GetRawCertData()));
+    public static void PinCertificate(string host, string pin) => pins[host] = pin;
+
+    /// <summary>The SHA-256 of whatever certificate the server shows, valid or not, or null when it does not speak TLS yet. Sends no credentials.</summary>
+    public static async Task<string?> FirstCertificateAsync(Uri url, CancellationToken ct)
+    {
+        string? seen = null;
+        using var handler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false,
+            SslOptions = new SslClientAuthenticationOptions { RemoteCertificateValidationCallback = (_, cert, _, _) => { if (cert is not null) seen = Thumbprint(cert); return cert is not null; } } };
+        using var client = new HttpClient(handler);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        try { using var _ = await client.GetAsync(new Uri(url, "api/tags"), timeout.Token); }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested) { }
+        return seen;
+    }
     public static Uri Endpoint(string value, bool allowHttp = false)
     {
         if (!Uri.TryCreate(value.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri) || uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
