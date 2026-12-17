@@ -1,6 +1,6 @@
 # Tyler's Way: architecture, decisions and migration
 
-Status: **written from source reading only.** Nothing on this branch has been compiled (NuGet was blocked in the cloud environment where it was written), no smoke test has been run, and nothing has been benchmarked or tried on real hardware. Treat every behaviour below as "implemented in code, unverified" until the checks in `HANDOFF.md` pass on Windows.
+Status: **built and smoke-tested on Windows** (Dec 16, 2026, at `e6a5499`): clean build, full smoke suite, `--routing` and a live `--gguf` run on Qwen3.5-4B all passed. The manual checklist in `HANDOFF.md` and any benchmarking are still open; behaviours not covered by those checks are implemented in code but not yet exercised by hand.
 
 ## 1. Baseline and why
 

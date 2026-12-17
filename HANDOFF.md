@@ -2,7 +2,7 @@
 
 ## Tyler's Way (branch tylers-way)
 
-Architecture, decisions and rollback: `docs/tylers-way-architecture.md`. Baseline is `origin/merge` at `f61a737`. **Nothing here has been compiled or run** (NuGet was blocked in the cloud environment); no smoke test, benchmark or hardware check has been done. Treat the branch as unverified until the steps below pass on Windows.
+Architecture, decisions and rollback: `docs/tylers-way-architecture.md`. Baseline is `origin/merge` at `f61a737`. **Verified on Windows (Dec 16, 2026, at `e6a5499`, RX 9070 XT PC):** `dotnet build` succeeded with no warnings; the default smoke suite passed (1,009 PASS, no failures); `--routing` passed, including the 8 new GGUF runtime checks; `--gguf` passed live on `GGUF · Qwen3.5-4B` (schema-constrained answer, streaming, token usage) through the warm llama.cpp server with no Ollama; `scripts/install.ps1` installed the build. Not yet checked by hand: the manual checklist below (GGUF tool task in a project, first-run tour with only the runtime, direct download card, read-only refusal). No benchmark has been run.
 
 What was done (oldest first, on top of `f61a737`):
 
