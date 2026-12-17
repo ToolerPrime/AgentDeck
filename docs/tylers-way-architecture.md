@@ -134,3 +134,47 @@ Everything here was deferred on purpose, because no compiler was available and m
 9. **Parameter-size estimate** for GGUF files whose names lack an `NB` token (such a model has no size, so the tool-size floor cannot judge it).
 10. **Still Ollama-shaped:** compute sharing (`ComputeHost`, rented GPU pods), mesh jobs (`TeamWorkers`), the hardware sampler, and some UI strings ("Pause Ollama", "Delegate to Ollama") are not generalised.
 11. **Hermes data migration** (persistent memory export) is untouched; it is only needed if Hermes is ever removed.
+
+## 10. Phase II: project leadership, conversational control, attested runtime (Dec 17, 2026)
+
+Brief: "AgentDeck: Tyler's Way, Phase II". Ledger with milestones and results: `docs/plans/phase-ii-ledger.md`. Built and checked in a Linux container (see the ledger for what could and could not run there); not yet run on Windows.
+
+### Leadership in projects
+
+- **Roles and modes** (`Leadership.cs`): lead, workers, advisor and verifier; Automatic, Lead-directed and Advisor modes; local policy Any, Prefer (local until a local attempt fails) or Strict (local only); scope task, project or standing. A project's policy is saved under `project-lead:{family}`; a standing preference under `leadership-standing`, only after the user confirms it.
+- **Scheduler** (`ObjectiveWorkflow.cs`): Lead-directed pins planning and synthesis to the lead and penalizes it on routine work so workers take the bulk. Advisor mode calls the advisor at plan review and final review only (default 2 calls, never more than 4, skipped for trivial plans, never about its own plan, one plan revision on advice). A named reviewer reviews; if it fails the run ends as "Needs independent review" instead of quietly using another model. A named lead that cannot plan fails the run with the reason. A lead or advisor may re-route a task that failed for good, at most twice per run, only to an eligible worker. Plan versions are events (`Plan v1`, `Plan v2`). Leadership controls (`lead`, `advisor`, `reviewer`, `stop`, `allow`, `auto`) apply at the next checkpoint; finished and running tasks are kept, pending pins to a stopped family are released. No lease is held while a lead waits for workers.
+- **One routing authority for project work** (`RoutingAuthority.cs`): hard eligibility first (pin, exclusions, stopped families, local policy, cloud budget, history that rules a provider out), then ranking (evidence score, the user's named workers, the planner's proposed worker, the premium-lead penalty), with a typed `RouteDecision` that lists every rejected candidate and why. A planner's proposal or Ultron's recommendation is advisory: `Advise` and the scheduler drop any id the authority did not already find eligible. Every scheduler call records the decision that chose it, naming the provider that actually ran.
+- **Desktop wiring** (`MainWindow.Leadership.cs`): the catalog of nameable models is built from what is installed and signed in (Claude models from `ModelCatalog.Claude`, Codex, local models, Ultron, Gemini and Grok when installed), with status from the same checks as `/delegate`. Named Claude models join a run as exactly those models (the step sets the Claude harness model per call). A named lead, advisor or reviewer that cannot take part refuses the run with the reason and alternatives (`Leadership.MapRun`).
+
+### Conversational control
+
+`OrchestrationIntent.Parse` (user-typed messages only; tool, web, file, voice, remote and worker origins return nothing) turns a message into an `OrchestrationDirective`, and `Leadership.Apply` turns that into the next policy, with blockers and alternatives and no silent substitution. Supported, with what happens:
+
+| You type | Result |
+|---|---|
+| Have Opus orchestrate this project and use subagents to break up the work. | Opus 5.5 leads (Lead-directed); the project's execution becomes Swarm. Opus unavailable: the reason and eligible alternatives, the lead stays unset. |
+| I've got plenty of Claude usage left, let Opus lead and have Sonnet and Qwen handle the boring stuff. | Opus leads; Sonnet and the Qwen model are preferred workers; "plenty of usage" is saved as a preference, not a measured quota. |
+| Ultron, pick the best AI for each part of this project and keep it local unless you get stuck. | Automatic; local preferred, cloud only after a local attempt fails (not strict local only). |
+| Use Codex to review what Claude wrote. | Nothing running: Codex reviews the last answer, read-only, through `/review`. A project running: Codex becomes its reviewer. |
+| Switch the lead to Opus, keep the current work going. | Lead switch at the next checkpoint; finished tasks kept; a paused or interrupted run resumes. |
+| Don't spend any more Claude usage; finish with local models. | Claude stopped for the project (and for a running project at its next step); Claude leads and workers are dropped and you are told which. |
+| Use Opus only for planning and final review; let the cheaper agents do the work. | Advisor mode with Opus as advisor (2 calls by default); Opus does not lead. |
+| What model would be best for this? | A recommendation from the catalog under the current policy. Nothing starts. |
+
+Revert with "go back to automatic" (keeps spending stops; allow a stopped provider again from Mission Control) or the Mission Control "Back to automatic" button. Mission Control's Leadership section shows the policy and the latest run's lead, advisor calls, reviewer, stops and plan version, with lead switch and stop or allow per provider family.
+
+### Runtime, verification and provenance
+
+- **Attested managed runtime** (`RuntimeAttestation.cs`): a `llama-server` that AgentDeck started is recorded by process id, start time, pinned executable path inside the runtime folder, port and key fingerprint. Only that record counts as local inference; an unknown loopback server stays `UnknownLoopback` (the reverted blanket loopback rule is not back). Ultron can run local-only on a GGUF model through the attested server; the endpoint and key reach `Ultron/host.py` through environment variables that it removes on start.
+- **Runtime planning** (`GgufMetadata.cs`, `RuntimePlanner.cs`, `ProcessJob.cs`): context, GPU layers, batch and KV cache type from the GGUF header and free memory (Windows measurement only), one smaller retry after an out-of-memory start, and a Windows Job Object with kill-on-close so `llama-server` cannot outlive AgentDeck. Flags were checked against llama.cpp b13097 source; not yet run on the RX 9070 XT.
+- **Lifecycle and Flight Recorder** (`TaskLifecycle.cs`, `FlightRecorder.cs`): 12 task states with legal transitions, postcondition checks (file exists, contains, hash, download matches, command succeeded, changed files) and a per-run JSONL timeline with redaction and retention. The desktop records routing decisions, plan versions, policy and lead changes, cost and outcome (never prompts or results) under `%LOCALAPPDATA%\AgentDeck\flight`. The task state machine and verifier are not yet wired into chat or project runs.
+- **Build stamp and install provenance** (`BuildInfo.cs`, `scripts/install.ps1`): the commit, dirty flag and build time are compiled in and logged at startup ("AgentDeck v... · <commit> · built ... started" in the activity log). `install.ps1` refuses a dirty tree unless `-AllowDirty`, closes a running AgentDeck only with `-CloseRunning`, backs up the program and data folders to `%LOCALAPPDATA%\AgentDeck\backups\<time>\` with a `RESTORE.ps1`, and checks the installed file's commit.
+- **Arena** (`Arena.cs`): 14 versioned deterministic fixtures, repeat trials, Wilson intervals, a calibration gate and results with provenance. Only labelled mock models have run; no benchmark numbers exist.
+
+### Not done in Phase II (reasons)
+
+1. **Routing authority outside projects.** `Coordinator.Route`, `CapabilityRouter.SelectEligible` and `McpAgents.Resolve` still decide chat, delegation and MCP routing. Moving them means rewriting `SubmitPromptAsync` and MCP paths that cannot be exercised without Windows.
+2. **Typed orchestration actions over MCP** (inspect catalog, propose plan, delegate, request advice or review). Not started.
+3. **Task state machine and verifier in live runs.** Library and checks only.
+4. **Live checks**: Opus-led project, two real workers, Ultron GGUF tool task with Ollama stopped, AMD backend metrics, installer scenarios. Need the Windows PC.
+5. **P2** (shared memory and skills recovery, provider SDK, background service): not started.

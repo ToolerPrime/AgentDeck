@@ -65,9 +65,10 @@ public partial class MainWindow
     /// what to run (the task the message carried) and Orchestrate sends it to the project scheduler under the new policy.</summary>
     internal (bool Stop, string Prompt, bool Orchestrate) ApplyOrchestrationIntent(string prompt)
     {
-        if (project is not { } chat || answerPrompt is not null) return (false, prompt, false);
+        // A scheduled routine's saved text or a question card's answer is not a live instruction, so it never changes the policy.
+        if (project is not { } chat || answerPrompt is not null || routineRunning) return (false, prompt, false);
         var catalog = LeadershipCatalog();
-        if (OrchestrationIntent.Parse(prompt, catalog, MessageOrigin.User) is not { } directive) return (false, prompt, false);
+        if (OrchestrationIntent.Parse(prompt, catalog, jarvisWorking ? MessageOrigin.Voice : MessageOrigin.User) is not { } directive) return (false, prompt, false);
         if (directive.Question)
         {
             Prompt.Clear();

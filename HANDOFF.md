@@ -2,6 +2,28 @@
 
 ## Tyler's Way (branch tylers-way)
 
+### Phase II (Dec 17, 2026): project leadership, conversational control, attested runtime
+
+What changed, why, results and what is not done: section 10 of `docs/tylers-way-architecture.md` and `docs/plans/phase-ii-ledger.md`. Built and checked in a Linux container only: the app and smoke project build with no warnings, and the pure-logic groups pass (`--leadership` 66, `--swarm` 29, `--orchestration` 45, `--attest` 45, `--runtime` 31, `--lifecycle` 47, `--arena` 26, `--build-info` 7, all with labelled fake providers). Nothing in Phase II has run on Windows or against a live model yet.
+
+Verify on Windows, in this order (close the installed AgentDeck first; it holds port 47821):
+
+1. `dotnet build src/AgentDeck/AgentDeck.csproj`
+2. `dotnet run --project tests/AgentDeck.Smoke` (now includes the Phase II groups)
+3. `dotnet run --project tests/AgentDeck.Smoke -- --routing`
+4. `dotnet run --project tests/AgentDeck.Smoke -- --gguf "<model name>"`
+5. `.\scripts\install.ps1 -CloseRunning` (backs up to `%LOCALAPPDATA%\AgentDeck\backups\<time>\`, run `RESTORE.ps1` there to roll back), then start AgentDeck and check the activity log's first line names the pushed commit.
+
+Manual checks for Phase II:
+
+- [ ] "Have Opus orchestrate this project and use subagents to break up the work." then a request with several parts: Mission Control shows Opus as lead, plan v1, at least two workers, an independent review.
+- [ ] "Use Opus only for planning and final review" then a project request: Opus is called twice (plan review, final review).
+- [ ] "Don't spend any more Claude usage" during a run: no further Claude calls; pending tasks move to other workers.
+- [ ] "What model would be best for this?": a recommendation, nothing starts.
+- [ ] Ultron on a GGUF model in a local-only chat with Ollama stopped.
+- [ ] llama-server ends when AgentDeck is killed from Task Manager (Job Object).
+
+
 Architecture, decisions and rollback: `docs/tylers-way-architecture.md`. Baseline is `origin/merge` at `f61a737`. **Verified on Windows (Dec 16, 2026, at `e6a5499`, RX 9070 XT PC):** `dotnet build` succeeded with no warnings; the default smoke suite passed (1,009 PASS, no failures); `--routing` passed, including the 8 new GGUF runtime checks; `--gguf` passed live on `GGUF · Qwen3.5-4B` (schema-constrained answer, streaming, token usage) through the warm llama.cpp server with no Ollama; `scripts/install.ps1` installed the build. Not yet checked by hand: the manual checklist below (GGUF tool task in a project, first-run tour with only the runtime, direct download card, read-only refusal). No benchmark has been run.
 
 What was done (oldest first, on top of `f61a737`):

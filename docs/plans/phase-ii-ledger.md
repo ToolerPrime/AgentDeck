@@ -30,6 +30,38 @@ reviewer checks the combined diff before push.
 | M9 | Independent code and security review of the combined diff; fixes | reviewer + lead | findings fixed or recorded |
 | M10 | Push to `tylers-way`; install and launch on the PC | lead | `git ls-remote` matches; deployment only with the PC attached |
 
+## Status (Dec 17, 2026)
+
+| # | Status | Commits |
+|---|---|---|
+| M1 | Done in the scheduler and the desktop (chat, project runs, Mission Control) | `cfba0c9`, `3032d9f`, `97f2cba`, `d6b0fbe` |
+| M2 | Done: parser plus desktop wiring for all eight examples; English only, fixed phrasing families (see `OrchestrationIntent.cs` remarks) | `39a6b92`, `d6b0fbe` |
+| M3 | Partial: one authority for project work (scheduler, planner proposals, leadership); chat, delegation and MCP still use `Coordinator.Route`, `CapabilityRouter.SelectEligible`, `McpAgents.Resolve` | `3032d9f` |
+| M4 | Library and checks; Flight Recorder wired for project runs and policy changes; state machine and verifier not wired into live runs | `e628c82`, `d6b0fbe` |
+| M5 | Done in code; not run live | `84c4cf5` |
+| M6 | Done in code (flags checked against llama.cpp b13097 source); not run on the RX 9070 XT | `161a457` |
+| M7 | Done in code; build stamp checked here; PowerShell not executed | `462b9b1`, `47f8c03` |
+| M8 | Library, mock checks and a `--arena-live` entry; no live benchmark | `ca81920` |
+| M9 | Independent review of the combined diff; see below | |
+| M10 | Push to `tylers-way`; install on the PC blocked (no PC attached) | |
+
+## Commands and results (Linux container, mocks labelled in each check)
+
+```
+dotnet build src/AgentDeck/AgentDeck.csproj -p:EnableWindowsTargeting=true    0 warnings, 0 errors
+dotnet build tests/AgentDeck.Smoke -p:EnableWindowsTargeting=true             0 warnings, 0 errors
+--leadership     66 PASS   routing authority, 8 conversations, MapRun, lead-directed, advisor, switch, stop, reviewer, pivots, deadlock (fake providers)
+--swarm          29 PASS   existing scheduler and orchestration checks
+--orchestration  45 PASS   directive parser
+--attest         45 PASS   runtime attestation, Ultron managed endpoint
+--runtime        31 PASS   GGUF header, planner (synthesized GGUF fixtures)
+--lifecycle      47 PASS   task states, verifier, flight recorder
+--arena          26 PASS   fixtures and statistics (mock models)
+--build-info      7 PASS   build stamp
+```
+
+Not run anywhere yet: the default full suite, `--routing`, `--intent`, `--governor`, `--skills`, `--mission` (WPF or Windows APIs), `--gguf`, `--arena-live`, `--swarm-live`, any live provider call, the PowerShell scripts, and the desktop wiring in `MainWindow.Leadership.cs` (compiles; no UI check drives it).
+
 ## Explicit blockers and deferrals
 
-Recorded at the end of the work in `HANDOFF.md`, with reasons.
+See section 10 of `docs/tylers-way-architecture.md` ("Not done in Phase II") and `HANDOFF.md`.
