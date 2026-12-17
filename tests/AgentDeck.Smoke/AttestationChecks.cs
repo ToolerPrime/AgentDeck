@@ -15,7 +15,8 @@ internal static class AttestationChecks
         var model = Path.Combine(folder, "models", "qwen-test.gguf");
         const string Key = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
         // The app wires the managed server's starter by default; these checks model "no way to start one" unless they set it.
-        Check(RuntimeAttestation.EnsureRunning is not null, "The managed GGUF runtime can be started for Ultron by default");
+        var starter = RuntimeAttestation.EnsureRunning;
+        Check(starter is not null, "The managed GGUF runtime can be started for Ultron by default");
         RuntimeAttestation.EnsureRunning = null;
         var t0 = new DateTime(2026, 12, 17, 12, 0, 0, DateTimeKind.Utc);
         var running = new Dictionary<int, DateTime> { [4242] = t0 };
@@ -112,7 +113,7 @@ internal static class AttestationChecks
         }
         finally
         {
-            RuntimeAttestation.EnsureRunning = null;
+            RuntimeAttestation.EnsureRunning = starter; // later groups in the full suite see the app's default
             RuntimeAttestation.ResetForTests();
         }
     }

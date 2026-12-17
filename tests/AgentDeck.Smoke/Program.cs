@@ -255,6 +255,14 @@ static async Task<int> RunAsync(string[] args)
         await ObjectiveChecks.RunAsync(db, Require, ct);
         await SchedulerChecks.RunAsync(ct);
         await OrchestrationChecks.RunAsync(ct);
+        // Phase II groups (each also runs alone with its flag).
+        await LeadershipChecks.RunAsync(ct);
+        OrchestrationIntentChecks.Run();
+        RuntimePlanChecks.Run();
+        AttestationChecks.Run();
+        LifecycleChecks.Run();
+        BuildInfoChecks.Run();
+        await ArenaChecks.RunAsync();
         if (args.Contains("--objective-local"))
             await ObjectiveChecks.RunLocalAsync(directory, Require, ct);
 
