@@ -24,6 +24,17 @@ public partial class MainWindow
         return path;
     }
 
+    // Finds what to click: a CSS selector, else visible text. Among visible links and buttons the exact text wins, then text that starts
+    // with it, then text that contains it as words, so "Download" picks the download button, not the "Download history" link in a menu.
+    internal const string ClickScript = "(q=>{let el=null;try{el=document.querySelector(q)}catch{}" +
+        "if(!el){const t=q.trim().toLowerCase().replace(/\\s+/g,' ');const esc=t.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');" +
+        "const seen=x=>{const r=x.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(x).visibility!=='hidden'};" +
+        "const text=x=>(x.innerText||x.value||x.getAttribute('aria-label')||x.title||'').trim().toLowerCase().replace(/\\s+/g,' ');" +
+        "const all=[...document.querySelectorAll('a,button,[role=button],input[type=submit],input[type=button]')].filter(seen);" +
+        "const menu=x=>x.closest('nav,header,footer,[role=navigation],[role=menu],[role=menubar]')?1:0;all.sort((a,b)=>menu(a)-menu(b));" +
+        "el=all.find(x=>text(x)===t)||all.find(x=>text(x).startsWith(t))||all.find(x=>new RegExp('\\\\b'+esc+'\\\\b').test(text(x)))}" +
+        "if(!el)return 'none';el.scrollIntoView({block:'center'});el.click();return 'clicked'})";
+
     // Starts a download in the visible browser tab (by URL or by clicking a link) and reports the saved file only after
     // WebView2 says it completed, with its size and SHA-256 so the caller can verify the artifact.
     internal async Task<string> BrowserDownloadAsync(string? url, string? click, Func<string, Task<bool>> approve, TimeSpan timeout, string? folder = null)
@@ -60,16 +71,21 @@ public partial class MainWindow
                 finally { deferral.Complete(); }
             });
         }
+        // Chromium blocks a site's second scripted download in a tab ("tried to download multiple files"). While the agent is downloading,
+        // that is the point; each file still goes through the approval above.
+        void Permission(object? sender, CoreWebView2PermissionRequestedEventArgs e)
+        {
+            if (e.PermissionKind == CoreWebView2PermissionKind.MultipleAutomaticDownloads) e.State = CoreWebView2PermissionState.Allow;
+        }
         core.DownloadStarting += Starting;
+        core.PermissionRequested += Permission;
         try
         {
             if (address is not null) { Log("Agent downloading " + address.AbsoluteUri); core.Navigate(address.AbsoluteUri); }
             else
             {
                 Log("Agent clicked to download: " + click);
-                var clicked = await core.ExecuteScriptAsync("(q=>{let el=null;try{el=document.querySelector(q)}catch{}" +
-                    "if(!el){const t=q.trim().toLowerCase();el=[...document.querySelectorAll('a,button,[role=button],input[type=submit]')].find(x=>(x.innerText||x.value||x.getAttribute('aria-label')||'').trim().toLowerCase().includes(t))}" +
-                    "if(!el)return 'none';el.click();return 'clicked'})(" + JsonSerializer.Serialize(click) + ")");
+                var clicked = await core.ExecuteScriptAsync(ClickScript + "(" + JsonSerializer.Serialize(click) + ")");
                 if (clicked.Contains("none")) return $"Error: no element matching \"{click}\" on {core.Source}. Use browser_read to find the link.";
             }
             // Wait for the site to start a file: up to 30 seconds (download pages count down first), but a click that only opened the next
@@ -103,6 +119,6 @@ public partial class MainWindow
             AgentActivity.Report(ActivityKind.File, "Downloaded " + Path.GetFileName(path));
             return JsonSerializer.Serialize(new { saved = path, bytes, sha256 = hash, mime = download.MimeType, source = download.Uri });
         }
-        finally { core.DownloadStarting -= Starting; }
+        finally { core.DownloadStarting -= Starting; core.PermissionRequested -= Permission; }
     }
 }

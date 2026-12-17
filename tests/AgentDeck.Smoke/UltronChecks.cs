@@ -60,8 +60,8 @@ internal static class UltronChecks
             "Auto runs while either subscription is usable and stops only when both are out");
         var both = s with { ClaudePaused = false, ClaudeCreditsOff = true };
         string Describe(UltronPick[] picks) => string.Join(" > ", picks.Select(p => $"{p.Agent} {string.Join("/", p.Models)} {p.Effort}".Trim()));
-        Check(Describe(UltronClient.Picks(auto, both, Tier.Light)) == "Codex gpt-5.6-luna low > Claude claude-opus-4-8" && Describe(UltronClient.Picks(auto, both, Tier.Standard)) == "Codex gpt-5.6-terra/gpt-5.5 medium > Claude claude-opus-4-8"
-            && Describe(UltronClient.Picks(auto, both, Tier.Heavy)) == "Claude claude-opus-4-8 > Codex gpt-6-astra/gpt-5.6-sol high", "Auto picks a light GPT for quick asks, a stronger one for standard work, and Claude Opus 4.8 first for hard tasks");
+        Check(Describe(UltronClient.Picks(auto, both, Tier.Light)) == "Codex gpt-5.6-terra/gpt-5.5 low > Claude claude-opus-4-8" && Describe(UltronClient.Picks(auto, both, Tier.Standard)) == "Codex gpt-5.6-terra/gpt-5.5 medium > Claude claude-opus-4-8"
+            && Describe(UltronClient.Picks(auto, both, Tier.Heavy)) == "Claude claude-opus-4-8 > Codex gpt-6-astra/gpt-5.6-sol high", "Auto picks GPT Terra (low effort for quick asks, medium for standard work), and Claude Opus 4.8 first for hard tasks");
         Check(Describe(UltronClient.Picks(auto, s, Tier.Heavy)) == "Codex gpt-6-astra/gpt-5.6-sol high" && UltronClient.Picks(gpt, both, Tier.Heavy).All(p => p.Agent == Agent.Codex) && UltronClient.Picks(o, both, Tier.Heavy).Length == 0,
             "Paused Claude drops out of Auto, a fixed choice stays with its provider, and a local model has no subscription picks");
         Check(UltronBridge.ChooseModel(["gpt-5.6-terra", "gpt-5.5"], ["gpt-5.5", "gpt-6-astra"]) == "gpt-5.5" && UltronBridge.ChooseModel(["gpt-5.6-luna"], ["gemma4:26b"]) is null,

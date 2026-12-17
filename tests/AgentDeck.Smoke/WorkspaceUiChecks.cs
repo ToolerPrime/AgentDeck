@@ -316,7 +316,7 @@ internal static class WorkspaceUiChecks
                     var body = file ? payload : System.Text.Encoding.UTF8.GetBytes(context.Request.Url!.AbsolutePath == "/manual"
                         // A mod-site download page: the file starts a few seconds after the button, from a script, not a link.
                         ? "<!doctype html><title>Files</title><button onclick=\"setTimeout(()=>location.href='/tool.bin',3000)\">Slow download</button>"
-                        : "<!doctype html><title>Releases</title><a href=\"/tool.bin\">Download installer</a> <a href=\"/manual\">Manual download</a>");
+                        : "<!doctype html><title>Releases</title><nav><a href=\"/history\">Download history</a></nav><a href=\"/tool.bin\">Download installer</a> <a href=\"/manual\">Manual download</a>");
                     context.Response.ContentType = file ? "application/octet-stream" : "text/html";
                     if (file) context.Response.AddHeader("Content-Disposition", "attachment; filename=\"..\\..\\tool.bin\"");
                     await context.Response.OutputStream.WriteAsync(body);
@@ -333,8 +333,13 @@ internal static class WorkspaceUiChecks
             var clicked = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync(null, "Download installer", _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved)).RootElement;
             Require(clicked.GetProperty("saved").GetString() is { } second && second != path && Path.GetFileName(second) == "tool (2).bin" && File.ReadAllBytes(second).SequenceEqual(payload),
                 "browser_download clicks a link by its text and never overwrites an earlier file");
+            await (await BrowserDriver.Open!()).CoreWebView2.ExecuteScriptAsync($"location.href='http://127.0.0.1:{port}/'");
+            await Task.Delay(1500);
+            var menu = await window.BrowserDownloadAsync(null, "Download", _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved);
+            Require(menu.StartsWith('{') && System.Text.Json.JsonDocument.Parse(menu).RootElement.GetProperty("saved").GetString() is { } fromPage && File.ReadAllBytes(fromPage).SequenceEqual(payload),
+                "Clicking \"Download\" picks the page's download link, not a \"Download history\" link in the site menu" + (menu.StartsWith('{') ? "" : ": " + menu));
             var declined = await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/tool.bin", null, _ => Task.FromResult(false), TimeSpan.FromSeconds(30), saved);
-            Require(declined.StartsWith("Error: the user declined") && Directory.GetFiles(saved).Length == 2, "A declined download saves nothing");
+            Require(declined.StartsWith("Error: the user declined") && Directory.GetFiles(saved).Length == 3, "A declined download saves nothing");
             await (await BrowserDriver.Open!()).CoreWebView2.ExecuteScriptAsync($"location.href='http://127.0.0.1:{port}/'");
             await Task.Delay(1500);
             var hop = System.Diagnostics.Stopwatch.StartNew();

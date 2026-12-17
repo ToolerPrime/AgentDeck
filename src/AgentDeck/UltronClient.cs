@@ -32,7 +32,9 @@ internal static class UltronClient
     internal static Agent? Subscription(UltronOptions o) => Subscriptions.Where(s => s.Url == o.BaseUrl).Select(s => s.Agent).FirstOrDefault();
 
     // GPT models per task tier, best first. Only models the Codex sign-in actually offers are used; none offered means Codex's own default.
-    private static readonly string[][] GptByTier = [["gpt-5.6-luna"], ["gpt-5.6-terra", "gpt-5.5"], ["gpt-6-astra", "gpt-5.6-sol"]];
+    // Quick asks get Terra at low effort, not Luna: Ultron carries the browser on every task, and a short "click the download button"
+    // on a real site needs a model that drives pages reliably.
+    private static readonly string[][] GptByTier = [["gpt-5.6-terra", "gpt-5.5"], ["gpt-5.6-terra", "gpt-5.5"], ["gpt-6-astra", "gpt-5.6-sol"]];
     /// <summary>Claude's model for Ultron at every tier: Opus 4.8 is strong and uses less of the Claude plan than the newest Opus.</summary>
     internal const string ClaudeModel = "claude-opus-4-8";
 
