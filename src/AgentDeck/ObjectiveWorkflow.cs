@@ -267,11 +267,11 @@ internal sealed partial class ObjectiveWorkflow(
     {
         var result = await QueryAsync(ObjectiveRole.Planning, "Plan", PlanPrompt(null), PlanSchema, ParsePlan, ct, pinned: LeadPin, exclude: NotAdvisor);
         Checkpoint(run with { Steps = Proposals(result.Value), Status = "Running", PlanVersion = run.PlanVersion + 1,
-            Events = [.. run.Events, PlanEvent(result.Provider, result.Value)] });
+            Events = [.. run.Events, PlanEvent(result.Provider, result.Value, run.PlanVersion + 1)] });
         await AdvisePlanAsync(ct);
     }
 
-    private ObjectiveEvent PlanEvent(ObjectiveProvider by, ObjectiveStep[] steps) => new(DateTimeOffset.Now, $"Plan v{run.PlanVersion}", by.Agent,
+    private static ObjectiveEvent PlanEvent(ObjectiveProvider by, ObjectiveStep[] steps, int version) => new(DateTimeOffset.Now, $"Plan v{version}", by.Agent,
         Bound(string.Join("; ", steps.Select(s => s.Task.DependsOn.Length == 0 ? s.Task.Id : $"{s.Task.Id} after {string.Join("+", s.Task.DependsOn)}")), 600), Name: by.Name);
 
     // A proposed worker counts only if it is one of this run's providers; anything else is dropped (advice never widens eligibility).
@@ -300,8 +300,8 @@ internal sealed partial class ObjectiveWorkflow(
                 AdviceSchema, ParseAdvice, ct, pinned: run.Advisor, advisor: true);
             if (advice.Value.Approve) return;
             var revised = await QueryAsync(ObjectiveRole.Planning, "Plan revision", PlanPrompt(advice.Value.Advice), PlanSchema, ParsePlan, ct, pinned: LeadPin, exclude: NotAdvisor);
-            Checkpoint(run with { Steps = Proposals(revised.Value), PlanVersion = run.PlanVersion + 1 });
-            Checkpoint(run with { Events = [.. run.Events, PlanEvent(revised.Provider, revised.Value)] });
+            Checkpoint(run with { Steps = Proposals(revised.Value), PlanVersion = run.PlanVersion + 1,
+                Events = [.. run.Events, PlanEvent(revised.Provider, revised.Value, run.PlanVersion + 1)] });
         }
         // The advisor is a second opinion: when it cannot answer, the run says so and goes on with the executor's plan.
         catch (InvalidOperationException ex) { Note("Advisor", $"Advisor plan review skipped: {Bound(ex.Message, 300)}"); }
@@ -363,7 +363,7 @@ internal sealed partial class ObjectiveWorkflow(
                         prompt += $"\nPrevious attempt feedback: {Bound(failure, 500)}";
                     var running = step with { Attempts = step.Attempts + 1, Provider = provider.Agent, Assigned = provider.Name, Started = DateTimeOffset.Now, Finished = null };
                     SetStep(running, "Running");
-                    Reserve(provider, step.Task.Id, step.Role, ct, decision.Chosen == provider.Name ? decision : decision with { Source = decision.Source + ", next free slot" });
+                    Reserve(provider, step.Task.Id, step.Role, ct, decision.Chosen == provider.Name ? decision : Busy(decision, provider.Name, jobs.Values.Select(j => j.Name)));
                     var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     stepStops[step.Task.Id] = stop;
                     jobs.Add(ExecuteStepAsync(running, provider, prompt, stop.Token, ct), provider);
@@ -648,6 +648,17 @@ internal sealed partial class ObjectiveWorkflow(
     private static bool IsUnavailable(string detail) =>
         new[] { "rate limit", "usage limit", "quota", "429", "subscription-only runs paused", "too many requests", "out of memory" }
             .Any(term => detail.Contains(term, StringComparison.OrdinalIgnoreCase));
+
+    // Higher-ranked providers were busy with other tasks of this run: the record names the provider that actually ran and why.
+    private static RouteDecision Busy(RouteDecision decision, string taken, IEnumerable<string> busy)
+    {
+        var names = busy.Distinct().Where(n => decision.Ranked.Any(v => v.Id == n)).ToArray();
+        return decision with
+        {
+            Ranked = [.. decision.Ranked.Where(v => v.Id == taken), .. decision.Ranked.Where(v => v.Id != taken)],
+            Source = decision.Source + (names.Length > 0 ? $", {string.Join(" and ", names)} busy" : ", next free slot"),
+        };
+    }
 
     private void Reserve(ObjectiveProvider provider, string stage, ObjectiveRole role, CancellationToken ct, RouteDecision decision, bool advisor = false)
     {
