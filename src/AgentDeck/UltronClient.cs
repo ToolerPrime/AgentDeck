@@ -23,10 +23,35 @@ internal static class UltronClient
     internal const string AskAgent = "ask_agent";
     /// <summary>Stands in for the endpoint when Ultron thinks with a subscription: GPT on the signed-in Codex, Claude on the signed-in Claude Code.</summary>
     internal const string SubscriptionUrl = "agentdeck-subscription://";
-    internal static readonly (Agent Agent, string Model, string Url)[] Subscriptions =
-        [(Agent.Codex, "GPT · ChatGPT plan (Codex)", SubscriptionUrl + "codex"), (Agent.Claude, "Claude · Claude plan (Claude Code)", SubscriptionUrl + "claude")];
-    /// <summary>Codex or Claude when Ultron's model is one of the user's subscriptions, else null.</summary>
-    internal static Agent? Subscription(UltronOptions o) => Subscriptions.Where(s => s.Url == o.BaseUrl).Select(s => (Agent?)s.Agent).FirstOrDefault();
+    /// <summary>The subscription choices. Agent null is Auto: GPT or Claude, and which of their models, chosen for each task.</summary>
+    internal static readonly (Agent? Agent, string Model, string Url)[] Subscriptions =
+        [(null, "Auto · GPT or Claude, model picked per task", SubscriptionUrl + "auto"), (Agent.Codex, "GPT · ChatGPT plan (Codex)", SubscriptionUrl + "codex"), (Agent.Claude, "Claude · Claude plan (Claude Code)", SubscriptionUrl + "claude")];
+    /// <summary>True when Ultron thinks with the user's subscriptions (Auto, GPT or Claude).</summary>
+    internal static bool OnSubscription(UltronOptions o) => Subscriptions.Any(s => s.Url == o.BaseUrl);
+    /// <summary>Codex or Claude when Ultron is set to that one subscription; null for Auto and everything else.</summary>
+    internal static Agent? Subscription(UltronOptions o) => Subscriptions.Where(s => s.Url == o.BaseUrl).Select(s => s.Agent).FirstOrDefault();
+
+    // GPT models per task tier, best first. Only models the Codex sign-in actually offers are used; none offered means Codex's own default.
+    private static readonly string[][] GptByTier = [["gpt-5.6-luna"], ["gpt-5.6-terra", "gpt-5.5"], ["gpt-6-astra", "gpt-5.6-sol"]];
+
+    /// <summary>
+    /// What Ultron thinks with for a task of this tier, in the order to try: GPT models and effort from the task's size, Claude's model
+    /// from Smart routing's table. Auto puts Claude first for heavy tasks and GPT first otherwise. Paused providers are left out.
+    /// </summary>
+    internal static UltronPick[] Picks(UltronOptions o, Settings settings, Tier tier)
+    {
+        var plan = Smart.Decide(settings, tier, "Ultron", false, stageFloor: false);
+        var gpt = new UltronPick(Agent.Codex, GptByTier[(int)tier], plan.CodexEffort);
+        var claude = new UltronPick(Agent.Claude, plan.ClaudeModel is { } m ? [m] : [], "");
+        var order = Subscription(o) switch
+        {
+            Agent.Codex => [gpt],
+            Agent.Claude => [claude],
+            _ when !OnSubscription(o) => [],
+            _ => tier == Tier.Heavy ? new[] { claude, gpt } : [gpt, claude],
+        };
+        return order.Where(p => p.Agent == Agent.Codex ? !settings.CodexPaused : !settings.ClaudePaused && settings.ClaudeCreditsOff).ToArray();
+    }
     // Tool schemas alone take about 5K tokens; page text and up to 12 tool rounds need the rest.
     private const int ContextTokens = 32768;
 
@@ -66,8 +91,12 @@ internal static class UltronClient
         : settings.LocalPaused && OnThisPc(o) ? "Local models are paused in Settings."
         : settings.OffModels?.Contains(o.Model) == true && OnThisPc(o) ? $"{o.Model} is turned off in Settings, LLMs."
         : IsManagedGguf(o) && ManagedBlocker(o) is { } why ? why
-        : Subscription(o) == Agent.Codex && settings.CodexPaused ? "Codex is paused in Settings, so Ultron cannot think with GPT."
-        : Subscription(o) == Agent.Claude && (settings.ClaudePaused || !settings.ClaudeCreditsOff) ? "Claude is paused in Settings (or its usage-credits check is not confirmed), so Ultron cannot think with Claude."
+        : OnSubscription(o) && Picks(o, settings, Tier.Standard).Length == 0 ? Subscription(o) switch
+        {
+            Agent.Codex => "Codex is paused in Settings, so Ultron cannot think with GPT.",
+            Agent.Claude => "Claude is paused in Settings (or its usage-credits check is not confirmed), so Ultron cannot think with Claude.",
+            _ => "Codex and Claude are both paused in Settings (Claude also needs its usage-credits check), so Ultron has no subscription model to think with.",
+        }
         : localOnly && !OnThisPc(o) ? "This chat is set to local models only, and Ultron is set to a model that may run off this PC. Type /routing auto to allow it."
         : null;
 
@@ -75,7 +104,7 @@ internal static class UltronClient
     {
         if (!Installed(o)) throw new InvalidOperationException("Set up Ultron in Settings, under Ultron.");
         if (string.IsNullOrWhiteSpace(o.Model)) throw new InvalidOperationException("Choose a model for Ultron in Settings, under Ultron.");
-        if (IsManagedGguf(o) || Subscription(o) is not null) return;
+        if (IsManagedGguf(o) || OnSubscription(o)) return;
         if (!Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url) || url.UserInfo.Length > 0 || url.Query.Length > 0 || url.Fragment.Length > 0 || url.Scheme != "https" && !(url.Scheme == "http" && url.IsLoopback))
             throw new InvalidOperationException("Ultron needs an HTTPS model endpoint, or HTTP on this PC.");
     }
@@ -111,7 +140,7 @@ internal static class UltronClient
         var started = new ProviderProcess(o.Python, home, ["-X", "utf8", Path.Combine(AppContext.BaseDirectory, "Ultron", "host.py")],
             WorkerEnvironment(managed), withoutConnectorSecrets: true, killTree: false);
         worker = started; workerKey = key;
-        var bridge = Subscription(o)?.ToString().ToLowerInvariant();
+        var bridge = OnSubscription(o) ? (Subscription(o)?.ToString() ?? "auto").ToLowerInvariant() : null;
         await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null && bridge is null ? o.BaseUrl : "", model, api_key = managed is not null || bridge is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null, bridge, context_tokens = ContextFor(managed) }, ct);
         using var ready = JsonDocument.Parse(await started.ReadLineAsync(ct) ?? throw await started.FailureAsync("Ultron", ct));
         if (ready.RootElement.Str("type") != "ready") throw new InvalidOperationException("Ultron could not start: " + TextSafety.Clean(ready.RootElement.Str("message") ?? "no details"));
@@ -190,7 +219,7 @@ internal static class UltronClient
         ManagedHold? hold = null;
         try
         {
-            if (Subscription(options) is { } agent) await UltronBridge.VerifyAsync(agent, Path.Combine(home, "subscription"), ct);
+            if (OnSubscription(options)) await UltronBridge.VerifyAnyAsync(Subscription(options) is { } only ? [only] : [Agent.Codex, Agent.Claude], Path.Combine(home, "subscription"), ct);
             hold = IsManagedGguf(options) ? await ManagedHold.AcquireAsync(options, ct) : null;
             var managed = hold?.Runtime;
             await WorkerAsync(options, UsesOllama(options) ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
@@ -208,7 +237,7 @@ internal static class UltronClient
         await Gate.WaitAsync(ct);
         IDisposable? slot = null;
         ManagedHold? hold = null; // a managed GGUF run: the shared inference slot plus a lease, so nothing else restarts or displaces the server
-        using var bridge = Subscription(options) is { } plan ? new UltronBridge(plan, Path.Combine(home, "subscription")) : null;
+        using var bridge = OnSubscription(options) ? new UltronBridge(session.UltronPicks ?? [new UltronPick(Subscription(options) ?? Agent.Codex, [], "medium")], Path.Combine(home, "subscription")) : null;
         var settled = false; // the worker finished its turn, so the next message can reuse it
         try
         {

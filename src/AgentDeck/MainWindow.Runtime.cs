@@ -414,7 +414,10 @@ public partial class MainWindow
                     // Capability routing selects an eligible worker directly; no automatic text-only handoff.
                 }
                 Smart.Current.Value = plan;
-                route = Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now);
+                try { route = Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now); }
+                // Ultron can be the only ready agent (say, GPT on a plan that also holds credits): let it take what it leads on below.
+                catch (InvalidOperationException ex) when (ex.Message.StartsWith("No available agent", StringComparison.Ordinal) && !delegated && (!jarvisWorking || speaker == "Ultron")
+                    && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly)) { route = default; }
             }
             needs = needs with { ContextTokens = (context.Length + 3) / 4 };
             if (!worktreeRun && !planOnly && !swarm)
@@ -507,7 +510,7 @@ public partial class MainWindow
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
         WorkspaceSession? session = null;
-        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome,
+        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
             Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
             Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };

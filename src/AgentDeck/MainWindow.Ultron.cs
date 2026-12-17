@@ -67,7 +67,7 @@ public partial class MainWindow
         if (options.Model.Length == 0)
             options = options with { Model = PickUltronModel(roster.Models, settings.LocalModel) ?? throw new InvalidOperationException("Ultron is installed but needs a model. Pick GPT or Claude on your subscription below, or add a local model that can use tools with /model in any chat.") };
         options = options with { On = true };
-        if (UltronClient.Subscription(options) is not null && UltronClient.Blocker(options, settings, false) is { } paused) throw new InvalidOperationException(paused);
+        if (UltronClient.OnSubscription(options) && UltronClient.Blocker(options, settings, false) is { } paused) throw new InvalidOperationException(paused);
         report("Checking Ultron…");
         await UltronClient.CheckAsync(options, UltronHome, ct);
         store.Save("ultron-runtime", options);
@@ -162,7 +162,7 @@ public partial class MainWindow
         body.Children.Add(status);
         Section(body, "Ultron", setup, cancel, off, Note("Model Ultron uses"), local, Note("Runs on this PC with a 32K context. A stronger model follows long instructions better; 9B or larger is a good start."),
             Note("Or a GGUF model served by AgentDeck's own runtime, with Ollama stopped"), gguf,
-            Note("Or GPT or Claude on your subscription"), plan,
+            Note("Or GPT or Claude on your subscription. Auto picks the provider and model for each task: a light GPT model for quick asks, a stronger one (or Claude) for hard ones"), plan,
             Note("Uses your Codex (ChatGPT) or Claude Code sign-in, never API credits. Each step Ultron takes is one request on that plan, and your messages and tool results go to OpenAI or Anthropic. Slower per step than a local model; chats set to local models only will not use it."));
         Section(body, "What it may do", primary, desktop,
             Note("Mouse and keyboard control asks once per app and never works in terminals, File Explorer, system windows, code editors or AgentDeck itself. Sites you did not name, closing apps, moving files, purchases and power actions always follow the chat's approval setting."));

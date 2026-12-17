@@ -11,9 +11,18 @@ namespace AgentDeck;
 /// Ultron's tools and the conversation so far, and the model answers with one JSON object of text and/or tool calls. Ultron still runs
 /// every tool, behind AgentDeck's approvals; the provider runs with its own tools off.
 /// </summary>
-internal sealed class UltronBridge(Agent agent, string workspace) : IDisposable
+/// <summary>One way Ultron can think: Codex or Claude, the models to use in order of preference (the first one offered wins; none means the provider's default), and Codex's effort.</summary>
+internal sealed record UltronPick(Agent Agent, string[] Models, string Effort);
+
+internal sealed class UltronBridge(UltronPick[] picks, string workspace) : IDisposable
 {
     private CodexClient? codex; // one app-server for the whole run; each turn is its own ephemeral thread
+    private int current;        // the pick in use; a pick that fails moves the run to the next one for good
+    private string? codexModel; // the GPT model chosen for this run, once Codex has listed what it offers
+    private bool reported;
+
+    /// <summary>The model this run is thinking with, for the activity line, e.g. "GPT gpt-5.6-terra (medium)".</summary>
+    internal string? Using { get; private set; }
 
     internal static readonly object Schema = new
     {
@@ -48,29 +57,83 @@ internal sealed class UltronBridge(Agent agent, string workspace) : IDisposable
         if (!limits.CanRun && !CodexClient.PlanHasRoom(limits.Windows)) throw new InvalidOperationException("Codex: " + limits.Display);
     }
 
-    /// <summary>One model turn: the assistant message (content and OpenAI-style tool_calls) plus token counts.</summary>
+    /// <summary>Passes when at least one of these subscriptions is signed in and has room; otherwise says why each one cannot.</summary>
+    internal static async Task VerifyAnyAsync(Agent[] agents, string workspace, CancellationToken ct)
+    {
+        var why = new List<string>();
+        foreach (var agent in agents)
+        {
+            try { await VerifyAsync(agent, workspace, ct); return; }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { why.Add((agent == Agent.Codex ? "GPT: " : "Claude: ") + TextSafety.Clean(ex.Message)); }
+        }
+        throw new InvalidOperationException(string.Join(" ", why));
+    }
+
+    /// <summary>
+    /// One model turn: the assistant message (content and OpenAI-style tool_calls) plus token counts. Tries the picks in order; one that
+    /// fails (signed out, out of plan, model refused) is dropped for the rest of the run and the next one answers.
+    /// </summary>
     internal async Task<(JsonObject Message, int? Input, int? Output)> CompleteAsync(JsonElement messages, JsonElement tools, CancellationToken ct)
     {
+        if (picks.Length == 0) throw new InvalidOperationException("Codex and Claude are both paused in Settings, so Ultron has no subscription model to think with.");
         Directory.CreateDirectory(workspace);
         var prompt = TextSafety.Clean(Prompt(messages, tools));
-        AgentResult result;
-        if (agent == Agent.Codex)
+        var failures = new List<string>();
+        for (; current < picks.Length; current++)
         {
-            if (codex is null)
+            var pick = picks[current];
+            try
             {
-                var started = new CodexClient(workspace, useTools: false) { PlanFirst = true };
-                try { await started.InitializeAsync(ct); } catch { started.Dispose(); throw; }
-                codex = started;
+                var result = pick.Agent == Agent.Codex ? await CodexAsync(pick, prompt, ct) : await ClaudeAsync(pick, prompt, ct);
+                if (!reported) { reported = true; AgentActivity.Report(ActivityKind.Connector, "Ultron is thinking with " + Using); }
+                return (Parse(result.Text), result.InputTokens, result.OutputTokens);
             }
-            result = await codex.RunAsync(prompt, [], Schema, _ => { }, ct);
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception && current + 1 < picks.Length)
+            {
+                failures.Add((pick.Agent == Agent.Codex ? "GPT: " : "Claude: ") + TextSafety.Clean(ex.Message));
+                Dispose(); // a Codex that failed is not reused; the next pick starts clean
+                reported = false;
+            }
         }
-        else
-        {
-            result = await ClaudeClient.RunAsync(workspace,
-                prompt + "\n\nRespond with only one JSON object, no prose or code fences, matching this JSON schema:\n" + JsonSerializer.Serialize(Schema), _ => { }, ct, useTools: false);
-        }
-        return (Parse(result.Text), result.InputTokens, result.OutputTokens);
+        throw new InvalidOperationException(string.Join(" ", failures));
     }
+
+    private async Task<AgentResult> CodexAsync(UltronPick pick, string prompt, CancellationToken ct)
+    {
+        if (codex is null)
+        {
+            var started = new CodexClient(workspace, useTools: false) { PlanFirst = true };
+            try
+            {
+                await started.InitializeAsync(ct);
+                if (pick.Models.Length > 0)
+                {
+                    string[] offered;
+                    try { offered = (await started.ListModelsAsync(ct)).Select(m => m.Id).ToArray(); }
+                    catch (InvalidOperationException) { offered = []; } // an older Codex without model/list: its default
+                    codexModel = ChooseModel(pick.Models, offered);
+                }
+            }
+            catch { started.Dispose(); throw; }
+            codex = started;
+        }
+        CodexClient.Model.Value = codexModel; // null keeps Codex's own default
+        CodexClient.Effort.Value = pick.Effort;
+        Using = $"GPT {codexModel ?? "default model"} ({pick.Effort} effort)";
+        return await codex.RunAsync(prompt, [], Schema, _ => { }, ct);
+    }
+
+    private async Task<AgentResult> ClaudeAsync(UltronPick pick, string prompt, CancellationToken ct)
+    {
+        ClaudeClient.Model.Value = pick.Models.FirstOrDefault(); // an alias Claude Code knows (haiku, sonnet, opus); null is its default
+        Using = "Claude " + (ClaudeClient.Model.Value ?? "default model");
+        var result = await ClaudeClient.RunAsync(workspace,
+            prompt + "\n\nRespond with only one JSON object, no prose or code fences, matching this JSON schema:\n" + JsonSerializer.Serialize(Schema), _ => { }, ct, useTools: false);
+        return result;
+    }
+
+    /// <summary>The first preferred model the sign-in offers, or null for the provider's default.</summary>
+    internal static string? ChooseModel(string[] preferred, string[] offered) => preferred.FirstOrDefault(p => offered.Contains(p, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Reads the model's JSON reply. Anything that is not the expected object is taken as a plain answer, never as a tool call.</summary>
     internal static JsonObject Parse(string text)

@@ -19,6 +19,8 @@ internal sealed class WorkspaceSession : IDisposable
     public string? HermesHome { get; init; }
     public UltronOptions? Ultron { get; init; }
     public string? UltronHome { get; init; }
+    /// <summary>For Ultron on the user's subscriptions: which provider and model to think with for this task, in order.</summary>
+    public UltronPick[]? UltronPicks { get; init; }
     /// <summary>Asks the user (title, detail, whether this action needs asking) the way every AgentDeck action does.</summary>
     public Func<string, string, bool, Task<(bool Ok, string Why)>>? Approve { get; init; }
     /// <summary>Hands a text task to a stronger agent; null when none may be used for this task.</summary>

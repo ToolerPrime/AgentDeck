@@ -52,10 +52,20 @@ internal static class UltronChecks
             UltronClient.Validate(sub);
             Check(UltronClient.Subscription(sub) == agent && !UltronClient.OnThisPc(sub) && !Leads("hi", sub, localOnly: true), $"{model} is a subscription model that never counts as local");
         }
-        var gpt = o with { Model = UltronClient.Subscriptions[0].Model, BaseUrl = UltronClient.Subscriptions[0].Url };
-        var claude = o with { Model = UltronClient.Subscriptions[1].Model, BaseUrl = UltronClient.Subscriptions[1].Url };
+        UltronOptions On(Agent? agent) => UltronClient.Subscriptions.Single(x => x.Agent == agent) is var p ? o with { Model = p.Model, BaseUrl = p.Url } : o;
+        var gpt = On(Agent.Codex); var claude = On(Agent.Claude); var auto = On(null);
         Check(Leads("hi", gpt) && !Leads("hi", gpt, s with { CodexPaused = true }) && Leads("hi", gpt, s with { LocalPaused = true }), "GPT follows the Codex pause, not the local one");
         Check(!Leads("hi", claude) && !Leads("hi", claude, s with { ClaudePaused = false }) && Leads("hi", claude, s with { ClaudePaused = false, ClaudeCreditsOff = true }), "Claude needs Claude unpaused and usage credits confirmed off");
+        Check(Leads("hi", auto) && Leads("hi", auto, s with { CodexPaused = true, ClaudePaused = false, ClaudeCreditsOff = true }) && !Leads("hi", auto, s with { CodexPaused = true }),
+            "Auto runs while either subscription is usable and stops only when both are out");
+        var both = s with { ClaudePaused = false, ClaudeCreditsOff = true };
+        string Describe(UltronPick[] picks) => string.Join(" > ", picks.Select(p => $"{p.Agent} {string.Join("/", p.Models)} {p.Effort}".Trim()));
+        Check(Describe(UltronClient.Picks(auto, both, Tier.Light)) == "Codex gpt-5.6-luna low > Claude haiku" && Describe(UltronClient.Picks(auto, both, Tier.Standard)) == "Codex gpt-5.6-terra/gpt-5.5 medium > Claude sonnet"
+            && Describe(UltronClient.Picks(auto, both, Tier.Heavy)) == "Claude opus > Codex gpt-6-astra/gpt-5.6-sol high", "Auto picks a light GPT for quick asks, a stronger one for standard work, and Claude Opus first for hard tasks");
+        Check(Describe(UltronClient.Picks(auto, s, Tier.Heavy)) == "Codex gpt-6-astra/gpt-5.6-sol high" && UltronClient.Picks(gpt, both, Tier.Heavy).All(p => p.Agent == Agent.Codex) && UltronClient.Picks(o, both, Tier.Heavy).Length == 0,
+            "Paused Claude drops out of Auto, a fixed choice stays with its provider, and a local model has no subscription picks");
+        Check(UltronBridge.ChooseModel(["gpt-5.6-terra", "gpt-5.5"], ["gpt-5.5", "gpt-6-astra"]) == "gpt-5.5" && UltronBridge.ChooseModel(["gpt-5.6-luna"], ["gemma4:26b"]) is null,
+            "Only a GPT model the sign-in offers is used; otherwise Codex keeps its default");
         var parsed = UltronBridge.Parse("""Sure: {"content":"","tool_calls":[{"name":"web_search","arguments":"{\"query\":\"x\"}"},{"name":"","arguments":"{}"}]}""");
         Check(parsed["tool_calls"] is System.Text.Json.Nodes.JsonArray { Count: 1 } calls && calls[0]!["function"]!["name"]!.ToString() == "web_search" && calls[0]!["function"]!["arguments"]!.ToString() == """{"query":"x"}""",
             "A bridged reply becomes OpenAI-style tool calls, and a nameless call is dropped");
