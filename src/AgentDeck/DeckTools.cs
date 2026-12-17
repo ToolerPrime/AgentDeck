@@ -84,9 +84,15 @@ internal static class DeckTools
     ];
     internal static JsonArray Definitions(string[]? names = null) => names is null ? (JsonArray)Tools.DeepClone() : new JsonArray(Tools.OfType<JsonObject>().Where(t => names.Contains(t["name"]!.GetValue<string>())).Select(t => (JsonNode)t.DeepClone()).ToArray());
 
+    /// <summary>True only when the tool's own annotations say readOnlyHint. A tool with no annotation, or an unknown name, is treated as not read-only.</summary>
+    internal static bool IsReadOnly(JsonObject? tool) => tool?["annotations"]?["readOnlyHint"] is JsonValue hint && hint.TryGetValue<bool>(out var only) && only;
+    internal static bool IsReadOnly(string name) => IsReadOnly(Tools.OfType<JsonObject>().FirstOrDefault(t => t["name"]?.GetValue<string>() == name));
+    /// <summary>What a read-only agent may still call: read-only tools, plus opening a page and asking the person for help, which Approvals.ReadOnly has always allowed.</summary>
+    internal static bool AllowedWhenReadOnly(string name) => IsReadOnly(name) || name is "browser_open" or "browser_hand_off" or "browser_ask_login";
+
     private static JsonObject Tool(string name, string description, string schema)
     {
-        var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "computer_windows" or "computer_screenshot" or "computer_elements" or "files_list" or "file_read" or "routine_list" or "github_status";
+        var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "computer_windows" or "computer_screenshot" or "computer_elements" or "files_list" or "file_read" or "routine_list" or "github_status" or "mesh_list_nodes" or "mesh_find_best_agent";
         return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
             ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is CodeRunner.Tool or "terminal_run" or "browser_run_js" or "computer_action" or "routine_update" or "github_sync" or "communications",
                 ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "download_file" or "image_generate" or "github_sync" or "communications" } };

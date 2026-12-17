@@ -39,6 +39,10 @@ internal sealed class WorkspaceSession : IDisposable
     public bool Active { get; private set; } = true;
     public int Calls { get; private set; }
     public int SuccessfulCalls { get; private set; }
+    /// <summary>Successful calls to tools that are not read-only. Reading a file or a page does not prove that something was changed.</summary>
+    public int SuccessfulActions { get; private set; }
+    /// <summary>True while this task's agent is in read-only approval mode. Checked on every call, so a mode change applies at once.</summary>
+    public Func<bool>? IsReadOnly { get; init; }
     public string? CapturedImage { get; set; }
     /// <summary>Code mode (Settings, off by default): adds run_code when the task has at least two other tools to chain.</summary>
     public bool CodeMode { get; init; }
@@ -87,14 +91,51 @@ internal sealed class WorkspaceSession : IDisposable
                 ? Task.FromResult("Error: run_code cannot call itself.") : CallAsync(tool, args, token), linked.Token);
         }
         Calls++;
-        var result = await Invoke(name, arguments, linked.Token);
-        if (!result.StartsWith("Error:", StringComparison.Ordinal)) SuccessfulCalls++;
-        return result;
+        // The floor under every per-tool approval prompt: a read-only agent cannot reach a tool that is not read-only, whichever path called it.
+        if (IsReadOnly?.Invoke() == true && !DeckTools.AllowedWhenReadOnly(name))
+        {
+            ToolAudit.Record(name, false, false, 0);
+            return $"Error: this agent is read only, so it cannot use {name}. Tell the user what you would do instead.";
+        }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var ok = false;
+        try
+        {
+            var result = await Invoke(name, arguments, linked.Token);
+            ok = !result.StartsWith("Error:", StringComparison.Ordinal);
+            if (ok) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
+            return result;
+        }
+        finally { ToolAudit.Record(name, true, ok, clock.ElapsedMilliseconds); }
     }
+    /// <summary>Whether this kind of task is meant to change something, so only a successful non-read-only call can show it happened.</summary>
+    public static bool ChangesState(TaskNeeds needs) => needs.Edits || needs.Terminal || needs.Desktop || needs.Routines || needs.ImageGeneration || needs.SkillInstall || needs.AgentManagement;
     /// <summary>An engine's own tool, outside <see cref="CallAsync"/>: counted before it acts, so a crash half way is never retried as if nothing ran.</summary>
     public void Began() => Calls++;
-    public void Succeeded() => SuccessfulCalls++;
+    public void Succeeded() { SuccessfulCalls++; SuccessfulActions++; }
     public void Dispose() { Active = false; if (Current.Value == this) Current.Value = null; }
+}
+
+/// <summary>One tool invocation seen at the broker. Never holds arguments or results, which can contain secrets or file contents.</summary>
+internal sealed record ToolAuditEvent(DateTimeOffset At, string Tool, bool Allowed, bool Ok, long Ms);
+
+/// <summary>Counts and traces every tool call that reaches <see cref="WorkspaceSession.CallAsync"/>. Sink, when set, persists each event.</summary>
+internal static class ToolAudit
+{
+    private static int calls, denied, failed;
+    public static Action<ToolAuditEvent>? Sink { get; set; }
+    public static int Calls => Volatile.Read(ref calls);
+    public static int Denied => Volatile.Read(ref denied);
+    public static int Failed => Volatile.Read(ref failed);
+    public static void Record(string tool, bool allowed, bool ok, long ms)
+    {
+        Interlocked.Increment(ref calls);
+        if (!allowed) Interlocked.Increment(ref denied); else if (!ok) Interlocked.Increment(ref failed);
+        var item = new ToolAuditEvent(DateTimeOffset.Now, tool, allowed, ok, ms);
+        System.Diagnostics.Debug.WriteLine($"tool {item.Tool}: {(allowed ? "allowed" : "denied")}, {(ok ? "ok" : "error")}, {ms} ms");
+        try { Sink?.Invoke(item); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.IOException) { } // an audit that cannot be written must not fail the tool
+    }
 }
 
 internal static class LocalWorkspace

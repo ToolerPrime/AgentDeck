@@ -68,11 +68,18 @@ internal static class Approvals
 
 public partial class MainWindow
 {
+    /// <summary>Whether the session's agent is in read-only approval mode. Safe to call from any thread: the agent list belongs to the UI thread.</summary>
+    private bool AgentReadOnly(WorkspaceSession? session)
+    {
+        bool Read() => Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId)) == Approvals.ReadOnly;
+        return Dispatcher.CheckAccess() ? Read() : Dispatcher.Invoke<bool>(Read);
+    }
+
     /// <summary>The one gate for agent actions. wouldAsk is whether the chat's run mode asks for this action at all.</summary>
-    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk)
+    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk, AgentProfile? agentOverride = null)
     {
         var session = WorkspaceSession.Current.Value;
-        var agent = agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId);
+        var agent = agentOverride ?? agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId);
         var mode = Approvals.Of(agent);
         if (mode == Approvals.ReadOnly) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
         if (!wouldAsk || mode == Approvals.RunEverything) return (true, "");

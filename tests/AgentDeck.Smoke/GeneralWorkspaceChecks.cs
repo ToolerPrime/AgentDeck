@@ -65,6 +65,29 @@ internal static class GeneralWorkspaceChecks
             catch (UnexecutedToolTaskException) { Check(unexecuted.Calls == 0, "Repeated action claims without tool calls are rejected instead of displayed as success"); }
         }
 
+        // The broker policy: read-only is enforced at CallAsync for every path, unannotated tools fail closed, and each call leaves an audit count.
+        var reached = new List<string>();
+        var readOnlyMode = true;
+        var (callsBefore, deniedBefore, failedBefore) = (ToolAudit.Calls, ToolAudit.Denied, ToolAudit.Failed);
+        using (var broker = new WorkspaceSession { Needs = needs with { Files = true, Terminal = true, Edits = false }, Root = "C:/fixture", IsReadOnly = () => readOnlyMode,
+            Invoke = (name, _, _) => { reached.Add(name); return Task.FromResult(name == "file_read" ? "contents" : "Error: fixture failure"); } })
+        {
+            var refused = await broker.CallAsync("terminal_run", [], CancellationToken.None);
+            Check(refused.StartsWith("Error:", StringComparison.Ordinal) && refused.Contains("read only") && reached.Count == 0, "A read-only agent is refused a mutating tool at the broker before any handler runs");
+            Check(await broker.CallAsync("file_read", [], CancellationToken.None) == "contents" && reached.SequenceEqual(["file_read"]), "A read-only agent can still call read-only tools");
+            Check(broker.SuccessfulCalls == 1 && broker.SuccessfulActions == 0, "A read-only call counts as a call but not as an action that changed something");
+            Check(ToolAudit.Calls == callsBefore + 2 && ToolAudit.Denied == deniedBefore + 1, "Every call, allowed or denied, increments the audit counters");
+            readOnlyMode = false;
+            Check((await broker.CallAsync("terminal_run", [], CancellationToken.None)).Contains("fixture failure") && ToolAudit.Failed == failedBefore + 1 && broker.SuccessfulActions == 0, "Outside read-only mode the handler runs and a failed call is counted as an error, not an action");
+        }
+        var seen = new List<ToolAuditEvent>();
+        ToolAudit.Sink = seen.Add;
+        ToolAudit.Record("file_read", true, true, 3);
+        ToolAudit.Sink = null;
+        Check(seen.Count == 1 && seen[0].Tool == "file_read" && seen[0].Allowed && seen[0].Ok, "Audit events carry the tool name and outcome, with no arguments or results");
+        Check(!DeckTools.IsReadOnly(new System.Text.Json.Nodes.JsonObject { ["name"] = "fixture" }) && !DeckTools.IsReadOnly("not_a_tool") && DeckTools.IsReadOnly("file_read") && !DeckTools.IsReadOnly("terminal_run"), "A tool with no annotation, or an unknown name, is treated as not read-only");
+        Check(DeckTools.AllowedWhenReadOnly("browser_open") && !DeckTools.AllowedWhenReadOnly("browser_run_js") && !DeckTools.AllowedWhenReadOnly("download_file"), "Read-only mode still lets an agent open pages but not run scripts or download");
+
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-generated-fixture", Guid.NewGuid().ToString("N"));
         using var handler = new ImageFixture();
         var image = await ImageGeneration.GenerateAsync(new ImageProvider(true, "http://127.0.0.1:51234/v1/", "fixture"), "A diagram", folder, CancellationToken.None, handler);
