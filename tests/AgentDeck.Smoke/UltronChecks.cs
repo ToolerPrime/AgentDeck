@@ -84,6 +84,9 @@ internal static class UltronChecks
         WorkspaceSession Session(string prompt) => new() { Needs = Needs(prompt), Goal = prompt, Invoke = (_, _, _) => Task.FromResult("ok") };
         Check(UltronClient.DeckNames(Session("open https://example.com in the browser")).Contains("browser_open") && UltronClient.OwnBrowser.Contains("open_website") && UltronClient.DeckNames(Session("download the latest 7zip installer")).Contains("browser_download")
             && UltronClient.DeckNames(Session("list my routines")).Contains("routine_list"), "Ultron opens sites in AgentDeck's Browser tab, never its own Edge window or the default browser");
+        var kit = new WorkspaceSession { Needs = Needs("Open Nexus Mods.com"), ToolNeeds = UltronClient.Kit(Needs("Open Nexus Mods.com")), Goal = "x", Invoke = (_, _, _) => Task.FromResult("ok") };
+        Check(new[] { "browser_open", "browser_read", "browser_run_js", "browser_download", "download_file", "terminal_run" }.All(UltronClient.DeckNames(kit).Contains) && !Needs("hello there").Tools && !kit.Needs.Browser,
+            "Ultron gets the browser, downloads and the terminal on every task, while what the words asked for still decides routing and the did-it-act check");
 
         using var store = new DeckStore(Path.Combine(folder, "deck.db"));
         store.Save("settings", new Settings(SetupComplete: true, AutoSkills: false)); store.Save("ultron-runtime", o);

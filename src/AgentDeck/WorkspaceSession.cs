@@ -21,6 +21,8 @@ internal sealed class WorkspaceSession : IDisposable
     public string? UltronHome { get; init; }
     /// <summary>For Ultron on the user's subscriptions: which provider and model to think with for this task, in order.</summary>
     public UltronPick[]? UltronPicks { get; init; }
+    /// <summary>The tools this task may use when they differ from what its words asked for (Ultron's everyday kit); null means Needs decides.</summary>
+    public TaskNeeds? ToolNeeds { get; set; }
     /// <summary>Asks the user (title, detail, whether this action needs asking) the way every AgentDeck action does.</summary>
     public Func<string, string, bool, Task<(bool Ok, string Why)>>? Approve { get; init; }
     /// <summary>Hands a text task to a stronger agent; null when none may be used for this task.</summary>
@@ -52,7 +54,7 @@ internal sealed class WorkspaceSession : IDisposable
     {
         get
         {
-            var names = Names(Needs, Root).Where(n => RestrictTools is null || RestrictTools.Contains(n)).ToArray();
+            var names = Names(ToolNeeds ?? Needs, Root).Where(n => RestrictTools is null || RestrictTools.Contains(n)).ToArray();
             return CodeMode && names.Length >= 2 ? [.. names, CodeRunner.Tool] : names;
         }
     }
