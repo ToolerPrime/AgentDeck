@@ -92,6 +92,7 @@ static async Task<int> RunAsync(string[] args)
             return 0;
         }
         if (args.Contains("--intent")) { RoutingIntentChecks.Run(); await DelegationChecks.RunAsync(); return 0; }
+        if (args.Contains("--orchestration")) { OrchestrationIntentChecks.Run(); return 0; }
         WorkspaceUiChecks.Run(args.Contains("--browser-local"));
         RunUltron();
         await GitHubChecks.RunAsync();
