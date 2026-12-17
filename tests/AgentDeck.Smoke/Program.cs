@@ -62,6 +62,8 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
         if (args.Contains("--runtime")) { RuntimePlanChecks.Run(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
+        if (args.Contains("--arena")) { await ArenaChecks.RunAsync(); return 0; }
+        if (Array.IndexOf(args, "--arena-live") is var al and >= 0) { await ArenaChecks.LiveAsync(args[al + 1]); return 0; }
         if (args.Contains("--swarm")) { using var swarmLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await SchedulerChecks.RunAsync(swarmLimit.Token); await OrchestrationChecks.RunAsync(swarmLimit.Token); return 0; }
         if (args.Contains("--swarm-live"))
         {
