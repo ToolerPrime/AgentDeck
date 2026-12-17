@@ -17,6 +17,7 @@ public partial class MainWindow
     private void InitCompute()
     {
         InitCloud();
+        InitMemory();
         computeNodes = store.Load<List<ComputeNode>>("compute-nodes", []);
         ComputeDevices.Configure(computeNodes);
         ApplyComputeShare();
