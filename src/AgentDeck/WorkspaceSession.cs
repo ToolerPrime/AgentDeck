@@ -63,7 +63,7 @@ internal sealed class WorkspaceSession : IDisposable
         var names = new List<string>();
         if (needs.Browser && needs.Target != ToolTarget.PersonalBrowser) names.AddRange(["browser_open", "browser_read", "browser_run_js", "browser_screenshot", "browser_download", "browser_sign_in"]);
         if (needs.Browser && needs.Target != ToolTarget.RemoteComputer) names.Add("browser_ask_login");
-        if (needs.Browser && needs.Target == ToolTarget.Embedded) names.Add("browser_hand_off");
+        if (needs.Browser && needs.Target == ToolTarget.Embedded) names.AddRange(["browser_hand_off", "browser_elements", "browser_click", "browser_type"]); // a remote PC runs only the basic browser tools
         if (needs.Connector) names.Add("app_connect");
         if (needs.Files && root is not null) names.AddRange(["files_list", "file_read"]);
         if (needs.Terminal && !needs.Edits) names.AddRange(["terminal_run", "terminal_read"]);

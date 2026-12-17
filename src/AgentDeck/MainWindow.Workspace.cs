@@ -432,8 +432,12 @@ public partial class MainWindow
                 var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
                 if (Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == WorkspaceSession.Current.Value?.AgentId)) == Approvals.ReadOnly)
                     return "Error: this agent is read only, so it cannot download files.";
-                async Task<bool> Approve(string question) => (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan")).Ok;
-                var saved = await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)));
+                // Trust goes by the site the agent downloads from (the page it clicked on, or a direct link's site), not the file server, which is often a CDN.
+                var url = args["url"]?.GetValue<string>();
+                var from = DownloadSite(string.IsNullOrWhiteSpace(url) ? (await AgentBrowser()).CoreWebView2.Source : url);
+                async Task<bool> Approve(string question) => TrustedSite(from, settings.TrustedDownloadSites)
+                    || (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan", also: from.Length == 0 ? null : ("Always allow from " + from, () => TrustDownloads(from)))).Ok;
+                var saved = await BrowserDownloadAsync(url, args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)), reference: RefArg(args["ref"]));
                 if (saved.StartsWith("{\"saved\"", StringComparison.Ordinal)) downloadVerified = true; // completed in WebView2, hashed on disk
                 return saved;
             }
@@ -446,7 +450,9 @@ public partial class MainWindow
                 var max = Num("max_chars", 20_000, 100_000);
                 return await JevScreenAsync(name, page.Length > max ? page[..max] + "\n[truncated]" : page, ct) + await SignInHint(web);
             }
-            case "browser_run_js" or "browser_sign_in":
+            case "browser_elements":
+                return await BrowserElementsAsync();
+            case "browser_run_js" or "browser_sign_in" or "browser_click" or "browser_type":
             {
                 // Your own request asking for the browser is the permission; only saved-password sign-in still asks.
                 // Consent is per site, like Grok Bot's page consent: a script on a new site asks again.
@@ -454,10 +460,12 @@ public partial class MainWindow
                 if (WorkspaceSession.Current.Value is { } scope)
                 {
                     var site = SiteOf(web.Source?.ToString());
-                    var wouldAsk = !scope.ApprovedSites.Contains(site) && !settings.BrowserControl && !(name == "browser_run_js" && scope.Needs.Browser);
+                    var wouldAsk = !scope.ApprovedSites.Contains(site) && !settings.BrowserControl && !(name is "browser_run_js" or "browser_click" or "browser_type" && scope.Needs.Browser);
                     if (await ApproveAsync(name == "browser_sign_in" ? $"Sign in on {site} with a saved login?" : $"Control pages on {site}?", scope.Goal, wouldAsk) is { Ok: false } no) return no.Why;
                     scope.ApprovedSites.Add(site);
                 }
+                if (name == "browser_click") return await BrowserClickAsync(RefArg(args["ref"]), args["text"]?.GetValue<string>());
+                if (name == "browser_type") return await BrowserTypeAsync(RefArg(args["ref"]), args["field"]?.GetValue<string>(), Arg("text"), args["submit"]?.GetValue<bool>() == true);
                 if (name == "browser_sign_in")
                     return await SignInAsync(web, Arg("label"), Arg("field"), args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
                 Log("Agent ran a script in the Browser");

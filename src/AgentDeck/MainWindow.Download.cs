@@ -8,6 +8,22 @@ namespace AgentDeck;
 
 public partial class MainWindow
 {
+    /// <summary>Whether downloads from this site are trusted: the site itself or a subdomain of a trusted site, never a look-alike.</summary>
+    /// <summary>The site a download comes from, for trust: a web address's host without www, or "" for anything else (a blank tab, a file).</summary>
+    internal static string DownloadSite(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Host.Length > 0 ? SiteOf(url) : "";
+
+    internal static bool TrustedSite(string site, string[]? trusted) =>
+        site.Length > 0 && trusted?.Any(t => t.Length > 0 && (site == t || site.EndsWith("." + t, StringComparison.Ordinal))) == true;
+
+    private string TrustDownloads(string site)
+    {
+        settings = settings with { TrustedDownloadSites = [.. (settings.TrustedDownloadSites ?? []).Append(site).Distinct().Order()] };
+        store.Save("settings", settings);
+        Log("Downloads from " + site + " are trusted");
+        return $"Allowed. Downloads from {site} no longer ask (Settings, Devices and tools)";
+    }
+
     internal static string DownloadFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "AgentDeck");
 
     // The server suggests the name; only its last segment is kept, and an existing file is never overwritten.
@@ -24,22 +40,11 @@ public partial class MainWindow
         return path;
     }
 
-    // Finds what to click: a CSS selector, else visible text. Among visible links and buttons the exact text wins, then text that starts
-    // with it, then text that contains it as words, so "Download" picks the download button, not the "Download history" link in a menu.
-    internal const string ClickScript = "(q=>{let el=null;try{el=document.querySelector(q)}catch{}" +
-        "if(!el){const t=q.trim().toLowerCase().replace(/\\s+/g,' ');const esc=t.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');" +
-        "const seen=x=>{const r=x.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(x).visibility!=='hidden'};" +
-        "const text=x=>(x.innerText||x.value||x.getAttribute('aria-label')||x.title||'').trim().toLowerCase().replace(/\\s+/g,' ');" +
-        "const all=[...document.querySelectorAll('a,button,[role=button],input[type=submit],input[type=button]')].filter(seen);" +
-        "const menu=x=>x.closest('nav,header,footer,[role=navigation],[role=menu],[role=menubar]')?1:0;all.sort((a,b)=>menu(a)-menu(b));" +
-        "el=all.find(x=>text(x)===t)||all.find(x=>text(x).startsWith(t))||all.find(x=>new RegExp('\\\\b'+esc+'\\\\b').test(text(x)))}" +
-        "if(!el)return 'none';el.scrollIntoView({block:'center'});el.click();return 'clicked'})";
-
     // Starts a download in the visible browser tab (by URL or by clicking a link) and reports the saved file only after
     // WebView2 says it completed, with its size and SHA-256 so the caller can verify the artifact.
-    internal async Task<string> BrowserDownloadAsync(string? url, string? click, Func<string, Task<bool>> approve, TimeSpan timeout, string? folder = null)
+    internal async Task<string> BrowserDownloadAsync(string? url, string? click, Func<string, Task<bool>> approve, TimeSpan timeout, string? folder = null, int? reference = null)
     {
-        if (string.IsNullOrWhiteSpace(url) == string.IsNullOrWhiteSpace(click)) return "Error: give either url or click (a CSS selector or the link's visible text).";
+        if (string.IsNullOrWhiteSpace(url) == (string.IsNullOrWhiteSpace(click) && reference is null)) return "Error: give either url, or ref (from browser_elements) or click (the button's visible text or a CSS selector).";
         Uri? address = null;
         if (url is not null && (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out address) || address.Scheme is not ("http" or "https")))
             return "Error: url must be an absolute http or https address.";
@@ -81,22 +86,22 @@ public partial class MainWindow
         core.PermissionRequested += Permission;
         try
         {
+            var before = core.Source;
             if (address is not null) { Log("Agent downloading " + address.AbsoluteUri); core.Navigate(address.AbsoluteUri); }
             else
             {
-                Log("Agent clicked to download: " + click);
-                var clicked = await core.ExecuteScriptAsync(ClickScript + "(" + JsonSerializer.Serialize(click) + ")");
-                if (clicked.Contains("none")) return $"Error: no element matching \"{click}\" on {core.Source}. Use browser_read to find the link.";
+                Log("Agent clicked to download in the Browser");
+                var (_, error) = await TrustedClickAsync(core, reference, click);
+                if (error is not null) return error + $" (page: {core.Source})";
             }
             // Wait for the site to start a file: up to 30 seconds (download pages count down first), but a click that only opened the next
             // page ("Manual download" leads to "Slow download") is reported after 10 seconds so the agent clicks on instead of waiting.
-            var before = core.Source;
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (!seen.Task.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(30) && !(click is not null && core.Source != before && clock.Elapsed > TimeSpan.FromSeconds(10)))
+            while (!seen.Task.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(30) && !(address is null && core.Source != before && clock.Elapsed > TimeSpan.FromSeconds(10)))
                 await Task.WhenAny(seen.Task, Task.Delay(500));
             if (!seen.Task.IsCompleted)
                 return core.Source != before
-                    ? $"No file yet: the click opened another page, {core.DocumentTitle} at {core.Source}. Read it and call browser_download again with the button that downloads (for example \"Slow download\"). A countdown on the page is fine; browser_download waits for it."
+                    ? $"No file yet: the click opened another page, {core.DocumentTitle} at {core.Source}. Call browser_elements and then browser_download with the ref of the button that downloads (for example \"Slow download\"). A countdown on the page is fine; browser_download waits for it."
                     : $"Error: no download started within 30 seconds. The page is {core.DocumentTitle} at {core.Source}; it may need another click or a sign-in.";
             var download = await started.Task; // the approval card, if any, is not on the 30 second clock
             if (download is null) return "Error: the user declined this download.";

@@ -41,7 +41,9 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool WorldMonitor = false, string WorldMonitorDir = "",
     // Computer use on this PC, like Grok Bot's local tool permission: ask (per app, the default), always, or never.
     string ComputerUse = "ask",
-    bool JevPrivacy = false, bool JevScreen = false, bool CodeMode = false);
+    bool JevPrivacy = false, bool JevScreen = false, bool CodeMode = false,
+    // Sites whose downloads agents save without asking ("Always allow from" on the download card). A site covers its subdomains.
+    string[]? TrustedDownloadSites = null);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

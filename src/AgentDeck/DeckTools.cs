@@ -41,9 +41,17 @@ internal static class DeckTools
             """{"type":"object","properties":{"max_chars":{"type":"integer","description":"Default 20000."}}}"""),
         Tool("browser_run_js", "Run JavaScript in the page open in AgentDeck's Browser tab and return the JSON result. Use it to click, type, scroll or query the DOM.",
             """{"type":"object","properties":{"script":{"type":"string"}},"required":["script"]}"""),
-        Tool("browser_download", "Download a file through AgentDeck's Browser tab, either from a direct url or by clicking a link or button on the open page (click = CSS selector or visible text). " +
+        Tool("browser_elements", "List the buttons, links and fields on the page open in AgentDeck's Browser tab, each with a ref number. It sees controls inside web components and frames that browser_read and scripts miss. " +
+            "Site-menu links are marked and listed last. Use the ref with browser_click, browser_type or browser_download; call it again after the page changes.",
+            """{"type":"object","properties":{}}"""),
+        Tool("browser_click", "Click a button, link or tab on the page with a real mouse click, by ref from browser_elements (best) or by its visible text. Returns the page after the click. " +
+            "For a button that saves a file, use browser_download with the same ref instead.",
+            """{"type":"object","properties":{"ref":{"type":"integer"},"text":{"type":"string","description":"Visible text, used when there is no ref."}}}"""),
+        Tool("browser_type", "Type into a field on the page, by ref from browser_elements or the field's label or placeholder. Replaces what is in it; submit presses Enter after. Never for passwords: use browser_sign_in or browser_ask_login.",
+            """{"type":"object","properties":{"ref":{"type":"integer"},"field":{"type":"string","description":"The field's label or placeholder, used when there is no ref."},"text":{"type":"string"},"submit":{"type":"boolean"}},"required":["text"]}"""),
+        Tool("browser_download", "Download a file through AgentDeck's Browser tab: from a direct url, or by clicking a button or link on the open page (ref from browser_elements, best; or click = its visible text or a CSS selector). " +
             "Waits until the file is fully saved under Downloads\\AgentDeck and returns its path, size and SHA-256. Only report a download as done when this returns a saved path. In Ask and Plan modes the user approves each file first.",
-            """{"type":"object","properties":{"url":{"type":"string"},"click":{"type":"string"},"timeout_seconds":{"type":"integer","description":"Default 300, max 1800."}}}"""),
+            """{"type":"object","properties":{"url":{"type":"string"},"ref":{"type":"integer"},"click":{"type":"string"},"timeout_seconds":{"type":"integer","description":"Default 300, max 1800."}}}"""),
         Tool("browser_screenshot", "Capture the selected browser page as a real image artifact.", """{"type":"object","properties":{}}"""),
         Tool("computer_windows", "List the app windows open on this PC (not AgentDeck): handle, app, title and position. Start computer use here.", """{"type":"object","properties":{}}"""),
         Tool("computer_screenshot", "Screenshot the whole screen, or one window by handle (even if covered). Every computer_action x,y is in the pixels of the latest screenshot or computer_elements list.",
@@ -92,7 +100,7 @@ internal static class DeckTools
 
     private static JsonObject Tool(string name, string description, string schema)
     {
-        var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "computer_windows" or "computer_screenshot" or "computer_elements" or "files_list" or "file_read" or "routine_list" or "github_status" or "mesh_list_nodes" or "mesh_find_best_agent";
+        var readOnly = name is "terminal_read" or "browser_read" or "browser_elements" or "browser_screenshot" or "computer_windows" or "computer_screenshot" or "computer_elements" or "files_list" or "file_read" or "routine_list" or "github_status" or "mesh_list_nodes" or "mesh_find_best_agent";
         return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
             ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is CodeRunner.Tool or "terminal_run" or "browser_run_js" or "computer_action" or "routine_update" or "github_sync" or "communications",
                 ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "download_file" or "image_generate" or "github_sync" or "communications" } };

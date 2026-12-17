@@ -60,6 +60,17 @@ internal static class CapabilityChecks
         Check(DeckTools.Definitions(["browser_download"]).Count == 1 && MainWindow.DownloadPath(Path.GetTempPath(), @"..\..\evil.exe") == Path.Combine(Path.GetTempPath(), "evil.exe")
             && MainWindow.DownloadPath(Path.GetTempPath(), "").EndsWith("download"), "Download names cannot escape the download folder");
         Check(TaskNeeds.Analyze("Write code for a download manager app", null, false) is { Edits: true, Download: false }, "Coding a downloader is an edit, not a live download");
+        string[] trusted = ["nexusmods.com"];
+        Check(MainWindow.TrustedSite(MainWindow.DownloadSite("https://www.nexusmods.com/skyrim/mods/1?tab=files"), trusted) && MainWindow.TrustedSite(MainWindow.DownloadSite("https://next.nexusmods.com/x"), trusted)
+            && !MainWindow.TrustedSite(MainWindow.DownloadSite("https://evilnexusmods.com/"), trusted) && !MainWindow.TrustedSite(MainWindow.DownloadSite("https://nexusmods.com.evil.io/"), trusted)
+            && !MainWindow.TrustedSite(MainWindow.DownloadSite("about:blank"), ["this page", ""]) && !MainWindow.TrustedSite("nexusmods.com", null),
+            "A trusted download site covers itself and its subdomains, never look-alikes or a blank tab");
+        Check(MainWindow.RefArg(System.Text.Json.Nodes.JsonNode.Parse("3")) == 3 && MainWindow.RefArg(System.Text.Json.Nodes.JsonNode.Parse("\"[7]\"")) == 7 && MainWindow.RefArg(System.Text.Json.Nodes.JsonNode.Parse("2.0")) == 2
+            && MainWindow.RefArg(System.Text.Json.Nodes.JsonNode.Parse("\"Manual\"")) is null && MainWindow.RefArg(null) is null, "An element ref is read whether a model sends it as a number or as text");
+        var embedded = WorkspaceSession.Names(TaskNeeds.Analyze("open example.com in the browser", null, false), null);
+        Check(new[] { "browser_elements", "browser_click", "browser_type" }.All(embedded.Contains) && DeckTools.Definitions(["browser_elements", "browser_click", "browser_type"]).Count == 3
+            && !WorkspaceSession.Names(TaskNeeds.Analyze("open example.com in the browser", null, false) with { Target = ToolTarget.RemoteComputer }, null).Contains("browser_click"),
+            "The Browser tab gets element refs, real clicks and typing; a remote PC keeps only the basic browser tools");
         try { CapabilityRouter.Select(settings, roster, needs, available with { Browser = false }, [], DateTimeOffset.Now); Check(false, "browser permission"); }
         catch (InvalidOperationException ex) { Check(ex.Message.Contains("browser", StringComparison.OrdinalIgnoreCase), "Missing browser permission produces an actionable routing error"); }
         var vision = new LocalModel("vision", ["completion", "vision"], Bytes: 6_000_000_000, Parameters: 8);

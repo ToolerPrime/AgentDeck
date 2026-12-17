@@ -14,7 +14,7 @@ internal static class JevChecks
         Require(Jev.ApprovalVerdict(0.95).Allow && !Jev.ApprovalVerdict(0.89).Allow && !Jev.ApprovalVerdict(null).Allow, "Jev review allows only at 0.9 or above, and never when Jev is silent");
         Require(Jev.Flag("page text", 0.8).StartsWith(Jev.InjectionWarning) && Jev.Flag("page text", 0.5) == "page text" && Jev.Flag("page text", null) == "page text", "Injection screen warns at 0.7 and leaves text alone otherwise");
         Require(await Jev.InjectionAsync("browser_open", "opened https://example.com", default) is null && await Jev.InjectionAsync("terminal_read", "PS> dir", default) is null, "Only pages, files and messages are screened; terminal output never leaves");
-        Require(Jev.ScreenedTools.Order().SequenceEqual(new[] { "browser_read", "browser_run_js", "communications", "file_read" }), "Pages, page scripts, files and messages are all screened");
+        Require(Jev.ScreenedTools.Order().SequenceEqual(new[] { "browser_elements", "browser_read", "browser_run_js", "communications", "file_read" }), "Pages, page scripts, files and messages are all screened");
         var reshaped = JsonDocument.Parse("{\"answers\":{\"safe\":0.9,\"injection\":[1]}}").RootElement;
         Require(Jev.Noul(reshaped, "safe") is null && Jev.Score(reshaped, "injection") is null && Jev.Noul(JsonDocument.Parse("[]").RootElement, "safe") is null, "A reshaped Jev reply reads as no answer instead of throwing");
 

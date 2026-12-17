@@ -313,7 +313,7 @@ internal static class WorkspaceUiChecks
                     System.Net.HttpListenerContext context;
                     try { context = await server.GetContextAsync(); } catch { return; }
                     var file = context.Request.Url!.AbsolutePath.EndsWith(".bin");
-                    var body = file ? payload : System.Text.Encoding.UTF8.GetBytes(context.Request.Url!.AbsolutePath == "/manual"
+                    var body = file ? payload : System.Text.Encoding.UTF8.GetBytes(context.Request.Url!.AbsolutePath == "/shadow" ? ShadowPage : context.Request.Url!.AbsolutePath == "/manual"
                         // A mod-site download page: the file starts a few seconds after the button, from a script, not a link.
                         ? "<!doctype html><title>Files</title><button onclick=\"setTimeout(()=>location.href='/tool.bin',3000)\">Slow download</button>"
                         : "<!doctype html><title>Releases</title><nav><a href=\"/history\">Download history</a></nav><a href=\"/tool.bin\">Download installer</a> <a href=\"/manual\">Manual download</a>");
@@ -349,7 +349,34 @@ internal static class WorkspaceUiChecks
             var slow = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync(null, "Slow download", async _ => { await Task.Delay(TimeSpan.FromSeconds(2)); return true; }, TimeSpan.FromSeconds(30), saved)).RootElement;
             Require(slow.GetProperty("saved").GetString() is { } third && File.ReadAllBytes(third).SequenceEqual(payload),
                 "A countdown button that starts the file from a script is downloaded, with the approval time off the start clock");
+            await ExerciseControls(port, saved, payload);
             server.Stop();
+        }
+
+        // Nexus Mods draws its download buttons in a web component's shadow root and ignores script clicks: browser_elements must list them,
+        // and browser_click, browser_type and browser_download must reach them with real input.
+        async Task ExerciseControls(int port, string saved, byte[] payload)
+        {
+            var core = (await BrowserDriver.Open!()).CoreWebView2;
+            async Task Load() { await core.ExecuteScriptAsync($"location.href='http://127.0.0.1:{port}/shadow'"); await Task.Delay(2000); }
+            await Load();
+            var list = await window.BrowserElementsAsync();
+            var manual = System.Text.RegularExpressions.Regex.Match(list, @"\[(\d+)\] button ""Manual""");
+            var history = System.Text.RegularExpressions.Regex.Match(list, @"\[(\d+)\] link ""Download history"".*\(site menu\)");
+            Require(manual.Success && history.Success && int.Parse(manual.Groups[1].Value) < int.Parse(history.Groups[1].Value) && list.Contains("\"Frame button\"") && list.Contains("password \"") && !list.Contains("hunter2"),
+                "browser_elements lists buttons inside shadow roots and frames with refs, puts site-menu links last and never shows a password: " + list.ReplaceLineEndings(" | "));
+            var got = await window.BrowserDownloadAsync(null, null, _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved, int.Parse(manual.Groups[1].Value));
+            Require(got.StartsWith('{') && File.ReadAllBytes(System.Text.Json.JsonDocument.Parse(got).RootElement.GetProperty("saved").GetString()!).SequenceEqual(payload),
+                "browser_download by ref clicks a shadow-root button that ignores script clicks, and saves the file: " + got);
+            await Load();
+            var clicked = await window.BrowserClickAsync(null, "Trusted only");
+            Require(core.DocumentTitle == "trusted" && clicked.StartsWith("Clicked button \"Trusted only\""), "browser_click sends a real click that a site can tell from a script: " + clicked);
+            await window.BrowserClickAsync(null, "Frame button");
+            Require(core.DocumentTitle == "frame", "browser_click reaches a button inside a same-site frame");
+            var typed = await window.BrowserTypeAsync(null, "Search mods", "skyui", submit: true);
+            Require(core.DocumentTitle == "searched:skyui", "browser_type types into a field and presses Enter: " + typed);
+            Require((await window.BrowserTypeAsync(null, "Password", "secret", submit: false)).Contains("never types passwords"), "browser_type refuses password fields");
+            Require((await window.BrowserClickAsync(99999, null)).Contains("Call browser_elements again"), "A stale ref says to list the page again");
         }
 
         static async Task ShowPage(Microsoft.Web.WebView2.Wpf.WebView2 web, string title)
@@ -917,4 +944,25 @@ internal static class WorkspaceUiChecks
         if (!condition) throw new InvalidOperationException(message);
         Console.WriteLine("PASS: " + message);
     }
+
+    private const string ShadowPage = """
+        <!doctype html><title>Mod files</title>
+        <nav><a href="/history">Download history</a></nav>
+        <mod-download></mod-download>
+        <button id="t">Trusted only</button>
+        <input placeholder="Search mods" id="s">
+        <input type="password" aria-label="Password" value="hunter2">
+        <iframe srcdoc="<button onclick=&quot;parent.document.title='frame'&quot;>Frame button</button>" style="height:60px"></iframe>
+        <script>
+          customElements.define('mod-download', class extends HTMLElement {
+            connectedCallback() {
+              const root = this.attachShadow({ mode: 'open' });
+              root.innerHTML = '<button>Vortex</button><button id="m">Manual</button>';
+              root.getElementById('m').addEventListener('click', e => { if (e.isTrusted) location.href = '/tool.bin'; });
+            }
+          });
+          document.getElementById('t').addEventListener('click', e => { if (e.isTrusted) document.title = 'trusted'; });
+          document.getElementById('s').addEventListener('keydown', e => { if (e.key === 'Enter') document.title = 'searched:' + e.target.value; });
+        </script>
+        """;
 }
