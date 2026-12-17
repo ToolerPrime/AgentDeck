@@ -33,16 +33,18 @@ internal static class UltronClient
 
     // GPT models per task tier, best first. Only models the Codex sign-in actually offers are used; none offered means Codex's own default.
     private static readonly string[][] GptByTier = [["gpt-5.6-luna"], ["gpt-5.6-terra", "gpt-5.5"], ["gpt-6-astra", "gpt-5.6-sol"]];
+    /// <summary>Claude's model for Ultron at every tier: Opus 4.8 is strong and uses less of the Claude plan than the newest Opus.</summary>
+    internal const string ClaudeModel = "claude-opus-4-8";
 
     /// <summary>
-    /// What Ultron thinks with for a task of this tier, in the order to try: GPT models and effort from the task's size, Claude's model
-    /// from Smart routing's table. Auto puts Claude first for heavy tasks and GPT first otherwise. Paused providers are left out.
+    /// What Ultron thinks with for a task of this tier, in the order to try: GPT models and effort from the task's size, and Claude on
+    /// Opus 4.8. Auto puts Claude first for heavy tasks and GPT first otherwise. Paused providers are left out.
     /// </summary>
     internal static UltronPick[] Picks(UltronOptions o, Settings settings, Tier tier)
     {
         var plan = Smart.Decide(settings, tier, "Ultron", false, stageFloor: false);
         var gpt = new UltronPick(Agent.Codex, GptByTier[(int)tier], plan.CodexEffort);
-        var claude = new UltronPick(Agent.Claude, plan.ClaudeModel is { } m ? [m] : [], "");
+        var claude = new UltronPick(Agent.Claude, [ClaudeModel], "");
         var order = Subscription(o) switch
         {
             Agent.Codex => [gpt],
