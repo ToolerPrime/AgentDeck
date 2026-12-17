@@ -24,7 +24,7 @@ internal static partial class OrchestrationIntent
         if (!CanDirect(origin) || Gate(message, catalog) is not { } text) return null;
         var colon = text.IndexOf(": ", StringComparison.Ordinal);
         if (colon > 0 && Core(text[..colon], catalog) is { Question: false } head)
-            return head with { Task = text[(colon + 2)..].Trim() };
+            return head.Task.Length == 0 ? head with { Task = text[(colon + 2)..].Trim() } : Core(text, catalog);
         return Core(text, catalog);
     }
 
@@ -100,17 +100,23 @@ internal static partial class OrchestrationIntent
 
     // ---- clause patterns (run on the clause with each model mention masked as §n) ----
 
-    private static Regex P(string pattern) => new("^" + pattern.Replace("<G>", G), Ci);
+    private const string T = "(?:" + G + @"|(?:the\s+)?cloud(?:\s+models?)?|(?:paid|premium)\s+models?)";
+    private const string Tail = @"(?:\s+(?:anymore|any\s+more|at\s+all|again|today|for\s+now|here|(?:for|in|on)\s+(?:this|the)\s+(?:project|repo|repository|work|task)|for\s+the\s+rest\s+of\s+(?:this|the)\s+project))*";
+
+    private static Regex P(string pattern) => new("^" + pattern.Replace("<G>", G).Replace("<T>", T).Replace("<TAIL>", Tail), Ci);
 
     private static readonly Regex[] LeadPatterns =
     [
-        P(@"(?:have|let|get|make|ask)\s+<G>\s+(?:to\s+)?(?:take\s+(?:the\s+)?(?:lead|charge)|lead|orchestrat\w*|manage|coordinate|direct|plan\s+(?:the|this|everything|it)|be\s+(?:in\s+charge|the\s+(?:lead|leader|orchestrator|boss|manager)))\b"),
+        P(@"(?:have|let|get|make|ask)\s+<G>\s+(?:to\s+)?(?:take\s+(?:the\s+)?(?:lead|charge)|lead|orchestrat\w*|manage|coordinate|direct|plan\s+everything|be\s+(?:in\s+charge|the\s+(?:lead|leader|orchestrator|boss|manager)))\b"),
         P(@"(?:i\s+want|i'd\s+like|i\s+would\s+like)\s+<G>\s+to\s+(?:lead|orchestrat\w*)"),
         P(@"(?:switch|change|move|set|hand|pass)\s+(?:the\s+)?(?:lead|leader|orchestrator|leadership|reins)\s+(?:over\s+)?to\s+<G>"),
         P(@"(?:make|put|set|name|pick|choose)\s+<G>\s+(?:as\s+)?(?:the\s+)?(?:lead|leader|orchestrator|in\s+charge|boss)"),
         P(@"use\s+<G>\s+as\s+(?:the\s+|my\s+|your\s+)?(?:lead|leader|orchestrator|manager|boss)"),
         P(@"<G>\s+(?:should|can|will|must|shall)\s+(?:be\s+the\s+)?(?:lead|orchestrat\w*|take\s+(?:the\s+)?lead|be\s+in\s+charge)"),
     ];
+
+    // Only these verbs let a lead clause carry a piece of work ("let Opus lead the refactor"); "manage the deploy" is a task, not a directive.
+    private static readonly Regex StrongLead = new(@"\b(?:lead|orchestrat\w*|charge)\b", Ci);
 
     private static readonly Regex[] WorkerPatterns =
     [
@@ -119,23 +125,40 @@ internal static partial class OrchestrationIntent
         P(@"<G>\s+(?:can|should|will)\s+(?:handle|do)\s+(?:the\s+)?(?:boring|grunt|bulk|rest|routine|simple)"),
     ];
 
+    // Explicit advisor wording, or the "only for planning and review" form (checked by AdvisorScope). "Use Opus for planning the schema" is a task.
     private static readonly Regex[] AdvisorPatterns =
     [
-        P(@"(?:use|keep|save|reserve)\s+<G>\s+(?:only\s+)?(?:for|at|to\s+do)\s+(?:the\s+)?(?:planning|plans?|final\s+review|advice|guidance|architecture|design)"),
-        P(@"(?:use|keep|make)\s+<G>\s+(?:only\s+)?as\s+(?:an?\s+|the\s+|my\s+)?(?:advisor|adviser|consultant|mentor|architect)"),
-        P(@"consult\s+<G>"),
-        P(@"ask\s+<G>\s+for\s+(?:advice|guidance|a\s+plan)"),
+        P(@"(?:use|keep|make|set|have|let)\s+<G>\s+(?:only\s+|just\s+)?as\s+(?:an?\s+|the\s+|my\s+|our\s+)?(?:advisor|adviser|consultant|mentor)\b"),
+        P(@"<G>\s+as\s+(?:an?\s+|the\s+|my\s+|our\s+)?(?:advisor|adviser|consultant|mentor)\b"),
+        P(@"(?:have|let|get)\s+<G>\s+advise\b"),
+        P(@"<G>\s+(?:should|can|will|must)\s+(?:advise|be\s+(?:an?\s+|the\s+|my\s+)?(?:advisor|adviser))\b"),
     ];
+
+    private static readonly Regex AdvisorOnlyFor = P(@"(?:use|keep|save|reserve)\s+<G>\s+(?:only\s+|just\s+)?(?:for|at|to\s+do)\s+(?<what>.+)$");
+    private static readonly Regex AdvisorWhat = new(@"^(?:the\s+|your\s+|my\s+)?(?:(?:planning|plans?|architecture|design|reviews?|reviewing|final|advice|guidance|and|&|\+|,|\s)+)$", Ci);
+    private static readonly Regex PlanCue = new(@"\b(?:planning|plans?|architecture|design)\b", Ci);
+    private static readonly Regex ReviewCue = new(@"\b(?:review|reviews|reviewing)\b", Ci);
+    private static readonly Regex AdviceCue = new(@"\b(?:advice|guidance)\b", Ci);
 
     private static readonly Regex[] ReviewerPatterns =
     [
-        P(@"(?:use|have|let|get|ask|want)\s+<G>\s+(?:to\s+)?(?<task>(?:review|check|verify|double-?check|audit|critique|proofread|look\s+over|validate)\b.*)$"),
-        P(@"use\s+<G>\s+as\s+(?:the\s+|my\s+)?(?<task>reviewer|verifier|checker|auditor\b.*)"),
-        P(@"<G>\s+(?:should|can|will|to)\s+(?<task>(?:review|check|verify)\b.*)$"),
+        P(@"(?:use|have|let|get|ask|want)\s+<G>\s+(?:to\s+)?(?:review|check|verify|double-?check|audit|critique|proofread|look\s+over|validate)\b(?<of>.*)$"),
+        P(@"use\s+<G>\s+as\s+(?:the\s+|my\s+)?(?:reviewer|verifier|checker|auditor)\b(?<of>)"),
+        P(@"<G>\s+(?:should|can|will|to)\s+(?:review|check|verify)\b(?<of>.*)$"),
     ];
 
-    private static readonly Regex StopStart = new(@"^(?:don'?t|do\s+not|never|stop|quit|no\s+more)\b", Ci);
-    private static readonly Regex StopVerb = new(@"\b(?:using|use|spend|spending|call|calling|burn|burning|touch|touching|rely)\b", Ci);
+    // What a reviewer is pointed at: nothing/a pronoun (the latest answer), "what Claude wrote", or a short noun phrase. Not "why the build fails", not "X and fix Y".
+    private static readonly Regex ReviewPronoun = new(@"^(?:it|this|that|them|everything|the\s+(?:work|result|results|output|answer|response))$", Ci);
+    private static readonly Regex ReviewWhat = new(@"^what\s+.+\s+(?:wrote|did|made|built|changed|produced|generated|created|added)$", Ci);
+    private static readonly Regex ReviewNoun = new(@"^(?:(?:the|this|that|these|those|its|their|my|our|his|her)\s+\S.*|[\w.\-]+(?:'s)?\s+(?:work|output|code|changes|answer|patch|diff))$", Ci);
+    private static readonly Regex ReviewReject = new(@"\b(?:and|then|also|but|plus|so|why|how|whether|if|because|for|in|on|from|with|to|against|about|of)\b", Ci);
+
+    private static readonly Regex[] StopPatterns =
+    [
+        P(@"(?:stop|quit|don'?t|do\s+not|never)\s+(?:using|use|calling|call|spending|spend|burning|burn|relying\s+on|rely\s+on)\s+(?:(?:any\s+)?more\s+|any\s+)?<T>(?:\s+(?:usage|credits?|quota|tokens|budget|allowance))?<TAIL>$"),
+        P(@"no\s+more\s+<T>(?:\s+(?:usage|credits?|quota|tokens|budget|allowance))?<TAIL>$"),
+    ];
+
     private static readonly Regex CloudWord = new(@"\b(?:cloud(?:\s+models?)?|paid|premium)\b", Ci);
     private static readonly Regex StrictLocal = new(@"\b(?:strictly|only|entirely|fully|completely)\s+(?:use\s+)?local(?:ly)?\b|\blocal(?:ly)?\s+only\b|\bnever\s+(?:use|touch|call|send\s+(?:anything\s+)?to)\s+(?:the\s+)?(?:cloud|online|internet)|\bno\s+cloud\b|\bnothing\s+leaves\b", Ci);
     private static readonly Regex PreferLocal = new(@"\bkeep\s+(?:it|this|that|things|everything|the\s+work|the\s+project|this\s+project)\s+(?:mostly\s+|mainly\s+)?local\b|\blocal\s+(?:first|unless)\b|\bprefer\s+local\b|\b(?:finish|continue|carry\s+on|do\s+the\s+rest|keep\s+going|stay)\s+(?:this\s+|it\s+)?(?:with|on|using)\s+local\b|\buse\s+local\s+(?:models?\s+)?(?:first|where|when|unless|for\s+(?:the\s+)?(?:rest|most))", Ci);
@@ -144,7 +167,8 @@ internal static partial class OrchestrationIntent
     private static readonly Regex WeakDecompose = new(@"\bbreak\s+(?:up|down)\b|\bsplit\s+(?:up\s+)?(?:the\s+)?(?:work|project|task)\b", Ci);
     private static readonly Regex AutoCue = new(@"^(?:pick\s+(?:the\s+)?best|you\s+(?:decide|choose|pick)|choose\s+(?:the\s+)?best|go\s+automatic)\b", Ci);
     private static readonly Regex RevertCue = new(@"^(?:(?:go|switch|change|set\s+it)\s+)?back\s+to\s+(?:automatic|auto)\b|^revert\s+(?:back\s+)?to\s+(?:automatic|auto|default|normal)\b|^reset\s+(?:the\s+)?(?:lead|leadership|orchestration|routing)\b", Ci);
-    private static readonly Regex HeadroomCue = new(@"\b(?:plenty|lots|tons|loads|a\s+lot)\s+of\s+(?:\w+\s+){0,2}(?:usage|credits?|quota|tokens|budget|headroom)\b|\bheadroom\b", Ci);
+    private static readonly Regex HeadroomCue = new(@"\b(?:plenty|lots|tons|loads|a\s+lot)\s+of\s+(?:[\w§]+\s+){0,2}(?:usage|credits?|quota|tokens|budget|headroom)\b|\bheadroom\b", Ci);
+    private static readonly Regex CheapWorkersCue = new(@"^(?:let|have|get)\s+the\s+(?:cheaper|cheap|other|remaining|smaller|local)\s+(?:agents?|models?)\s+(?:do|handle)\b", Ci);
     private static readonly Regex StandingCue = new(@"\b(?:from\s+now\s+on|always|by\s+default|going\s+forward|in\s+future|for\s+all\s+(?:my\s+)?projects|all\s+(?:of\s+)?my\s+projects|my\s+projects)\b", Ci);
     private static readonly Regex TaskScopeCue = new(@"\b(?:just|only)\s+(?:for\s+)?(?:this\s+(?:task|message|request|one|time)|once)\b|\bfor\s+this\s+(?:task|message|request)\b", Ci);
     private static readonly Regex ProjectScopeCue = new(@"\b(?:project|every|each|all)\b", Ci);
@@ -157,107 +181,207 @@ internal static partial class OrchestrationIntent
     private static readonly Regex QuestionSubject = new(@"\b(?:model|models|ai|agent|agents|llm|orchestrator|orchestrate|leader|lead|advisor)\b", Ci);
     private static readonly Regex QuestionAction = new(@"\b(?:lead|leads|orchestrat\w*|best|should|use|pick|choose|recommend|suited|better|handle|review|advisor|workers?)\b", Ci);
 
+    // Words that may be left over after a pattern or cue consumed its part of a clause. Anything else reads as work.
+    private static readonly HashSet<string> Filler = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "this", "that", "these", "those", "the", "a", "an", "it", "its", "my", "our", "your", "project", "projects", "repo", "work", "everything", "all",
+        "stuff", "things", "thing", "boring", "grunt", "routine", "simple", "easy", "bulk", "rest", "remaining", "heavy", "of", "for", "now", "please",
+        "too", "also", "and", "or", "ok", "okay", "so", "then", "as", "well", "going", "forward", "from", "on", "always", "here", "there", "instead",
+        "current", "existing", "whole", "entire", "task", "tasks", "implementation", "execution", "coding", "parts", "part", "pieces", "piece", "cheaper",
+        "cheap", "other", "others", "agents", "agent", "models", "model", "me", "us", "we", "thanks", "thank", "you", "i", "i've", "got", "left", "by",
+        "default", "in", "future", "use", "using", "have", "let", "get", "make", "keep", "stay", "go", "finish", "continue", "carry", "strictly", "mostly",
+        "mainly", "unless", "stuck", "first", "where", "when", "can", "possible", "prefer", "is", "be", "are", "to", "up", "with", "at", "every", "each",
+        "lead", "leader", "ai", "local", "locally", "routing", "will", "should", "do",
+    };
+
+    private static readonly HashSet<string> QuestionVocab = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "what", "which", "who", "whats", "should", "would", "could", "can", "will", "is", "are", "do", "does", "you", "i", "we", "us", "me", "my", "our",
+        "the", "a", "an", "be", "best", "better", "good", "right", "ideal", "model", "models", "ai", "agent", "agents", "llm", "orchestrator", "orchestrate",
+        "orchestrates", "lead", "leads", "leader", "use", "pick", "choose", "recommend", "suggest", "for", "this", "that", "it", "project", "work", "task",
+        "job", "handle", "to", "on", "here", "think", "most", "suited", "suit", "advisor", "next", "now", "really", "please", "ok", "then", "so", "and", "or",
+        "of", "in", "one",
+    };
+    private static readonly HashSet<string> QuestionReferent = new(StringComparer.OrdinalIgnoreCase) { "this", "it", "that", "project", "work", "task", "job", "here" };
+
+    // Only a question about which model or agent should do this work or lead this project. "How do I review code with Claude?" is a task.
+    private static bool AsksWhoShouldDoThis(string q, IReadOnlyList<ModelCandidate> catalog)
+    {
+        var mentions = Mentions(q, catalog);
+        if (!QuestionAction.IsMatch(q) || !(QuestionSubject.IsMatch(q) || mentions.Count > 0)) return false;
+        var own = mentions.SelectMany(x => x.Raw.Split(' ')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var words = TokenRx.Matches(q).Select(t => t.Value).Select(t => t.EndsWith("'s", StringComparison.OrdinalIgnoreCase) ? t[..^2] : t).Where(t => !own.Contains(t)).ToList();
+        return words.All(QuestionVocab.Contains) && words.Any(QuestionReferent.Contains);
+    }
+
+    private enum Outcome { None, Full, Partial }
+
     private sealed class Acc
     {
-        public string? Lead, Advisor, Reviewer, ReviewTask;
+        public string? Lead, Advisor, Reviewer, ReviewOf;
         public readonly List<string> Workers = [], Stop = [];
         public LocalPolicy? Local;
-        public bool DecomposeStrong, DecomposeWeak, KeepGoing, Revert, AutoMode, Headroom, TaskScope, ProjectScope;
+        public bool DecomposeStrong, DecomposeWeak, KeepGoing, Revert, AutoMode, Headroom, TaskScope, ProjectScope, LeadWork;
         public bool Any => Lead is not null || Workers.Count > 0 || Advisor is not null || Reviewer is not null || Local is not null || Stop.Count > 0
             || DecomposeStrong || Revert || AutoMode;
     }
 
     private static OrchestrationDirective? Core(string text, IReadOnlyList<ModelCandidate> catalog)
     {
+        var original = text;
         text = AddresseeRx.Replace(text, "");
         var sentences = SentenceSplit.Split(text).Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
         bool IsQuestion(string s) => !PoliteRx.IsMatch(s) && (s.EndsWith('?') || QuestionStart.IsMatch(s));
         if (sentences.Count > 0 && sentences.All(IsQuestion))
-        {
-            var q = string.Join(' ', sentences);
-            return QuestionAction.IsMatch(q) && (QuestionSubject.IsMatch(q) || Mentions(q, catalog).Count > 0) ? new OrchestrationDirective(true) : null;
-        }
+            return AsksWhoShouldDoThis(string.Join(' ', sentences), catalog) ? new OrchestrationDirective(true) : null;
         var acc = new Acc();
         var leftovers = new List<string>();
         var standing = StandingCue.IsMatch(text);
+        var unsure = false;
         foreach (var sentence in sentences.Where(s => !IsQuestion(s)))
         {
-            var before = Snapshot(acc);
-            foreach (var clause in ClauseSplit.Split(sentence.TrimEnd('.', '!', '?', ';')).Select(c => c.Trim()).Where(c => c.Length > 0))
-                Analyze(clause, catalog, acc);
-            if (Snapshot(acc) == before) leftovers.Add(sentence);
+            var outcomes = ClauseSplit.Split(sentence.TrimEnd('.', '!', '?', ';')).Select(c => c.Trim()).Where(c => c.Length > 0)
+                .Select(c => Analyze(c, catalog, acc)).ToList();
+            if (outcomes.All(o => o == Outcome.None)) leftovers.Add(sentence);
+            else if (outcomes.Any(o => o != Outcome.Full)) unsure = true; // part of it is orchestration, part reads as work: do not guess
         }
-        if (!acc.Any) return null;
+        if (!acc.Any || (unsure && !acc.LeadWork) || (acc.LeadWork && standing)) return null;
         var mode = acc.Lead is not null ? LeadershipMode.LeadDirected : acc.Advisor is not null ? LeadershipMode.Advisor
             : acc.Revert || acc.AutoMode ? LeadershipMode.Automatic : (LeadershipMode?)null;
         var scope = standing ? DirectiveScope.Standing
-            : acc.TaskScope || (acc.Reviewer is not null && acc.Lead is null && acc.Advisor is null && acc.Workers.Count == 0 && !acc.ProjectScope) ? DirectiveScope.Task
+            : acc.LeadWork || acc.TaskScope || (acc.Reviewer is not null && acc.Lead is null && acc.Advisor is null && acc.Workers.Count == 0 && !acc.ProjectScope) ? DirectiveScope.Task
             : DirectiveScope.Project;
         var workers = acc.Workers.Where(w => !w.Equals(acc.Lead, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return new OrchestrationDirective(false, acc.Lead, workers.Length > 0 ? workers : null, acc.Advisor, acc.Reviewer, mode, acc.Local,
             acc.Stop.Count > 0 ? acc.Stop.ToArray() : null, acc.DecomposeStrong || acc.DecomposeWeak, acc.KeepGoing, acc.Revert, acc.Headroom, scope,
-            leftovers.Count > 0 ? string.Join(' ', leftovers) : acc.ReviewTask ?? "");
+            acc.LeadWork ? original : leftovers.Count > 0 ? string.Join(' ', leftovers) : "", ReviewOf: acc.ReviewOf ?? "");
     }
 
-    private static string Snapshot(Acc a) => string.Join('|', a.Lead, a.Advisor, a.Reviewer, string.Join(',', a.Workers), string.Join(',', a.Stop), a.Local,
-        a.DecomposeStrong, a.DecomposeWeak, a.KeepGoing, a.Revert, a.AutoMode, a.Headroom);
-
-    private static void Analyze(string clause, IReadOnlyList<ModelCandidate> catalog, Acc acc)
+    /// <summary>Applies one clause to <paramref name="acc"/>. Full: patterns and cues consumed the whole clause. Partial: part of it was
+    /// orchestration and the rest reads as work. None: nothing recognized.</summary>
+    private static Outcome Analyze(string clause, IReadOnlyList<ModelCandidate> catalog, Acc acc)
     {
         while (PrefixRx.Match(clause) is { Success: true, Length: > 0 } pm && pm.Length < clause.Length) clause = clause[pm.Length..];
         var mentions = Mentions(clause, catalog);
         var masked = new System.Text.StringBuilder();
+        var origs = new List<string>();
         var at = 0;
         for (var i = 0; i < mentions.Count; i++)
         {
             masked.Append(clause, at, mentions[i].Start - at).Append('§').Append(i);
+            var from = mentions[i].Start;
             at = mentions[i].End;
-            if (at < clause.Length && clause[at] == '\'' ) at = Math.Min(clause.Length, at + 2); // possessive "Claude's"
+            if (at < clause.Length && clause[at] == '\'') at = Math.Min(clause.Length, at + 2); // possessive "Claude's"
+            origs.Add(clause[from..at]);
         }
         masked.Append(clause, Math.Min(at, clause.Length), clause.Length - Math.Min(at, clause.Length));
         var m = masked.ToString();
 
-        string Unmask(string s) => Regex.Replace(s, @"§(\d+)", x => mentions[int.Parse(x.Groups[1].Value)].Raw);
+        string Unmask(string s) => Regex.Replace(s, @"§(\d+)", x => origs[int.Parse(x.Groups[1].Value)]);
         List<Mention> Group(string g) => Regex.Matches(g, @"§(\d+)").Select(x => mentions[int.Parse(x.Groups[1].Value)]).Where(x => !x.Usage).ToList();
 
-        if (HeadroomCue.IsMatch(clause)) acc.Headroom = true;
-        if (TaskScopeCue.IsMatch(clause)) acc.TaskScope = true;
-        if (ProjectScopeCue.IsMatch(clause)) acc.ProjectScope = true;
-        if (StrongDecompose.IsMatch(clause)) acc.DecomposeStrong = true;
-        if (WeakDecompose.IsMatch(clause)) acc.DecomposeWeak = true;
-        if (KeepGoingRx.IsMatch(clause)) acc.KeepGoing = true;
-        if (RevertCue.IsMatch(clause)) { acc.Revert = true; return; }
-        if (AutoCue.IsMatch(clause)) acc.AutoMode = true;
+        var cut = new bool[m.Length];
+        var seen = false;
+        bool Cue(Regex rx)
+        {
+            var any = false;
+            foreach (Match x in rx.Matches(m))
+            {
+                if (x.Length == 0) continue;
+                any = true;
+                for (var i = x.Index; i < x.Index + x.Length; i++) cut[i] = true;
+            }
+            seen |= any;
+            return any;
+        }
+        void CutTo(int length) { for (var i = 0; i < length && i < cut.Length; i++) cut[i] = true; }
+        bool Rest()
+        {
+            var chars = m.ToCharArray();
+            for (var i = 0; i < chars.Length; i++) if (cut[i]) chars[i] = ' ';
+            var rest = new string(chars);
+            return !rest.Contains('§') && TokenRx.Matches(rest).All(t => Filler.Contains(t.Value));
+        }
 
-        var strict = StrictLocal.IsMatch(clause);
+        if (Cue(HeadroomCue)) acc.Headroom = true;
+        if (Cue(TaskScopeCue)) acc.TaskScope = true;
+        if (ProjectScopeCue.IsMatch(m)) acc.ProjectScope = true;
+        if (Cue(StrongDecompose)) acc.DecomposeStrong = true;
+        if (Cue(WeakDecompose)) acc.DecomposeWeak = true;
+        if (Cue(KeepGoingRx)) acc.KeepGoing = true;
+        if (Cue(RevertCue)) { acc.Revert = true; return Rest() ? Outcome.Full : Outcome.Partial; }
+        if (Cue(AutoCue)) acc.AutoMode = true;
+        Cue(CheapWorkersCue);
+        Cue(StandingCue);
+
+        var strict = Cue(StrictLocal);
         if (strict) acc.Local = LocalPolicy.Strict;
-        else if (PreferLocal.IsMatch(clause)) acc.Local ??= LocalPolicy.Prefer;
+        else if (Cue(PreferLocal)) acc.Local ??= LocalPolicy.Prefer;
 
-        if (!strict && StopStart.IsMatch(clause) && StopVerb.IsMatch(clause))
+        // Stop: only usage, spending or "stop using" wording about a provider, and nothing else in the clause.
+        if (!strict && StopPatterns.Any(rx => rx.IsMatch(m)))
         {
             foreach (var f in mentions.SelectMany(x => x.FamilyWords).Concat(CloudWord.Matches(clause).SelectMany(x => Leadership.Families(x.Value.ToLowerInvariant()))))
                 if (!acc.Stop.Contains(f)) acc.Stop.Add(f);
-            return;
+            return Outcome.Full;
         }
 
         foreach (var rx in LeadPatterns)
-            if (rx.Match(m) is { Success: true } lm && Group(lm.Groups[1].Value).FirstOrDefault() is { } lead) { acc.Lead ??= lead.Raw; return; }
+            if (rx.Match(m) is { Success: true } lm && Group(lm.Groups[1].Value).FirstOrDefault() is { } lead)
+            {
+                CutTo(lm.Length);
+                seen = true;
+                if (Rest()) { acc.Lead ??= lead.Raw; return Outcome.Full; }
+                if (!StrongLead.IsMatch(lm.Value)) return Outcome.Partial;
+                acc.Lead ??= lead.Raw; // "let Opus lead the refactor": the lead changes and the whole message stays the task
+                acc.LeadWork = true;
+                return Outcome.Partial;
+            }
         foreach (var rx in AdvisorPatterns)
-            if (rx.Match(m) is { Success: true } am && Group(am.Groups[1].Value).FirstOrDefault() is { } adv) { acc.Advisor ??= adv.Raw; return; }
+            if (rx.Match(m) is { Success: true } am && Group(am.Groups[1].Value).FirstOrDefault() is { } adv)
+            {
+                CutTo(am.Length);
+                seen = true;
+                if (!Rest()) return Outcome.Partial;
+                acc.Advisor ??= adv.Raw;
+                return Outcome.Full;
+            }
+        if (AdvisorOnlyFor.Match(m) is { Success: true } om && Group(om.Groups[1].Value).FirstOrDefault() is { } only)
+        {
+            var what = om.Groups["what"].Value.Trim();
+            if (AdvisorWhat.IsMatch(what) && ((PlanCue.IsMatch(what) && ReviewCue.IsMatch(what)) || AdviceCue.IsMatch(what)))
+            {
+                CutTo(om.Length);
+                seen = true;
+                if (!Rest()) return Outcome.Partial;
+                acc.Advisor ??= only.Raw;
+                return Outcome.Full;
+            }
+        }
         foreach (var rx in ReviewerPatterns)
             if (rx.Match(m) is { Success: true } rm && Group(rm.Groups[1].Value).FirstOrDefault() is { } rev)
             {
+                CutTo(rm.Length);
+                seen = true;
+                var target = Unmask(rm.Groups["of"].Value).Trim().TrimEnd('.', '!', '?', ',').Trim();
+                var pronoun = target.Length == 0 || ReviewPronoun.IsMatch(target);
+                if (!Rest() || (!pronoun && (target.Split(' ').Length > 8 || ReviewReject.IsMatch(target) || !(ReviewWhat.IsMatch(target) || ReviewNoun.IsMatch(target)))))
+                    return Outcome.Partial;
                 acc.Reviewer ??= rev.Raw;
-                acc.ReviewTask ??= Unmask(rm.Groups["task"].Value).Trim();
-                return;
+                acc.ReviewOf ??= pronoun ? "" : target;
+                return Outcome.Full;
             }
         foreach (var rx in WorkerPatterns)
             if (rx.Match(m) is { Success: true } wm)
             {
+                CutTo(wm.Length);
+                seen = true;
+                if (!Rest()) return Outcome.Partial;
                 foreach (var w in Group(wm.Groups[1].Value).Where(x => x.Known))
                     if (!acc.Workers.Contains(w.Raw, StringComparer.OrdinalIgnoreCase)) acc.Workers.Add(w.Raw);
-                return;
+                return Outcome.Full;
             }
+        return !seen ? Outcome.None : Rest() ? Outcome.Full : Outcome.Partial;
     }
 
     // ---- optional LLM classifier ----

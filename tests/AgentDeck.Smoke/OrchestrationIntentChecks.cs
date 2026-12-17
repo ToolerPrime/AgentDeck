@@ -30,7 +30,7 @@ internal static class OrchestrationIntentChecks
         Check(P("Ultron, pick the best AI for each part of this project and keep it local unless you get stuck.") is { Mode: LeadershipMode.Automatic, Local: LocalPolicy.Prefer, Decompose: true, Lead: null }, "3: automatic, local preferred, decomposed, no lead");
 
         var d4 = P("Use Codex to review what Claude wrote.");
-        Check(d4 is { Reviewer: "Codex", Scope: DirectiveScope.Task, Lead: null } && d4.Task.Length > 0 && d4.Task.Contains("Claude"), "4: Codex reviews, task scope, review task kept");
+        Check(d4 is { Reviewer: "Codex", ReviewOf: "what Claude wrote", Task: "", Scope: DirectiveScope.Task, Lead: null }, "4: Codex reviews what Claude wrote, task scope, the target is not new work");
 
         Check(P("Switch the lead to Opus, keep the current work going.") is { Lead: "Opus", Mode: LeadershipMode.LeadDirected, KeepGoing: true }, "5: switch lead, keep going");
 
@@ -51,6 +51,27 @@ internal static class OrchestrationIntentChecks
         Check(P("Have Gemma9000 orchestrate this") is { Lead: "Gemma9000", Mode: LeadershipMode.LeadDirected }, "unknown model reported raw");
         Check(P("Stop using Codex for this project") is { Stop: ["codex"], Lead: null }, "stop Codex");
         Check(P("Have Opus lead this: build the settings page") is { Lead: "Opus", Task: "build the settings page" }, "directive followed by a task");
+
+        // Precision: a clause counts only when a pattern consumes it fully; anything else goes through the normal pipeline untouched.
+        var lw = "Let Opus lead the refactor of the parser and then write tests";
+        Check(P(lw) is { Lead: "Opus", Mode: LeadershipMode.LeadDirected, Scope: DirectiveScope.Task } lwd && lwd.Task == lw, "precision: lead naming work keeps the whole message as the task");
+        Check(P("Opus should lead this project") is { Lead: "Opus", Task: "" } && P("let Opus lead") is { Lead: "Opus", Task: "" } && P("Have Opus orchestrate this project") is { Lead: "Opus", Task: "" }, "precision: plain lead directives carry no task");
+        foreach (var notDirective in new[]
+        {
+            "Don't touch the cloud config, just fix the YAML", "Don't use Claude's API in this file, switch the client to OpenAI", "Stop the Claude client from retrying",
+            "Use Opus for planning the database schema", "Consult Codex about the failing migration", "How do agents handle errors in LangChain?",
+            "What is the best AI model for image generation?", "How do I review code with Claude?", "Have Codex review the parser changes and then fix the tests",
+            "Have Sonnet write the tests", "Have Codex check why the build fails", "Run the tests locally only",
+        })
+            Check(P(notDirective) is null, "precision: ordinary message is null: " + notDirective);
+        foreach (var stop in new[] { "stop using Claude", "No more Codex for this project", "Don't use Claude for this project", "Don't spend any more Claude usage" })
+            Check(P(stop) is { Stop: [_] , Task: "" }, "stop wording is a stop: " + stop);
+        Check(P("Use Opus only for planning and final review") is { Advisor: "Opus", Mode: LeadershipMode.Advisor } && P("Opus as advisor") is { Advisor: "Opus" } && P("Have Opus advise") is { Advisor: "Opus" },
+            "advisor needs advisor wording or planning plus review");
+        Check(P("Who should orchestrate this?") is { Question: true } && P("What AI should I use for this project?") is { Question: true }, "questions about who should do this work");
+        var r1 = P("Use Codex as my reviewer");
+        Check(r1 is { Reviewer: "Codex", ReviewOf: "", Task: "", Scope: DirectiveScope.Task }, "reviewer without a target: ReviewOf and Task stay empty");
+        Check(P("Use Codex to review the parser changes") is { Reviewer: "Codex", ReviewOf: "the parser changes", Task: "" }, "reviewer target goes to ReviewOf, never Task");
 
         foreach (var routing in new[] { "have Codex handle this", "switch to Claude", "use only local models", "/delegate codex fix it" })
             Check(P(routing) is null, "RoutingIntent keeps: " + routing);
