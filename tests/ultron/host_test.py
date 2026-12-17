@@ -107,6 +107,9 @@ def main():
 
     ev = run("tidy up", ("open_app", {"name": "powershell"}), "ok", allow=False)
     check(asked(ev) == ["Open the app powershell?"], "an app the user did not name asks first")
+    ev = run("open facebook in edge", ("open_app", {"name": "Microsoft Edge"}), "ok")
+    check(not asked(ev) and [e["ok"] for e in ev if e.get("phase") == "end"] == [False] and "Browser tab" in json.dumps(seen[-1][1]),
+          "an outside browser is never launched: websites go to AgentDeck's Browser tab")
     ev = run("tidy up", ("desktop_type", {"text": "calc\n", "app": "powershell"}), "ok")
     check(not any(e["type"] == "tool" for e in ev) and "unknown tool" in json.dumps(seen[-1][1]), "a tool that was not offered is refused")
 

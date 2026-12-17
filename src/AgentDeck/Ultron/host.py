@@ -359,6 +359,9 @@ class Host:
                 ask, title = not named(host, said), f"Open {host} in the browser?"
         elif name == "open_app":
             app = str(args.get("name") or "")
+            if re.search(r"\b(edge|chrome|firefox|brave|opera|vivaldi|browser|internet explorer)\b", app, re.I):
+                return ("Error: websites open in AgentDeck's own Browser tab, not an outside browser. "
+                        + ("Use browser_open." if "browser_open" in self.deck else "Tell the user to ask again naming the site, e.g. 'open facebook.com in the browser'."))
             ask, title = app.lower().strip() not in said.lower(), f"Open the app {app}?"
         ok, why = self.ask(title, json.dumps(args, ensure_ascii=False), ask)
         return None if ok else why

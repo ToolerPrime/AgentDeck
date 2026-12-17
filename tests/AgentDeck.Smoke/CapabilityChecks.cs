@@ -17,7 +17,8 @@ internal static class CapabilityChecks
         Check(TaskNeeds.Analyze("Try again", "Find current real estate YouTube videos", false).Browser, "A follow-up retains the goal's browser requirement");
         Check(!TaskNeeds.Analyze("Translate hello into Spanish", null, false).Browser, "Plain transformations do not acquire browser tools");
         foreach (var prompt in new[] { "can you open up a good highlight football video in the broswer for me", "I want to watch Remember the Titans", "play some lofi music",
-            "book a table for two tonight", "find the cheapest airpods", "what's the weather tomorrow", "pizza near me", "put on the Cowboys game highlights" })
+            "book a table for two tonight", "find the cheapest airpods", "what's the weather tomorrow", "pizza near me", "put on the Cowboys game highlights",
+            "can you open up Facebook in your browser", "open facebook.com", "pull up YouTube" })
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
         Check(TaskNeeds.Analyze("install VLC for me", null, false).Terminal && Intents.Hints("install VLC for me").Contains("winget"), "Installing an app runs winget in the terminal");
         Check(TaskNeeds.Analyze("find me a skill for making slide decks", null, false).SkillInstall, "Asking for a skill gets the skill installer");
