@@ -65,8 +65,9 @@ public partial class MainWindow
             store.Save("ultron-runtime", UltronSettings with { Source = options.Source, Python = options.Python }); // the install is kept even if a step below fails
         }
         if (options.Model.Length == 0)
-            options = options with { Model = PickUltronModel(roster.Models, settings.LocalModel) ?? throw new InvalidOperationException("Ultron is installed but needs a local model that can use tools. Add one with /model in any chat, then come back.") };
+            options = options with { Model = PickUltronModel(roster.Models, settings.LocalModel) ?? throw new InvalidOperationException("Ultron is installed but needs a model. Pick GPT or Claude on your subscription below, or add a local model that can use tools with /model in any chat.") };
         options = options with { On = true };
+        if (UltronClient.Subscription(options) is not null && UltronClient.Blocker(options, settings, false) is { } paused) throw new InvalidOperationException(paused);
         report("Checking Ultron…");
         await UltronClient.CheckAsync(options, UltronHome, ct);
         store.Save("ultron-runtime", options);
@@ -91,6 +92,9 @@ public partial class MainWindow
         AutomationProperties.SetName(gguf, "GGUF model Ultron uses");
         var local = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = names, Margin = new Thickness(0, 4, 0, 10) };
         AutomationProperties.SetName(local, "Model Ultron uses");
+        var planNames = UltronClient.Subscriptions.Select(s => s.Model).ToArray();
+        var plan = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = planNames, Margin = new Thickness(0, 4, 0, 10) };
+        AutomationProperties.SetName(plan, "Subscription model Ultron uses");
         var primary = Switch("Primary agent: take everyday requests first on Smart routing", saved.Primary);
         var desktop = Switch("Let Ultron use the mouse and keyboard", saved.Desktop);
         var talk = Switch("Talk with Ultron: say \u201CUltron\u201D or click his red button, then ask", saved.Talk);
@@ -122,6 +126,7 @@ public partial class MainWindow
             off.Visibility = saved.On ? Visibility.Visible : Visibility.Collapsed;
             local.SelectedItem = saved.BaseUrl == UltronClient.OllamaUrl && names.Contains(saved.Model) ? saved.Model : null;
             gguf.SelectedItem = UltronClient.IsManagedGguf(saved) && ggufNames.Contains(saved.Model) ? saved.Model : null;
+            plan.SelectedItem = UltronClient.Subscriptions.Where(s => s.Url == saved.BaseUrl).Select(s => s.Model).FirstOrDefault();
             primary.IsChecked = saved.Primary; desktop.IsChecked = saved.Desktop; talk.IsChecked = saved.Talk; readReplies.IsChecked = saved.ReadReplies;
             endpoint.Text = saved.BaseUrl; customModel.Text = saved.Model;
             refreshing = false;
@@ -129,15 +134,22 @@ public partial class MainWindow
         async Task Run(UltronOptions wanted)
         {
             if (pending is not null) return;
-            setup.IsEnabled = local.IsEnabled = gguf.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = false; cancel.Visibility = Visibility.Visible;
+            setup.IsEnabled = local.IsEnabled = gguf.IsEnabled = plan.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = false; cancel.Visibility = Visibility.Visible;
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15)); pending = deadline;
             try { saved = await SetUpUltronAsync(text => status.Text = text, wanted, deadline.Token); ApplyJarvis(); secret.Clear(); status.Text = Ready(); }
             catch (Exception ex) { saved = UltronSettings; status.Text = ex is OperationCanceledException ? "Cancelled. Your Ultron settings were not changed." : ShortError(ex); }
-            finally { pending = null; setup.IsEnabled = local.IsEnabled = gguf.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = true; cancel.Visibility = Visibility.Collapsed; Refresh(); }
+            finally { pending = null; setup.IsEnabled = local.IsEnabled = gguf.IsEnabled = plan.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = true; cancel.Visibility = Visibility.Collapsed; Refresh(); }
         }
         setup.Click += async (_, _) => await Run(saved);
         local.SelectionChanged += async (_, _) => { if (!refreshing && local.SelectedItem is string name) { var next = saved with { Model = name, BaseUrl = UltronClient.OllamaUrl, Secret = null }; if (UltronClient.Installed(saved)) await Run(next); else saved = next; } };
         gguf.SelectionChanged += async (_, _) => { if (!refreshing && gguf.SelectedItem is string name) { var next = saved with { Model = name, BaseUrl = UltronClient.ManagedUrl, Secret = null }; if (UltronClient.Installed(saved)) await Run(next); else saved = next; } };
+        plan.SelectionChanged += async (_, _) =>
+        {
+            if (refreshing || plan.SelectedIndex < 0) return;
+            var pick = UltronClient.Subscriptions[plan.SelectedIndex];
+            var next = saved with { Model = pick.Model, BaseUrl = pick.Url, Secret = null };
+            if (UltronClient.Installed(saved)) await Run(next); else saved = next;
+        };
         void Keep(UltronOptions next) { if (refreshing) return; saved = next; store.Save("ultron-runtime", saved); status.Text = Ready(); Refresh(); }
         primary.Click += (_, _) => Keep(saved with { Primary = primary.IsChecked == true });
         desktop.Click += (_, _) => Keep(saved with { Desktop = desktop.IsChecked == true });
@@ -149,7 +161,9 @@ public partial class MainWindow
             : endpoint.Text.Trim().TrimEnd('/') == saved.BaseUrl ? saved.Secret : null }); // a saved key never goes to a different endpoint
         body.Children.Add(status);
         Section(body, "Ultron", setup, cancel, off, Note("Model Ultron uses"), local, Note("Runs on this PC with a 32K context. A stronger model follows long instructions better; 9B or larger is a good start."),
-            Note("Or a GGUF model served by AgentDeck's own runtime, with Ollama stopped"), gguf);
+            Note("Or a GGUF model served by AgentDeck's own runtime, with Ollama stopped"), gguf,
+            Note("Or GPT or Claude on your subscription"), plan,
+            Note("Uses your Codex (ChatGPT) or Claude Code sign-in, never API credits. Each step Ultron takes is one request on that plan, and your messages and tool results go to OpenAI or Anthropic. Slower per step than a local model; chats set to local models only will not use it."));
         Section(body, "What it may do", primary, desktop,
             Note("Mouse and keyboard control asks once per app and never works in terminals, File Explorer, system windows, code editors or AgentDeck itself. Sites you did not name, closing apps, moving files, purchases and power actions always follow the chat's approval setting."));
         Section(body, "Voice", talk, readReplies, Note("Voice"), voice, hear,

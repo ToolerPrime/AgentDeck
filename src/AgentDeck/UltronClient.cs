@@ -21,6 +21,12 @@ internal static class UltronClient
     /// <summary>Stands in for the endpoint when Ultron's model is a GGUF model served by AgentDeck's own managed llama-server. The real address and key exist only while that server runs.</summary>
     internal const string ManagedUrl = "agentdeck-managed://gguf";
     internal const string AskAgent = "ask_agent";
+    /// <summary>Stands in for the endpoint when Ultron thinks with a subscription: GPT on the signed-in Codex, Claude on the signed-in Claude Code.</summary>
+    internal const string SubscriptionUrl = "agentdeck-subscription://";
+    internal static readonly (Agent Agent, string Model, string Url)[] Subscriptions =
+        [(Agent.Codex, "GPT · ChatGPT plan (Codex)", SubscriptionUrl + "codex"), (Agent.Claude, "Claude · Claude plan (Claude Code)", SubscriptionUrl + "claude")];
+    /// <summary>Codex or Claude when Ultron's model is one of the user's subscriptions, else null.</summary>
+    internal static Agent? Subscription(UltronOptions o) => Subscriptions.Where(s => s.Url == o.BaseUrl).Select(s => (Agent?)s.Agent).FirstOrDefault();
     // Tool schemas alone take about 5K tokens; page text and up to 12 tool rounds need the rest.
     private const int ContextTokens = 32768;
 
@@ -60,6 +66,8 @@ internal static class UltronClient
         : settings.LocalPaused && OnThisPc(o) ? "Local models are paused in Settings."
         : settings.OffModels?.Contains(o.Model) == true && OnThisPc(o) ? $"{o.Model} is turned off in Settings, LLMs."
         : IsManagedGguf(o) && ManagedBlocker(o) is { } why ? why
+        : Subscription(o) == Agent.Codex && settings.CodexPaused ? "Codex is paused in Settings, so Ultron cannot think with GPT."
+        : Subscription(o) == Agent.Claude && (settings.ClaudePaused || !settings.ClaudeCreditsOff) ? "Claude is paused in Settings (or its usage-credits check is not confirmed), so Ultron cannot think with Claude."
         : localOnly && !OnThisPc(o) ? "This chat is set to local models only, and Ultron is set to a model that may run off this PC. Type /routing auto to allow it."
         : null;
 
@@ -67,7 +75,7 @@ internal static class UltronClient
     {
         if (!Installed(o)) throw new InvalidOperationException("Set up Ultron in Settings, under Ultron.");
         if (string.IsNullOrWhiteSpace(o.Model)) throw new InvalidOperationException("Choose a model for Ultron in Settings, under Ultron.");
-        if (IsManagedGguf(o)) return;
+        if (IsManagedGguf(o) || Subscription(o) is not null) return;
         if (!Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url) || url.UserInfo.Length > 0 || url.Query.Length > 0 || url.Fragment.Length > 0 || url.Scheme != "https" && !(url.Scheme == "http" && url.IsLoopback))
             throw new InvalidOperationException("Ultron needs an HTTPS model endpoint, or HTTP on this PC.");
     }
@@ -103,7 +111,8 @@ internal static class UltronClient
         var started = new ProviderProcess(o.Python, home, ["-X", "utf8", Path.Combine(AppContext.BaseDirectory, "Ultron", "host.py")],
             WorkerEnvironment(managed), withoutConnectorSecrets: true, killTree: false);
         worker = started; workerKey = key;
-        await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null ? o.BaseUrl : "", model, api_key = managed is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null, context_tokens = ContextFor(managed) }, ct);
+        var bridge = Subscription(o)?.ToString().ToLowerInvariant();
+        await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null && bridge is null ? o.BaseUrl : "", model, api_key = managed is not null || bridge is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null, bridge, context_tokens = ContextFor(managed) }, ct);
         using var ready = JsonDocument.Parse(await started.ReadLineAsync(ct) ?? throw await started.FailureAsync("Ultron", ct));
         if (ready.RootElement.Str("type") != "ready") throw new InvalidOperationException("Ultron could not start: " + TextSafety.Clean(ready.RootElement.Str("message") ?? "no details"));
         return started;
@@ -181,6 +190,7 @@ internal static class UltronClient
         ManagedHold? hold = null;
         try
         {
+            if (Subscription(options) is { } agent) await UltronBridge.VerifyAsync(agent, Path.Combine(home, "subscription"), ct);
             hold = IsManagedGguf(options) ? await ManagedHold.AcquireAsync(options, ct) : null;
             var managed = hold?.Runtime;
             await WorkerAsync(options, UsesOllama(options) ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
@@ -198,6 +208,7 @@ internal static class UltronClient
         await Gate.WaitAsync(ct);
         IDisposable? slot = null;
         ManagedHold? hold = null; // a managed GGUF run: the shared inference slot plus a lease, so nothing else restarts or displaces the server
+        using var bridge = Subscription(options) is { } plan ? new UltronBridge(plan, Path.Combine(home, "subscription")) : null;
         var settled = false; // the worker finished its turn, so the next message can reuse it
         try
         {
@@ -249,6 +260,20 @@ internal static class UltronClient
                         if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
                         if (hold is not null) await hold.ResumeAsync(options, ct);
                         await process.SendAsync(new { type = "reply", text = text.Length > 14000 ? text[..14000] + "\n[truncated]" : text }, ct);
+                        break;
+                    }
+                    case "complete":
+                    {
+                        // A model turn for GPT or Claude on the user's subscription.
+                        object reply;
+                        try
+                        {
+                            if (bridge is null) throw new InvalidOperationException("Ultron asked for a subscription model it was not set up with.");
+                            var (message, input, output) = await bridge.CompleteAsync(item.Get("messages"), item.Get("tools"), ct);
+                            reply = new { type = "reply", message, input, output };
+                        }
+                        catch (Exception ex) when (ex is InvalidOperationException or JsonException or IOException) { reply = new { type = "reply", error = TextSafety.Clean(ex.Message) }; }
+                        await process.SendAsync(reply, ct);
                         break;
                     }
                     case "error":

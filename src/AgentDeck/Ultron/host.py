@@ -10,7 +10,7 @@ changes what AgentDeck has to own:
 - AgentDeck's own tools for the task are added next to Ultron's and run in the AgentDeck window.
 
 AgentDeck -> host: {"type":"init",...} once, then {"type":"run",...} per message, and {"type":"reply",...} to a question.
-Host -> AgentDeck: ready, text, tool, ask, call, done, error.
+Host -> AgentDeck: ready, text, tool, ask, call, complete (a model turn, only with a subscription bridge), done, error.
 """
 
 import io
@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 _out = io.TextIOWrapper(os.fdopen(os.dup(1), "wb"), encoding="utf-8", newline="\n")
 sys.stdout = sys.stderr
 _in = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8")
+_dumps = json.dumps  # Model's methods take a parameter named json, as httpx's do
 
 # Not offered: AgentDeck has its own mail, calendar, routines and computer use, and the look switch belongs to Ultron's HUD.
 DROP = {
@@ -151,10 +152,14 @@ class Regex:
 
 
 class Model:
-    """Stands in for httpx inside the brain: sends chat calls to AgentDeck's model, everything else through unchanged."""
+    """Stands in for httpx inside the brain: sends chat calls to AgentDeck's model, everything else through unchanged.
 
-    def __init__(self, httpx, endpoint, name, key, ollama):
-        self._httpx, self._url, self._name, self._ollama = httpx, endpoint.rstrip("/") + "/chat/completions", name, ollama
+    With a bridge ("codex" or "claude") there is no endpoint: each chat call goes back to AgentDeck as a "complete" event, and
+    AgentDeck answers it with the user's signed-in Codex (ChatGPT plan) or Claude Code (Claude plan).
+    """
+
+    def __init__(self, httpx, endpoint, name, key, ollama, bridge=None):
+        self._httpx, self._url, self._name, self._ollama, self._bridge = httpx, endpoint.rstrip("/") + "/chat/completions", name, ollama, bridge
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
         self._local = urlparse(endpoint).hostname in ("127.0.0.1", "localhost", "::1")
         self.reset()
@@ -193,8 +198,26 @@ class Model:
             self.error = f"HTTP {response.status_code}: {response.text[:300]}"
             raise RuntimeError(self.error)
 
+    def _bridged(self, body):
+        """One completion from AgentDeck's subscription bridge: an assistant message with content and/or tool_calls."""
+        send(type="complete", messages=body["messages"], tools=body.get("tools") or [])
+        answer = receive()
+        if answer.get("error"):
+            self.error = answer["error"]
+            raise RuntimeError(self.error)
+        self.input += answer.get("input") or 0
+        self.output += answer.get("output") or 0
+        message = answer.get("message") or {}
+        return {"role": "assistant", "content": message.get("content") or "", "tool_calls": message.get("tool_calls") or None}
+
     @contextmanager
     def stream(self, method, url, json=None, timeout=None):
+        if self._bridge:
+            message = self._bridged(self._body(json))
+            delta = {"content": message["content"], "tool_calls": [{**c, "index": i} for i, c in enumerate(message["tool_calls"] or [])]}
+            lines = ["data: " + _dumps({"choices": [{"delta": delta}]}), "data: [DONE]"]
+            yield SimpleNamespace(raise_for_status=lambda: None, iter_lines=lambda: iter(lines))
+            return
         try:
             with self._client() as client, client.stream(method, self._url, json=self._body(json), headers=self._headers) as r:
                 self._checked(r)
@@ -215,6 +238,9 @@ class Model:
     def post(self, url, json=None, **kwargs):
         if not url.endswith("/chat/completions"):
             return self._httpx.post(url, json=json, **kwargs)
+        if self._bridge:
+            message = self._bridged(self._body(json))
+            return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"choices": [{"message": message}]})
         with self._client() as client:
             r = client.post(self._url, json=self._body(json), headers=self._headers)
         self._checked(r)
@@ -230,7 +256,7 @@ class Host:
         self._run_tool = brain._run_tool
         import httpx
 
-        self.model = brain.httpx = Model(httpx, config["endpoint"], config["model"], config.get("api_key"), config.get("ollama"))
+        self.model = brain.httpx = Model(httpx, config["endpoint"], config["model"], config.get("api_key"), config.get("ollama"), config.get("bridge"))
         brain.re = Regex()
         brain._local = self._no_fallback
         brain._run_tool = self.gated

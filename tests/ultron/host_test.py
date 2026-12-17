@@ -125,6 +125,38 @@ def main():
     run("hi", "Hello")
     check("routine_list" not in {t["function"]["name"] for t in seen[0][1]["tools"]}, "AgentDeck tools are gone when the next task does not include them")
 
+    # Subscription bridge: no endpoint; every model turn comes back to AgentDeck as a "complete" event.
+    bridged = subprocess.Popen([sys.executable, str(HOST)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+
+    def bsend(**m):
+        bridged.stdin.write(json.dumps(m) + "\n")
+        bridged.stdin.flush()
+
+    bsend(type="init", source=sys.argv[1], home=home, endpoint="", model="GPT", bridge="codex", ollama=False)
+    check(json.loads(bridged.stdout.readline())["type"] == "ready", "a bridged host starts without an endpoint")
+    turns = [{"message": {"content": "", "tool_calls": [{"id": "call_0", "type": "function", "function": {"name": "startup_apps", "arguments": "{}"}}]}, "input": 7, "output": 3},
+             {"message": {"content": "Here they are."}, "input": 9, "output": 4}]
+    asked_turns, events = [], []
+    bsend(type="run", chat="b", context="", prompt="which apps start with windows", tools=[])
+    while True:
+        e = json.loads(bridged.stdout.readline())
+        events.append(e)
+        if e["type"] == "complete":
+            asked_turns.append(e)
+            bsend(type="reply", **turns.pop(0))
+        if e["type"] in ("done", "error"):
+            break
+    check(len(asked_turns) == 2 and any(t["function"]["name"] == "startup_apps" for t in asked_turns[0]["tools"])
+          and any(m.get("role") == "tool" for m in asked_turns[1]["messages"]), "each model turn goes to AgentDeck with the tools and the tool results so far")
+    check(events[-1]["type"] == "done" and events[-1]["text"] == "Here they are." and events[-1]["input"] == 16 and events[-1]["output"] == 7
+          and [e["ok"] for e in events if e.get("phase") == "end"] == [True], "a bridged tool call runs and the answer and tokens come back")
+    bsend(type="run", chat="b", context="", prompt="hi", tools=[])
+    while (e := json.loads(bridged.stdout.readline()))["type"] == "complete":
+        bsend(type="reply", error="Codex: 100% used")
+    check(e["type"] == "error" and "100% used" in e["message"], "a failed subscription turn is an error, never a silent fallback")
+    bridged.stdin.close()
+    bridged.wait(15)
+
     sys.path.insert(0, str(HOST.parent))
     stdout = sys.stdout
     import host as module  # moves print to stderr, as the worker needs

@@ -46,6 +46,26 @@ internal static class UltronChecks
         }
         UltronClient.Validate(o);
 
+        foreach (var (agent, model, url) in UltronClient.Subscriptions)
+        {
+            var sub = o with { Model = model, BaseUrl = url };
+            UltronClient.Validate(sub);
+            Check(UltronClient.Subscription(sub) == agent && !UltronClient.OnThisPc(sub) && !Leads("hi", sub, localOnly: true), $"{model} is a subscription model that never counts as local");
+        }
+        var gpt = o with { Model = UltronClient.Subscriptions[0].Model, BaseUrl = UltronClient.Subscriptions[0].Url };
+        var claude = o with { Model = UltronClient.Subscriptions[1].Model, BaseUrl = UltronClient.Subscriptions[1].Url };
+        Check(Leads("hi", gpt) && !Leads("hi", gpt, s with { CodexPaused = true }) && Leads("hi", gpt, s with { LocalPaused = true }), "GPT follows the Codex pause, not the local one");
+        Check(!Leads("hi", claude) && !Leads("hi", claude, s with { ClaudePaused = false }) && Leads("hi", claude, s with { ClaudePaused = false, ClaudeCreditsOff = true }), "Claude needs Claude unpaused and usage credits confirmed off");
+        var parsed = UltronBridge.Parse("""Sure: {"content":"","tool_calls":[{"name":"web_search","arguments":"{\"query\":\"x\"}"},{"name":"","arguments":"{}"}]}""");
+        Check(parsed["tool_calls"] is System.Text.Json.Nodes.JsonArray { Count: 1 } calls && calls[0]!["function"]!["name"]!.ToString() == "web_search" && calls[0]!["function"]!["arguments"]!.ToString() == """{"query":"x"}""",
+            "A bridged reply becomes OpenAI-style tool calls, and a nameless call is dropped");
+        Check(UltronBridge.Parse("Just text, no JSON.") is var plain && plain["content"]!.ToString() == "Just text, no JSON." && plain["tool_calls"] is null, "A reply that is not the JSON object is a plain answer, never a tool call");
+        using (var turn = System.Text.Json.JsonDocument.Parse("""{"m":[{"role":"system","content":"S"},{"role":"user","content":"U"},{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"get_weather","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"sunny"}],"t":[{"type":"function","function":{"name":"get_weather","description":"Weather","parameters":{"type":"object"}}}]}"""))
+        {
+            var prompt = UltronBridge.Prompt(turn.RootElement.GetProperty("m"), turn.RootElement.GetProperty("t"));
+            Check(prompt.Contains("- get_weather: Weather") && prompt.Contains("(called get_weather with {})") && prompt.Contains("[result of get_weather]\nsunny".Replace("\n", Environment.NewLine)), "The bridged prompt lists the tools, the calls made and their results");
+        }
+
         LocalModel Tooled(string name, long bytes) => new(name, ["completion", "tools"]) { Bytes = bytes };
         LocalModel[] shelf = [Tooled("huihui_ai/deepseek-r1-abliterated:8b", 5), Tooled("reviewer-qwen:latest", 6), Tooled("qwen3.5:9b", 7)];
         Check(MainWindow.PickUltronModel(shelf, null) == "qwen3.5:9b" && MainWindow.PickUltronModel(shelf, "reviewer-qwen:latest") == "reviewer-qwen:latest" && MainWindow.PickUltronModel(shelf[..1], null) == shelf[0].Name,
