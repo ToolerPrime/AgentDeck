@@ -47,7 +47,7 @@ To republish from a checkout with the .NET 8 SDK, run:
 
 ## Run a GGUF model without Ollama
 
-The Windows source installer provisions a pinned, SHA-256-verified portable llama.cpp runtime (`scripts/Install-LocalRuntime.ps1`). Add a standalone text or instruct GGUF file to the model folder (or install one through the model suggester), then refresh provider health. Models marked **GGUF** appear next to Ollama and local-server models and work with Local-first routing, delegation and the MCP `delegate_local` tool. AgentDeck starts a loopback-only llama.cpp server for each request and stops it afterwards; nothing needs the internet after setup. GGUF currently supports text, delegation and structured responses; vision and tool-driven Build/Full still need a compatible Ollama or local-server model.
+The Windows source installer provisions a pinned, SHA-256-verified portable llama.cpp runtime (`scripts/Install-LocalRuntime.ps1`). Add a standalone text or instruct GGUF file to the model folder (or install one through the model suggester), then refresh provider health. Models marked **GGUF** appear next to Ollama and local-server models and work with Local-first routing, delegation and the MCP `delegate_local` tool. AgentDeck keeps one loopback-only llama.cpp server warm with a per-start key and stops it after 10 idle minutes; nothing needs the internet after setup. GGUF models support text, delegation, structured responses and tool tasks (llama.cpp tool calling); vision still needs a compatible Ollama or local-server model. Details: [Tyler's Way architecture](docs/tylers-way-architecture.md).
 
 ## Run a task
 

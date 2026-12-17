@@ -1,5 +1,43 @@
 # AgentDeck development handoff
 
+## Tyler's Way (branch tylers-way)
+
+Architecture, decisions and rollback: `docs/tylers-way-architecture.md`. Baseline is `origin/merge` at `f61a737`. **Nothing here has been compiled or run** (NuGet was blocked in the cloud environment); no smoke test, benchmark or hardware check has been done. Treat the branch as unverified until the steps below pass on Windows.
+
+What was done (oldest first, on top of `f61a737`):
+
+- `2d953a2` GGUF models in the MCP server, installer and docs; `--gguf` smoke flag (completes the port begun by `f5543d6`).
+- `5f17468` Hermes and Ollama optional: first-run tour proceeds with any ready engine; `install.ps1` takes `-WithOllama` and `-WithHermes`.
+- `57daf11` llama.cpp third-party notice.
+- `1e65f35` Ultron treats any loopback model endpoint as on this PC.
+- `48de44e` One warm managed `llama-server` (reuse, 10 minute idle stop, port-collision retry, `--jinja`).
+- `761cf0e`, `7ebf5a2` GGUF models run tool tasks through llama.cpp tool calling.
+- `3ecf3f0`, `ed68fca`, `d10e526` Routing scores count only verified outcomes for checkable tasks; cloud CLIs exempt.
+- `0b9d4d9` Broker enforces the read-only floor, audit events, direct downloads go through `ApproveAsync`.
+- Docs commit: `docs: document Tyler's Way architecture and migration`.
+
+Verify on Windows first, in this order (close the installed AgentDeck before the smoke run; it holds port 47821):
+
+1. `dotnet build src/AgentDeck/AgentDeck.csproj` (warnings are errors; expect to fix compile errors, since nothing was compiled).
+2. `dotnet run --project tests/AgentDeck.Smoke`
+3. `dotnet run --project tests/AgentDeck.Smoke -- --routing`
+4. `dotnet run --project tests/AgentDeck.Smoke -- --gguf "<model name>"` for a live GGUF check (needs the llama.cpp runtime and a `.gguf`; the name is the discovered model name, and with no name it uses the first GGUF found).
+
+Manual smoke checklist:
+
+- [ ] Clean launch with Ollama and Hermes not installed or running.
+- [ ] First-run tour proceeds with only the llama.cpp runtime.
+- [ ] GGUF chat answers and streams.
+- [ ] GGUF tool task inside a project (for example create a file) completes and is marked verified.
+- [ ] Ultron on a GGUF endpoint in a local-only chat is allowed.
+- [ ] A direct-link download shows an approval card in Ask mode.
+- [ ] A read-only agent is refused a download and a non-read-only tool.
+- [ ] Existing Ollama models still list and run.
+
+Behaviour changes to expect: direct downloads now ask for approval; local models and adapters lose routing score for unverified completions of checkable tasks (Codex, Claude, Gemini and Grok are exempt); `install.ps1` no longer installs Ollama or Hermes by default.
+
+Remaining work, in value order, with reasons it was deferred: see section 9 of `docs/tylers-way-architecture.md` (single routing authority, task state machine, one local tool loop, benchmark suite, Job Object for `llama-server`, VRAM-aware context and offload with Vulkan validation on the RX 9070 XT, Inno installer runtime, GGUF vision, size estimate for unnamed GGUF files).
+
 ## December 15, 2026: project orchestration (swarm, governor, Mission Control)
 
 - Plan and status: `docs/plans/project-orchestration.md`. Ideas from Ruflo (MIT, ruvnet, commit 9c032d2) reimplemented natively; no code copied.
