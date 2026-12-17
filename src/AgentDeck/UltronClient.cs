@@ -24,9 +24,8 @@ internal static class UltronClient
 
     internal static bool Installed(UltronOptions o) => File.Exists(o.Python) && File.Exists(Path.Combine(o.Source, "src", "ultron", "server", "ultron_brain.py")) && HermesClient.BaseInterpreter(o.Python);
 
-    /// <summary>True for a model served from this PC: Ollama or AgentDeck's managed llama.cpp, on any loopback port. Ollama's "-cloud" models forward to cloud providers and do not count. A loopback gateway (OmniRoute) is indistinguishable from a local server here.</summary>
-    internal static bool OnThisPc(UltronOptions o) => IsLoopback(o) && !o.Model.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) && !o.Model.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase);
-    internal static bool IsLoopback(UltronOptions o) => Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url) && url.IsLoopback;
+    /// <summary>True only for a model that runs on this PC. A gateway on loopback (OmniRoute) forwards to cloud providers, and so do Ollama's "-cloud" models.</summary>
+    internal static bool OnThisPc(UltronOptions o) => UsesOllama(o) && !o.Model.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) && !o.Model.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase);
     private static bool UsesOllama(UltronOptions o) => Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url) && url is { IsLoopback: true, Port: 11434 };
 
     /// <summary>What Ultron can do at all. Repository edits, images, PDFs, connected apps and other computers stay with the agents built for them.</summary>
