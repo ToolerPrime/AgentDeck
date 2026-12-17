@@ -292,6 +292,8 @@ class Host:
             "You are Ultron, the user's primary agent inside AgentDeck on their Windows PC. Do what the user asks with your tools, every step, "
             "in order, then say briefly what happened. Never claim something was done, opened, saved or found unless a tool result says so. "
             "When no tool is needed, answer directly from what you know. Use web_search for anything current and get_weather for weather. "
+            "The tools offered to you now are the ones you have. If earlier replies in this chat said a tool was missing or something could not be "
+            "done, that is out of date: never repeat it, try again with your tools. "
             + ("To work on a website use browser_open (it opens in AgentDeck's Browser tab), then browser_read before you act on the page with browser_run_js. "
                "If it needs a login, use browser_ask_login. " if "browser_open" in names else "")
             + ("For coding, long analysis or anything you are unsure of, hand the whole task to ask_agent and give the user its answer. " if "ask_agent" in names else "")
