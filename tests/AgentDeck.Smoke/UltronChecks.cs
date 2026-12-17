@@ -82,8 +82,8 @@ internal static class UltronChecks
             "Setup gives Ultron the user's default or a model that really calls tools, and a weak one only when nothing else is there");
 
         WorkspaceSession Session(string prompt) => new() { Needs = Needs(prompt), Goal = prompt, Invoke = (_, _, _) => Task.FromResult("ok") };
-        Check(!UltronClient.DeckNames(Session("open https://example.com in the browser")).Any(n => n.StartsWith("browser_")) && UltronClient.DeckNames(Session("download the latest 7zip installer")).Contains("browser_download")
-            && UltronClient.DeckNames(Session("list my routines")).Contains("routine_list"), "Ultron uses its own browser, and AgentDeck's verified one for downloads");
+        Check(UltronClient.DeckNames(Session("open https://example.com in the browser")).Contains("browser_open") && UltronClient.OwnBrowser.Contains("open_website") && UltronClient.DeckNames(Session("download the latest 7zip installer")).Contains("browser_download")
+            && UltronClient.DeckNames(Session("list my routines")).Contains("routine_list"), "Ultron opens sites in AgentDeck's Browser tab, never its own Edge window or the default browser");
 
         using var store = new DeckStore(Path.Combine(folder, "deck.db"));
         store.Save("settings", new Settings(SetupComplete: true, AutoSkills: false)); store.Save("ultron-runtime", o);

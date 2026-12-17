@@ -111,9 +111,10 @@ internal static class UltronClient
             throw new InvalidOperationException("Ultron needs an HTTPS model endpoint, or HTTP on this PC.");
     }
 
-    /// <summary>AgentDeck tools Ultron gets for this task. Its own browser and desktop control replace AgentDeck's, except for downloads, which AgentDeck verifies.</summary>
-    internal static string[] DeckNames(WorkspaceSession session) => session.Allowed.Where(n => !n.StartsWith("computer_", StringComparison.Ordinal) && (session.Needs.Download || !n.StartsWith("browser_", StringComparison.Ordinal))).ToArray();
-    private static readonly string[] OwnBrowser = ["browser_open", "browser_read", "browser_click", "browser_type", "browser_key", "browser_devtools"];
+    /// <summary>AgentDeck tools Ultron gets for this task. Websites open in AgentDeck's own Browser tab; Ultron's desktop control replaces AgentDeck's computer use.</summary>
+    internal static string[] DeckNames(WorkspaceSession session) => session.Allowed.Where(n => !n.StartsWith("computer_", StringComparison.Ordinal)).ToArray();
+    /// <summary>Ultron's own tools that would open a separate Edge window or the default browser instead of AgentDeck's Browser tab.</summary>
+    internal static readonly string[] OwnBrowser = ["browser_open", "browser_read", "browser_click", "browser_type", "browser_key", "browser_devtools", "open_website"];
 
     private static JsonArray Tools(WorkspaceSession session)
     {
@@ -248,7 +249,7 @@ internal static class UltronClient
             if (IsManagedGguf(options)) hold = await ManagedHold.AcquireAsync(options, ct);
             var managed = hold?.Runtime;
             var process = await WorkerAsync(options, ollama ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
-            await process.SendAsync(new { type = "run", chat = session.ProjectId, context, prompt = session.Goal, tools = Tools(session), drop = session.Needs.Download ? OwnBrowser : [] }, ct);
+            await process.SendAsync(new { type = "run", chat = session.ProjectId, context, prompt = session.Goal, tools = Tools(session), drop = OwnBrowser }, ct);
             while (await process.ReadLineAsync(ct) is { } line)
             {
                 hold?.Renew();
