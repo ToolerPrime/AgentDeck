@@ -390,6 +390,11 @@ class Host:
 
 
 def load(config):
+    if config.get("managed"):
+        # AgentDeck's own llama-server: address and key come only from the environment, are removed from it at once (so tools Ultron starts cannot inherit them) and are never printed.
+        config = {**config, "endpoint": os.environ.pop("AGENTDECK_ULTRON_ENDPOINT", ""), "api_key": os.environ.pop("AGENTDECK_ULTRON_KEY", "") or None}
+        if urlparse(config["endpoint"]).hostname != "127.0.0.1" or not config["api_key"]:
+            raise RuntimeError("AgentDeck did not provide a managed model endpoint.")
     logging.basicConfig(level=logging.CRITICAL)  # upstream logs prompts and tool results at WARNING
     os.environ["OPENJARVIS_HOME"] = config["home"]  # upstream's name for its data folder, kept from OpenJarvis
     os.environ["ULTRON_DISABLE_BUGBOUNTY"] = "1"

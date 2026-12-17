@@ -18,6 +18,8 @@ internal sealed record UltronOptions(bool On = false, string Source = "", string
 internal static class UltronClient
 {
     internal const string OllamaUrl = "http://127.0.0.1:11434/v1";
+    /// <summary>Stands in for the endpoint when Ultron's model is a GGUF model served by AgentDeck's own managed llama-server. The real address and key exist only while that server runs.</summary>
+    internal const string ManagedUrl = "agentdeck-managed://gguf";
     internal const string AskAgent = "ask_agent";
     // Tool schemas alone take about 5K tokens; page text and up to 12 tool rounds need the rest.
     private const int ContextTokens = 32768;
@@ -25,7 +27,20 @@ internal static class UltronClient
     internal static bool Installed(UltronOptions o) => File.Exists(o.Python) && File.Exists(Path.Combine(o.Source, "src", "ultron", "server", "ultron_brain.py")) && HermesClient.BaseInterpreter(o.Python);
 
     /// <summary>True only for a model that runs on this PC. A gateway on loopback (OmniRoute) forwards to cloud providers, and so do Ollama's "-cloud" models.</summary>
-    internal static bool OnThisPc(UltronOptions o) => UsesOllama(o) && !o.Model.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) && !o.Model.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase);
+    internal static bool OnThisPc(UltronOptions o) => IsManagedGguf(o) || UsesOllama(o) && !o.Model.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) && !o.Model.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase);
+    /// <summary>True for a model choice such as "GGUF · name" that runs on AgentDeck's managed llama-server.</summary>
+    internal static bool IsManagedGguf(UltronOptions o) => o.BaseUrl == ManagedUrl && o.Model.StartsWith(RuntimeAttestation.ModelPrefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Why a managed GGUF model cannot count as local right now, or null. Trusted only when AgentDeck itself started the process behind the endpoint
+    /// (RuntimeAttestation), never because the address is on loopback. With no live runtime it passes only if AgentDeck can start one at run time,
+    /// and RunAsync checks the attestation again before anything is sent.
+    /// </summary>
+    internal static string? ManagedBlocker(UltronOptions o) =>
+        RuntimeAttestation.ForModel(o.Model) is { } live && RuntimeAttestation.IsLocal(RuntimeAttestation.Classify(live.Endpoint)) ? null
+        : RuntimeAttestation.EnsureRunning is not null ? null
+        : $"{o.Model} is not running under AgentDeck's managed GGUF runtime, so Ultron cannot treat it as a model on this PC. Start it from the model list, then try again.";
+
     private static bool UsesOllama(UltronOptions o) => Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url) && url is { IsLoopback: true, Port: 11434 };
 
     /// <summary>What Ultron can do at all. Repository edits, images, PDFs, connected apps and other computers stay with the agents built for them.</summary>
@@ -44,6 +59,7 @@ internal static class UltronClient
         : !o.On ? "Ultron is turned off (Settings, Ultron)."
         : settings.LocalPaused && OnThisPc(o) ? "Local models are paused in Settings."
         : settings.OffModels?.Contains(o.Model) == true && OnThisPc(o) ? $"{o.Model} is turned off in Settings, LLMs."
+        : IsManagedGguf(o) && ManagedBlocker(o) is { } why ? why
         : localOnly && !OnThisPc(o) ? "This chat is set to local models only, and Ultron is set to a model that may run off this PC. Type /routing auto to allow it."
         : null;
 
@@ -51,6 +67,7 @@ internal static class UltronClient
     {
         if (!Installed(o)) throw new InvalidOperationException("Set up Ultron in Settings, under Ultron.");
         if (string.IsNullOrWhiteSpace(o.Model)) throw new InvalidOperationException("Choose a model for Ultron in Settings, under Ultron.");
+        if (IsManagedGguf(o)) return;
         if (!Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url) || url.UserInfo.Length > 0 || url.Query.Length > 0 || url.Fragment.Length > 0 || url.Scheme != "https" && !(url.Scheme == "http" && url.IsLoopback))
             throw new InvalidOperationException("Ultron needs an HTTPS model endpoint, or HTTP on this PC.");
     }
@@ -76,19 +93,37 @@ internal static class UltronClient
     /// <summary>Ends the worker and its browser window. Apps Ultron opened for the user stay open.</summary>
     internal static void Stop() { var old = Interlocked.Exchange(ref worker, null); old?.Dispose(); }
 
-    private static async Task<ProviderProcess> WorkerAsync(UltronOptions o, string model, string home, CancellationToken ct)
+    private static async Task<ProviderProcess> WorkerAsync(UltronOptions o, string model, string home, RuntimeAttestation? managed, CancellationToken ct)
     {
-        var key = string.Join('\n', o.Source, o.Python, model, o.BaseUrl, o.Secret, o.Desktop, home);
+        // A new port or key (the managed server restarted) gives a new key here, so a worker holding the old key is replaced, never reused.
+        var key = string.Join('\n', o.Source, o.Python, model, o.BaseUrl, o.Secret, o.Desktop, home, managed?.Pid, managed?.StartUtc.Ticks, managed?.Port, managed?.KeyFingerprint);
         if (worker is not null && workerKey == key) return worker;
         Stop();
         Directory.CreateDirectory(home);
         var started = new ProviderProcess(o.Python, home, ["-X", "utf8", Path.Combine(AppContext.BaseDirectory, "Ultron", "host.py")],
-            new Dictionary<string, string> { ["PYTHONDONTWRITEBYTECODE"] = "1", ["GMAIL_ADDRESS"] = "", ["GMAIL_APP_PASSWORD"] = "" }, withoutConnectorSecrets: true, killTree: false);
+            WorkerEnvironment(managed), withoutConnectorSecrets: true, killTree: false);
         worker = started; workerKey = key;
-        await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = o.BaseUrl, model, api_key = o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop }, ct);
+        await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null ? o.BaseUrl : "", model, api_key = managed is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null }, ct);
         using var ready = JsonDocument.Parse(await started.ReadLineAsync(ct) ?? throw await started.FailureAsync("Ultron", ct));
         if (ready.RootElement.Str("type") != "ready") throw new InvalidOperationException("Ultron could not start: " + TextSafety.Clean(ready.RootElement.Str("message") ?? "no details"));
         return started;
+    }
+
+    /// <summary>The managed runtime's address and key reach the worker through its environment only: never argv, the init message, prompts or logs.</summary>
+    private static Dictionary<string, string> WorkerEnvironment(RuntimeAttestation? managed)
+    {
+        var env = new Dictionary<string, string> { ["PYTHONDONTWRITEBYTECODE"] = "1", ["GMAIL_ADDRESS"] = "", ["GMAIL_APP_PASSWORD"] = "" };
+        if (managed is not null) { env["AGENTDECK_ULTRON_ENDPOINT"] = managed.Endpoint.AbsoluteUri.TrimEnd('/'); env["AGENTDECK_ULTRON_KEY"] = managed.RevealKey(); }
+        return env;
+    }
+
+    /// <summary>Makes sure the managed server is up for this model and still attested, or says why not. Never returns a runtime that failed Classify.</summary>
+    private static async Task<RuntimeAttestation> ManagedAsync(UltronOptions o, CancellationToken ct)
+    {
+        if (RuntimeAttestation.EnsureRunning is not { } ensure) throw new InvalidOperationException(ManagedBlocker(o) ?? "AgentDeck cannot start the managed GGUF runtime in this build.");
+        await ensure(o.Model, ct);
+        return RuntimeAttestation.ForModel(o.Model) is { } live && RuntimeAttestation.Classify(live.Endpoint) == EndpointClass.AttestedManaged ? live
+            : throw new InvalidOperationException($"{o.Model} did not start under AgentDeck's managed runtime, so Ultron will not use it. Try again.");
     }
 
     /// <summary>Starts the worker with these options and nothing else, so a broken install shows up in Settings and not in a chat.</summary>
@@ -96,7 +131,12 @@ internal static class UltronClient
     {
         Validate(options);
         await Gate.WaitAsync(ct);
-        try { await WorkerAsync(options, UsesOllama(options) ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : options.Model, home, ct); }
+        try
+        {
+            var managed = IsManagedGguf(options) ? await ManagedAsync(options, ct) : null;
+            using var lease = managed is null ? null : RuntimeAttestation.Acquire(managed);
+            await WorkerAsync(options, UsesOllama(options) ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
+        }
         catch { Stop(); throw; }
         finally { Gate.Release(); }
     }
@@ -109,15 +149,19 @@ internal static class UltronClient
         Validate(options);
         await Gate.WaitAsync(ct);
         IDisposable? slot = null;
+        RuntimeAttestation.Lease? lease = null; // keeps the managed server from idling out while this run uses it; other GGUF calls share the server freely
         var settled = false; // the worker finished its turn, so the next message can reuse it
         try
         {
             var ollama = UsesOllama(options);
             if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
-            var process = await WorkerAsync(options, ollama ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : options.Model, home, ct);
+            var managed = IsManagedGguf(options) ? await ManagedAsync(options, ct) : null;
+            if (managed is not null) lease = RuntimeAttestation.Acquire(managed);
+            var process = await WorkerAsync(options, ollama ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
             await process.SendAsync(new { type = "run", chat = session.ProjectId, context, prompt = session.Goal, tools = Tools(session), drop = session.Needs.Download ? OwnBrowser : [] }, ct);
             while (await process.ReadLineAsync(ct) is { } line)
             {
+                lease?.Renew();
                 using var parsed = JsonDocument.Parse(line);
                 var item = parsed.RootElement;
                 switch (item.Str("type"))
@@ -159,7 +203,7 @@ internal static class UltronClient
                     }
                     case "error":
                         settled = true;
-                        throw new InvalidOperationException("Ultron: " + Redact(item.Str("message") ?? "the run failed", options));
+                        throw new InvalidOperationException("Ultron: " + Redact(item.Str("message") ?? "the run failed", options, managed));
                     case "done":
                     {
                         settled = true;
@@ -167,7 +211,7 @@ internal static class UltronClient
                         if (answer.Length == 0) throw new InvalidOperationException("Ultron returned no answer.");
                         if (session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !item.True("declined") && !answer.EndsWith('?'))
                             throw new UnexecutedToolTaskException("Ultron answered without carrying out any action. No success was recorded.");
-                        return new AgentResult(Redact(answer, options), item.Int("input"), item.Int("output"));
+                        return new AgentResult(Redact(answer, options, managed), item.Int("input"), item.Int("output"));
                     }
                 }
             }
@@ -177,9 +221,14 @@ internal static class UltronClient
         {
             if (!settled) Stop(); // cancelled or crashed half way: never reuse a worker with an answer still in its pipe
             slot?.Dispose();
+            lease?.Dispose();
             Gate.Release();
         }
     }
 
-    private static string Redact(string text, UltronOptions o) => TextSafety.Clean(o.Secret is null ? text : text.Replace(Connectors.Unprotect(o.Secret), "[redacted]"));
+    private static string Redact(string text, UltronOptions o, RuntimeAttestation? managed = null)
+    {
+        if (managed is not null) text = text.Replace(managed.RevealKey(), "[redacted]");
+        return TextSafety.Clean(o.Secret is null ? text : text.Replace(Connectors.Unprotect(o.Secret), "[redacted]"));
+    }
 }

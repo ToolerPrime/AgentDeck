@@ -20,6 +20,8 @@ internal static class LocalInference
     private static string ServerPath => Path.Combine(DataDirectory, "runtime", "llama.cpp-b13097", "llama-server.exe");
 
     public static bool RuntimeInstalled => File.Exists(ServerPath);
+    /// <summary>True while a managed server is held by a lease (Ultron). The idle timer must not stop it then.</summary>
+    internal static bool ServerInUse(int pid) => RuntimeAttestation.InUse(pid);
     /// <summary>Folders on other drives that hold .gguf files, chosen when a model was installed there.</summary>
     public static string[] ExtraFolders { get; set; } = [];
 
@@ -63,6 +65,19 @@ internal static class LocalInference
     /// <summary>The context routing may count on: the managed default, never above what the model was trained for.</summary>
     internal static int AdvertisedContext(string path) =>
         GgufMetadata.ReadCached(path)?.ContextLength is { } trained and > 0 ? (int)Math.Min(ManagedContext, trained) : ManagedContext;
+
+    /// <summary>Starts or reuses the warm server for a "GGUF · name" model and returns once it is attested, for agents that reach it
+    /// over HTTP (Ultron). The name must be a plain file name in the model folders; anything with a path in it is refused.</summary>
+    internal static async Task EnsureRunningAsync(string modelName, CancellationToken ct)
+    {
+        var name = modelName.StartsWith(RuntimeAttestation.ModelPrefix, StringComparison.Ordinal) ? modelName[RuntimeAttestation.ModelPrefix.Length..] : modelName;
+        if (name.Length == 0 || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains(".."))
+            throw new InvalidOperationException("That is not a GGUF model name.");
+        var path = ExtraFolders.Prepend(ModelDirectory).Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists)
+            .Select(folder => Path.Combine(folder, name + ".gguf")).FirstOrDefault(File.Exists)
+            ?? throw new InvalidOperationException($"No GGUF file named {name} is in AgentDeck's model folders.");
+        using var server = await EnsureServerAsync(path, ct);
+    }
 
     /// <summary>A context size the user chose for the managed server; null lets the planner decide.</summary>
     public static int? ContextOverride { get; set; }
@@ -116,7 +131,11 @@ internal static class LocalInference
     internal sealed class ManagedServer(Process process, HttpClient http, ServerKey key) : IDisposable
     {
         private int users;
+        private readonly int pid = process.Id;
         public Process Proc { get; } = process;
+        /// <summary>Loopback port and bearer key, kept only to attest this process for local-only policy (RuntimeAttestation). Never logged.</summary>
+        public int Port { get; init; }
+        internal string BearerKey { get; init; } = "";
         public HttpClient Http { get; } = http;
         public ServerKey Key { get; } = key;
         public DateTime LastUsed { get; private set; } = DateTime.UtcNow;
@@ -141,6 +160,7 @@ internal static class LocalInference
 
         public void Kill()
         {
+            RuntimeAttestation.Clear(pid); // a stopped server is never local evidence again
             try
             {
                 if (!Proc.HasExited)
@@ -196,6 +216,8 @@ internal static class LocalInference
             try
             {
                 await WaitUntilReadyAsync(server.Proc, server.Http, ct);
+                // Attest: AgentDeck started this exact process (pid and start time) from the pinned runtime, on this port with this key.
+                RuntimeAttestation.Register(RuntimeAttestation.Gguf, server.Proc.Id, ServerPath, Path.GetDirectoryName(Path.GetDirectoryName(ServerPath))!, path, server.Port, server.BearerKey);
                 return server;
             }
             catch (ServerExitedException) when (!ct.IsCancellationRequested)
@@ -248,7 +270,7 @@ internal static class LocalInference
                 Timeout = Timeout.InfiniteTimeSpan
             };
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-            var server = new ManagedServer(process, http, key) { RequestedContext = requested };
+            var server = new ManagedServer(process, http, key) { RequestedContext = requested, Port = port, BearerKey = apiKey };
             process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) server.AppendError(line); };
             process.BeginErrorReadLine();
             return server;
@@ -279,7 +301,8 @@ internal static class LocalInference
                     }
                     return;
                 }
-                if (server.Users == 0 && DateTime.UtcNow - server.LastUsed >= IdleTimeout)
+                // A lease (Ultron using the server over HTTP) counts as use, like a request in flight.
+                if (server.Users == 0 && !ServerInUse(server.Proc.Id) && DateTime.UtcNow - server.LastUsed >= IdleTimeout)
                 {
                     current = null;
                     server.Kill();
