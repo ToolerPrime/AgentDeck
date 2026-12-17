@@ -48,7 +48,8 @@ internal sealed record OrchestrationDirective(
     bool Revert = false,            // "go back to automatic"
     bool Headroom = false,          // "I've got plenty of Claude usage left": a preference, never a measured quota
     DirectiveScope Scope = DirectiveScope.Project,
-    string Task = "");              // the work to run after applying, if the message also carried a task
+    string Task = "",               // the work to run after applying, if the message also carried a task
+    string[]? Allow = null);        // provider families to allow again (Mission Control); never from untrusted text
 
 /// <summary>A project's leadership policy, saved per project family under project-lead:{family}.</summary>
 internal sealed record ProjectLeadership(
@@ -143,6 +144,8 @@ internal static partial class Leadership
         if (d.Local is { } local) next = next with { Local = local };
         if (d.Stop is { Length: > 0 } stop)
             next = next with { Stopped = (next.Stopped ?? []).Concat(stop.Select(f => f.ToLowerInvariant())).Distinct().ToArray() };
+        if (d.Allow is { Length: > 0 } allow)
+            next = next with { Stopped = (next.Stopped ?? []).Except(allow, StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } rest ? rest : null };
         if (d.Headroom) next = next with { Headroom = true };
 
         ModelCandidate? Pick(string? typed, LeadRole role)
@@ -157,8 +160,10 @@ internal static partial class Leadership
             alternatives.AddRange(Eligible(role, catalog, next).Where(a => a.Choice != c?.Choice).Take(3).Select(a => a.Label));
             return null;
         }
-        string? Known(string? choice) => choice is not null && catalog.FirstOrDefault(c => c.Choice == choice) is { } c && c.Usable &&
-            !next.Stops(c.Family) && !(c.Cloud && next.Local == LocalPolicy.Strict) ? choice : null;
+        // A role chosen earlier is dropped only by the user's own rules (a stop, local only). A model that is paused or signed out
+        // for now keeps its seat: the run refuses to start without it and says why, instead of the policy forgetting the choice.
+        string? Known(string? choice) => choice is null ? null : catalog.FirstOrDefault(c => c.Choice == choice) is not { } c ? choice
+            : !next.Stops(c.Family) && !(c.Cloud && next.Local == LocalPolicy.Strict) ? choice : null;
 
         var lead = Pick(d.Lead, LeadRole.Lead);
         if (lead is not null) next = next with { Lead = lead.Choice, Mode = d.Mode is LeadershipMode.Advisor ? LeadershipMode.Advisor : LeadershipMode.LeadDirected };
@@ -195,6 +200,47 @@ internal static partial class Leadership
         var summary = Describe(next, catalog) + (d.KeepGoing ? " Work in progress continues; the change applies at the next safe checkpoint and finished tasks are kept." : "");
         next = next with { Why = summary.Length > 400 ? summary[..400] : summary };
         return new(next, blockers.Distinct().ToArray(), alternatives.Distinct().ToArray(), summary, NeedsConfirmation: d.Scope == DirectiveScope.Standing);
+    }
+
+    /// <summary>Maps the policy onto one run's providers. Named Claude models join as their own providers (replacing the harness
+    /// default, so "Opus leads" runs Opus and not whatever Claude Code defaults to); named local models outside the default
+    /// selection join too. Returns a refusal when a named lead, advisor or reviewer cannot take part: AgentDeck never starts the
+    /// run with a different model in that seat. allowed applies the app's provider mode setting ("GPT only" and so on).</summary>
+    public static (ObjectiveProvider[] Providers, RunLeadership Leadership, string? Refusal, string[] Notes) MapRun(ProjectLeadership policy,
+        ObjectiveProvider[] providers, IReadOnlyList<ModelCandidate> catalog, bool localOnly, Func<Agent, bool> allowed, IReadOnlyList<LocalModel> models, string modeName)
+    {
+        var list = providers.ToList();
+        var notes = new List<string>();
+        ModelCandidate? Find(string name) => catalog.FirstOrDefault(c => c.Choice == name);
+        bool Fits(ModelCandidate c) => c.Usable && !policy.Stops(c.Family) && !(localOnly && c.Cloud) && allowed(c.Harness);
+        var named = new[] { policy.Lead, policy.Advisor, policy.Reviewer }.Concat(policy.Workers ?? []).OfType<string>().Distinct().ToArray();
+        var claude = named.Select(Find).OfType<ModelCandidate>().Where(c => c is { Harness: Agent.Claude, ModelId: not null } && Fits(c)).ToArray();
+        if (claude.Length > 0 && list.Any(p => p.Agent == Agent.Claude))
+        {
+            list.RemoveAll(p => p.Agent == Agent.Claude && p.CloudModel is null);
+            list.AddRange(claude.Select(c => new ObjectiveProvider(Agent.Claude, c.Choice, null, c.ModelId)));
+        }
+        foreach (var name in named.Where(n => list.All(p => p.Name != n)))
+            if (Find(name) is { Harness: Agent.Ollama } local && Fits(local) &&
+                models.FirstOrDefault(m => (m.Source == "local" ? m.Name : $"{m.Name} on {m.Device}") == name) is { } model)
+                list.Add(new ObjectiveProvider(Agent.Ollama, local.Choice, model));
+        string Why(string name) => Find(name) is { } c
+            ? Problem(c) ?? (policy.Stops(c.Family) ? $"you stopped {c.Family} for this project" : localOnly && c.Cloud ? "this project runs on local models only"
+                : !allowed(c.Harness) ? $"the {modeName} setting leaves it out" : $"{c.Label} is not available for project runs")
+            : $"{name} is not installed or signed in";
+        var seats = new[] { ("lead", LeadRole.Lead, policy.Mode == LeadershipMode.Advisor ? null : policy.Lead),
+            ("advisor", LeadRole.Advisor, policy.Mode == LeadershipMode.Advisor ? policy.Advisor : null), ("reviewer", LeadRole.Verifier, policy.Reviewer) };
+        foreach (var (seat, role, name) in seats)
+            if (name is not null && list.All(p => p.Name != name))
+            {
+                var alternatives = Eligible(role, catalog, policy).Where(c => c.Choice != name && list.Any(p => p.Name == c.Choice)).Take(3).Select(c => c.Label).ToArray();
+                return (list.ToArray(), new RunLeadership(), $"{name} cannot be the {seat} for this run: {Why(name).TrimEnd('.')}. AgentDeck does not swap in another model for one you named." +
+                    (alternatives.Length > 0 ? $" Available instead: {string.Join(", ", alternatives)}." : "") + " Name another one, or say \"go back to automatic\".", []);
+            }
+        foreach (var worker in (policy.Workers ?? []).Where(w => list.All(p => p.Name != w)))
+            notes.Add($"{worker} is not available as a worker ({Why(worker).TrimEnd('.')}); other eligible workers take its tasks.");
+        return (list.ToArray(), new RunLeadership(policy.Mode, policy.Lead, policy.Workers, policy.Advisor, policy.Reviewer, policy.Stopped,
+            localOnly ? LocalPolicy.Strict : policy.Local, policy.AdvisorCalls), null, notes.ToArray());
     }
 
     /// <summary>One plain paragraph: who leads, advises, works and reviews, and the spending and locality rules.</summary>

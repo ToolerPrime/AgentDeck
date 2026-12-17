@@ -1,0 +1,182 @@
+using System.IO;
+using System.Windows;
+
+namespace AgentDeck;
+
+/// <summary>
+/// Conversational orchestration: "have Opus orchestrate this project", "use Codex to review what Claude wrote", "don't spend
+/// any more Claude usage" change the project's leadership policy (Leadership.cs) before any model runs. Only the user's own
+/// typed message reaches here (OrchestrationIntent ignores tool, web, file and worker text). A named model that is missing,
+/// paused or stopped is reported with eligible alternatives and is never swapped for another. A standing preference is saved
+/// only after the user confirms it. A live run gets the change at its next safe checkpoint; finished tasks are kept.
+/// </summary>
+public partial class MainWindow
+{
+    internal const string StandingLeadershipKey = "leadership-standing";
+    private static string LeadershipKey(string family) => $"project-lead:{family}";
+    private readonly Dictionary<string, ProjectLeadership> nextRunLeadership = []; // task-scoped: applies to the next run only
+    private readonly Dictionary<string, string[]> liveProviderNames = [];
+    private FlightRecorder? flight;
+    private FlightRecorder Flight => flight ??= new FlightRecorder(Path.Combine(data, "flight"));
+
+    /// <summary>The policy the next run of this project uses: a one-run override, else the project's, else the confirmed standing preference.</summary>
+    internal ProjectLeadership LeadershipFor(string projectId) =>
+        nextRunLeadership.TryGetValue(projectId, out var once) ? once
+        : store.Load<ProjectLeadership?>(LeadershipKey(FamilyOf(projectId) ?? projectId), null)
+          ?? store.Load<ProjectLeadership?>(StandingLeadershipKey, null) ?? new ProjectLeadership();
+
+    private void SaveLeadership(string projectId, ProjectLeadership value) => store.Save(LeadershipKey(FamilyOf(projectId) ?? projectId), value);
+
+    // Recording is evidence, never a reason to fail the work.
+    private void Record(string runId, FlightEvent e)
+    {
+        try { Flight.Record(runId, e); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+    }
+
+    /// <summary>Models the user can name right now, from what is installed, signed in and switched on. Choice is the provider
+    /// name a project run uses, so a policy maps onto a run without translation. Status comes from the same checks as /delegate.</summary>
+    internal ModelCandidate[] LeadershipCatalog()
+    {
+        var s = Effective();
+        var r = EffectiveRoster();
+        var list = new List<ModelCandidate>();
+        static ModelCandidate With(ModelCandidate c, string? blocker) => blocker is null ? c : c with { Status = PickStatus.Unavailable, Reason = blocker };
+        if (r.Codex) list.Add(With(new("Codex", Agent.Codex, null, "Codex", true), RoutingBlocker("Codex")));
+        if (r.Claude)
+        {
+            var blocker = RoutingBlocker("Claude");
+            list.Add(With(new("Claude Code", Agent.Claude, null, "Claude Code", true), blocker));
+            foreach (var (id, label, _) in ModelCatalog.Claude)
+                list.Add(With(new($"Claude {label}", Agent.Claude, id, $"Claude {label}", true, Premium: id.Contains("opus") || id.Contains("fable")), blocker));
+        }
+        foreach (var m in r.Models.Where(m => m.Completion && !m.Name.Contains("embed", StringComparison.OrdinalIgnoreCase)))
+        {
+            var name = m.Source == "local" ? m.Name : $"{m.Name} on {m.Device}";
+            list.Add(With(new(name, Agent.Ollama, m.Name, name, false, Parameters: m.Parameters), s.LocalPaused ? "Local models are paused in Settings." : null));
+        }
+        if (UltronSettings.On) list.Add(With(new("Ultron", Agent.Ultron, null, "Ultron", false), RoutingBlocker("Ultron")));
+        if (ToolPath.Find("gemini") is not null) list.Add(With(new("Gemini CLI", Agent.Gemini, null, "Gemini CLI", true), RoutingBlocker("Gemini CLI")));
+        if (ToolPath.Find("grok") is not null) list.Add(With(new("Grok Build", Agent.Grok, null, "Grok Build", true), RoutingBlocker("Grok Build")));
+        return list.DistinctBy(c => c.Choice).ToArray();
+    }
+
+    /// <summary>Handles a message about who leads, advises, reviews or works. Stop: nothing more to send. Otherwise Prompt is
+    /// what to run (the task the message carried) and Orchestrate sends it to the project scheduler under the new policy.</summary>
+    internal (bool Stop, string Prompt, bool Orchestrate) ApplyOrchestrationIntent(string prompt)
+    {
+        if (project is not { } chat || answerPrompt is not null) return (false, prompt, false);
+        var catalog = LeadershipCatalog();
+        if (OrchestrationIntent.Parse(prompt, catalog, MessageOrigin.User) is not { } directive) return (false, prompt, false);
+        if (directive.Question)
+        {
+            Prompt.Clear();
+            Note(Leadership.Recommend(catalog, LeadershipFor(chat.Id), complex: true));
+            return (true, "", false);
+        }
+        var task = directive.Task.Trim();
+        // "Use Codex to review what Claude wrote" with nothing running: review the last answer now through /review, which keeps
+        // the reviewer read-only and reports a missing or paused reviewer as a blocker.
+        if (task.Length == 0 && directive is { Reviewer: { } asked, Lead: null, Advisor: null, Workers: null, Stop: null, Scope: DirectiveScope.Task } &&
+            !liveObjectives.ContainsKey(chat.Id) && Leadership.Resolve(asked, catalog) is { } reviewer &&
+            RoutingIntent.Parse("/review " + reviewer.Choice, RoutingChoices()) is { Target: not null } review)
+            return (false, "/review " + review.Target, false);
+        var change = ChangeLeadership(chat, directive, catalog);
+        if (change is null) { Prompt.Clear(); return (true, "", false); }
+        if (task.Length > 0)
+            return (false, task, change.Next.Mode != LeadershipMode.Automatic || directive.Decompose);
+        Prompt.Clear();
+        // "keep the current work going" with a paused or interrupted run: continue it under the new policy.
+        if (directive.KeepGoing && !liveObjectives.ContainsKey(chat.Id) && activeRun is null &&
+            store.Load<ObjectiveRun?>(ObjectiveKey(chat.Id), null) is { } paused &&
+            (paused.Status is "Interrupted" or "Running" or "Planning" || paused.Status is "Failed" or "Partial" && paused.Steps.Any(s => s.Task.Status == "Pending")))
+            _ = RunObjectiveAsync(chat, null);
+        return (true, "", false);
+    }
+
+    /// <summary>Applies a directive to the project's policy (and to the live run, if one is executing). Used by chat and by
+    /// Mission Control so both share one validation. Returns null when the user declined a confirmation.</summary>
+    internal LeadershipChange? ChangeLeadership(Project owner, OrchestrationDirective directive, ModelCandidate[]? catalog = null)
+    {
+        catalog ??= LeadershipCatalog();
+        var before = LeadershipFor(owner.Id);
+        var change = Leadership.Apply(before, directive, catalog, DateTimeOffset.Now);
+        if (change.NeedsConfirmation && DeckBox.Show(this, change.Summary + "\n\nSave this for all your projects from now on?", "Standing preference",
+                MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+        {
+            Note("Not saved. Nothing changed.");
+            return null;
+        }
+        var next = change.Next;
+        switch (next.Scope)
+        {
+            case DirectiveScope.Task: nextRunLeadership[owner.Id] = next; break;
+            case DirectiveScope.Standing: store.Save(StandingLeadershipKey, next with { Scope = DirectiveScope.Project }); nextRunLeadership.Remove(owner.Id); SaveLeadership(owner.Id, next); break;
+            default: nextRunLeadership.Remove(owner.Id); SaveLeadership(owner.Id, next); break;
+        }
+        // "use subagents to break up the work" makes the project plan its requests as parallel tasks; "go back to automatic" undoes it.
+        var settings = RunSettingsFor(owner.Id);
+        if (next.Scope != DirectiveScope.Task && directive.Decompose && settings.Execution is "Automatic" or "Single agent")
+            SaveRunSettings(owner.Id, settings with { Execution = "Swarm" });
+        else if (directive.Revert && settings.Execution == "Swarm")
+            SaveRunSettings(owner.Id, settings with { Execution = "Automatic" });
+
+        var live = Steer(owner, before, next, directive.Revert);
+        var lines = new List<string> { change.Summary };
+        lines.AddRange(change.Blockers);
+        if (change.Alternatives.Length > 0) lines.Add("Available instead: " + string.Join(", ", change.Alternatives) + ".");
+        if (live is { Length: > 0 }) lines.Add(live);
+        Note(string.Join("\n", lines));
+        var runId = store.Load<ObjectiveRun?>(ObjectiveKey(owner.Id), null) is { } saved && liveObjectives.ContainsKey(owner.Id) ? saved.Id : "policy";
+        Record(runId, FlightEvent.PolicyChange(change.Summary));
+        if (before.Lead != next.Lead) Record(runId, FlightEvent.LeadChange(before.Lead ?? "automatic", next.Lead ?? "automatic", "user message"));
+        if (tool == "Mission") RefreshMission(dynamicOnly: true);
+        return change;
+    }
+
+    // Sends the difference to an executing run as controls; the scheduler applies them at its next checkpoint.
+    private string? Steer(Project owner, ProjectLeadership before, ProjectLeadership next, bool revert)
+    {
+        if (!liveObjectives.TryGetValue(owner.Id, out var engine)) return null;
+        var names = liveProviderNames.TryGetValue(owner.Id, out var known) ? known : [];
+        var later = new List<string>();
+        void Send(string kind, string? value)
+        {
+            if (value is not null && kind is "lead" or "advisor" or "reviewer" && !names.Contains(value)) { later.Add(value); return; }
+            engine.Control(new ObjectiveControl(kind, null, value));
+        }
+        if (revert || next.Mode == LeadershipMode.Automatic && before.Mode != LeadershipMode.Automatic) Send("auto", null);
+        if (next.Lead is { } lead && (lead != before.Lead || revert)) Send("lead", lead);
+        if (next.Advisor is { } advisor && advisor != before.Advisor) Send("advisor", advisor);
+        if (next.Reviewer != before.Reviewer && !(revert && next.Reviewer is null)) Send("reviewer", next.Reviewer);
+        foreach (var family in (next.Stopped ?? []).Except(before.Stopped ?? [], StringComparer.OrdinalIgnoreCase)) Send("stop", family);
+        foreach (var family in (before.Stopped ?? []).Except(next.Stopped ?? [], StringComparer.OrdinalIgnoreCase)) Send("allow", family);
+        var text = "The running project picks this up at its next step; finished tasks are kept.";
+        if (later.Count > 0) text += $" {string.Join(", ", later)} is not part of the running project, so that change applies from the next run.";
+        if (!(next.Workers ?? []).SequenceEqual(before.Workers ?? []) || next.Local != before.Local) text += " Worker and local-model preferences apply from the next run.";
+        return text;
+    }
+
+    internal (ObjectiveProvider[] Providers, RunLeadership Leadership, string? Refusal, string[] Notes) LeadRun(
+        ProjectLeadership policy, ObjectiveProvider[] providers, Settings snapshot, bool localOnly, ModelCandidate[] catalog) =>
+        Leadership.MapRun(policy, providers, catalog, localOnly, agent => ModeAllows(snapshot, agent), EffectiveRoster().Models, snapshot.Mode);
+
+    /// <summary>The run's leadership in one line for Mission Control.</summary>
+    internal static string DescribeRunLeadership(ObjectiveRun run, ProjectLeadership policy)
+    {
+        var parts = new List<string>
+        {
+            run.Leading switch
+            {
+                LeadershipMode.LeadDirected => $"Lead-directed by {run.Lead}",
+                LeadershipMode.Advisor => $"Advisor mode: {run.Advisor} advises ({run.AdvisorCalls}/{Math.Clamp(policy.AdvisorCalls, 0, Leadership.MaxAdvisorCalls)} calls)" + (run.Lead is { } l ? $", {l} executes" : ""),
+                _ => "Automatic",
+            },
+        };
+        if (run.Reviewer is { } reviewer) parts.Add($"{reviewer} reviews");
+        if (run.Stopped is { Length: > 0 } stopped) parts.Add("stopped: " + string.Join(", ", stopped));
+        if (run.PlanVersion > 0) parts.Add($"plan v{run.PlanVersion}");
+        if (run.Pivots > 0) parts.Add($"{run.Pivots} re-route{(run.Pivots == 1 ? "" : "s")}");
+        return string.Join(" · ", parts);
+    }
+}

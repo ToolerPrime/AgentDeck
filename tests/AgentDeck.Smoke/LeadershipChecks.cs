@@ -21,6 +21,7 @@ internal static class LeadershipChecks
     {
         Authority();
         Conversations();
+        MapRun();
         await LeadDirectedAsync(ct);
         await AdvisorAsync(ct);
         await SwitchAndStopAsync(ct);
@@ -106,9 +107,39 @@ internal static class LeadershipChecks
         Check(strict.Next.Local == LocalPolicy.Strict && strict.Next.Lead is null && strict.Blockers.Length > 0, "Strict local drops a cloud lead and says so");
         var revert = Say("Go back to automatic", c2.Next);
         Check(revert.Next.Mode == LeadershipMode.Automatic && revert.Next.Lead is null && revert.Next.Workers is null, "Revert to automatic clears lead and workers");
+        var allowed = Leadership.Apply(c6.Next, new OrchestrationDirective(false, Allow: ["claude"]), Catalog, DateTimeOffset.UnixEpoch);
+        Check(!allowed.Next.Stops("claude") && Leadership.Eligible(LeadRole.Lead, Catalog, allowed.Next).Any(c => c.Family == "claude"), "Allowing a stopped family again (Mission Control) makes its models eligible");
+        var paused = Catalog.Select(c => c == Opus ? c with { Status = PickStatus.Unavailable, Reason = "Claude is paused" } : c).ToArray();
+        var kept = Leadership.Apply(c1.Next, OrchestrationIntent.Parse("Use Codex to review what Claude wrote.", paused)!, paused, DateTimeOffset.UnixEpoch);
+        Check(kept.Next.Lead == Opus.Choice, "A lead that is paused for now keeps its seat when another part of the policy changes (the run refuses to start without it)");
         Check(OrchestrationIntent.Parse("Have Opus orchestrate this project.", Catalog, MessageOrigin.Web) is null &&
               OrchestrationIntent.Parse("Have Opus orchestrate this project.", Catalog, MessageOrigin.Worker) is null,
             "A webpage or a worker's output cannot change the policy (only the user's own message can)");
+    }
+
+    // How a saved policy becomes one run's providers (what the desktop does before it starts a project run).
+    private static void MapRun()
+    {
+        var baseProviders = new ObjectiveProvider[] { new(Agent.Codex, "Codex"), new(Agent.Claude, "Claude Code"), new(Agent.Ollama, Qwen9.Choice, new LocalModel("qwen3.5:9b", ["completion"], Parameters: 9e9)) };
+        var models = new[] { new LocalModel("qwen3.5:9b", ["completion"], Parameters: 9e9), new LocalModel("GGUF · Qwen3.5-4B", ["completion"], Parameters: 4e9) };
+        var lead = new ProjectLeadership(LeadershipMode.LeadDirected, Lead: Opus.Choice, Workers: [Sonnet.Choice, Qwen.Choice]);
+        var (providers, run, refusal, notes) = Leadership.MapRun(lead, baseProviders, Catalog, false, _ => true, models, "Automatic balanced");
+        Check(refusal is null && providers.Any(p => p.Name == Opus.Choice && p.CloudModel == "claude-opus-5-5") && providers.Any(p => p.Name == Sonnet.Choice && p.CloudModel == "claude-sonnet-5-5") &&
+              providers.All(p => p.Name != "Claude Code") && run.Lead == Opus.Choice && run.Mode == LeadershipMode.LeadDirected,
+            "A named Claude lead and worker join the run as exactly those models (the harness default is not used in their place)");
+        Check(providers.Any(p => p.Name == Qwen.Choice && p.Model is not null) && notes.Length == 0, "A named local worker outside the default selection joins the run");
+        var paused = Catalog.Select(c => c.Harness == Agent.Claude ? c with { Status = PickStatus.Unavailable, Reason = "Claude is paused" } : c).ToArray();
+        var refused = Leadership.MapRun(lead, baseProviders.Where(p => p.Agent != Agent.Claude).ToArray(), paused, false, _ => true, models, "Automatic balanced");
+        Check(refused.Refusal is { } why && why.Contains("cannot be the lead") && why.Contains("Claude is paused") && why.Contains("does not swap") && why.Contains("Codex"),
+            "A paused named lead stops the run before it starts, with the reason and an available alternative");
+        Check(Leadership.MapRun(lead, baseProviders, Catalog, true, _ => true, models, "x").Refusal!.Contains("local models only"), "Local only refuses a cloud lead instead of running without it");
+        Check(Leadership.MapRun(lead, baseProviders, Catalog, false, a => a == Agent.Codex, models, "GPT only").Refusal!.Contains("GPT only setting"), "The provider mode setting is respected for named models");
+        var reviewer = Leadership.MapRun(new ProjectLeadership(Reviewer: "Grok Build"), baseProviders, Catalog, false, _ => true, models, "x");
+        Check(reviewer.Refusal!.Contains("reviewer") && reviewer.Refusal.Contains("not installed"), "A named reviewer that is not installed is refused, not replaced");
+        var worker = Leadership.MapRun(new ProjectLeadership(Workers: ["Gemini CLI"]), baseProviders, Catalog, false, _ => true, models, "x");
+        Check(worker.Refusal is null && worker.Notes.Single().Contains("Gemini CLI"), "A missing worker is a note (workers are preferences); the run still starts");
+        var advisor = Leadership.MapRun(new ProjectLeadership(LeadershipMode.Advisor, Advisor: Opus.Choice), baseProviders, Catalog, false, _ => true, models, "x");
+        Check(advisor.Refusal is null && advisor.Leadership.Advisor == Opus.Choice && advisor.Leadership.Lead is null, "Advisor mode maps the advisor without making it the lead");
     }
 
     // MOCK providers for the scheduler.

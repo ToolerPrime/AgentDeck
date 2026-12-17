@@ -243,6 +243,10 @@ public partial class MainWindow
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(source.Trim());
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
+        // "Have Opus orchestrate this", "use Codex to review", "don't spend more Claude usage": the project's leadership policy.
+        var led = ApplyOrchestrationIntent(prompt);
+        if (led.Stop) return;
+        prompt = led.Prompt;
         var routed = ApplyRoutingIntent(prompt);
         if (routed.Stop) return;
         prompt = routed.Prompt;
@@ -272,6 +276,12 @@ public partial class MainWindow
         {
             orchestrate = autoSwarm = true;
             routeTrace.Ok($"Project execution {RunSettingsFor(project.Id).Execution}: Ultron plans this as parallel tasks");
+        }
+        // A message that set a lead or advisor and carried a task runs it as a project under that policy (never the single-agent path).
+        if (led.Orchestrate && !orchestrate && !swarm && !routineRunning && images.Length == 0 && routed.Pick is null)
+        {
+            orchestrate = true;
+            routeTrace.Ok("Leadership set in this message: the project scheduler runs it");
         }
         var planOnly = mode == "Plan";
         var worktreeRun = mode is "Build" or "Full";

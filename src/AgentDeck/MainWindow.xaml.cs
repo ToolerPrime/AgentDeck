@@ -61,6 +61,7 @@ public partial class MainWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ApplyAppearance();
+        Log("AgentDeck " + BuildInfo.Describe() + " started"); // the installed build's commit, for checking a deployment
         UpdateHealth();
         StartSync();
         // Tour first, then setup, so setup starts from the theme picked in the tour. Skip setup this launch if the tour opened another drawer (Hermes).

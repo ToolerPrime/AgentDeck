@@ -13,6 +13,7 @@ public partial class MainWindow
     private string? missionProject;
     private DispatcherTimer? missionTimer;
     private string[] missionProviders = [];
+    private ModelCandidate[] missionCatalog = []; // read when the project opens: the catalog checks installs and sign-ins, too slow for the 2 s refresh
 
     private FrameworkElement MissionView()
     {
@@ -118,6 +119,7 @@ public partial class MainWindow
 
         missionProviders = SelectObjectiveProviders(Effective(), EffectiveRoster(), !IsLocalOnly(owner.Id) && ToolPath.Find("gemini") is not null,
             !IsLocalOnly(owner.Id) && ToolPath.Find("grok") is not null, UltronSettings.On).Providers.Select(p => p.Name).ToArray();
+        missionCatalog = LeadershipCatalog();
     }
 
     private void BuildMissionDynamic()
@@ -130,6 +132,7 @@ public partial class MainWindow
         var live = liveObjectives.ContainsKey(owner.Id);
         var plan = RunSettingsFor(owner.Id);
 
+        LeadershipPanel(owner, panel, run);
         panel.Children.Add(Heading("Run"));
         if (run is null) panel.Children.Add(MissionNote("No run yet. Send a request with several parts (or set Execution to Swarm) to start one."));
         else
@@ -188,6 +191,34 @@ public partial class MainWindow
             row.Children.Add(MissionNote($"[{item.Kind}] {item.Text[..Math.Min(260, item.Text.Length)]}"));
             panel.Children.Add(row);
         }
+    }
+
+    // Who leads, advises, reviews and works, with the same controls as chat ("switch the lead to Opus", "stop using Claude",
+    // "go back to automatic"). Every change goes through ChangeLeadership, so a missing or stopped model is refused the same way.
+    private void LeadershipPanel(Project owner, StackPanel panel, ObjectiveRun? run)
+    {
+        var policy = LeadershipFor(owner.Id);
+        panel.Children.Add(Heading("Leadership"));
+        panel.Children.Add(MissionNote(Leadership.Describe(policy, missionCatalog)));
+        if (run is not null && (run.Leading != LeadershipMode.Automatic || run.Reviewer is not null || run.Stopped is { Length: > 0 } || run.PlanVersion > 0))
+            panel.Children.Add(MissionNote("Latest run: " + DescribeRunLeadership(run, policy)));
+        var actions = new WrapPanel();
+        var leads = Leadership.Eligible(LeadRole.Lead, missionCatalog, policy).Select(c => c.Label).ToArray();
+        if (leads.Length > 0)
+        {
+            var current = missionCatalog.FirstOrDefault(c => c.Choice == policy.Lead)?.Label;
+            var pick = new ComboBox { ItemsSource = leads, SelectedItem = current, Width = 170, Margin = new Thickness(0, 0, 6, 4), ToolTip = "Lead: plans, reviews worker output and writes the answer" };
+            pick.SelectionChanged += (_, _) => { if (pick.SelectedItem is string label && label != current) ChangeLeadership(owner, new OrchestrationDirective(false, Lead: label, KeepGoing: true), missionCatalog); };
+            actions.Children.Add(MissionNote("Lead"));
+            actions.Children.Add(pick);
+        }
+        if (policy.Mode != LeadershipMode.Automatic || policy.Reviewer is not null || policy.Workers is not null)
+            actions.Children.Add(Small("Back to automatic", () => ChangeLeadership(owner, new OrchestrationDirective(false, Revert: true), missionCatalog)));
+        foreach (var family in missionCatalog.Where(c => c.Cloud).Select(c => c.Family).Distinct())
+            actions.Children.Add(policy.Stops(family)
+                ? Small($"Allow {family} again", () => ChangeLeadership(owner, new OrchestrationDirective(false, Allow: [family]), missionCatalog))
+                : Small($"Stop {family}", () => ChangeLeadership(owner, new OrchestrationDirective(false, Stop: [family]), missionCatalog)));
+        panel.Children.Add(actions);
     }
 
     /// <summary>The dependency graph as levels: each level runs after the one above it; tasks in a level can run at once.</summary>

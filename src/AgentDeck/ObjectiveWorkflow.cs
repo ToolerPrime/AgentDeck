@@ -205,8 +205,13 @@ internal sealed partial class ObjectiveWorkflow(
         // The project's current policy wins on start and resume (the caller saves conversational and Mission Control changes
         // there); counters such as advisor calls and plan versions carry over from the checkpoint.
         if (opts.Leadership is { } policy)
-            run = run with { Leading = policy.Mode, Lead = Known(policy.Lead), Advisor = Known(policy.Advisor), Reviewer = Known(policy.Reviewer),
-                Stopped = policy.Stopped?.Select(f => f.ToLowerInvariant()).Distinct().ToArray() };
+        {
+            var stopped = policy.Stopped?.Select(f => f.ToLowerInvariant()).Distinct().ToArray();
+            run = run with { Leading = policy.Mode, Lead = Known(policy.Lead), Advisor = Known(policy.Advisor), Reviewer = Known(policy.Reviewer), Stopped = stopped,
+                // A pending task pinned to a family the user has since stopped is re-routed, not failed.
+                Steps = run.Steps.Select(s => s.Task.Status == "Pending" && s.Pinned is { } pin && providers.FirstOrDefault(p => p.Name == pin) is { } pinned &&
+                    (stopped ?? []).Contains(pinned.Family) ? s with { Pinned = null } : s).ToArray() };
+        }
         try
         {
             Checkpoint(run with { Status = run.Steps.Length == 0 ? "Planning" : "Running" });

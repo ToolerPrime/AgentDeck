@@ -86,17 +86,31 @@ public partial class MainWindow
                     "Start a new objective", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
             var plan = RunSettingsFor(owner.Id);
-            var localOnly = IsLocalOnly(owner.Id);
+            var policy = LeadershipFor(owner.Id);
+            var localOnly = IsLocalOnly(owner.Id) || policy.Local == LocalPolicy.Strict;
             var snapshot = Effective(); // local-only and over-limit providers count as paused here too
             var ultron = UltronSettings;
             var (providers, model) = SelectObjectiveProviders(snapshot, EffectiveRoster(),
                 !localOnly && ToolPath.Find("gemini") is not null, !localOnly && ToolPath.Find("grok") is not null,
                 ultron is { On: true } && (!localOnly || UltronClient.Blocker(ultron, snapshot, true) is null));
+            if (localOnly) providers = providers.Where(p => !p.Cloud).ToArray();
+            // Who leads, advises, reviews and works (set in chat or Mission Control). A named lead, advisor or reviewer that
+            // cannot take part stops the run before it starts: no other model takes that seat.
+            var (ledProviders, leadership, refusal, leadNotes) = LeadRun(policy, providers, snapshot, localOnly, LeadershipCatalog());
+            if (refusal is not null)
+            {
+                Note(refusal);
+                ComposerStatus.Text = refusal;
+                return;
+            }
+            providers = ledProviders;
             if (providers.Length == 0)
             {
                 ComposerStatus.Text = "No eligible providers. Check Settings and refresh provider health.";
                 return;
             }
+            if (context is not null) nextRunLeadership.Remove(owner.Id); // a one-run choice is used by this run only
+            foreach (var line in leadNotes) Note(line);
 
             var family = FamilyOf(owner.Id) ?? owner.Id;
             if (context is not null)
@@ -136,8 +150,13 @@ public partial class MainWindow
                     current = state;
                     ExecutionStatus.Text = $"{state.Status} · {state.Calls}/{plan.MaxCalls} calls";
                     foreach (var item in state.Events.Skip(eventCount))
+                    {
                         Log($"{item.Stage} · {item.Name ?? item.Provider.ToString()} · {item.Detail}" +
                             (item.ElapsedMs is long elapsed ? $" · {elapsed:N0} ms" : ""));
+                        if (item.Stage.StartsWith("Plan v") && int.TryParse(item.Stage[6..], out var version))
+                            Record(state.Id, FlightEvent.Plan(version, state.Steps.Select(s => s.Task.Id).ToArray(),
+                                state.Steps.SelectMany(s => s.Task.DependsOn.Select(d => $"{d}->{s.Task.Id}")).ToArray()));
+                    }
                     eventCount = state.Events.Length;
                     ObjectiveTasks.Text = string.Join("\n", state.Steps.Select(s =>
                         $"{s.Task.Id} · {s.Task.Status}{(s.Assigned is { } who ? $" · {who}" : "")}" +
@@ -162,16 +181,23 @@ public partial class MainWindow
                     PlanGuidance: code ? "Implementation tasks run in their own isolated Git worktree of the project and may change files there; " +
                         "give parallel implementation tasks separate files so their changes merge cleanly. Routine and review tasks are read-only and see only the supplied context." : null,
                     Manual: plan.Execution == "Manual",
-                    MaxCalls: plan.MaxCalls, MaxTokens: plan.MaxTokens, MaxCloudCalls: localOnly ? 0 : plan.MaxCloudCalls);
+                    MaxCalls: plan.MaxCalls, MaxTokens: plan.MaxTokens, MaxCloudCalls: localOnly ? 0 : plan.MaxCloudCalls,
+                    Leadership: leadership,
+                    Decided: d => Record(current.Id, FlightEvent.Decide(d.Role, d.Chosen ?? "none", d.Ranked.Select(v => v.Id).ToArray(),
+                        d.Rejected.Select(r => $"{r.Id}: {r.Rejected}").ToArray())));
                 var engine = new ObjectiveWorkflow(providers, snapshot.Mode,
                     (agent, prompt, schema, ct) => Coordinator.ExecuteAsync(agent, agent == Agent.Ollama ? model : null,
                         "Objective", prompt, [], schema, Workspace, _ => { }, RecordAssignment, ct),
                     Save, usage.ToArray(), Math.Clamp(ResourceGovernor.Shared.Limits.MaxParallel, 1, ObjectiveWorkflow.MaxConcurrency),
                     code ? TimeSpan.FromMinutes(15) : null, context is null ? [] : previous?.Events, options);
                 liveObjectives[owner.Id] = engine;
+                liveProviderNames[owner.Id] = providers.Select(p => p.Name).ToArray();
+                var started = DateTimeOffset.Now;
                 try { await engine.RunAsync(current, cancellation.Token); }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-                finally { liveObjectives.Remove(owner.Id); }
+                finally { liveObjectives.Remove(owner.Id); liveProviderNames.Remove(owner.Id); }
+                Record(current.Id, FlightEvent.Cost(current.Calls, current.ReportedTokens, current.CloudCalls, (long)(DateTimeOffset.Now - started).TotalMilliseconds));
+                Record(current.Id, FlightEvent.Result($"{current.Status} · plan v{current.PlanVersion} · {DescribeRunLeadership(current, policy)}"));
 
                 if (current.Status is "Completed" or "Partial" or "Needs independent review" or "Needs correction")
                 {
@@ -216,6 +242,9 @@ public partial class MainWindow
         string prompt, object? schema, Dictionary<string, CodeStep> codeSteps, CancellationToken ct)
     {
         ResourceGovernor.Covered.Value = provider.Model is { Source: "local" } || provider.Agent == Agent.Ultron; // the lease above already admitted this call
+        // A named cloud model ("Claude Opus 5.5") runs as exactly that model; the harness default otherwise. Flows only to this call.
+        if (provider.Agent == Agent.Claude) ClaudeClient.Model.Value = provider.CloudModel;
+        else if (provider.Agent == Agent.Codex) CodexClient.Model.Value = provider.CloudModel;
         if (code && step is { Role: ObjectiveRole.Implementation })
             return await RunCodeStepAsync(owner, runId, provider, step, prompt, codeSteps, ct);
         return await Coordinator.ExecuteAsync(provider.Agent, provider.Model, step is null ? "Objective" : $"Objective · {step.Task.Id}",
@@ -359,12 +388,14 @@ public partial class MainWindow
         if (gemini) providers.Add(new(Agent.Gemini, "Gemini CLI"));
         if (grok) providers.Add(new(Agent.Grok, "Grok Build"));
 
-        return (providers.Where(p => settings.Mode switch
-        {
-            "GPT only" => p.Agent == Agent.Codex,
-            "Claude only" => p.Agent == Agent.Claude,
-            "Manual assignment" => p.Agent == settings.ManualAgent,
-            _ => true
-        }).ToArray(), model);
+        return (providers.Where(p => ModeAllows(settings, p.Agent)).ToArray(), model);
     }
+
+    internal static bool ModeAllows(Settings settings, Agent agent) => settings.Mode switch
+    {
+        "GPT only" => agent == Agent.Codex,
+        "Claude only" => agent == Agent.Claude,
+        "Manual assignment" => agent == settings.ManualAgent,
+        _ => true
+    };
 }
