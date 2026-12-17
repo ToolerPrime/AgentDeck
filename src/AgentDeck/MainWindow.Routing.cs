@@ -77,7 +77,8 @@ public partial class MainWindow
         string? reply = null;
         try
         {
-            // The same gate as the download tool: read-only agents are refused and Ask mode asks, with the same card and "always allow" rules.
+            // The same gate as the download tool: read-only agents are refused and the card is shown. ChatMode turns Full into Ask for a task
+            // without edits, so the agent's download tool asks here too.
             if (await ApproveAsync($"Download from {url.Host}?", $"{Path.GetFileName(url.LocalPath)} to {folder}. It is saved only, never opened or run.", true, ActiveAgent) is { Ok: false } no)
             {
                 routeTrace.Fail("Download not approved: " + no.Why);

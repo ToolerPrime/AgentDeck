@@ -11,6 +11,8 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--discover")) { var watch = System.Diagnostics.Stopwatch.StartNew(); try { using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25)); foreach (var m in await LocalInference.DiscoverAsync(limit.Token)) Console.WriteLine(m.Name); } catch (Exception ex) { Console.WriteLine("FAILED: " + ex); } Console.WriteLine($"{watch.ElapsedMilliseconds} ms"); return 0; }
         if (Array.IndexOf(args, "--gguf") is var ggufIndex && ggufIndex >= 0)
         {
+            try
+            {
             using var localTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
             var localModels = await LocalInference.DiscoverAsync(localTimeout.Token);
             var model = ggufIndex + 1 < args.Length
@@ -26,6 +28,8 @@ static async Task<int> RunAsync(string[] args)
             Require(result.InputTokens > 0 && result.OutputTokens > 0, "Portable GGUF reports token usage");
             Console.WriteLine($"{model.Name}: {result.Text} ({result.InputTokens}/{result.OutputTokens} tokens)");
             return 0;
+            }
+            finally { LocalInference.Shutdown(force: true); }
         }
         if (args.Contains("--connections")) { await CommunicationChecks.RunAsync(); return 0; }
         if (args.Contains("--github-live"))

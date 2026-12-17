@@ -9,7 +9,7 @@ What was done (oldest first, on top of `f61a737`):
 - `2d953a2` GGUF models in the MCP server, installer and docs; `--gguf` smoke flag (completes the port begun by `f5543d6`).
 - `5f17468` Hermes and Ollama optional: first-run tour proceeds with any ready engine; `install.ps1` takes `-WithOllama` and `-WithHermes`.
 - `57daf11` llama.cpp third-party notice.
-- `1e65f35` Ultron treats any loopback model endpoint as on this PC.
+- `1e65f35` Ultron loopback change, reverted later on this branch after review (it admitted cloud gateways).
 - `48de44e` One warm managed `llama-server` (reuse, 10 minute idle stop, port-collision retry, `--jinja`).
 - `761cf0e`, `7ebf5a2` GGUF models run tool tasks through llama.cpp tool calling.
 - `3ecf3f0`, `ed68fca`, `d10e526` Routing scores count only verified outcomes for checkable tasks; cloud CLIs exempt.
@@ -29,7 +29,7 @@ Manual smoke checklist:
 - [ ] First-run tour proceeds with only the llama.cpp runtime.
 - [ ] GGUF chat answers and streams.
 - [ ] GGUF tool task inside a project (for example create a file) completes and is marked verified.
-- [ ] Ultron on a GGUF endpoint in a local-only chat is allowed.
+- [ ] Ultron in a local-only chat still refuses a non-Ollama loopback gateway (port 20128); Ultron on GGUF is not wired yet.
 - [ ] A direct-link download shows an approval card in Ask mode.
 - [ ] A read-only agent is refused a download and a non-read-only tool.
 - [ ] Existing Ollama models still list and run.

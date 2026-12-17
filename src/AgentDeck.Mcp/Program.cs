@@ -142,6 +142,7 @@ while (Console.ReadLine() is string line)
         Send(Error(id, -32603, TextSafety.Clean(ex.Message)));
     }
 }
+LocalInference.Shutdown(force: true); // the warm llama-server is not tied to this process, so stop it when the client disconnects
 return 0;
 
 async Task<JsonObject> CallAsync(JsonNode? call)

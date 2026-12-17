@@ -96,9 +96,9 @@ internal sealed class RouteStats(IEnumerable<RouteOutcome> saved)
     /// <summary>A success for scoring: finished, and for a checkable kind of task also verified. Unverified completions count as neither success nor failure.</summary>
     public static bool Succeeded(RouteOutcome o) => o.Completed && (o.Verified || !Verifiable(o.Capability) || OwnTools(o.Executor));
 
-    /// <summary>Cloud CLIs often work with their own built-in shell, file and browser tools, which AgentDeck cannot observe, so a missing
+    /// <summary>Cloud CLIs and engines like Hermes and Droid often work with their own built-in shell, file and browser tools, which AgentDeck cannot observe, so a missing
     /// AgentDeck tool call is no evidence against them. The verified-only rule applies to local models and adapters that use AgentDeck's tools.</summary>
-    public static bool OwnTools(string executor) => executor is nameof(Agent.Codex) or nameof(Agent.Claude) or nameof(Agent.Gemini) or nameof(Agent.Grok);
+    public static bool OwnTools(string executor) => executor is nameof(Agent.Codex) or nameof(Agent.Claude) or nameof(Agent.Gemini) or nameof(Agent.Grok) or nameof(Agent.Hermes) or nameof(Agent.Droid);
 
     public (int Completed, int Failed) Count(string executor, string capability, DateTimeOffset now, int? days = null)
     {

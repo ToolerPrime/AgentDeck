@@ -76,7 +76,7 @@ internal static class OllamaClient
             var slot = await LocalLease.AcquireAsync(Path.Combine(folder, "ollama-inference.lock"), ct);
             if (residentRuntime != runtime)
             {
-                if (residentRuntime == "gguf") LocalInference.Shutdown(); // the warm llama-server holds its model in GPU memory
+                if (residentRuntime == "gguf") LocalInference.Shutdown(force: true); // holding the lease, so no request is using it; the warm llama-server holds its model in GPU memory
                 await (runtime == "ollama" ? LocalServers.UnloadAsync() : runtime == "gguf" ? Task.WhenAll(UnloadAllAsync(), LocalServers.UnloadAsync()) : UnloadAllAsync());
             }
             residentRuntime = runtime;

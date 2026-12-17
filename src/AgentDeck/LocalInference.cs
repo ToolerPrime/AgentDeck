@@ -119,7 +119,7 @@ internal static class LocalInference
         {
             if (current is { } running && running.Key == key && running.Alive)
                 return running.Enter();
-            Shutdown();
+            Shutdown(force: true); // a different model or settings: the slot lease means no request is using the old server
             var started = await StartAsync(path, key, ct);
             current = started;
             _ = WatchIdleAsync(started);
@@ -168,13 +168,22 @@ internal static class LocalInference
             start.ArgumentList.Add(arg);
 
         var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start llama.cpp.");
-        var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+        try
         {
-            BaseAddress = new Uri($"http://127.0.0.1:{port}/"),
-            Timeout = Timeout.InfiniteTimeSpan
-        };
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-        return new ManagedServer(process, http, key);
+            var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}/"),
+                Timeout = Timeout.InfiniteTimeSpan
+            };
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            return new ManagedServer(process, http, key);
+        }
+        catch
+        {
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+            process.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Stops the warm server once nobody has used it for IdleTimeout. A request in flight keeps it alive.</summary>
@@ -206,8 +215,14 @@ internal static class LocalInference
         }
     }
 
-    /// <summary>Stops the warm server now: on app exit, when another runtime takes the GPU, or before the next start with different settings.</summary>
-    internal static void Shutdown() => Interlocked.Exchange(ref current, null)?.Kill();
+    /// <summary>Stops the warm server: on app exit (force), when another runtime takes the GPU, or before the next start with different settings.
+    /// Without force a server that is answering a request is left running; it stops on idle instead of failing that request.</summary>
+    internal static void Shutdown(bool force = false)
+    {
+        if (!force && Volatile.Read(ref current) is { Users: > 0 })
+            return;
+        Interlocked.Exchange(ref current, null)?.Kill();
+    }
 
     private static async Task<AgentResult> RunGgufAsync(string path, string prompt, Attachment[] images,
         Action<string> delta, CancellationToken ct, object? schema)
@@ -258,6 +273,9 @@ internal static class LocalInference
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException($"llama.cpp returned {(int)response.StatusCode}: {TextSafety.Clean(body.Length > 300 ? body[..300] : body)}");
         using var json = JsonDocument.Parse(body);
+        // A step cut off at max_tokens can carry a half-written tool call or file, so it fails like Ollama's "length" stop does.
+        if (json.RootElement.Get("choices").Items().FirstOrDefault().Str("finish_reason") == "length")
+            throw new InvalidOperationException("The local model reached its output limit before finishing this step. Ask for a smaller change, or split the task.");
         var usage = json.RootElement.Get("usage");
         return (json.RootElement.Get("choices").Items().FirstOrDefault().Get("message").Clone(), usage.Int("prompt_tokens"), usage.Int("completion_tokens"));
     }

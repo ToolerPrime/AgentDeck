@@ -39,7 +39,7 @@ Desktop UI (MainWindow.*) / MCP ingress (AgentDeck.Mcp) / voice, phone, routines
 |---|---|---|
 | AgentDeck core | Canonical lifecycle, selection, policy | Policy and approvals are central (`ApproveAsync`, broker). Selection is not yet one path: see section 9. Lifecycle states are still per-feature strings. |
 | Routing | One authority | Not done. Three scorers remain (`Coordinator.Route`, `CapabilityRouter.SelectEligible`, `ObjectiveWorkflow.Score`) plus MCP's `McpAgents.Resolve`. Deferred deliberately. |
-| Ultron | Preferred local executor | Kept as the preferred local executor. Model, endpoint and key come from AgentDeck settings; its native tools are gated through `host.py` asks that reach `ApproveAsync`. Now accepts any loopback endpoint as "on this PC". |
+| Ultron | Preferred local executor | Kept as the preferred local executor. Model, endpoint and key come from AgentDeck settings; its native tools are gated through `host.py` asks that reach `ApproveAsync`. Still counts only Ollama's port 11434 as "on this PC": a loopback change was tried and reverted because it also admitted cloud-forwarding gateways (OmniRoute), and Ultron cannot point at the managed llama-server anyway (its port is random per start). Running Ultron on a GGUF model is remaining work. |
 | Hermes | Optional adapter | Already off by default at runtime (`HermesOptions.On = false`). Now also optional at first run and in the installer. Code, settings and stored profiles untouched. |
 | Ollama | Optional provider, never required | Unchanged for existing users. Launch, GGUF chat and GGUF tool tasks do not need it. |
 | llama.cpp | Managed first backend | Pinned build, hash-verified, one warm `llama-server` managed by `LocalInference`. |
@@ -100,14 +100,14 @@ How the server is run (`LocalInference.cs`):
 - **Loopback and key.** Managed llama-server listens on loopback only and requires a bearer key. Nothing is exposed to the LAN.
 - **Pinned hash.** The llama.cpp archive is checked against a SHA-256 in `Install-LocalRuntime.ps1`. Model files carry no hashes (no model download path was added).
 - **Hermes script.** The installer path that runs Hermes's unpinned remote script is now opt-in (`-WithHermes`) and warns first.
-- **Ultron loopback trust.** Ultron now treats any loopback model endpoint as on this PC, not only Ollama's port 11434. A loopback gateway such as OmniRoute is therefore allowed in local-only chats, even though the gateway itself may forward off the PC. That is a trade-off made to let the managed server count as local; revisit if gateways are in use.
+- **Ultron locality unchanged.** Only Ollama on 127.0.0.1:11434 counts as on this PC for Ultron, so a loopback gateway that forwards to the cloud is still refused in local-only chats.
 - **Unchanged and still open.** Ultron's host is not a sandbox and runs with the user's rights (ADR 0004). Web pages, downloads and tool output are still filtered by existing screening, not by a new mechanism here.
 
 ## 7. Known behaviour changes
 
 1. Direct-link downloads go through `ApproveAsync`. In Ask mode they show an approval card; read-only agents are refused.
 2. Unverified completions of checkable task kinds no longer earn routing score for local models and adapters. Cloud CLIs are exempt.
-3. Ultron accepts any loopback endpoint as on this PC.
+3. (Reverted) Ultron's on-this-PC rule is unchanged from the baseline.
 4. `install.ps1` installs Ollama and Hermes only with `-WithOllama` and `-WithHermes`.
 5. The first-run tour can proceed when any engine is ready (built-in llama.cpp runtime, Ollama, Codex, Claude Code, Gemini, Grok or Hermes).
 6. The MCP server lists and runs GGUF and local-server models, not only Ollama models.
