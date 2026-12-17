@@ -104,7 +104,7 @@ internal static class LocalWorkspace
         Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>>? chat = null)
     {
         var session = WorkspaceSession.Current.Value ?? throw new InvalidOperationException("No active workspace tool session.");
-        chat ??= OllamaClient.ChatAsync;
+        chat ??= LocalInference.ChatFor(model);
         var tools = DeckTools.Definitions(session.Allowed).OfType<JsonObject>().Select(tool => (object)new JsonObject
         {
             ["type"] = "function", ["function"] = new JsonObject { ["name"] = tool["name"]?.DeepClone(), ["description"] = tool["description"]?.DeepClone(), ["parameters"] = tool["inputSchema"]?.DeepClone() }

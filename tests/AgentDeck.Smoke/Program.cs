@@ -43,6 +43,7 @@ static async Task<int> RunAsync(string[] args)
             CapabilityChecks.Run();
             await AdaptiveRoutingChecks.RunAsync();
             await LocalServerChecks.RunAsync();
+            GgufRuntimeChecks.Run();
             await GeneralWorkspaceChecks.RunAsync();
             await ComputeChecks.RunAsync();
             return 0;

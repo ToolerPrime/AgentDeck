@@ -230,7 +230,7 @@ internal static class LocalWorker
         Action<string> log, CancellationToken ct,
         Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>>? chat = null)
     {
-        chat ??= OllamaClient.ChatAsync;
+        chat ??= LocalInference.ChatFor(model);
         if (!Supports(model))
             throw new InvalidOperationException($"{model.Name} does not report tool support. Choose a local model with the tools capability.");
         var skillNames = LocalSkills.Select($"{task.Title}\n{task.Objective}\n{task.Acceptance}").Select(x => x.Name).ToArray();

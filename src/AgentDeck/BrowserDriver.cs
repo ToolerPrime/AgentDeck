@@ -149,7 +149,7 @@ internal static class LocalBrowser
         Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>>? chat = null,
         Func<string, JsonElement, string, Task<string>>? invoke = null)
     {
-        chat ??= OllamaClient.ChatAsync;
+        chat ??= LocalInference.ChatFor(model);
         invoke ??= BrowserDriver.InvokeAsync;
         var messages = new List<object>
         {
