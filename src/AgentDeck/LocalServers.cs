@@ -91,6 +91,21 @@ internal static class LocalServers
     {
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
         if (Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
+        var history = OpenAiHistory(messages);
+        using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct, "server");
+        using var http = Client(server.Base, Timeout.InfiniteTimeSpan);
+        await EnsureContextAsync(server, http, ct);
+        using var response = await http.PostAsJsonAsync("chat/completions", new { model = server.Model, messages = history, tools, temperature = 0.2, stream = false }, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{server.Profile} returned {(int)response.StatusCode}: {TextSafety.Clean(body.Length > 300 ? body[..300] : body)}");
+        using var json = JsonDocument.Parse(body);
+        var usage = json.RootElement.Get("usage");
+        return (json.RootElement.Get("choices").Items().FirstOrDefault().Get("message").Clone(), usage.Int("prompt_tokens"), usage.Int("completion_tokens"));
+    }
+
+    /// <summary>Ollama-style tool-chat history in OpenAI shape: calls get ids, arguments become JSON text, tool results name the call they answer, images become data URLs.</summary>
+    internal static System.Text.Json.Nodes.JsonArray OpenAiHistory(IEnumerable<object> messages)
+    {
         var history = new System.Text.Json.Nodes.JsonArray(); var pending = new Queue<string>(); var n = 0;
         foreach (var raw in messages)
         {
@@ -115,15 +130,7 @@ internal static class LocalServers
             }
             history.Add(message);
         }
-        using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct, "server");
-        using var http = Client(server.Base, Timeout.InfiniteTimeSpan);
-        await EnsureContextAsync(server, http, ct);
-        using var response = await http.PostAsJsonAsync("chat/completions", new { model = server.Model, messages = history, tools, temperature = 0.2, stream = false }, ct);
-        var body = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{server.Profile} returned {(int)response.StatusCode}: {TextSafety.Clean(body.Length > 300 ? body[..300] : body)}");
-        using var json = JsonDocument.Parse(body);
-        var usage = json.RootElement.Get("usage");
-        return (json.RootElement.Get("choices").Items().FirstOrDefault().Get("message").Clone(), usage.Int("prompt_tokens"), usage.Int("completion_tokens"));
+        return history;
     }
 
     internal const int MaxContext = 65536;

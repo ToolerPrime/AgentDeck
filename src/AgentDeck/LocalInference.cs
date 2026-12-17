@@ -29,7 +29,7 @@ internal static class LocalInference
             ? ExtraFolders.Prepend(ModelDirectory).Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists).SelectMany(folder => Directory.EnumerateFiles(folder, "*.gguf"))
                 .Where(path => !Path.GetFileName(path).StartsWith("mmproj", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-                .Select(path => new LocalModel($"GGUF · {Path.GetFileNameWithoutExtension(path)}", ["completion"], Bytes: new FileInfo(path).Length) { GgufPath = path })
+                .Select(path => new LocalModel($"GGUF · {Path.GetFileNameWithoutExtension(path)}", ["completion", "tools"], Bytes: new FileInfo(path).Length, Parameters: LocalServers.Size(Path.GetFileNameWithoutExtension(path)), ContextTokens: ManagedContext) { GgufPath = path })
                 .ToArray()
             : [];
 
@@ -53,17 +53,106 @@ internal static class LocalInference
             ? OllamaClient.RunAsync(model, prompt, images, delta, ct, schema)
             : RunGgufAsync(model.GgufPath, prompt, images, delta, ct, schema);
 
-    private static async Task<AgentResult> RunGgufAsync(string path, string prompt, Attachment[] images,
-        Action<string> delta, CancellationToken ct, object? schema)
+    /// <summary>Context the managed server loads. Tool schemas alone take several thousand tokens, so chat and tool work share one size and one warm server.</summary>
+    internal const int ManagedContext = 16384;
+    internal const int MaxStartRetries = 2;
+    internal static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(10);
+    private static readonly string[] FixedArgs = ["--parallel", "1", "--no-webui", "--no-slots", "--reasoning-budget", "0", "--jinja"];
+
+    /// <summary>What decides whether a running server can be reused: the model file, the context size and the other launch arguments.</summary>
+    internal sealed record ServerKey(string Model, int Context, string Args)
     {
-        if (images.Length != 0)
-            throw new InvalidOperationException("This GGUF runtime supports text input.");
+        public static ServerKey Of(string path, int context) =>
+            new(Path.GetFullPath(path).ToUpperInvariant(), context, string.Join(' ', FixedArgs));
+    }
+
+    /// <summary>True when a server that exited before it answered should be started again on a new port.</summary>
+    internal static bool ShouldRetryStart(int attempt, bool exitedEarly) => exitedEarly && attempt < MaxStartRetries;
+
+    private sealed class ServerExitedException(string message) : InvalidOperationException(message);
+
+    /// <summary>A running llama-server and the client that talks to it. Http carries the loopback address and the random bearer key.</summary>
+    internal sealed class ManagedServer(Process process, HttpClient http, ServerKey key) : IDisposable
+    {
+        private int users;
+        public Process Proc { get; } = process;
+        public HttpClient Http { get; } = http;
+        public ServerKey Key { get; } = key;
+        public DateTime LastUsed { get; private set; } = DateTime.UtcNow;
+        public int Users => Volatile.Read(ref users);
+        public bool Alive
+        {
+            get { try { return !Proc.HasExited; } catch (InvalidOperationException) { return false; } }
+        }
+
+        public ManagedServer Enter() { Interlocked.Increment(ref users); LastUsed = DateTime.UtcNow; return this; }
+
+        /// <summary>The server stays up; only this request's claim on it ends.</summary>
+        public void Dispose() { LastUsed = DateTime.UtcNow; Interlocked.Decrement(ref users); }
+
+        public void Kill()
+        {
+            try
+            {
+                if (!Proc.HasExited)
+                    Proc.Kill(entireProcessTree: true);
+                Proc.WaitForExit(5000);
+            }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            Proc.Dispose();
+            Http.Dispose();
+        }
+    }
+
+    private static readonly SemaphoreSlim StartGate = new(1, 1);
+    private static ManagedServer? current;
+
+    /// <summary>The warm server for this model, started (or restarted when the model or settings changed) if needed. Dispose the result when the request ends.</summary>
+    internal static async Task<ManagedServer> EnsureServerAsync(string path, CancellationToken ct)
+    {
         if (!File.Exists(ServerPath) || !File.Exists(path))
             throw new InvalidOperationException("The portable runtime or GGUF file is missing. Refresh local models.");
+        var key = ServerKey.Of(path, ManagedContext);
+        await StartGate.WaitAsync(ct);
+        try
+        {
+            if (current is { } running && running.Key == key && running.Alive)
+                return running.Enter();
+            Shutdown();
+            var started = await StartAsync(path, key, ct);
+            current = started;
+            _ = WatchIdleAsync(started);
+            return started.Enter();
+        }
+        finally { StartGate.Release(); }
+    }
 
-        using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
-        ct.ThrowIfCancellationRequested();
-        var key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+    private static async Task<ManagedServer> StartAsync(string path, ServerKey key, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var server = Launch(path, key);
+            try
+            {
+                await WaitUntilReadyAsync(server.Proc, server.Http, ct);
+                return server;
+            }
+            catch (ServerExitedException) when (ShouldRetryStart(attempt, true) && !ct.IsCancellationRequested)
+            {
+                server.Kill(); // most often the port was taken between ReservePort and the launch
+            }
+            catch
+            {
+                server.Kill();
+                throw;
+            }
+        }
+    }
+
+    private static ManagedServer Launch(string path, ServerKey key)
+    {
+        var apiKey = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         var port = ReservePort();
         var start = new ProcessStartInfo(ServerPath)
         {
@@ -73,55 +162,109 @@ internal static class LocalInference
         };
         foreach (var variable in start.Environment.Keys.Where(name => name.StartsWith("LLAMA_", StringComparison.OrdinalIgnoreCase)).ToArray())
             start.Environment.Remove(variable);
-        start.Environment["LLAMA_API_KEY"] = key;
+        start.Environment["LLAMA_API_KEY"] = apiKey;
         foreach (var arg in new[] { "--host", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "--model", path, "--ctx-size", "8192", "--parallel", "1", "--no-webui", "--no-slots", "--reasoning-budget", "0" })
+            "--model", path, "--ctx-size", key.Context.ToString(System.Globalization.CultureInfo.InvariantCulture) }.Concat(FixedArgs))
             start.ArgumentList.Add(arg);
 
-        using var server = Process.Start(start) ?? throw new InvalidOperationException("Could not start llama.cpp.");
-        try
+        var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start llama.cpp.");
+        var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
         {
-            using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
-            {
-                BaseAddress = new Uri($"http://127.0.0.1:{port}/"),
-                Timeout = Timeout.InfiniteTimeSpan
-            };
-            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            await WaitUntilReadyAsync(server, http, ct);
-            using var request = new HttpRequestMessage(HttpMethod.Post, "v1/chat/completions")
-            {
-                Content = JsonContent.Create(new
-                {
-                    messages = new[] { new { role = "user", content = LocalSkills.Augment(prompt) } },
-                    stream = true,
-                    stream_options = new { include_usage = true },
-                    temperature = 0.2,
-                    max_tokens = 1536,
-                    response_format = schema is null ? null : new { type = "json_object", schema }
-                }, options: new JsonSerializerOptions
-                {
-                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-                })
-            };
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!response.IsSuccessStatusCode)
-            {
-                var error = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
-                throw new InvalidOperationException($"llama.cpp: {TextSafety.Clean(error.Get("error").Str("message") ?? response.StatusCode.ToString())}");
-            }
-            return await ReadCompletionAsync(response, delta, ct);
-        }
-        finally
+            BaseAddress = new Uri($"http://127.0.0.1:{port}/"),
+            Timeout = Timeout.InfiniteTimeSpan
+        };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        return new ManagedServer(process, http, key);
+    }
+
+    /// <summary>Stops the warm server once nobody has used it for IdleTimeout. A request in flight keeps it alive.</summary>
+    private static async Task WatchIdleAsync(ManagedServer server)
+    {
+        while (true)
         {
+            await Task.Delay(TimeSpan.FromSeconds(30));
+            await StartGate.WaitAsync();
             try
             {
-                if (!server.HasExited)
-                    server.Kill(entireProcessTree: true);
-                await server.WaitForExitAsync();
+                if (!ReferenceEquals(current, server) || !server.Alive)
+                {
+                    if (ReferenceEquals(current, server))
+                    {
+                        current = null;
+                        server.Kill();
+                    }
+                    return;
+                }
+                if (server.Users == 0 && DateTime.UtcNow - server.LastUsed >= IdleTimeout)
+                {
+                    current = null;
+                    server.Kill();
+                    return;
+                }
             }
-            catch (InvalidOperationException) when (server.HasExited) { }
+            finally { StartGate.Release(); }
         }
     }
+
+    /// <summary>Stops the warm server now: on app exit, when another runtime takes the GPU, or before the next start with different settings.</summary>
+    internal static void Shutdown() => Interlocked.Exchange(ref current, null)?.Kill();
+
+    private static async Task<AgentResult> RunGgufAsync(string path, string prompt, Attachment[] images,
+        Action<string> delta, CancellationToken ct, object? schema)
+    {
+        if (images.Length != 0)
+            throw new InvalidOperationException("This GGUF runtime supports text input.");
+        if (!File.Exists(ServerPath) || !File.Exists(path))
+            throw new InvalidOperationException("The portable runtime or GGUF file is missing. Refresh local models.");
+
+        using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct, "gguf");
+        ct.ThrowIfCancellationRequested();
+        using var server = await EnsureServerAsync(path, ct);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "v1/chat/completions")
+        {
+            Content = JsonContent.Create(new
+            {
+                messages = new[] { new { role = "user", content = LocalSkills.Augment(prompt) } },
+                stream = true,
+                stream_options = new { include_usage = true },
+                temperature = 0.2,
+                max_tokens = 1536,
+                response_format = schema is null ? null : new { type = "json_object", schema }
+            }, options: new JsonSerializerOptions
+            {
+                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+            })
+        };
+        // Cancelling ct cancels this request only; llama-server notices the closed connection and stops generating, and stays warm.
+        using var response = await server.Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+            throw new InvalidOperationException($"llama.cpp: {TextSafety.Clean(error.Get("error").Str("message") ?? response.StatusCode.ToString())}");
+        }
+        return await ReadCompletionAsync(response, delta, ct);
+    }
+
+    /// <summary>One tool-calling step against the managed server, in the shape LocalWorkspace reads. llama-server runs with --jinja, so
+    /// the model's own chat template renders the tools; a model whose template has none answers in prose, which the callers' checks catch.</summary>
+    public static async Task<(JsonElement, int?, int?)> ToolChatAsync(LocalModel model, IEnumerable<object> messages, object[] tools, CancellationToken ct)
+    {
+        var path = model.GgufPath ?? throw new InvalidOperationException("This model is not a GGUF file run by AgentDeck.");
+        var history = LocalServers.OpenAiHistory(messages);
+        using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct, "gguf");
+        using var server = await EnsureServerAsync(path, ct);
+        using var response = await server.Http.PostAsJsonAsync("v1/chat/completions", new { messages = history, tools, temperature = 0.2, max_tokens = 2048, stream = false }, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException($"llama.cpp returned {(int)response.StatusCode}: {TextSafety.Clean(body.Length > 300 ? body[..300] : body)}");
+        using var json = JsonDocument.Parse(body);
+        var usage = json.RootElement.Get("usage");
+        return (json.RootElement.Get("choices").Items().FirstOrDefault().Get("message").Clone(), usage.Int("prompt_tokens"), usage.Int("completion_tokens"));
+    }
+
+    /// <summary>The tool-calling step for this model: llama.cpp for a managed GGUF, the local server's, or Ollama's.</summary>
+    internal static Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>> ChatFor(LocalModel model) =>
+        model.GgufPath is not null ? ToolChatAsync : model.Server is not null ? LocalServers.ToolChatAsync : OllamaClient.ChatAsync;
 
     private static int ReservePort()
     {
@@ -153,7 +296,7 @@ internal static class LocalInference
         {
             throw new InvalidOperationException("llama.cpp timed out loading the model.");
         }
-        throw new InvalidOperationException($"llama.cpp exited before loading the model (exit code {server.ExitCode}).");
+        throw new ServerExitedException($"llama.cpp exited before loading the model (exit code {server.ExitCode}).");
     }
 
     internal static async Task<AgentResult> ReadCompletionAsync(HttpResponseMessage response, Action<string> delta, CancellationToken ct, string source = "llama.cpp")

@@ -105,6 +105,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        LocalInference.Shutdown();
         store?.Dispose();
         desktopInstance?.ReleaseMutex(); desktopInstance?.Dispose();
         base.OnExit(e);
