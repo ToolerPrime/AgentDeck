@@ -4,6 +4,7 @@ Run: <ultron runtime>/python/Scripts/python.exe tests/ultron/host_test.py <ultro
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,7 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     home = tempfile.mkdtemp(prefix="ultron-test-")
+    os.environ["AGENTDECK_HOUSECARL"] = str(Path(__file__).with_name("fake_housecarl.py"))
     host = subprocess.Popen([sys.executable, str(HOST)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
 
     def send(**m):
@@ -128,6 +130,14 @@ def main():
     ev = run("list my routines", ("routine_list", {}), "You have 3.", tools=[tool])
     check(any(e["type"] == "call" and e["name"] == "routine_list" for e in ev) and "UNTRUSTED" in json.dumps(seen[-1][1]), "AgentDeck tools run in AgentDeck and come back as untrusted data")
     run("hi", "Hello")
+
+    ev = run("how is my skyrim load order", ("skyrim_find", {"need": "load order"}), ("skyrim_call", {"tool": "hc_read", "args": {}}), "Fine.")
+    check(not asked(ev) and "READ-OK" in json.dumps(seen[-1][1]) and "FAKE-RULES" in json.dumps(seen[-1][1]) and "UNTRUSTED" in json.dumps(seen[-1][1]),
+          "houseCARL reads run without a card and come back as untrusted data")
+    ev = run("patch my skyrim", ("skyrim_call", {"tool": "hc_write", "args": {"x": 1}}), "ok", allow=False)
+    check(asked(ev) == ["houseCARL: hc write?"] and "WROTE" not in json.dumps(seen[-1][1]), "a houseCARL write asks first and a decline writes nothing")
+    ev = run("patch my skyrim", ("skyrim_call", {"tool": "hc_write", "args": {"x": 1}}), "ok")
+    check("WROTE" in json.dumps(seen[-1][1]), "an allowed houseCARL write runs")
     check("routine_list" not in {t["function"]["name"] for t in seen[0][1]["tools"]}, "AgentDeck tools are gone when the next task does not include them")
 
     # Subscription bridge: no endpoint; every model turn comes back to AgentDeck as a "complete" event.
