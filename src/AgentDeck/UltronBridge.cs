@@ -45,7 +45,7 @@ internal sealed class UltronBridge(Agent agent, string workspace) : IDisposable
         using var client = new CodexClient(workspace, useTools: false);
         await client.InitializeAsync(ct);
         var limits = await client.GetLimitsAsync(ct);
-        if (!limits.CanRun) throw new InvalidOperationException("Codex: " + limits.Display);
+        if (!limits.CanRun && !CodexClient.PlanHasRoom(limits.Windows)) throw new InvalidOperationException("Codex: " + limits.Display);
     }
 
     /// <summary>One model turn: the assistant message (content and OpenAI-style tool_calls) plus token counts.</summary>
@@ -58,7 +58,7 @@ internal sealed class UltronBridge(Agent agent, string workspace) : IDisposable
         {
             if (codex is null)
             {
-                var started = new CodexClient(workspace, useTools: false);
+                var started = new CodexClient(workspace, useTools: false) { PlanFirst = true };
                 try { await started.InitializeAsync(ct); } catch { started.Dispose(); throw; }
                 codex = started;
             }

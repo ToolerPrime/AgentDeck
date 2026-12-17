@@ -10,6 +10,8 @@ internal sealed class CodexClient : IDisposable
     private int nextId;
     internal Action<JsonElement>? Observe { get; init; }
     private bool imageRun;
+    /// <summary>Runs on the plan even with purchased credits on the account, stopping while every window is still under 90% (PlanHasRoom), as image runs do.</summary>
+    internal bool PlanFirst { get; init; }
 
     private static readonly string[] Isolation = ["--disable", "shell_tool", "--disable", "hooks",
         "--disable", "apps", "--disable", "plugins", "--disable", "multi_agent",
@@ -146,7 +148,7 @@ internal sealed class CodexClient : IDisposable
         Action<string> delta, CancellationToken ct)
     {
         var limits = await GetLimitsAsync(ct);
-        if (!limits.CanRun && !(imageRun && PlanHasRoom(limits.Windows)))
+        if (!limits.CanRun && !((imageRun || PlanFirst) && PlanHasRoom(limits.Windows)))
             throw new InvalidOperationException(limits.Display);
         var started = await RequestAsync("thread/start", (Model.Value ?? Fallback) is { } model
             ? new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only", model }
