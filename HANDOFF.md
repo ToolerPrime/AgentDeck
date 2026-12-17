@@ -4,7 +4,7 @@
 
 ### Phase II (Dec 17, 2026): project leadership, conversational control, attested runtime
 
-What changed, why, results and what is not done: section 10 of `docs/tylers-way-architecture.md` and `docs/plans/phase-ii-ledger.md`. Built and checked in a Linux container only: the app and smoke project build with no warnings, and the pure-logic groups pass (`--leadership` 66, `--swarm` 29, `--orchestration` 45, `--attest` 45, `--runtime` 31, `--lifecycle` 47, `--arena` 26, `--build-info` 7, all with labelled fake providers). Nothing in Phase II has run on Windows or against a live model yet.
+What changed, why, results and what is not done: section 10 of `docs/tylers-way-architecture.md` and `docs/plans/phase-ii-ledger.md`. Built and checked in a Linux container only: the app and smoke project build with no warnings, and the pure-logic groups pass (`--leadership` 78, `--swarm` 29, `--orchestration` 67, `--attest` 60, `--runtime` 31, `--lifecycle` 47, `--arena` 26, `--build-info` 7, all with labelled fake providers). Nothing in Phase II has run on Windows or against a live model yet.
 
 Verify on Windows, in this order (close the installed AgentDeck first; it holds port 47821):
 

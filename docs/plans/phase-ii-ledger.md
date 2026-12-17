@@ -42,7 +42,7 @@ reviewer checks the combined diff before push.
 | M6 | Done in code (flags checked against llama.cpp b13097 source); not run on the RX 9070 XT | `161a457` |
 | M7 | Done in code; build stamp checked here; PowerShell not executed | `462b9b1`, `47f8c03` |
 | M8 | Library, mock checks and a `--arena-live` entry; no live benchmark | `ca81920` |
-| M9 | Independent review of the combined diff; see below | |
+| M9 | Independent review of the combined diff done; findings fixed (see below) | `3c07c2f`, plus the install, Ultron slot and parser fixes |
 | M10 | Push to `tylers-way`; install on the PC blocked (no PC attached) | |
 
 ## Commands and results (Linux container, mocks labelled in each check)
@@ -50,10 +50,10 @@ reviewer checks the combined diff before push.
 ```
 dotnet build src/AgentDeck/AgentDeck.csproj -p:EnableWindowsTargeting=true    0 warnings, 0 errors
 dotnet build tests/AgentDeck.Smoke -p:EnableWindowsTargeting=true             0 warnings, 0 errors
---leadership     66 PASS   routing authority, 8 conversations, MapRun, lead-directed, advisor, switch, stop, reviewer, pivots, deadlock (fake providers)
+--leadership     78 PASS   routing authority, 8 conversations, MapRun, lead-directed, advisor, switch, stop, reviewer, role conflicts, pivots, deadlock (fake providers)
 --swarm          29 PASS   existing scheduler and orchestration checks
---orchestration  45 PASS   directive parser
---attest         45 PASS   runtime attestation, Ultron managed endpoint
+--orchestration  67 PASS   directive parser, including the reviewer's false-positive probes
+--attest         60 PASS   runtime attestation, Ultron managed endpoint and inference slot
 --runtime        31 PASS   GGUF header, planner (synthesized GGUF fixtures)
 --lifecycle      47 PASS   task states, verifier, flight recorder
 --arena          26 PASS   fixtures and statistics (mock models)
@@ -61,6 +61,22 @@ dotnet build tests/AgentDeck.Smoke -p:EnableWindowsTargeting=true             0 
 ```
 
 Not run anywhere yet: the default full suite, `--routing`, `--intent`, `--governor`, `--skills`, `--mission` (WPF or Windows APIs), `--gguf`, `--arena-live`, `--swarm-live`, any live provider call, the PowerShell scripts, and the desktop wiring in `MainWindow.Leadership.cs` (compiles; no UI check drives it).
+
+## Independent review (M9)
+
+A separate reviewer read `49d7b99..d6b0fbe`, built it and probed it. Fixed:
+
+- The parser took ordinary task messages as orchestration directives (lost the task, stopped every cloud provider on "don't touch the cloud config", answered general questions with a model recommendation). Clauses now count only when a pattern consumes them; leftovers stay as the task; stops need usage wording; questions must be about choosing a model for this work.
+- Chat steering waited in the message queue until a running project finished. It now applies at the next step.
+- "Use Codex to review what Claude wrote" never reached Codex. It now reviews the latest answer through `/review`.
+- Lead and advisor controls could leave the advisor as the lead, and the run failed at synthesis. Roles no longer collapse into one model; back to automatic keeps the named reviewer; a named reviewer never writes the answer.
+- Advisor mode silently replaced a paused named executor; a named Claude Code reviewer was refused beside a named Claude lead; a one-task choice was lost on resume or plan approval.
+- Redaction could make a pivot or note slice throw; a lead's pivot instructions reached workers as the user's instructions.
+- Ultron on the managed GGUF server took no inference slot, so other local work could restart the server mid-run.
+- `install.ps1`: rollback hint unreachable on failure, large regenerable folders backed up every time, no pruning, apostrophes broke `RESTORE.ps1`, git stderr under PowerShell 5.1.
+- The Flight Recorder logged eligibility probes as decisions and was never pruned; a vacuous advisor check now asserts real behaviour.
+
+Not changed: Flight Recorder writes are small synchronous appends on the caller's thread.
 
 ## Explicit blockers and deferrals
 
