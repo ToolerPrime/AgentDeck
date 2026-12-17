@@ -15,6 +15,8 @@ $install = Join-Path $repo "artifacts/desktop/$version-$flavor"
 dotnet publish $project -c Release -r win-x64 --self-contained $mode -o $install
 if ($LASTEXITCODE -ne 0) { throw "AgentDeck publish failed with exit code $LASTEXITCODE." }
 
+& (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1')
+
 $desktop = [Environment]::GetFolderPath('Desktop')
 $shortcutPath = Join-Path $desktop 'AgentDeck.lnk'
 $shell = New-Object -ComObject WScript.Shell

@@ -45,6 +45,10 @@ To republish from a checkout with the .NET 8 SDK, run:
 ./scripts/Install-Desktop.ps1 -Launch
 ```
 
+## Run a GGUF model without Ollama
+
+The Windows source installer provisions a pinned, SHA-256-verified portable llama.cpp runtime (`scripts/Install-LocalRuntime.ps1`). Add a standalone text or instruct GGUF file to the model folder (or install one through the model suggester), then refresh provider health. Models marked **GGUF** appear next to Ollama and local-server models and work with Local-first routing, delegation and the MCP `delegate_local` tool. AgentDeck starts a loopback-only llama.cpp server for each request and stops it afterwards; nothing needs the internet after setup. GGUF currently supports text, delegation and structured responses; vision and tool-driven Build/Full still need a compatible Ollama or local-server model.
+
 ## Run a task
 
 Dropped images and pasted screenshots show thumbnails before sending and in saved messages. Click a thumbnail for a larger preview. Video attachments show a frame and open a local player on click; they are labeled preview only because video content is not sent to the model. Video frame extraction uses an installed FFmpeg; native playback uses Windows codecs.
