@@ -32,6 +32,11 @@ Licenses read from each package's nuspec in the local NuGet cache on 2026-12-11.
 - `src/AgentDeck/Ultron/host.py` is AgentDeck's own. It changes OpenUltron's behavior while it runs (model client, approvals, tool list, startup-app listing) and leaves the downloaded files as they are. OpenUltron is not affiliated with AgentDeck.
 - Setup also installs the packages pinned in `src/AgentDeck/Ultron/requirements.txt` from PyPI, each under its own license.
 
+## llama.cpp (downloaded at setup, not shipped)
+
+- Source: https://github.com/ggml-org/llama.cpp, release `b13097` (the tag pinned in `scripts/Install-LocalRuntime.ps1`), MIT. Copyright The ggml authors.
+- `scripts/Install-LocalRuntime.ps1` downloads the prebuilt Windows Vulkan x64 release archive, checks its SHA-256 and unpacks it under `%LOCALAPPDATA%\AgentDeck\runtime`. AgentDeck runs `llama-server.exe` as a separate local process (`src/AgentDeck/LocalInference.cs`). No llama.cpp source file or binary is in this repository or the installer.
+
 ## OpenJarvis (ideas only, no code)
 
 - Source: https://github.com/open-jarvis/OpenJarvis, commit `5d8352a340a6bf65e0fb3b423d86351ce258a9f3`, Apache-2.0, no NOTICE file at that commit.
