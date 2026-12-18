@@ -46,10 +46,22 @@ internal static class BrowserControlChecks
         Require(string.Join(",", calls.Select(c => c.Split(' ')[0])) == "navigate,read_page,click" && result.Text.Contains("More information") && shown.Count == 3 && shown[0].Contains("[browser] navigate"),
             "Local model loop runs navigate, read_page, click, shows each call in chat and returns the answer");
 
-        // The step cap stops a model that never finishes.
+        // The step cap stops a model that never finishes (each step makes new progress, so the loop guard does not fire).
         script = new Queue<string>(Enumerable.Repeat("scroll", LocalBrowser.MaxSteps + 3));
-        try { LocalBrowser.RunAsync(model, "loop", _ => { }, Path.GetTempPath(), CancellationToken.None, Chat, (_, _, _) => Task.FromResult("ok")).GetAwaiter().GetResult(); Require(false, "step cap"); }
+        var tick = 0;
+        try { LocalBrowser.RunAsync(model, "loop", _ => { }, Path.GetTempPath(), CancellationToken.None, Chat, (_, _, _) => Task.FromResult("ok " + tick++)).GetAwaiter().GetResult(); Require(false, "step cap"); }
         catch (InvalidOperationException ex) when (ex.Message.Contains("browser steps")) { Require(script.Count == 3, "Browser loop stops at the step cap"); }
+
+        // Loop guard: the same action returning the same result stops the run early instead of using every step.
+        var spin = new Queue<string>(Enumerable.Repeat("scroll", LocalBrowser.MaxSteps));
+        var spins = 0;
+        Task<(JsonElement, int?, int?)> SpinChat(LocalModel m, IEnumerable<object> msgs, object[] t, CancellationToken ct)
+        {
+            spin.Dequeue();
+            return Task.FromResult((JsonDocument.Parse("{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"scroll\",\"arguments\":{\"direction\":\"down\"}}}]}").RootElement.Clone(), (int?)5, (int?)2));
+        }
+        var spun = LocalBrowser.RunAsync(model, "spin", _ => { }, Path.GetTempPath(), CancellationToken.None, SpinChat, (_, _, _) => { spins++; return Task.FromResult("same"); }).GetAwaiter().GetResult();
+        Require(spun.Text.Contains("repeated") && spins == 3, "Browser loop stops when the same action keeps returning the same result");
         BrowserDriver.Control = false; BrowserDriver.Open = null;
 
         // Team projects: two PCs each write their own file in the shared folder and merge the other's by time, without duplicates.

@@ -158,6 +158,7 @@ internal static class LocalBrowser
             new { role = "user", content = LocalSkills.Augment(prompt) }
         };
         int input = 0, output = 0;
+        var repeats = new Dictionary<string, int>(); // the same call returning the same result, to break a stuck model early
         for (var step = 0; step < MaxSteps; step++)
         {
             var (message, inTokens, outTokens) = await chat(model, messages, BrowserDriver.Tools, ct);
@@ -184,7 +185,14 @@ internal static class LocalBrowser
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException) { result = "Error: " + TextSafety.Clean(ex.Message); }
                 delta($"\n[browser] {name} {Brief(args)}\n");
-                messages.Add(new { role = "tool", tool_name = name, content = result.Length > 9000 ? result[..9000] : result });
+                // Break a loop: the same call returning the same result makes no progress. Nudge once, then stop instead of using every step.
+                var key = $"{name}|{(args.ValueKind == JsonValueKind.Object ? args.GetRawText() : "")}|{result.GetHashCode()}";
+                var times = repeats[key] = repeats.GetValueOrDefault(key) + 1;
+                if (times >= 3)
+                    return new AgentResult(TextSafety.Clean((message.Str("content")?.Trim() is { Length: > 0 } sofar ? sofar + "\n\n" : "") +
+                        "(Stopped: the browser repeated the same step with no new result. Try a different approach or a stronger model.)"), input, output);
+                var nudge = times == 2 ? "\n[note] Same action and same result as a previous step. Call read_page, try a different ref or action, or give your final plain answer now." : "";
+                messages.Add(new { role = "tool", tool_name = name, content = (result.Length > 9000 ? result[..9000] : result) + nudge });
             }
         }
         throw new InvalidOperationException($"The local model used all {MaxSteps} browser steps without finishing.");
