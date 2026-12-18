@@ -25,7 +25,7 @@ internal static class DesktopControl
     /// </summary>
     internal sealed record Target(long Handle, int Pid, DateTime Started, Int32Rect Bounds, uint Dpi);
     /// <summary>A control listed by computer_elements, by its UI Automation RuntimeId. Valid only in the window and frame that listed it.</summary>
-    internal sealed record ElementRef(int Number, int[] RuntimeId, string Name, string Type, bool Password);
+    internal sealed record ElementRef(int Number, int[] RuntimeId, string Name, string Type, bool Password, int X = 0, int Y = 0);
     /// <summary>
     /// Where the last screenshot came from: its screen origin and how much it was shrunk, so its pixels map back to the screen. Id is the frame's
     /// generation (each capture gets a new one), Width and Height its size in pixels, Target the window it showed (null for the whole screen).
@@ -165,7 +165,7 @@ internal static class DesktopControl
                 if (name.Length > 80) name = name[..80] + "…";
                 var type = c.ControlType.ProgrammaticName.Replace("ControlType.", "");
                 var number = refs.Count + 1;
-                refs.Add(new(number, e.GetRuntimeId(), name, type, c.IsPassword));
+                refs.Add(new(number, e.GetRuntimeId(), name, type, c.IsPassword, x, y));
                 // A password box's value is never read.
                 lines.Add($"[{number}] {type} \"{name}\" at ({x}, {y}){(c.IsPassword ? " [password field]" : "")}{(c.IsEnabled ? "" : " [disabled]")}");
             }

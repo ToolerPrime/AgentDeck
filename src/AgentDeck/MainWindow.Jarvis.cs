@@ -159,6 +159,7 @@ public partial class MainWindow
         if (jarvisListening) return;
         if (!jarvisWorking) speaker = who; // a running answer keeps its voice
         StopVoice(); // talking over Jarvis interrupts him
+        RememberVoiceTarget(); // before the ring shows: the window in front is the one "show numbers" means
         var ui = ShowJarvis();
         var command = "";
         if (said is not null) command = SpokenCommand(await TranscribeAsync(said));
@@ -185,10 +186,11 @@ public partial class MainWindow
         }
         if (JarvisStopWords().IsMatch(command))
         {
-            if (activeRun is not null) { activeRun.Cancel(); await SayAsync("Stopped."); }
+            if (StopVoiceControl() | activeRun is not null) { activeRun?.Cancel(); await SayAsync("Stopped."); }
             else { ui.State("Standing by"); ui.HideSoon(); }
             return;
         }
+        if (VoiceControl.Parse(command) is { } voice) { await VoiceControlAsync(voice, ui); return; }
         await RunJarvisCommandAsync(command, ui);
     }
 

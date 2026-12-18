@@ -36,6 +36,7 @@ internal static class SuiteRunner
         new("--actions", "windows", ["ActionLedgerChecks"]),
         new("--scope", "windows", ["ScopeChecks"]),
         new("--artifacts", "windows", ["ArtifactChecks"]),
+        new("--voicecontrol", "windows", ["VoiceControlChecks"]),
     ];
 
     /// <summary>Classes that hold no checks of their own.</summary>

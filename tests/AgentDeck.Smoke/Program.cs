@@ -69,6 +69,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--websearch")) { await WebSearchChecks.RunAsync(); return 0; }
         if (args.Contains("--actions")) { await ActionLedgerChecks.RunAsync(); return 0; }
         if (args.Contains("--scope")) { await ScopeChecks.RunAsync(args); return 0; }
+        if (args.Contains("--voicecontrol")) { VoiceControlChecks.Run(); return 0; }
         if (args.Contains("--artifacts")) { await ArtifactChecks.RunAsync(); return 0; }
         if (args.Contains("--recovery")) { await RecoveryChecks.RunAsync(); return 0; }
         if (args.Contains("--providers")) { ProviderChecks.Run(); return 0; }
