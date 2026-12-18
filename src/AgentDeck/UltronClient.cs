@@ -62,7 +62,8 @@ internal static class UltronClient
     internal static bool Installed(UltronOptions o) => File.Exists(o.Python) && File.Exists(Path.Combine(o.Source, "src", "ultron", "server", "ultron_brain.py")) && HermesClient.BaseInterpreter(o.Python);
 
     /// <summary>True only for a model that runs on this PC. A gateway on loopback (OmniRoute) forwards to cloud providers, and so do Ollama's "-cloud" models.</summary>
-    internal static bool OnThisPc(UltronOptions o) => IsManagedGguf(o) || UsesOllama(o) && !o.Model.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) && !o.Model.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase);
+    internal static bool OnThisPc(UltronOptions o) => IsManagedGguf(o) || UsesOllama(o) && Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url)
+        && RuntimeAttestation.Classify(url) == EndpointClass.OllamaDefault && !RuntimeAttestation.RemoteModelName(o.Model);
     /// <summary>True for a model choice such as "GGUF · name" that runs on AgentDeck's managed llama-server.</summary>
     internal static bool IsManagedGguf(UltronOptions o) => o.BaseUrl == ManagedUrl && o.Model.StartsWith(RuntimeAttestation.ModelPrefix, StringComparison.Ordinal);
 
@@ -245,6 +246,8 @@ internal static class UltronClient
         var options = session.Ultron ?? throw new InvalidOperationException("Set up Ultron in Settings, under Ultron.");
         var home = session.UltronHome ?? throw new InvalidOperationException("No Ultron data folder was assigned.");
         Validate(options);
+        // Checked again at dispatch: the address may have changed hands since the run was planned.
+        if (DelegationChain.Current.LocalOnly && !OnThisPc(options)) throw new InvalidOperationException("This chat is set to local models only, and Ultron's model address could not be verified as running on this PC, so nothing was sent.");
         await Gate.WaitAsync(ct);
         IDisposable? slot = null;
         ManagedHold? hold = null; // a managed GGUF run: the shared inference slot plus a lease, so nothing else restarts or displaces the server

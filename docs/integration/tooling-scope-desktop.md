@@ -1,0 +1,109 @@
+# Tooling decision: browser scope, local-only dispatch, desktop targeting
+
+Brief items: A3 (all bullets), C1 FlaUI/UFO row, C3 first paragraph. Branch `claude/tooling-scope`, base `28a24b3`.
+
+## 1. Browser: no raw DevTools for task-scoped or read-only agents
+
+What it was: with "Let agents control the browser" on, the app's single WebView2 environment opened `--remote-debugging-port=9333`,
+and Codex and Claude Code got `chrome-devtools-mcp --browserUrl=http://127.0.0.1:9333`. That port reaches every task's tab (and any
+local process), and its tools never pass `WorkspaceSession.CallAsync`.
+
+What changed:
+
+- `MainWindow.Workspace.cs`: the WebView2 environment takes `BrowserDriver.EnvironmentArguments`, which is empty. No debugging port is
+  opened, whatever the control switch says. AgentDeck's own browser tools never needed it: they call `CoreWebView2` directly
+  (`CallDevToolsProtocolMethodAsync`, scripts) on the asking task's own tab.
+- `BrowserTool.cs`: the in-app `--browserUrl` path is removed. Codex and Claude Code drive the Browser tab only through AgentDeck's
+  managed MCP tools (`browser_open`, `browser_elements`, `browser_click`...), which are per task and go through the broker.
+- The person's own Chrome (`--autoConnect`, Chrome asks on each connection) stays as before, but only with the Chrome switch on, only for
+  a task that asked for the person's browser, and never for a read-only agent (its tools would skip the read-only floor).
+- No advanced CDP backend remains. An isolated automation browser (own profile, own context, broker-enforced) is the optional
+  Playwright .NET executor in brief C2, not part of this change.
+
+Evidence: `--scope` SCRIPTED checks over `ClaudeConfig`, `CodexConfig`, `ClaudeAllowed` and `WorkspaceSession.Allowed` for an embedded
+task, read-only tasks, a personal-browser task and no task; `--browser` (28 PASS) updated for the new rule; `--browser-live` (real WebView2) run while
+polling `netstat` every 3 seconds for listening sockets owned by any `msedgewebview2.exe`: none seen, nothing on 9333. That suite stopped
+after 24 PASS on its "window that closes itself" download check (timeout, twice). Its WebView2 environment is created before the suite
+turns the control switch on, so its arguments were empty before this change too; the hang is in the download path this change does not
+touch, and is reported, not fixed, here.
+
+## 2. Local-only means inference stays local
+
+Decision: strict local = private model inference, delegation and screening stay on this PC. Web actions the user asked for (browsing,
+downloads, search) stay allowed. A separate offline mode that forbids all network access is not implemented here; it would need its own
+switch and is a follow-up.
+
+What changed:
+
+- `RuntimeAttestation.Classify` no longer treats "something on port 11434" as Ollama. `OllamaDefault` now needs a loopback address whose
+  port is held, on every loopback and wildcard socket (IPv4 and IPv6, read with `GetExtendedTcpTable`), by a process named `ollama*`.
+  Any port works if Ollama holds it (custom `OLLAMA_HOST`); a gateway on 11434 is `UnknownLoopback`.
+- `RuntimeAttestation.LocalDispatchBlockerAsync`, called in `Coordinator.ExecuteAsync` right before a local model is sent anything in a
+  local-only run: the listener check, the model name (`-cloud`, `:cloud`), and Ollama's own `api/show` metadata (`remote_host`,
+  `remote_model`) for that model. Fails closed when Ollama cannot describe the model. Managed GGUF is AgentDeck's attested runtime;
+  a listed local server is loopback-only by construction (`LocalServers`).
+- Hermes and Ultron check `OnThisPc` again when they start (they used to check only when the run was planned). Their `OnThisPc` uses the
+  same listener check.
+- Delegation already refuses cloud agents in a local-only chain (`DelegationChain`); Jev review is skipped in local-only chats
+  (`MainWindow.Approvals.cs`). This checkout has no embedding or visual grounding dispatch to gate.
+
+Limits: a hostile program on this PC can name itself `ollama.exe`, or Ollama itself can be configured to forward. This guards against
+a mistaken or forwarding setup, not a hostile machine-wide process. Ollama must be running before a local-only dispatch; it is no longer
+started on demand for that path (the check would have nothing to verify).
+
+Evidence (`--scope`): FIXTURE fake gateway on a random loopback port, answering like Ollama and counting requests. Real IP Helper lookup
+finds its socket (owner `System`, http.sys) and refuses it with zero requests; a cloud-suffixed model is refused with zero requests; a
+server that passes as Ollama (scripted listener) but reports a remote host gets only the metadata probe and zero chat requests; control:
+the same local-only path does reach a verified local server (one chat request). LIVE LOCAL: this PC's Ollama listener on 11434 is
+verified as `OllamaDefault` (no inference run). `--attest` (61) and `--intent` (68) updated to script the listener table.
+
+## 3. Desktop targeting
+
+`DesktopControl.ActAsync` now does what `computer_action` did, with these checks:
+
+- A frame records the target identity when it is captured: HWND, PID, process start time, bounds, DPI, a frame number (generation).
+  `computer_screenshot` returns `frame`; `computer_elements` numbers each control and keeps its UIA RuntimeId in the frame.
+- When the action is prepared (before the approval card) and again immediately before input: same HWND, PID, start time, bounds and DPI;
+  the frame is still the latest; the point is inside the frame; the point's root window (`WindowFromPoint` + `GA_ROOT`) is the target;
+  for keys, the target is in front and the real keyboard focus (UIA `FocusedElement`) is inside the target process. AgentDeck's own
+  windows are never a target. If AgentDeck came to the front because the person clicked the approval card, the approved app is put
+  back in front first; if the person switched to another app, the action is refused.
+- Password fields: `type` and `set_value` into a UIA `IsPassword` control are refused; only tab and escape keys pass there.
+- UIA patterns first: `click` or `set_value` with `element` (a computer_elements number) uses Invoke, Toggle, SelectionItem,
+  ExpandCollapse or Value on that control (re-found by RuntimeId inside the same window and frame). This needs no mouse, keyboard or
+  focus. Controls without a pattern fall back to a mouse click on their current center under the same checks. Pixel clicks stay mouse
+  input.
+- `DesktopLease`: one task at a time drives the desktop; another gets a busy error. The lease frees itself when the holding task ends or
+  is stopped. Stop pressed while the approval card waits means nothing is sent.
+
+Evidence (`--scope`, REAL WIN32/UIA): fixture windows run in a separate process (the smoke exe with `--scope-window`): off-frame click,
+window moved after capture and during approval, covered point, foreground switched during approval (scripted foreground, real windows),
+focus not in the target, own window, second task while the lease is held, stop during approval, closed window replaced by a look-alike
+in a new process, password field with real focus. All refused with the control left untouched. Positive actions only use UIA patterns,
+so the suite sends no mouse or keyboard input to the person's desktop, but its fixture windows can take the foreground for a moment
+(one deliberate focus switch for the password check, and the WPF fixture raising itself when toggled).
+
+Limits: a whole-screen frame has no window identity of its own; its target is the window found at the point when the action is prepared,
+then revalidated. Window frames (`computer_elements`, `computer_screenshot` with `window`) get the full generation check. Mixed-DPI
+multi-monitor was not tested on hardware (one monitor here); DPI is part of the identity, so a DPI change refuses. UIA Invoke on a control
+that opens a modal dialog can block; it is given 5 seconds and reported as still busy.
+
+## 4. FlaUI and UFO
+
+`DesktopControl` uses `System.Windows.Automation` (the managed UIA client in WPF, over `UIAutomationCore`) plus Win32. It already
+covers Invoke, Value, Toggle, SelectionItem and ExpandCollapse, RuntimeId and `FocusedElement`, which is all this change needed.
+FlaUI (MIT, `FlaUI.UIA3`) would add a second UIA engine for the same capability and remove no code here, so it was not added. Revisit
+if a real gap appears that the managed client cannot reach (for example UIA3-only properties or patterns such as TextPattern2 or custom
+patterns). UFO (MIT, Python) was used only as a design reference for control-first actions and revalidation; nothing was vendored.
+
+## 5. Isolated background desktop: feasibility
+
+- A second desktop (`CreateDesktop`, start the app with `STARTUPINFO.lpDesktop`): `SendInput` only reaches the input desktop, and a
+  UIA client or window messages need a thread on the same desktop (`SetThreadDesktop`), so AgentDeck would need a helper process on that
+  desktop. DWM composes only the input desktop, so screenshots of a hidden desktop are unreliable, and packaged (UWP) apps do not start
+  there. Blocker: no reliable capture or input for arbitrary apps; not implemented.
+- A second session or a VM is the real isolation, but heavy (licensing, RDP or Hyper-V setup, RAM). Not implemented.
+- What does work today: UIA patterns on a background window of the same desktop. `--scope` proves a numbered control is toggled
+  through UIA while another app is in front, with no mouse or keyboard input. It is not isolation: the window is still on the person's
+  desktop, and the target app may react by coming to the front (the WPF fixture does when its checkbox is toggled), so the single desktop
+  lease stays and agents should still not run desktop work while the person is typing.

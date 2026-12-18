@@ -21,10 +21,8 @@ internal static class BrowserControlChecks
         BrowserTool.Enabled = true;
         Require(BrowserTool.CodexConfig.Contains("--autoConnect") && !BrowserTool.CodexConfig.Contains("browserUrl"), "Chrome toggle alone keeps the read-only Chrome connection");
         BrowserTool.Enabled = false; BrowserTool.Control = true;
-        using (var config = JsonDocument.Parse(BrowserTool.ClaudeConfig))
-            Require(config.RootElement.GetProperty("mcpServers").GetProperty(BrowserTool.Server).GetProperty("args").EnumerateArray().Any(a => a.GetString() == "--browserUrl=" + BrowserDriver.Url),
-                "Control switch points Claude Code at the in-app browser debugging port");
-        Require(BrowserTool.CodexConfig.Contains("--browserUrl=" + BrowserDriver.Url) && BrowserTool.Active, "Control switch points Codex at the same in-app browser");
+        Require(!BrowserTool.ClaudeConfig.Contains(BrowserTool.Server) && !BrowserTool.CodexConfig.Contains(BrowserTool.Server) && !BrowserTool.CodexConfig.Contains("browserUrl") && BrowserTool.Active,
+            "Control switch alone adds no raw DevTools server: Codex and Claude Code drive the in-app browser through AgentDeck's managed tools");
         BrowserTool.Control = false;
 
         // Tool loop: a scripted model opens a page, reads it, clicks the link, then answers. Each call is shown in chat.

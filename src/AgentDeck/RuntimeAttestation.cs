@@ -1,7 +1,11 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace AgentDeck;
 
@@ -94,7 +98,7 @@ internal sealed class RuntimeAttestation
     internal static void ResetForTests()
     {
         lock (Gate) { Live.Clear(); Leases.Clear(); }
-        StartTimeOf = DefaultStartTime; Clock = () => DateTime.UtcNow; LeaseLife = TimeSpan.FromMinutes(20);
+        StartTimeOf = DefaultStartTime; Clock = () => DateTime.UtcNow; LeaseLife = TimeSpan.FromMinutes(20); ListenersOn = DefaultListeners;
     }
 
     private bool Running() => StartTimeOf(Pid) is { } started && started == StartUtc;
@@ -108,7 +112,9 @@ internal sealed class RuntimeAttestation
     /// <summary>
     /// Sorts a model endpoint. AttestedManaged needs the literal address 127.0.0.1 (the host name "localhost" is a name lookup that can resolve
     /// to ::1 or a hosts-file entry, so it is UnknownLoopback), the recorded port and a process that still runs with the recorded start time.
-    /// OllamaDefault keeps today's rule: any loopback form on port 11434.
+    /// OllamaDefault needs a loopback address whose port is held, on every loopback and wildcard socket (IPv4 and IPv6), by an Ollama process
+    /// on this PC. Something on port 11434 is not proof: a gateway can listen there and forward to the cloud. A program that names itself
+    /// ollama.exe still passes, so this guards against a mistaken or forwarding setup, not a hostile program on this PC.
     /// </summary>
     internal static EndpointClass Classify(Uri endpoint)
     {
@@ -118,10 +124,106 @@ internal sealed class RuntimeAttestation
             if (records.Any(r => r.Port == endpoint.Port && r.Running())) return EndpointClass.AttestedManaged;
         }
         if (!endpoint.IsLoopback) return EndpointClass.Remote;
-        return endpoint.Port == OllamaPort ? EndpointClass.OllamaDefault : EndpointClass.UnknownLoopback;
+        return endpoint.Scheme == "http" && endpoint.UserInfo.Length == 0 && OllamaListening(endpoint.Port) ? EndpointClass.OllamaDefault : EndpointClass.UnknownLoopback;
     }
 
-    /// <summary>What a local-only chat may use: a runtime AgentDeck started, or Ollama on its default port. Everything else fails closed.</summary>
+    // ---- who listens on a loopback port ----
+    /// <summary>A process holding a TCP listening socket on loopback or on every address. Process is its image name without .exe, or empty when unknown.</summary>
+    internal sealed record Listener(int Pid, string Process);
+
+    /// <summary>The listeners that would take a connection to this port on 127.0.0.1 or ::1. Replaceable so tests need no real Ollama.</summary>
+    internal static Func<int, Listener[]> ListenersOn { get; set; } = DefaultListeners;
+
+    internal static bool IsOllamaProcess(string name) => name.StartsWith("ollama", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when something listens on this port and every listener a loopback client could reach is an Ollama process.</summary>
+    internal static bool OllamaListening(int port) => ListenersOn(port) is { Length: > 0 } all && all.All(l => IsOllamaProcess(l.Process));
+
+    /// <summary>An Ollama model name that Ollama itself forwards to ollama.com ("-cloud" or ":cloud").</summary>
+    internal static bool RemoteModelName(string model) => model.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) || model.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase);
+
+    private static Listener[] DefaultListeners(int port)
+    {
+        var found = new List<Listener>();
+        if (!OperatingSystem.IsWindows()) return [];
+        foreach (var family in new[] { 2 /* AF_INET */, 23 /* AF_INET6 */ })
+        {
+            var size = 0;
+            _ = GetExtendedTcpTable(0, ref size, false, family, 3 /* TCP_TABLE_OWNER_PID_LISTENER */, 0);
+            if (size <= 0) continue;
+            var table = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (GetExtendedTcpTable(table, ref size, false, family, 3, 0) != 0) continue;
+                var rows = Marshal.ReadInt32(table);
+                var width = family == 2 ? 24 : 56; // MIB_TCPROW_OWNER_PID, MIB_TCP6ROW_OWNER_PID
+                for (var i = 0; i < rows; i++)
+                {
+                    var row = table + 4 + i * width;
+                    bool reachable; int at, pid;
+                    if (family == 2)
+                    {
+                        var address = new IPAddress(BitConverter.GetBytes(Marshal.ReadInt32(row, 4)));
+                        reachable = address.Equals(IPAddress.Any) || IPAddress.IsLoopback(address);
+                        at = NetworkPort(Marshal.ReadInt32(row, 8)); pid = Marshal.ReadInt32(row, 20);
+                    }
+                    else
+                    {
+                        var bytes = new byte[16]; Marshal.Copy(row, bytes, 0, 16);
+                        var address = new IPAddress(bytes);
+                        reachable = address.Equals(IPAddress.IPv6Any) || address.Equals(IPAddress.IPv6Loopback);
+                        at = NetworkPort(Marshal.ReadInt32(row, 20)); pid = Marshal.ReadInt32(row, 52);
+                    }
+                    if (at == port && reachable) found.Add(new(pid, ProcessName(pid)));
+                }
+            }
+            finally { Marshal.FreeHGlobal(table); }
+        }
+        return [.. found];
+    }
+
+    private static int NetworkPort(int raw) => (raw & 0xFF) << 8 | (raw >> 8) & 0xFF;
+
+    private static string ProcessName(int pid)
+    {
+        try { using var p = Process.GetProcessById(pid); return p.ProcessName; }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return ""; }
+    }
+
+    [DllImport("iphlpapi.dll")] private static extern uint GetExtendedTcpTable(nint table, ref int size, bool order, int family, int tableClass, uint reserved);
+
+    // ---- local-only dispatch ----
+    private static readonly HttpClient Probe = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
+
+    /// <summary>
+    /// Why sending private inference to this model now could leave this PC, or null when it stays here. Called at dispatch in a local-only run,
+    /// after planning, because a port can change hands in between. Ollama must be the verified listener (Classify) and its own metadata for the
+    /// model must name no remote host. A managed GGUF is AgentDeck's own attested runtime; a listed local server is loopback-only by construction.
+    /// </summary>
+    internal static async Task<string?> LocalDispatchBlockerAsync(LocalModel model, Uri ollama, CancellationToken ct)
+    {
+        if (model.Source != "local") return $"{model.Label} runs on another computer and this chat is local only.";
+        if (model.GgufPath is not null) return null;
+        if (model.Server is { } server) return server.Base.IsLoopback ? null : $"{model.Name} is served off this PC and this chat is local only.";
+        if (RemoteModelName(model.Name)) return $"{model.Name} is an Ollama cloud model, so it runs off this PC and this chat is local only.";
+        if (Classify(ollama) != EndpointClass.OllamaDefault)
+            return $"The program answering at {ollama.Host}:{ollama.Port} could not be verified as Ollama on this PC (it may be a gateway, or Ollama is not running), so nothing was sent. Start Ollama and try again.";
+        try
+        {
+            using var reply = await Probe.PostAsync(new Uri(ollama, "api/show"), new StringContent(JsonSerializer.Serialize(new { model = model.Name }), Encoding.UTF8, "application/json"), ct);
+            if (!reply.IsSuccessStatusCode) return $"Ollama could not describe {model.Name}, so this local-only chat did not send it anything.";
+            using var info = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(ct));
+            return info.RootElement.ValueKind == JsonValueKind.Object && (Named(info.RootElement, "remote_host") || Named(info.RootElement, "remote_model"))
+                ? $"Ollama runs {model.Name} on a remote host, so it leaves this PC and this chat is local only." : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            return $"Ollama could not describe {model.Name}, so this local-only chat did not send it anything.";
+        }
+        static bool Named(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 };
+    }
+
+    /// <summary>What a local-only chat may use: a runtime AgentDeck started, or a verified Ollama listener. Everything else fails closed.</summary>
     internal static bool IsLocal(EndpointClass c) => c is EndpointClass.AttestedManaged or EndpointClass.OllamaDefault;
 
     // ---- lease ----

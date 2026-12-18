@@ -367,8 +367,11 @@ internal static class Coordinator
                         result = result with { Text = UnwrapJson(result.Text) };
                     break;
                 default:
-                    dispatched = true;
                     var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
+                    // Local-only is enforced here, where the request leaves, not only when the route was chosen: the endpoint is checked now.
+                    if (DelegationChain.Current.LocalOnly && await RuntimeAttestation.LocalDispatchBlockerAsync(localModel, OllamaClient.Address, ct) is { } leaves)
+                        throw new InvalidOperationException(leaves);
+                    dispatched = true;
                     result = localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalServers.ToolChatAsync)
                         : localModel.GgufPath is not null && schema is null && images.Length == 0 && WorkspaceSession.Current.Value is { Needs.Tools: true }
