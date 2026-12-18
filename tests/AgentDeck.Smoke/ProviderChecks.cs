@@ -80,6 +80,7 @@ internal static class ProviderChecks
     {
         var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); probe.Start(); var port = ((IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
         Environment.SetEnvironmentVariable("OLLAMA_HOST", $"http://127.0.0.1:{port}"); // before anything touches OllamaClient
+        TestWindow.IdlePc(); // the stand-in model needs no memory; a busy test PC must not make each turn wait out the governor's admission
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-providers", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         using var site = new ReleaseFixture();
