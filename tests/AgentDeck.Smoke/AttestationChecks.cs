@@ -36,8 +36,13 @@ internal static class AttestationChecks
             Check(RuntimeAttestation.Classify(new Uri("http://[::1]:50123/v1")) == EndpointClass.UnknownLoopback, "IPv6 loopback on the attested port is UnknownLoopback");
             Check(a.ModelName == "GGUF · qwen-test" && RuntimeAttestation.ForModel("GGUF · qwen-test") == a, "The attested runtime is found by its model name");
 
-            Check(RuntimeAttestation.Classify(new Uri("http://127.0.0.1:11434/v1")) == EndpointClass.OllamaDefault, "127.0.0.1:11434 stays OllamaDefault");
-            Check(RuntimeAttestation.Classify(new Uri("http://localhost:11434/v1")) == EndpointClass.OllamaDefault, "Ollama keeps today's rule: localhost on its port still counts");
+            // Who holds the port is part of the rule now (ScopeChecks covers the real IP Helper lookup); here a scripted listener table.
+            RuntimeAttestation.ListenersOn = port => port == 11434 ? [new(77, "ollama")] : [];
+            Check(RuntimeAttestation.Classify(new Uri("http://127.0.0.1:11434/v1")) == EndpointClass.OllamaDefault, "127.0.0.1:11434 held by an Ollama process is OllamaDefault");
+            Check(RuntimeAttestation.Classify(new Uri("http://localhost:11434/v1")) == EndpointClass.OllamaDefault, "localhost on Ollama's port counts when every loopback listener there is Ollama");
+            RuntimeAttestation.ListenersOn = port => port == 11434 ? [new(78, "omniroute")] : [];
+            Check(RuntimeAttestation.Classify(new Uri("http://127.0.0.1:11434/v1")) == EndpointClass.UnknownLoopback, "A gateway listening on Ollama's default port is not OllamaDefault");
+            RuntimeAttestation.ListenersOn = port => port == 11434 ? [new(77, "ollama")] : [];
             Check(RuntimeAttestation.Classify(new Uri("http://127.0.0.1:20128/v1")) == EndpointClass.UnknownLoopback, "127.0.0.1:20128 (OmniRoute) is UnknownLoopback");
             Check(RuntimeAttestation.Classify(new Uri("https://api.example.com/v1")) == EndpointClass.Remote && RuntimeAttestation.Classify(new Uri("http://192.168.1.5:50123/v1")) == EndpointClass.Remote, "Remote hosts are Remote, even on the attested port");
             Check(RuntimeAttestation.IsLocal(EndpointClass.AttestedManaged) && RuntimeAttestation.IsLocal(EndpointClass.OllamaDefault)

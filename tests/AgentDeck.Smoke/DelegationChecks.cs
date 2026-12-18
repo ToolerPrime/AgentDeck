@@ -33,8 +33,11 @@ internal static class DelegationChecks
         Check(Source("MainWindow.Llm.cs").Contains(".Where(m => !LocalOnly || m.Source == \"local\")") && Source("MainWindow.Cloud.cs").Contains("LocalOnly || !store.Load(\"compute-fit-check\""),
             "Local-only leaves out other computers and rented GPUs, and never moves a big model off this PC");
         var ollama = new HermesOptions(On: true, Model: "qwen3.5:9b", BaseUrl: "http://127.0.0.1:11434/v1");
-        Check(HermesClient.OnThisPc(ollama) && !HermesClient.OnThisPc(ollama with { BaseUrl = Thinker.XaiUrl }) && !HermesClient.OnThisPc(ollama with { BaseUrl = "http://127.0.0.1:20128/v1" }) && !HermesClient.OnThisPc(ollama with { Model = "qwen3.5:cloud" })
+        var listeners = RuntimeAttestation.ListenersOn;
+        RuntimeAttestation.ListenersOn = port => port == 11434 ? [new(77, "ollama")] : []; // scripted: Ollama holds its port (ScopeChecks covers the real lookup)
+        Check(HermesClient.OnThisPc(ollama) &&!HermesClient.OnThisPc(ollama with { BaseUrl = Thinker.XaiUrl }) && !HermesClient.OnThisPc(ollama with { BaseUrl = "http://127.0.0.1:20128/v1" }) && !HermesClient.OnThisPc(ollama with { Model = "qwen3.5:cloud" })
             && runtime.Contains("if (LocalOnly && !HermesClient.OnThisPc(hermesOptions))"), "Hermes on a remote model, a loopback gateway or an Ollama cloud model is refused in a local-only chat");
+        RuntimeAttestation.ListenersOn = listeners;
         Check(runtime.Contains("cannot take this task ({cannot})"), "A model named in the message that cannot do the task is reported, not swapped silently");
         using (var earlier = new WorkspaceSession { Needs = TaskNeeds.Analyze("Download the tool from example.com", null, false), Invoke = (_, _, _) => Task.FromResult("ok") })
             Check(earlier.Checkpoint("went in circles") is var told && told.Contains("went in circles") && told.Contains("No file has been saved yet") && runtime.Contains("RunAsync(Workspace, route, handoff,"), "A fallback model is told what the earlier attempt hit");
