@@ -132,7 +132,7 @@
             <DockPanel Margin="4,0,0,6"><Button DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="28" Height="28" Click="NewAgent" ToolTip="New agent: its own picture, soul, memory and models" AutomationProperties.Name="New agent"><TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"/></Button>
               <TextBlock Text="Agents" FontSize="13" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/></DockPanel>
             <StackPanel x:Name="AgentProfiles" Margin="0,0,0,8"/>
-          <ListBox x:Name="ProjectsList" Background="Transparent" SelectionChanged="ProjectChanged" ContextMenuOpening="ProjectMenu" Margin="0,0,0,8" AutomationProperties.Name="Chats" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="Right-click to choose agents or rename">
+          <ListBox x:Name="ProjectsList" Background="Transparent" SelectionChanged="ProjectChanged" ContextMenuOpening="ProjectMenu" AllowDrop="True" DragOver="ProjectDragOver" Drop="ProjectDrop" Margin="0,0,0,8" AutomationProperties.Name="Chats" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="Right-click to choose agents or rename. Drag an agent here to add it to this chat's team.">
             <ListBox.Template><ControlTemplate TargetType="ListBox"><Border Background="{TemplateBinding Background}"><ItemsPresenter/></Border></ControlTemplate></ListBox.Template>
             <ListBox.ContextMenu><ContextMenu/></ListBox.ContextMenu>
             <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">

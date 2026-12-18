@@ -316,11 +316,37 @@ public partial class MainWindow
         if (project?.Id == id)
         {
             project = next;
-            if (agents.Length > 0 && !agents.Contains(ActiveAgent?.Id ?? "") && agentProfiles.FirstOrDefault(a => agents.Contains(a.Id)) is { } first)
-                AgentPick.SelectedItem = first.Name;
+            // A project with assigned agents is an orchestration chat: default the composer to smart routing so the orchestrator
+            // plans and delegates to the team, rather than addressing one agent.
+            if (agents.Length > 0) AgentPick.SelectedItem = SmartRouting;
         }
         RefreshSidebar();
         ProjectsList.SelectedItem = projects.First(p => p.Id == id);
+    }
+
+    // Drag an agent from the sidebar onto a chat to add it to that project's orchestration team.
+    private void ProjectDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent("agent-id") && ProjectUnder(e) is not null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void ProjectDrop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent("agent-id") || e.Data.GetData("agent-id") is not string agentId || ProjectUnder(e) is not { } target) return;
+        var next = (target.Agents ?? []).ToList();
+        if (next.Contains(agentId)) return;
+        next.Add(agentId);
+        SetProjectAgents(target.Id, next.ToArray());
+        if (agentProfiles.FirstOrDefault(a => a.Id == agentId) is { } who)
+            ComposerStatus.Text = $"{who.Name} joined {target.Name}. Talk to the chat and it delegates to its team.";
+    }
+
+    private static Project? ProjectUnder(DragEventArgs e)
+    {
+        DependencyObject? d = e.OriginalSource as DependencyObject;
+        while (d is not null and not ListBoxItem) d = VisualTreeHelper.GetParent(d);
+        return (d as ListBoxItem)?.DataContext as Project;
     }
 
     // Agents whose name, role or skills share words with the chat's name, folder or recent messages.

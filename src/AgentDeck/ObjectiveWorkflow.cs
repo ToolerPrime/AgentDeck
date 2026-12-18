@@ -20,7 +20,7 @@ internal sealed record ObjectiveRun(string Id, string Context, ObjectiveStep[] S
     string[]? Stopped = null, int PlanVersion = 0, int AdvisorCalls = 0, int Pivots = 0,
     string[]? LeadNotes = null); // "taskId: text" from a lead or advisor pivot; shown to that task's worker as model guidance, never as the user's words
 // CloudModel: the exact model a cloud harness is asked for ("claude-opus-5-5"), or null for the harness default.
-internal sealed record ObjectiveProvider(Agent Agent, string Name, LocalModel? Model = null, string? CloudModel = null)
+internal sealed record ObjectiveProvider(Agent Agent, string Name, LocalModel? Model = null, string? CloudModel = null, string? Persona = null)
 {
     // Subscription and paid CLIs; local models, Ultron and Hermes on this PC do not count against the cloud budget.
     public bool Cloud => Agent is Agent.Codex or Agent.Claude or Agent.Gemini or Agent.Grok or Agent.Droid;

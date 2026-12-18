@@ -86,8 +86,10 @@ public partial class MainWindow : Window
         }
         project = selected;
         if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
-        if (selected.Agents is { Length: > 0 } members && !members.Contains(ActiveAgent?.Id ?? "") && agentProfiles.FirstOrDefault(a => members.Contains(a.Id)) is { } member)
-            AgentPick.SelectedItem = member.Name;
+        // A project with assigned agents is an orchestration chat: default to smart routing so the orchestrator plans and
+        // delegates to the whole team, rather than addressing one agent.
+        if (selected.Agents is { Length: > 0 } && ActiveAgent?.Id is { } active && !selected.Agents.Contains(active))
+            AgentPick.SelectedItem = SmartRouting;
         ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
         RefreshChips();

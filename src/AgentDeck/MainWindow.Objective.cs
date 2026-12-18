@@ -96,20 +96,72 @@ public partial class MainWindow
             var localOnly = IsLocalOnly(owner.Id) || policy.Local == LocalPolicy.Strict;
             var snapshot = Effective(); // local-only and over-limit providers count as paused here too
             var ultron = UltronSettings;
-            var (providers, model) = SelectObjectiveProviders(snapshot, EffectiveRoster(),
-                !localOnly && ToolPath.Find("gemini") is not null, !localOnly && ToolPath.Find("grok") is not null,
-                ultron is { On: true } && (!localOnly || UltronClient.Blocker(ultron, snapshot, true) is null));
-            if (localOnly) providers = providers.Where(p => !p.Cloud).ToArray();
-            // Who leads, advises, reviews and works (set in chat or Mission Control). A named lead, advisor or reviewer that
-            // cannot take part stops the run before it starts: no other model takes that seat.
-            var (ledProviders, leadership, refusal, leadNotes) = LeadRun(policy, providers, snapshot, localOnly, LeadershipCatalog());
-            if (refusal is not null)
+            // A project with assigned agents is an orchestration chat: those agents are the workers and a cloud planner (or Ultron)
+            // leads. Otherwise the scheduler draws its pool from the roster and maps the leadership policy onto it.
+            var team = (owner.Agents ?? []).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)).OfType<AgentProfile>().ToArray();
+            ObjectiveProvider[] providers;
+            LocalModel? model;
+            RunLeadership leadership;
+            var leadNotes = new List<string>();
+            if (team.Length > 0)
             {
-                Note(refusal);
-                ComposerStatus.Text = refusal;
-                return;
+                var workers = new List<ObjectiveProvider>();
+                foreach (var a in team)
+                    if (TryAgentProvider(a, out var p, out var why)) workers.Add(p!);
+                    else leadNotes.Add($"{a.Name} sits out this run: {why}.");
+                if (localOnly) workers = workers.Where(p => !p.Cloud).ToList();
+                if (workers.Count == 0)
+                {
+                    ComposerStatus.Text = "None of this project's agents can run right now. Check Settings, or assign agents whose models are available.";
+                    foreach (var line in leadNotes) Note(line);
+                    return;
+                }
+                ObjectiveProvider? LeadProvider()
+                {
+                    var r = EffectiveRoster();
+                    var codexOk = !localOnly && r.Codex && !snapshot.CodexPaused && ModeAllows(snapshot, Agent.Codex);
+                    var claudeOk = !localOnly && r.Claude && !snapshot.ClaudePaused && snapshot.ClaudeCreditsOff && ModeAllows(snapshot, Agent.Claude);
+                    if (policy.Lead is { } pl)
+                    {
+                        if (pl.StartsWith("Codex") && codexOk) return new(Agent.Codex, "Codex", CloudModel: pl.StartsWith("Codex · ") ? pl[8..] : null);
+                        if (pl.StartsWith("Claude") && claudeOk) return new(Agent.Claude, pl, CloudModel: pl == "Claude Opus" ? "opus" : pl == "Claude Sonnet" ? "sonnet" : pl.StartsWith("Claude · ") ? pl[9..] : null);
+                        if (pl == "Ultron" && ultron is { On: true }) return new(Agent.Ultron, "Ultron");
+                    }
+                    if (codexOk) return new(Agent.Codex, "Codex");
+                    if (claudeOk) return new(Agent.Claude, "Claude Code");
+                    if (ultron is { On: true }) return new(Agent.Ultron, "Ultron");
+                    return null;
+                }
+                var lead = LeadProvider();
+                var pool = workers.ToList();
+                if (lead is not null && pool.All(p => p.Name != lead.Name)) pool.Add(lead);
+                providers = pool.ToArray();
+                model = workers.FirstOrDefault(p => p.Model is not null)?.Model;
+                leadership = new RunLeadership(lead is null ? LeadershipMode.Automatic : LeadershipMode.LeadDirected, lead?.Name,
+                    workers.Select(p => p.Name).ToArray(), Local: localOnly ? LocalPolicy.Strict : policy.Local);
+                leadNotes.Add(lead is null ? "No cloud planner or Ultron is available, so AgentDeck routes the work across the agents automatically."
+                    : $"{lead.Name} orchestrates; the project's agents do the work.");
             }
-            providers = ledProviders;
+            else
+            {
+                var (pool, m) = SelectObjectiveProviders(snapshot, EffectiveRoster(),
+                    !localOnly && ToolPath.Find("gemini") is not null, !localOnly && ToolPath.Find("grok") is not null,
+                    ultron is { On: true } && (!localOnly || UltronClient.Blocker(ultron, snapshot, true) is null));
+                if (localOnly) pool = pool.Where(p => !p.Cloud).ToArray();
+                model = m;
+                // Who leads, advises, reviews and works (set in chat or Mission Control). A named lead, advisor or reviewer that
+                // cannot take part stops the run before it starts: no other model takes that seat.
+                var (ledProviders, led, refusal, notes) = LeadRun(policy, pool, snapshot, localOnly, LeadershipCatalog());
+                if (refusal is not null)
+                {
+                    Note(refusal);
+                    ComposerStatus.Text = refusal;
+                    return;
+                }
+                providers = ledProviders;
+                leadership = led;
+                leadNotes.AddRange(notes);
+            }
             if (providers.Length == 0)
             {
                 ComposerStatus.Text = "No eligible providers. Check Settings and refresh provider health.";
@@ -254,8 +306,9 @@ public partial class MainWindow
         else if (provider.Agent == Agent.Codex) CodexClient.Model.Value = provider.CloudModel;
         if (code && step is { Role: ObjectiveRole.Implementation })
             return await RunCodeStepAsync(owner, runId, provider, step, prompt, codeSteps, ct);
+        var ask = provider.Persona is { Length: > 0 } persona ? $"You are {provider.Name}, a specialist agent on this project. {persona}\n\n{prompt}" : prompt;
         return await Coordinator.ExecuteAsync(provider.Agent, provider.Model, step is null ? "Objective" : $"Objective · {step.Task.Id}",
-            prompt, [], schema, Workspace, _ => { }, RecordAssignment, ct);
+            ask, [], schema, Workspace, _ => { }, RecordAssignment, ct);
     }
 
     private static readonly JsonElement EditSchema = JsonDocument.Parse("""

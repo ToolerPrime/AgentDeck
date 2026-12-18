@@ -284,10 +284,12 @@ public partial class MainWindow
         // The project's execution mode: Automatic sends only a request with several independent parts to the scheduler.
         var autoSwarm = false;
         if (!orchestrate && !swarm && !routineRunning && answerPrompt is null && images.Length == 0 && routed.Pick is null && ActiveAgent is null &&
-            !needs.Routines && mode is "Ask" or "Build" or "Full" && Orchestration.Starts(RunSettingsFor(project.Id).Execution, ask))
+            !needs.Routines && mode is "Ask" or "Build" or "Full" && (project.Agents is { Length: > 0 } || Orchestration.Starts(RunSettingsFor(project.Id).Execution, ask)))
         {
             orchestrate = autoSwarm = true;
-            routeTrace.Ok($"Project execution {RunSettingsFor(project.Id).Execution}: Ultron plans this as parallel tasks");
+            routeTrace.Ok(project.Agents is { Length: > 0 }
+                ? "Project has assigned agents: the orchestrator plans and delegates to them"
+                : $"Project execution {RunSettingsFor(project.Id).Execution}: Ultron plans this as parallel tasks");
         }
         // A message that set a lead or advisor and carried a task runs it as a project under that policy (never the single-agent path).
         if (led.Orchestrate && !orchestrate && !swarm && !routineRunning && images.Length == 0 && routed.Pick is null)

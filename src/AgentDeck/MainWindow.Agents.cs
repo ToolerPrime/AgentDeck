@@ -168,6 +168,17 @@ public partial class MainWindow
         ((MenuItem)menu.Items[^1]).Foreground = DangerBrush;
         if (agent.Archived) row.Opacity = 0.55;
         row.ContextMenu = menu;
+        // Drag the agent onto a chat in the sidebar to add it to that project's orchestration team.
+        Point dragFrom = default;
+        row.PreviewMouseLeftButtonDown += (_, e) => dragFrom = e.GetPosition(null);
+        row.PreviewMouseMove += (_, e) =>
+        {
+            if (e.LeftButton != System.Windows.Input.MouseButtonState.Pressed) return;
+            var now = e.GetPosition(null);
+            if (Math.Abs(now.X - dragFrom.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(now.Y - dragFrom.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            DragDrop.DoDragDrop(row, new DataObject("agent-id", agent.Id), DragDropEffects.Copy);
+        };
         return row;
     }
 
@@ -373,6 +384,44 @@ public partial class MainWindow
             throw new InvalidOperationException($"Give {agent.Name} a worker model, or start Ollama.");
         delegated = delegated || worker is not null;
         return (senior, worker);
+    }
+
+    /// <summary>Resolves one assigned agent to an objective provider from its Thinker, carrying the agent's name and role so the
+    /// orchestrator can delegate a sub-task to it and the worker answers in character. Returns false with a reason when the
+    /// agent's model is paused, not installed or not signed in, so the run can report who sat out.</summary>
+    internal bool TryAgentProvider(AgentProfile agent, out ObjectiveProvider? provider, out string? why)
+    {
+        provider = null; why = null;
+        var settings = Effective();
+        var roster = EffectiveRoster();
+        var role = string.IsNullOrWhiteSpace(agent.Role) ? null : agent.Role;
+        var t = agent.Thinker;
+        if (t == AgentKit.Auto) { why = "uses smart routing, not a fixed model"; return false; }
+        if (t.StartsWith("Ollama · ") || t.StartsWith("GGUF · "))
+        {
+            if (settings.LocalPaused) { why = "local models are paused"; return false; }
+            var name = t.StartsWith("GGUF · ") ? t : t[9..];
+            if (roster.Models.FirstOrDefault(m => m.Id == name || m.Name == name || m.Label == name) is not { } m) { why = $"{name} is not loaded in Ollama"; return false; }
+            provider = new ObjectiveProvider(Agent.Ollama, agent.Name, m, Persona: role);
+            return true;
+        }
+        if (t == "Ultron") { provider = new ObjectiveProvider(Agent.Ultron, agent.Name, Persona: role); return true; }
+        if (t == "Hermes") { provider = new ObjectiveProvider(Agent.Hermes, agent.Name, Persona: role); return true; }
+        if (t == "Factory droid") { provider = new ObjectiveProvider(Agent.Droid, agent.Name, Persona: role); return true; }
+        if (t == "Gemini CLI") { provider = new ObjectiveProvider(Agent.Gemini, agent.Name, Persona: role); return true; }
+        if (t == "Grok Build" || t.StartsWith("Grok · ")) { provider = new ObjectiveProvider(Agent.Grok, agent.Name, CloudModel: t.StartsWith("Grok · ") ? t[7..] : null, Persona: role); return true; }
+        if (t.StartsWith("Codex"))
+        {
+            if (settings.CodexPaused) { why = "Codex is paused"; return false; }
+            if (!roster.Codex) { why = "Codex is not signed in"; return false; }
+            provider = new ObjectiveProvider(Agent.Codex, agent.Name, CloudModel: t.StartsWith("Codex · ") ? t[8..] : null, Persona: role);
+            return true;
+        }
+        // Claude family (any Thinker that is not one of the above).
+        if (settings.ClaudePaused || !settings.ClaudeCreditsOff) { why = "Claude is paused or over its usage limit"; return false; }
+        if (!roster.Claude) { why = "Claude Code is not signed in"; return false; }
+        provider = new ObjectiveProvider(Agent.Claude, agent.Name, CloudModel: ClaudeModel(agent), Persona: role);
+        return true;
     }
 
     /// <summary>The model behind a reply, for the bubble header. Null when AgentDeck cannot know it (that CLI picks on its own).</summary>
