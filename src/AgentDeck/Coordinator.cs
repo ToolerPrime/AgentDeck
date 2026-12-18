@@ -308,7 +308,7 @@ internal static class Coordinator
             var floor = stage != "Response" && smart.Tier == Tier.Light;
             if (floor) smart = Smart.Floor(smart);
             if (agent == Agent.Claude && ClaudeClient.Model.Value is null) ClaudeClient.Model.Value = smart.ClaudeModel;
-            if (agent == Agent.Codex) CodexClient.Effort.Value = smart.CodexEffort;
+            if (agent == Agent.Codex) { CodexClient.Effort.Value = smart.CodexEffort; CodexClient.Model.Value ??= smart.CodexModel; }
         }
         var partial = new StringBuilder();
         void Delta(string chunk)

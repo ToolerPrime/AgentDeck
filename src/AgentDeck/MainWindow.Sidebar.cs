@@ -139,9 +139,10 @@ public partial class MainWindow
     private bool keepingSelection;
     internal void KeepProjectSelected()
     {
-        if (project is null || ProjectsList.SelectedItem is Project { } shown && shown.Id == project.Id) return;
+        var record = project is null ? null : projects.FirstOrDefault(p => p.Id == project.Id);
+        if (record is null || ProjectsList.SelectedItem is Project { } shown && shown == record) return; // an older copy of the same chat is re-selected too
         keepingSelection = true;
-        try { ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == project.Id); }
+        try { ProjectsList.SelectedItem = record; }
         finally { keepingSelection = false; }
     }
 

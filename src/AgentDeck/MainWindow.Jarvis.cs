@@ -193,6 +193,13 @@ public partial class MainWindow
             await SayAsync("Queued. I'll get to it after the current task.");
             return;
         }
+        if (QuickReplies.Answer(command, DateTimeOffset.Now, settings.UserName) is { } quick)
+        {
+            // Small talk gets Jarvis's own answer at once; no model, no wait.
+            AddEntry(new Entry("You", command, [])); AddEntry(new Entry("AgentDeck", quick, []));
+            await SayAsync(quick);
+            return;
+        }
         var log = entries;
         var before = log.Count;
         var typed = Prompt.Text;
@@ -225,8 +232,7 @@ public partial class MainWindow
     }
 
     // A short spoken "got it" so a long agent run never starts in silence.
-    internal static string Acknowledge(string command) =>
-        Regex.IsMatch(command, @"^(what|who|when|where|why|how|is|are|do|does|can|could|should)\b", RegexOptions.IgnoreCase) ? "One moment, let me check." : "On it.";
+    internal static string Acknowledge(string command) => QuickReplies.Ack(command);
 
     // Reply text to read aloud: no markdown or code, first part only; the full answer stays in the chat.
     internal static string Spoken(string reply)

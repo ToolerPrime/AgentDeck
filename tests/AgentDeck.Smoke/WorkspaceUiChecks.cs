@@ -406,6 +406,17 @@ internal static class WorkspaceUiChecks
             var shown = shortBox.Tag is RichTextBox { Visibility: Visibility.Visible } richBox ? (FrameworkElement)richBox : shortBox;
             Require(shown.ActualHeight > 0 && shown.ActualHeight < MainWindow.ChatSize * 2.4, $"A short message stays on one line (\"{word}\", {shown.ActualWidth:0}x{shown.ActualHeight:0})");
         }
+        // Choosing another folder updates this chat and its chip right away, every time (it used to keep the old folder).
+        foreach (var name in new[] { "folder-one", "folder-two" })
+        {
+            var picked = Path.Combine(Path.GetTempPath(), "agentdeck-smoke-" + name);
+            Directory.CreateDirectory(picked);
+            window.SetChatFolder(picked);
+            var chat = (Project?)typeof(MainWindow).GetField("project", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(window);
+            var chip = (Button)window.FindName("FolderChip");
+            Require(chat?.Root == picked && chip.Content is StackPanel { Children: [TextBlock { Text: var label }, ..] } && label == "agentdeck-smoke-" + name,
+                $"Choosing {name} switches the chat's folder and its chip");
+        }
         var answerBubble = (Border)((FrameworkElement)answer.Parent).Parent;
         double smallBubble = 0, smallScale = 0;
         foreach (var width in new[] { 960d, 1100d, 1320d, 1920d, 2560d, 3440d, 960d })
@@ -415,7 +426,7 @@ internal static class WorkspaceUiChecks
             Layout(width);
             var monitor = (FrameworkElement)window.FindName("MonitorPanel");
             Require(monitor.TranslatePoint(new Point(monitor.ActualWidth, 0), root).X <= width + 1, $"Opening Files keeps the workspace inside {width} DIP");
-            foreach (var name in new[] { "RunButton", "ModeChip", "FolderChip", "MoreChip" })
+            foreach (var name in new[] { "RunButton", "ModeChip", "EffortChip", "FolderChip", "MoreChip" })
             {
                 var control = (FrameworkElement)window.FindName(name);
                 Require(control.TranslatePoint(new Point(control.ActualWidth, 0), root).X <= monitor.TranslatePoint(new Point(), root).X,

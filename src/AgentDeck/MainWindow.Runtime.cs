@@ -246,7 +246,15 @@ public partial class MainWindow
         prompt = routed.Prompt;
         if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
         if (!AskForFolder(prompt)) return;
-        project = this.project ?? project; // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
+        project = this.project ?? project;
+        // Like Grok and Jarvis: small talk is answered at once with no model, and every task gets a line the moment you send it.
+        if (answerPrompt is null && !routineRunning && draft.Count == 0 && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName) is { } quick)
+        {
+            AddEntry(new Entry("You", typed, [])); AddEntry(new Entry("AgentDeck", quick, []));
+            Prompt.Clear();
+            return;
+        }
+        ComposerStatus.Text = QuickReplies.Ack(prompt); // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
         Attachment[] sent = answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(prompt, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
@@ -372,6 +380,13 @@ public partial class MainWindow
                         DelegationChain.LocalOnlyRun.Value = true;
                     }
                     // Capability routing selects an eligible worker directly; no automatic text-only handoff.
+                }
+                else
+                {
+                    // Not in a Smart mode: still size the model to the task (or to the chosen effort) instead of every chat starting on the largest one.
+                    var (tier, _, mechanical) = Smart.Heuristic(prompt);
+                    var size = Smart.Decide(settings, tier, "rules", mechanical, stageFloor: false);
+                    ClaudeClient.Model.Value ??= size.ClaudeModel; CodexClient.Model.Value ??= size.CodexModel; CodexClient.Effort.Value ??= size.CodexEffort;
                 }
                 Smart.Current.Value = plan;
                 route = Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now);

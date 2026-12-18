@@ -72,7 +72,24 @@ internal static class JarvisChecks
             "World Monitor is off by default, opens as a HUD panel on its loopback port, and Jarvis queries it through the key-free worldmonitor MCP");
         Require(System.Text.Json.JsonSerializer.Serialize(JarvisCalendar.SampleAsync(default).GetAwaiter().GetResult()).Contains("Composio"),
             "Calendar syncs Google Calendar through Composio, with a clear note to connect it when it isn't");
-        Require(MainWindow.Acknowledge("what's on my calendar") == "One moment, let me check." && MainWindow.Acknowledge("open the Compr repo") == "On it.", "Jarvis answers right away while the run works");
+        Require(MainWindow.Acknowledge("what's on my calendar").Length > 0 && MainWindow.Acknowledge("open the Compr repo") != MainWindow.Acknowledge("open the Compr repo"), "Jarvis answers right away while the run works, never the same line twice running");
+        var acks = typeof(QuickReplies).GetField("Acks", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null) as (System.Text.RegularExpressions.Regex, string[])[];
+        var general = (string[])typeof(QuickReplies).GetField("General", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        Require(acks!.Sum(a => a.Item2.Length) + general.Length >= 100, "Jarvis has at least 100 quick lines");
+        var noon = new DateTimeOffset(2026, 12, 17, 12, 5, 0, TimeSpan.Zero);
+        Require(QuickReplies.Answer("Hey Jarvis, how are you?", noon) is { } fine && fine.Length > 0 && QuickReplies.Answer("what time is it", noon) == "It's 12:05 PM, sir."
+            && QuickReplies.Answer("search my gmail for the Patel contract", noon) is null && QuickReplies.Answer("how are you handling the deploy", noon) is null,
+            "Small talk is answered instantly; real tasks still go to a model");
+        Require(QuickReplies.Ack("search my gmail for invoices").Contains("mail", StringComparison.OrdinalIgnoreCase) || QuickReplies.Ack("search my gmail for invoices").Contains("inbox", StringComparison.OrdinalIgnoreCase),
+            "The quick line matches what you asked for");
+        Require(MainWindow.ConnectGitPhrase().IsMatch("connect to git") && MainWindow.ConnectGitPhrase().IsMatch("Connect this chat to GitHub.") && MainWindow.ConnectGitPhrase().IsMatch("link my repo to github")
+            && !MainWindow.ConnectGitPhrase().IsMatch("connect to git and push the fix"), "\"connect to git\" in chat connects without a model; longer tasks still run");
+        var low = Smart.Decide(new Settings(Effort: "Low"), Tier.Heavy, "rules", false, stageFloor: false);
+        var auto = Smart.Decide(new Settings(), Tier.Light, "rules", false, stageFloor: false);
+        var max = Smart.Decide(new Settings(Effort: "Max"), Tier.Light, "rules", false, stageFloor: false);
+        Require(low.CodexModel == "gpt-6-luna" && low.CodexEffort == "low" && auto.CodexModel == "gpt-6-luna" && max.CodexModel == "gpt-6.3-astra" && max.CodexEffort == "xhigh" && max.ClaudeModel == "opus"
+            && Smart.Agents(new Settings(Effort: "Max"), 2) == 4 && Smart.Agents(new Settings(), 2) == 2,
+            "Effort picks model size, thinking depth and agent count; Auto keeps a light task off the largest Codex model");
         Require(new Settings() is { JarvisClip: "", JarvisClipText: "" } && Source("MainWindow.Voices.cs").Contains("settings.JarvisClip"), "Voice cloning is off until a clip is chosen");
 
         // Big voices (Fish Audio, Higgs Audio): their WAV comes back as Kokoro-shaped PCM, and the installer stays pinned and local.

@@ -52,6 +52,7 @@ public partial class MainWindow
     {
         var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (detail.Length > 32000) return false;
+        if (settings.BypassPermissions) return true; // Bypass permissions: no approval cards at all
         // In the task's own chat the request is a card in the conversation (an editable draft for an email or text), like Grok's;
         // anywhere else it stays a dialog so it is never missed.
         if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return ReviewInline(title, prompt, args, detail, ct);

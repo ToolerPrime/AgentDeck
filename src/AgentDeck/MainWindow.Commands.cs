@@ -149,6 +149,7 @@ public partial class MainWindow
     // Returns true when the prompt was a command and nothing should be sent to an agent.
     internal bool RunCommand(string prompt)
     {
+        if (ConnectGitPhrase().IsMatch(prompt.Trim())) { Prompt.Clear(); _ = ConnectGitFromChatAsync(prompt.Trim()); return true; }
         var name = prompt.Split(' ', 2)[0].ToLowerInvariant();
         var rest = prompt.Length > name.Length ? prompt[name.Length..].Trim() : "";
         if (Commands.All(c => c.Name != name)) return false;
@@ -308,5 +309,25 @@ public partial class MainWindow
         Note("Finished and archived. The summary stays available to the next chat here.");
         Log($"Archived chat in {project.Name}");
         Notify(NotifyEvent.Finished, $"{project.Name}: task finished and archived");
+    }
+
+    // "connect to git", "connect this to github", "link my repo": answered by AgentDeck at once, no model call.
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(please\s+)?(connect|link|hook up|sync)\s+(this|it|me|my|the)?\s*(chat|folder|project|repo|repository)?\s*(up\s+)?(to|with)?\s*(git|github)(\s+(repo|repository))?\s*[.!]?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    internal static partial System.Text.RegularExpressions.Regex ConnectGitPhrase();
+
+    private async Task ConnectGitFromChatAsync(string typed)
+    {
+        AddEntry(new Entry("You", typed, []));
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var (link, note) = await ConnectChatGitAsync(cts.Token);
+            if (link is not null) { var state = await GitHubSync.State(link, cts.Token); note += " " + state.Summary; }
+            AddEntry(new Entry("AgentDeck", note, []));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException or UnauthorizedAccessException)
+        {
+            AddEntry(new Entry("AgentDeck", "Could not connect to GitHub: " + ShortError(ex), []));
+        }
     }
 }

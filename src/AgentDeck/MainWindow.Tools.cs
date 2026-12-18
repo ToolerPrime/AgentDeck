@@ -184,7 +184,9 @@ public partial class MainWindow
                 }
                 case "github_status" or "github_sync":
                 {
-                    var link = session.Repository ?? throw new InvalidOperationException("Link this chat to a repository in the GitHub panel first, then start a new task.");
+                    // Nothing linked yet: connect the chat's own folder now instead of sending the user to the GitHub panel.
+                    var link = session.Repository ?? ChatRepository;
+                    if (link is null) { var (found, note) = await ConnectChatGitAsync(ct); link = found ?? throw new InvalidOperationException(note); }
                     if (ChatRepository != link) throw new UnauthorizedAccessException("The repository or account changed. Start a new task before syncing.");
                     if (link.Folder != session.Root) throw new UnauthorizedAccessException("This task is outside the linked repository.");
                     if (name == "github_status") return JsonSerializer.Serialize(await GitHubSync.State(link, ct));

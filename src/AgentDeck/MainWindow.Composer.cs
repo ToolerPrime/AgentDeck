@@ -58,6 +58,8 @@ public partial class MainWindow
         ModelChip.Visibility = plain ? Visibility.Collapsed : Visibility.Visible;
         if (!plain) ModelChip.Content = Chip(ModelOptions(ProviderOfChoice(pick)).FirstOrDefault(o => o.Choice == pick)?.Label ?? pick.Split(" · ")[^1]);
         ModeChip.Content = Chip(RunMode.SelectedItem as string ?? "Ask");
+        EffortChip.Content = Chip((settings.Effort == "Auto" ? "Auto effort" : settings.Effort + " effort") + (settings.BypassPermissions ? " · Bypass" : ""));
+        EffortChip.Foreground = (Brush)FindResource(settings.BypassPermissions ? "Text" : "Muted");
         FolderChip.Content = Chip(project?.Root is { } root ? System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(root)).Length > 0 ? System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(root)) : root : "No folder");
     }
 
@@ -83,6 +85,30 @@ public partial class MainWindow
     }
 
     private void PickMode(object sender, RoutedEventArgs e) => ChipMenu(ModeChip, RunMode);
+
+    private void PickEffort(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = EffortChip, Placement = System.Windows.Controls.Primitives.PlacementMode.Top, VerticalOffset = -6 };
+        foreach (var (level, hint) in new[] { ("Auto", "Sized to each task"), ("Low", "Fastest: small models, one agent"), ("Medium", "Mid models, two agents"),
+            ("High", "Largest models, three agents"), ("Max", "Largest models, deepest thinking, four agents") })
+        {
+            var item = new MenuItem { Header = level, InputGestureText = hint, IsChecked = settings.Effort == level };
+            item.Click += (_, _) => SaveComposerSetting(settings with { Effort = level });
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        var bypass = new MenuItem { Header = "Bypass permissions", InputGestureText = "No approval cards", IsCheckable = true, IsChecked = settings.BypassPermissions };
+        bypass.Click += (_, _) => SaveComposerSetting(settings with { BypassPermissions = bypass.IsChecked });
+        menu.Items.Add(bypass);
+        menu.IsOpen = true;
+    }
+
+    private void SaveComposerSetting(Settings next)
+    {
+        settings = next;
+        store.Save("settings", settings);
+        RefreshChips();
+    }
 
     private void MoreOptions(object sender, RoutedEventArgs e)
     {

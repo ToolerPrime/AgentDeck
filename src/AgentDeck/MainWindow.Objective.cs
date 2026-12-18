@@ -89,7 +89,7 @@ public partial class MainWindow
                 var engine = new ObjectiveWorkflow(providers, snapshot.Mode,
                     (agent, prompt, schema, ct) => Coordinator.ExecuteAsync(agent, agent == Agent.Ollama ? model : null,
                         "Objective", prompt, [], schema, Workspace, _ => { }, RecordAssignment, ct),
-                    Save, usage.ToArray(), Math.Clamp(snapshot.ObjectiveConcurrency, 1, 3),
+                    Save, usage.ToArray(), Smart.Agents(snapshot, Math.Clamp(snapshot.ObjectiveConcurrency, 1, 3)),
                     priorEvents: context is null ? [] : previous?.Events);
                 try { await engine.RunAsync(current, cancellation.Token); }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
