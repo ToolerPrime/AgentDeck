@@ -4,10 +4,12 @@ namespace AgentDeck;
 
 // Chrome DevTools MCP in --autoConnect mode: agents attach to the user's running Chrome (remote debugging on at
 // chrome://inspect/#remote-debugging) and Chrome asks for permission on each connection. Off unless Settings turns it on.
+// AgentDeck's own Browser tab is never offered as raw DevTools: a debugging port reaches every tab, so agents drive it only
+// through AgentDeck's managed browser tools, which keep each task in its own tab and pass WorkspaceSession.CallAsync.
 internal static class BrowserTool
 {
     public static bool Enabled { get; set; }
-    // Control: agents drive the in-app browser through its local debugging port instead of the user's Chrome.
+    // Control: agents drive the in-app browser through AgentDeck's managed tools. It never adds a raw DevTools server.
     public static bool Control { get; set; }
     public static bool Active => Enabled || Control;
     public const string Server = "agentdeck_chrome";
@@ -33,20 +35,22 @@ internal static class BrowserTool
         }
     }
 
-    internal static bool AttachChrome => WorkspaceSession.Current.Value is { } session ? session.Needs.Target == ToolTarget.PersonalBrowser && Enabled : Active;
+    // The person's own Chrome only: with the Chrome switch on, for a task that asked for their browser, and never for a read-only agent
+    // (the DevTools server's tools do not pass the read-only floor in WorkspaceSession.CallAsync).
+    internal static bool AttachChrome => WorkspaceSession.Current.Value is { } session
+        ? Enabled && session.Needs.Target == ToolTarget.PersonalBrowser && session.IsReadOnly?.Invoke() != true
+        : Enabled;
     internal static bool IncludeConnectors => WorkspaceSession.Current.Value?.Needs.Connector != false;
-    private static bool Embedded => Control && WorkspaceSession.Current.Value?.Needs.Target != ToolTarget.PersonalBrowser;
-    private static string Arg => Embedded ? "--browserUrl=" + BrowserDriver.Url : "--autoConnect";
-    private static string Env => Embedded ? ",\"env\":{\"AGENTDECK_BROWSER_URL\":\"" + BrowserDriver.Url + "\"}" : "";
+    private const string Arg = "--autoConnect";
 
     private static string ClaudeChrome => !AttachChrome ? ""
         : Proxy is { } proxy
-            ? ",\"" + Server + "\":{\"command\":" + System.Text.Json.JsonSerializer.Serialize(proxy) + ",\"args\":[\"--browser-proxy\"]" + Env + "}"
+            ? ",\"" + Server + "\":{\"command\":" + System.Text.Json.JsonSerializer.Serialize(proxy) + ",\"args\":[\"--browser-proxy\"]}"
             : ",\"" + Server + "\":{\"command\":\"cmd\",\"args\":[\"/c\",\"npx\",\"-y\",\"" + Package + "\",\"" + Arg + "\"]}";
 
     private static string CodexChrome => !AttachChrome ? ""
         : Proxy is { } proxy
-            ? ", " + Server + " = { command = " + System.Text.Json.JsonSerializer.Serialize(proxy) + ", args = [\"--browser-proxy\"], startup_timeout_sec = 60" + (Embedded ? ", env = { AGENTDECK_BROWSER_URL = \"" + BrowserDriver.Url + "\" }" : "") + " }"
+            ? ", " + Server + " = { command = " + System.Text.Json.JsonSerializer.Serialize(proxy) + ", args = [\"--browser-proxy\"], startup_timeout_sec = 60 }"
             : ", " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"" + Arg + "\"], startup_timeout_sec = 60 }";
 
     // Gods Eye View's own MCP server, for tasks about the live globe. AgentDeck launches agents with only the servers it names, so it is named here.

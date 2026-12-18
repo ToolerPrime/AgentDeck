@@ -383,11 +383,11 @@ public partial class MainWindow
         catch (System.ComponentModel.Win32Exception) { return "git is not installed or not on PATH."; }
     }
 
-    // One environment for every WebView2 in the app (they must agree on options). With agent control on it opens the local debugging port
-    // that Codex and Claude Code reach through chrome-devtools-mcp.
+    // One environment for every WebView2 in the app (they must agree on options). It never opens a remote debugging port: a port reaches every
+    // task's tab and any local process, so agents drive tabs only through AgentDeck's managed browser tools (CoreWebView2 calls, per-task tabs).
     private Task<CoreWebView2Environment>? webEnvironment;
     private Task<CoreWebView2Environment> WebEnvironment() => webEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"),
-        new CoreWebView2EnvironmentOptions(BrowserDriver.Control ? $"--remote-debugging-port={BrowserDriver.Port}" : ""));
+        new CoreWebView2EnvironmentOptions(BrowserDriver.EnvironmentArguments));
 
     // Tool calls from agents (DeckTools): they run in the visible Terminal and Browser tabs.
     private async Task<string> AgentTool(string name, System.Text.Json.Nodes.JsonObject args, CancellationToken ct = default)

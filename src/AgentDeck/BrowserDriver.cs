@@ -8,14 +8,14 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace AgentDeck;
 
-// Lets agents drive the in-app browser tab. Local models call these tools directly (LocalBrowser); Codex and Claude Code reach the same
-// tab through chrome-devtools-mcp on the WebView2 debugging port (BrowserTool). Off unless Settings turns on "Let agents control the browser".
+// Lets agents drive the in-app browser tab. Local models call these tools directly (LocalBrowser); Codex and Claude Code use AgentDeck's own
+// browser tools over MCP (DeckTools), which run in the asking task's tab. Off unless Settings turns on "Let agents control the browser".
 internal static class BrowserDriver
 {
     public static bool Control { get; set; }
-    public const int Port = 9333;
+    /// <summary>Browser arguments for the app's one WebView2 environment. Empty on purpose: no remote debugging port, whatever Control says.</summary>
+    internal const string EnvironmentArguments = "";
     public static string DataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
-    public static string Url => $"http://127.0.0.1:{Port}";
 
     // Set by the main window: returns the live in-app browser, opening the tab and starting WebView2 if needed.
     public static Func<Task<WebView2>>? Open { get; set; }

@@ -15,7 +15,7 @@ internal static class BrowserProxy
     static readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> Waiting = new();
     static int counter;
 
-    // Default attaches to the user's own Chrome. AGENTDECK_BROWSER_URL points it at any Chrome started with a debugging port instead (the in-app browser, or a test profile).
+    // Default attaches to the user's own Chrome. AGENTDECK_BROWSER_URL points it at any Chrome started with a debugging port instead (a separate test profile; AgentDeck never sets it for its own Browser tab).
     static string Connect => Environment.GetEnvironmentVariable("AGENTDECK_BROWSER_URL") is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsLoopback
         ? "--browserUrl " + u.GetLeftPart(UriPartial.Authority) : "--autoConnect";
 
