@@ -38,6 +38,7 @@ internal static class SchedulerChecks
         await ReplaceAndPinAsync(ct);
         await LiveControlsAsync(ct);
         await PlanShapeAsync(ct);
+        await CallLimitAsync(ct);
     }
 
     // Two local models share one governor slot; cloud agents run beside them. Local work never overlaps, cloud work does.
@@ -72,6 +73,18 @@ internal static class SchedulerChecks
             "Work spreads across providers and each task records when it ran");
         Check(observed.Count == 5 && observed.All(o => o.EndsWith(":True")), "Every finished task reports its outcome for routing history");
         Check(run.Steps.First(s => s.Task.Id == "e").Task.Result!.Contains("by"), "The dependent task waited for all four prerequisites");
+    }
+
+    // A task that uses tools may need far longer than a text answer, so it can bring its own time limit.
+    private static async Task CallLimitAsync(CancellationToken ct)
+    {
+        var options = new ObjectiveOptions(
+            Run: Fake(Plan(("download", "routine", []), ("text", "routine", [])), async (_, task, token) => { await Task.Delay(900, token); return new AgentResult(task, 10, 5); }),
+            Limit: (_, step) => step?.Task.Id == "download" ? TimeSpan.FromSeconds(30) : null);
+        var run = await new ObjectiveWorkflow(All, "Automatic balanced", (_, _, _, _) => throw new InvalidOperationException(), _ => { }, [], 4, TimeSpan.FromMilliseconds(300), options: options)
+            .RunAsync(new ObjectiveRun("limit", "Two steps.", [], []), ct);
+        Check(run.Steps.First(s => s.Task.Id == "download").Task.Status == "Done" && run.Steps.First(s => s.Task.Id == "text").Task.Status == "Failed",
+            "A task with its own time limit outlives the default one, and other tasks still time out");
     }
 
     // A model that cannot do the work is replaced; routing history can rule a provider out; the user's pick wins anyway.

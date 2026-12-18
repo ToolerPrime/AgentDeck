@@ -72,6 +72,7 @@ internal static class GeneralWorkspaceChecks
                 });
             Check(downloadCalls.SequenceEqual(["nexus_download"]) && downloaded.Text.Contains("downloaded"), "The local tool loop executes the download tool through the broker");
         }
+        await RepeatsAsync(needs with { Browser = true, Terminal = true, Edits = false, Routines = true });
         using (var unexecuted = new WorkspaceSession { Needs = TaskNeeds.Analyze("Create a routine every hour", null, false), Invoke = (_, _, _) => Task.FromResult("not reached") })
         {
             WorkspaceSession.Current.Value = unexecuted;
@@ -120,6 +121,48 @@ internal static class GeneralWorkspaceChecks
         foreach (var ask in new[] { "make an image of a red boat", "use codex's image gen skill to make a mascot", "draw me a cat", "design a poster for my yard sale" })
             Check(TaskNeeds.Analyze(ask, null, false).ImageGeneration, $"An image request gets the image tool: {ask}");
         Check(!TaskNeeds.Analyze("add a wallpaper picker file to the app code", null, false).ImageGeneration && !TaskNeeds.Analyze("draw a conclusion from this", null, false).ImageGeneration, "Coding and ordinary wording do not trigger image generation");
+    }
+
+    /// <summary>The local tool loop stops a model going in circles without refusing steps that recur while the task moves on.</summary>
+    private static async Task RepeatsAsync(TaskNeeds needs)
+    {
+        // Runs the scripted calls through the real loop. reply gets the tool name and how many times that tool has run.
+        async Task<(List<string> Ran, string Seen)> Drive(string script, Func<string, int, string> reply)
+        {
+            var ran = new List<string>(); var seen = ""; var next = 0; var plan = script.Split(' ');
+            WorkspaceSession session = null!;
+            session = new WorkspaceSession { Needs = needs, Root = "C:/fixture", Invoke = (name, _, _) =>
+            {
+                ran.Add(name);
+                var text = reply(name, ran.Count(r => r == name));
+                if (name == "browser_screenshot") { session.CapturedImage = Path.Combine(Path.GetTempPath(), "agentdeck-shot-" + Guid.NewGuid().ToString("N") + ".png"); File.WriteAllText(session.CapturedImage, text); text = session.CapturedImage; }
+                return Task.FromResult(text);
+            } };
+            using (session)
+            {
+                WorkspaceSession.Current.Value = session;
+                await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Work", [], _ => { }, CancellationToken.None, (_, messages, _, _) =>
+                {
+                    seen = JsonSerializer.Serialize(messages);
+                    var json = next < plan.Length ? "{\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"" + plan[next++] + "\",\"arguments\":{}}}]}" : """{"content":"Finished."}""";
+                    return Task.FromResult((JsonDocument.Parse(json).RootElement.Clone(), (int?)1, (int?)1));
+                });
+            }
+            return (ran, seen);
+        }
+        const string refused = "brings nothing new";
+
+        var paging = await Drive("browser_read browser_click browser_read browser_click browser_read browser_click browser_read", (name, n) => name == "browser_read" ? "page " + n : "Clicked Next");
+        Check(paging.Ran.Count == 7 && !paging.Seen.Contains(refused), "Clicking Next and reading the new page can go on past the third identical call");
+        var turns = await Drive("browser_click browser_open browser_click browser_open browser_click browser_open", (name, _) => name);
+        Check(turns.Ran.Count == 4 && turns.Seen.Contains(refused), "Two actions taking turns with nothing new are refused before a third round runs");
+        var waiting = await Drive("terminal_read terminal_read terminal_read terminal_read", (_, n) => n < 4 ? "building" : "BUILD_DONE");
+        Check(waiting.Ran.Count == 4 && waiting.Seen.Contains(refused) && waiting.Seen.Contains("BUILD_DONE"), "Waiting on a slow command is flagged as a repeat but still sees it finish");
+        Check((await Drive("terminal_run terminal_run terminal_run", (_, n) => "took " + n + " ms")).Ran.Count == 2, "A command repeated with nothing else in between stops at two, even when its output differs");
+        Check((await Drive("routine_create routine_list routine_create routine_list routine_create", (name, n) => name + n)).Ran.Count(r => r == "routine_create") == 2, "A tool that makes something never runs a third identical time");
+        var still = await Drive("browser_screenshot browser_screenshot browser_screenshot", (_, _) => "same picture");
+        Check(still.Seen.Contains(refused), "An unchanged screen counts as a repeat although every screenshot has a new file name");
+        Check(!(await Drive("browser_screenshot browser_screenshot browser_screenshot", (_, n) => "picture " + n)).Seen.Contains(refused), "A changing screen can be looked at again");
     }
 
     public static async Task UiAsync(string folder)

@@ -62,6 +62,12 @@ internal static class BrowserControlChecks
         }
         var spun = LocalBrowser.RunAsync(model, "spin", _ => { }, Path.GetTempPath(), CancellationToken.None, SpinChat, (_, _, _) => { spins++; return Task.FromResult("same"); }).GetAwaiter().GetResult();
         Require(spun.Text.Contains("repeated") && spins == 3, "Browser loop stops when the same action keeps returning the same result");
+
+        // The same click is fine again once the page has shown something new.
+        script = new Queue<string>(["click", "read_page", "click", "read_page", "click", "read_page", "done"]);
+        var page = 0;
+        var paged = LocalBrowser.RunAsync(model, "page", _ => { }, Path.GetTempPath(), CancellationToken.None, Chat, (name, _, _) => Task.FromResult(name == "read_page" ? "page " + page++ : "Clicked")).GetAwaiter().GetResult();
+        Require(page == 3 && !paged.Text.Contains("repeated"), "Browser loop keeps going when the same click leads to new pages");
         BrowserDriver.Control = false; BrowserDriver.Open = null;
 
         // Team projects: two PCs each write their own file in the shared folder and merge the other's by time, without duplicates.

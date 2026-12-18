@@ -42,7 +42,8 @@ internal sealed record ObjectiveOptions(
     Action<ObjectiveProvider, ObjectiveStep, string?, long, int>? Observed = null, // provider, step, error, elapsed ms, tokens
     string? Planner = null, string? PlanGuidance = null, bool Manual = false,
     int MaxCalls = ObjectiveWorkflow.MaxCalls, int MaxTokens = ObjectiveWorkflow.MaxReportedTokens, int MaxCloudCalls = int.MaxValue,
-    RunLeadership? Leadership = null, Action<RouteDecision>? Decided = null); // Decided: every routing decision, for the Flight Recorder
+    RunLeadership? Leadership = null, Action<RouteDecision>? Decided = null, // Decided: every routing decision, for the Flight Recorder
+    Func<ObjectiveProvider, ObjectiveStep?, TimeSpan?>? Limit = null); // this call's own time limit; null keeps the run's default
 
 internal sealed partial class ObjectiveWorkflow(
     ObjectiveProvider[] providers, string mode, ObjectiveDispatch dispatch,
@@ -643,7 +644,7 @@ internal sealed partial class ObjectiveWorkflow(
         // The lease wait is not part of the call's timeout: queued work waits for the PC, it does not fail.
         using var lease = opts.Lease is null ? null : await opts.Lease(provider, ct);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(callTimeout ?? TimeSpan.FromMinutes(2));
+        deadline.CancelAfter(opts.Limit?.Invoke(provider, step) ?? callTimeout ?? TimeSpan.FromMinutes(2));
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         try
         {

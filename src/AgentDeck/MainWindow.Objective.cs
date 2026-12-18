@@ -180,9 +180,9 @@ public partial class MainWindow
             if (context is not null) store.Save(RunLeadershipKey(current.Id), policy);
             if (context is not null && previous is not null)
                 store.Save($"objective-run:{previous.Id}", previous);
-            // Code tasks get a worktree each, so a run that edits can take much longer than a text one.
             var code = owner.Root is { } folder && (Directory.Exists(Path.Combine(folder, ".git")) || File.Exists(Path.Combine(folder, ".git")));
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(code ? 90 : 30));
+            // One download or browser task may take 30 minutes (RunLimit), so the run around it needs longer. Calls, tokens and cloud calls are capped separately.
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(90));
             objectiveStops[owner.Id] = cancellation;
             BeginRun(owner, entries, cancellation, true);
             ProjectsList.IsEnabled = false;
@@ -227,6 +227,7 @@ public partial class MainWindow
                 var options = new ObjectiveOptions(
                     Run: (provider, step, prompt, schema, ct) => RunObjectiveStepAsync(owner, current.Id, code, provider, step, prompt, schema, codeSteps, ct),
                     Lease: LeaseFor,
+                    Limit: (provider, step) => ObjectiveCallLimit(code, provider, step),
                     Bias: (provider, role) =>
                     {
                         var (executor, capability, now) = (RouteStats.Key(provider.Agent, provider.Model), SwarmCapability(role), DateTimeOffset.Now);
@@ -320,9 +321,7 @@ public partial class MainWindow
     /// shortcut: parallel local browser tasks share the one Browser tab; serialize browser tools here if they collide.</summary>
     internal WorkspaceSession? ObjectiveToolSession(Project owner, bool code, ObjectiveProvider provider, ObjectiveStep? step, object? schema, string goal, CancellationToken ct)
     {
-        if (code || step is null || schema is not null || provider is not { Agent: Agent.Ollama, Model: not null } || WorkspaceSession.Current.Value is not null) return null;
-        var needs = TaskNeeds.Analyze($"{step.Task.Title}\n{step.Task.Objective}", null, false);
-        if (!needs.Tools) return null;
+        if (schema is not null || WorkspaceSession.Current.Value is not null || ObjectiveToolNeeds(code, provider, step) is not { } needs) return null;
         var agent = agentProfiles.FirstOrDefault(a => a.Id == provider.AgentId);
         var settings = Effective();
         WorkspaceSession session = null!;
@@ -335,6 +334,14 @@ public partial class MainWindow
         };
         return session;
     }
+
+    /// <summary>What a local model needs tools for on this team task, or null when it works from text alone.</summary>
+    private static TaskNeeds? ObjectiveToolNeeds(bool code, ObjectiveProvider provider, ObjectiveStep? step) =>
+        !code && step is not null && provider is { Agent: Agent.Ollama, Model: not null } && TaskNeeds.Analyze($"{step.Task.Title}\n{step.Task.Objective}", null, false) is { Tools: true } needs ? needs : null;
+
+    /// <summary>A local tool task gets the time a normal chat gives the same work, because downloads and approval cards count against it.</summary>
+    internal static TimeSpan? ObjectiveCallLimit(bool code, ObjectiveProvider provider, ObjectiveStep? step) =>
+        ObjectiveToolNeeds(code, provider, step) is { } needs ? RunLimit(false, needs) : null;
 
     private static readonly JsonElement EditSchema = JsonDocument.Parse("""
         {"type":"object","properties":{"summary":{"type":"string"},"files":{"type":"array","items":{"type":"object","properties":{

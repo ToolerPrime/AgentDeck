@@ -166,6 +166,8 @@ internal static class WorkspaceUiChecks
         Require(Open(Local("worker"), Step("Summarize", "List the three main points in a short paragraph")) is null, "A text task stays text even when the objective mentions a download");
         Require(Open(Local("worker"), download, code: true) is null && Open(Local("worker"), download, schema: "{}") is null && Open(new(Agent.Codex, "Codex"), download) is null,
             "Code runs, structured replies and cloud workers get no local tool session");
+        Require(MainWindow.ObjectiveCallLimit(false, Local("worker"), download) == TimeSpan.FromMinutes(30) && MainWindow.ObjectiveCallLimit(false, Local("worker"), Step("Read", "Read the project files")) == TimeSpan.FromMinutes(8)
+            && MainWindow.ObjectiveCallLimit(false, Local("worker"), null) is null && MainWindow.ObjectiveCallLimit(true, Local("worker"), download) is null, "A local tool task gets the same time a normal chat gives it; other team calls keep the default");
         window.Close();
     }
 

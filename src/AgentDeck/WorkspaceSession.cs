@@ -145,6 +145,32 @@ internal static class ToolAudit
     }
 }
 
+/// <summary>Spots a local model going in circles: one step over and over, or two steps taking turns. What counts is whether anything
+/// new came back, so the same click or read is fine again after the page changed.</summary>
+internal sealed class RepeatGuard
+{
+    public const string Refusal = "Error: you already ran this exact call and repeating it brings nothing new. Use what it returned, try a different step, or give the user your answer.";
+    private readonly HashSet<(string Call, string Result)> seen = [];
+    private readonly HashSet<string> stale = [];
+    private readonly Dictionary<string, int> runs = [];
+    /// <summary>The call last returned something already seen, and nothing new has come back from any call since.</summary>
+    public bool Stale(string call) => stale.Contains(call);
+    /// <summary>How often the call ran since a different call last brought something new.</summary>
+    public int Runs(string call) => runs.GetValueOrDefault(call);
+    /// <summary>Records a finished call; false when its result was already seen.</summary>
+    public bool Ran(string call, string result)
+    {
+        var fresh = seen.Add((call, result));
+        var mine = Runs(call) + 1;
+        if (fresh) { stale.Clear(); runs.Clear(); } else stale.Add(call);
+        runs[call] = mine;
+        return fresh;
+    }
+    /// <summary>Steps that work a page, app or terminal may recur between other steps. Everything else that is not read-only makes or
+    /// sends something (a routine, an image, a download, a message), so two identical calls per task stay the limit.</summary>
+    public static bool MayRecur(string tool) => tool.StartsWith("browser_", StringComparison.Ordinal) && tool != "browser_download" || tool is "terminal_run" or "computer_action";
+}
+
 internal static class LocalWorkspace
 {
     public const int MaxSteps = 24;
@@ -168,7 +194,8 @@ internal static class LocalWorkspace
             new { role = "user", content = LocalSkills.Augment(prompt), images = encoded }
         };
         var input = 0; var output = 0; var failures = 0; var corrected = false; var nudged = false;
-        var repeats = new Dictionary<string, int>(); // a small model can call the same thing forever; the third identical call is refused
+        var guard = new RepeatGuard(); // a small model can call the same thing forever
+        var total = new Dictionary<string, int>();
         for (var step = 0; step < MaxSteps; step++)
         {
             ct.ThrowIfCancellationRequested();
@@ -204,9 +231,18 @@ internal static class LocalWorkspace
                     var arguments = call.Get("function").Get("arguments");
                     var parsed = JsonNode.Parse(arguments.ValueKind == JsonValueKind.String ? arguments.GetString()! : arguments.GetRawText()) as JsonObject ?? [];
                     var key = name + parsed.ToJsonString();
-                    result = (repeats[key] = repeats.GetValueOrDefault(key) + 1) > 2
-                        ? "Error: this exact call already ran twice with the same result. Use what it returned, try a different step, or give the user your answer."
-                        : await session.CallAsync(name, parsed, ct);
+                    var stuck = guard.Stale(key);
+                    total[key] = total.GetValueOrDefault(key) + 1;
+                    // Reading again is harmless and the only way to see that a slow page or command has finished, so a read is judged by its result.
+                    if (!DeckTools.IsReadOnly(name) && (stuck || guard.Runs(key) >= 2 || total[key] > 2 && !RepeatGuard.MayRecur(name))) result = RepeatGuard.Refusal;
+                    else
+                    {
+                        result = await session.CallAsync(name, parsed, ct);
+                        // A screenshot's reply is a new file name every time; the picture itself shows whether anything changed.
+                        var evidence = name.EndsWith("_screenshot", StringComparison.Ordinal) && session.CapturedImage is { } shot && System.IO.File.Exists(shot)
+                            ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await System.IO.File.ReadAllBytesAsync(shot, ct))) : result;
+                        if (!guard.Ran(key, evidence) && stuck) result = RepeatGuard.Refusal;
+                    }
                     if (result.StartsWith("Error:", StringComparison.Ordinal)) failures++; else failures = 0;
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException or UnauthorizedAccessException or ArgumentException) { result = "Error: " + TextSafety.Clean(ex.Message); failures++; }
