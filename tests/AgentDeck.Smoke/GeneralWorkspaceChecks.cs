@@ -53,6 +53,25 @@ internal static class GeneralWorkspaceChecks
         try { await session.CallAsync("image_generate", [], CancellationToken.None); Check(false, "scope"); } catch (UnauthorizedAccessException) { Check(true, "A task cannot silently acquire unrelated generation capabilities"); }
         session.Dispose();
         try { await session.CallAsync("file_read", [], CancellationToken.None); Check(false, "stale"); } catch (InvalidOperationException) { Check(true, "Expired model sessions cannot execute later tool calls"); }
+
+        // The local tool loop offers and runs nexus_download for a download task. That a team task gets such a session at all is
+        // checked on a real MainWindow in WorkspaceUiChecks.CheckObjectiveTools.
+        var downloadCalls = new List<string>();
+        using (var download = new WorkspaceSession { Needs = TaskNeeds.Analyze("Download Nexus mod 1187 for Skyrim Special Edition", null, false), Root = "C:/fixture",
+            Invoke = (name, _, _) => { downloadCalls.Add(name); return Task.FromResult("Saved C:/fixture/Downloads/AgentDeck/mod.zip (12 MB, sha256 abc123)"); } })
+        {
+            WorkspaceSession.Current.Value = download;
+            var downloadStep = 0;
+            var downloaded = await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Download the mod", [], _ => { }, CancellationToken.None,
+                (_, _, tools, _) =>
+                {
+                    Check(tools.Any(t => JsonSerializer.Serialize(t).Contains("nexus_download")), "A download task offers a local model the nexus_download tool");
+                    return downloadStep++ == 0
+                        ? Task.FromResult((JsonDocument.Parse("""{"content":"","tool_calls":[{"function":{"name":"nexus_download","arguments":{"mod":"1187"}}}]}""").RootElement.Clone(), (int?)4, (int?)2))
+                        : Task.FromResult((JsonDocument.Parse("""{"content":"The mod was downloaded and verified."}""").RootElement.Clone(), (int?)4, (int?)2));
+                });
+            Check(downloadCalls.SequenceEqual(["nexus_download"]) && downloaded.Text.Contains("downloaded"), "The local tool loop executes the download tool through the broker");
+        }
         using (var unexecuted = new WorkspaceSession { Needs = TaskNeeds.Analyze("Create a routine every hour", null, false), Invoke = (_, _, _) => Task.FromResult("not reached") })
         {
             WorkspaceSession.Current.Value = unexecuted;

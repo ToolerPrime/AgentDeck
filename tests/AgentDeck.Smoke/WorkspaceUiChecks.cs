@@ -33,6 +33,7 @@ internal static class WorkspaceUiChecks
         using var store = new DeckStore(Path.Combine(folder, "test.db"));
         store.Save("settings", new Settings(SetupComplete: true));
         CheckSidebarAndToolbar(store, folder);
+        CheckObjectiveTools(folder);
         if (sidebarOnly)
         {
             app.Shutdown();
@@ -137,6 +138,35 @@ internal static class WorkspaceUiChecks
         CheckGoalAndChat(folder);
         if (liveBrowser) CheckLiveBrowser(folder);
         app.Shutdown();
+    }
+
+    /// <summary>Which team calls give a local model tools, and that the assigned agent's read-only mode still holds there.</summary>
+    private static void CheckObjectiveTools(string folder)
+    {
+        using var store = new DeckStore(Path.Combine(folder, "objective-tools.db"));
+        store.Save("settings", new Settings(SetupComplete: true));
+        store.Save("agents", new List<AgentProfile> { new("reader", "Reader", "Ollama · fixture", Approvals: Approvals.ReadOnly), new("worker", "Worker", "Ollama · fixture") });
+        var window = new MainWindow(store, folder);
+        var owner = new Project("team", "Team", folder, "");
+        ObjectiveStep Step(string title, string objective) => new(new WorkTask("t1", title, objective, "Done", []), ObjectiveRole.Routine);
+        var download = Step("Get the mod", "Download Nexus mod 1187 for Skyrim Special Edition");
+        ObjectiveProvider Local(string id) => new(Agent.Ollama, id, new LocalModel("fixture", ["completion", "tools"]), AgentId: id);
+        // The prompt always repeats the objective, so it names a download even when the task does not.
+        WorkspaceSession? Open(ObjectiveProvider provider, ObjectiveStep? step, bool code = false, object? schema = null) =>
+            window.ObjectiveToolSession(owner, code, provider, step, schema, "Objective: download Nexus mod 1187", CancellationToken.None);
+
+        using (var session = Open(Local("worker"), download))
+            Require(session is { AgentId: "worker", ProjectId: "team" } && session.Allowed.Contains("nexus_download") && session.IsReadOnly!() == false, "A local team worker's download task gets the download tools as its own agent");
+        using (var session = Open(Local("reader"), download))
+        {
+            var refused = session!.CallAsync("nexus_download", [], CancellationToken.None).GetAwaiter().GetResult();
+            Require(refused.Contains("read only"), "A read-only agent working on a team task is refused a download");
+        }
+        Require(Open(Local("worker"), null) is null, "The final write-up of a download objective gets no tools, so it cannot download again");
+        Require(Open(Local("worker"), Step("Summarize", "List the three main points in a short paragraph")) is null, "A text task stays text even when the objective mentions a download");
+        Require(Open(Local("worker"), download, code: true) is null && Open(Local("worker"), download, schema: "{}") is null && Open(new(Agent.Codex, "Codex"), download) is null,
+            "Code runs, structured replies and cloud workers get no local tool session");
+        window.Close();
     }
 
     private static void CheckSidebarAndToolbar(DeckStore store, string folder)

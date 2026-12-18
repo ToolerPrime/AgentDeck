@@ -107,7 +107,7 @@ public partial class MainWindow
             {
                 var workers = new List<ObjectiveProvider>();
                 foreach (var a in team)
-                    if (TryAgentProvider(a, out var p, out var why)) workers.Add(p!);
+                    if (TryAgentProvider(a, out var p, out var why)) workers.Add(p! with { AgentId = a.Id });
                     else leadNotes.Add($"{a.Name} sits out this run: {why}.");
                 if (localOnly) workers = workers.Where(p => !p.Cloud).ToList();
                 if (workers.Count == 0)
@@ -307,8 +307,33 @@ public partial class MainWindow
         if (code && step is { Role: ObjectiveRole.Implementation })
             return await RunCodeStepAsync(owner, runId, provider, step, prompt, codeSteps, ct);
         var ask = provider.Persona is { Length: > 0 } persona ? $"You are {provider.Name}, a specialist agent on this project. {persona}\n\n{prompt}" : prompt;
-        return await Coordinator.ExecuteAsync(provider.Agent, provider.Model, step is null ? "Objective" : $"Objective · {step.Task.Id}",
-            ask, [], schema, Workspace, _ => { }, RecordAssignment, ct);
+        var stage = step is null ? "Objective" : $"Objective · {step.Task.Id}";
+        using var tools = ObjectiveToolSession(owner, code, provider, step, schema, prompt, ct);
+        if (tools is not null) WorkspaceSession.Current.Value = tools; // AsyncLocal: flows only to this call
+        return await Coordinator.ExecuteAsync(provider.Agent, provider.Model, stage, ask, [], schema, Workspace, _ => { }, RecordAssignment, ct);
+    }
+
+    /// <summary>The tool session for a local model working on one team task, or null when the call gets no tools. Without one the
+    /// Coordinator sends a local model to the browse-only loop or plain chat, so it could not download or read files. Only a task
+    /// gets tools: planning, review and synthesis write text, and code runs promise the planner that non-implementation tasks are
+    /// read-only. Needs come from the task itself, because the prompt around it repeats the whole objective and the agent's role.
+    /// shortcut: parallel local browser tasks share the one Browser tab; serialize browser tools here if they collide.</summary>
+    internal WorkspaceSession? ObjectiveToolSession(Project owner, bool code, ObjectiveProvider provider, ObjectiveStep? step, object? schema, string goal, CancellationToken ct)
+    {
+        if (code || step is null || schema is not null || provider is not { Agent: Agent.Ollama, Model: not null } || WorkspaceSession.Current.Value is not null) return null;
+        var needs = TaskNeeds.Analyze($"{step.Task.Title}\n{step.Task.Objective}", null, false);
+        if (!needs.Tools) return null;
+        var agent = agentProfiles.FirstOrDefault(a => a.Id == provider.AgentId);
+        var settings = Effective();
+        WorkspaceSession session = null!;
+        session = new WorkspaceSession
+        {
+            Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = agent?.Connections, Goal = goal, Needs = needs,
+            Permission = settings.PermissionMode, CodeMode = settings.CodeMode, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
+            Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session, title, detail, ask)).Task.Unwrap(),
+            Invoke = (name, args, ict) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session, ict)).Task.Unwrap(),
+        };
+        return session;
     }
 
     private static readonly JsonElement EditSchema = JsonDocument.Parse("""
