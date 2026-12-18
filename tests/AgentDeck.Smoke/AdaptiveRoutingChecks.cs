@@ -13,8 +13,27 @@ internal static class AdaptiveRoutingChecks
     public static async Task RunAsync()
     {
         var before = RouteStats.Current;
-        try { Routing(); LearningGate(); ModelAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
+        try { Routing(); Verification(); LearningGate(); ModelAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
+    }
+
+    // A finished run that nothing confirmed is neither a success nor a blamed failure for tasks that can be checked; plain answers keep counting.
+    private static void Verification()
+    {
+        var now = DateTimeOffset.Now;
+        var stats = new RouteStats([]);
+        for (var i = 0; i < 3; i++) stats.Add(new RouteOutcome(now, "worker", "terminal", true, false, FailureKind.None, 1, null));
+        Check(stats.Count("worker", "terminal", now) == (0, 0) && stats.Unverified("worker", "terminal", now) == 3 && Math.Abs(stats.Score("worker", "terminal", now) - 0.5) < 1e-9, "Unverified tool-task completions stay neutral and are counted apart");
+        stats.Add(new RouteOutcome(now, "worker", "terminal", true, true, FailureKind.None, 1, null));
+        Check(stats.Count("worker", "terminal", now) == (1, 0) && stats.Unverified("worker", "terminal", now) == 3, "A verified tool-task completion counts as a success");
+        for (var i = 0; i < 2; i++) stats.Add(new RouteOutcome(now, "worker", "text", true, false, FailureKind.None, 1, null));
+        Check(stats.Count("worker", "text", now) == (2, 0) && stats.Unverified("worker", "text", now) == 0, "Plain text answers cannot be verified, so they keep counting as before");
+        stats.Add(new RouteOutcome(now, "worker", "download", true, false, FailureKind.None, 1, null));
+        Check(!stats.Rested("worker", "download", now) && stats.Count("worker", "download", now) == (0, 0), "An unverified download is not a success and does not end a rest");
+        stats.Add(new RouteOutcome(now, nameof(Agent.Codex), "terminal", true, false, FailureKind.None, 1, null));
+        Check(stats.Count(nameof(Agent.Codex), "terminal", now) == (1, 0), "A cloud CLI's completion still counts: it works with its own tools, which AgentDeck cannot see");
+        var history = Enumerable.Range(0, 40).Select(i => new RouteOutcome(now.AddMinutes(i), "worker", "files", true, i % 2 == 0, FailureKind.None, 1, null)).ToArray();
+        Check(PolicyGate.Evaluate(RoutePolicy.Default, history, now).HeldOut == 5, "The learning gate leaves unverified tool-task completions out of its held-out results");
     }
 
     // Diagrams, math and live HTML come out of a reply as previews; anything malformed stays as text.
@@ -118,7 +137,7 @@ internal static class AdaptiveRoutingChecks
         Check(ModelAdvisor.Suggest(download, "Download the latest 7-Zip installer", [tools], []) is null, "No suggestion when an installed model already covers the task");
         var plain = TaskNeeds.Analyze("Say hello", null, false);
         Check(TaskNeeds.Analyze("open a morgan wallen song in the browser", null, false).Browser && !plain.Browser
-            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("name == \"browser_run_js\" && scope.Needs.Browser"),
+            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("name is \"browser_run_js\" or \"browser_click\" or \"browser_type\" && scope.Needs.Browser"),
             "Asking for the browser in your own words lets the agent drive it with no permission box");
         var appFolder = Path.GetDirectoryName(RoutingIntentChecks.SourceFile("DeckBox.cs"))!;
         Check(Directory.GetFiles(appFolder, "*.cs").Where(f => !f.EndsWith("DeckBox.cs")).All(f => !System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"(?<![A-Za-z])MessageBox\.Show\(")),
@@ -332,7 +351,7 @@ internal static class AdaptiveRoutingChecks
                 var path = request.ToString().Split(' ')[1];
                 async Task Send(string head, byte[] body) { await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nConnection: close\r\n" + head + "\r\n\r\n"), stop.Token); await stream.WriteAsync(body, stop.Token); }
                 if (path == "/file.bin") await Send($"Content-Type: application/octet-stream\r\nContent-Length: {payload.Length}", payload);
-                else if (path == "/named") await Send($"Content-Type: application/zip\r\nContent-Disposition: attachment; filename=\"..\\\\up\\\\tool.zip\"\r\nContent-Length: {payload.Length}", payload);
+                else if (path == "/named") await Send("Content-Type: application/zip\r\nContent-Disposition: attachment; filename=\"..\\\\up\\\\tool.zip\"\r\nContent-Length: 22", [0x50, 0x4B, 0x05, 0x06, .. new byte[18]]); // an empty zip
                 else if (path == "/login.zip") await Send("Content-Type: text/html", Encoding.ASCII.GetBytes("<!DOCTYPE html><html><body>Sign in</body></html>"));
                 else if (path == "/sneaky.zip") await Send("Content-Type: application/zip", Encoding.ASCII.GetBytes("  <html><body>Error 403</body></html>"));
                 else if (path == "/short.bin") await Send($"Content-Type: application/octet-stream\r\nContent-Length: {payload.Length}", payload[..1000]);

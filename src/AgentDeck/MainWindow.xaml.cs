@@ -26,13 +26,18 @@ public partial class MainWindow : Window
         this.store = store;
         this.data = data;
         settings = store.Load("settings", new Settings());
+        CapabilityProbe.Load(store);
+        CapabilityProbe.Enabled = () => settings.ProbeLocalModels;
+        WebSearch.Configured = () => settings.SearxngUrl;
         // The name used to default to "Trevor Rice", and first-run setup saved it on every PC. Use this Windows account's name instead.
         // ponytail: name heuristic; anyone else named Trevor Rice keeps it.
         if (Environment.UserName is { Length: > 0 } account && (settings.UserName.Length == 0 || settings.UserName == "Trevor Rice" && !account.StartsWith("trev", StringComparison.OrdinalIgnoreCase)))
             settings = settings with { UserName = char.ToUpper(account[0]) + account[1..] };
         BrowserTool.Enabled = settings.BrowserAccess;
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
-        BrowserDriver.Open = OpenBrowserForAgentAsync;
+        BrowserDriver.Open = () => OpenBrowserForAgentAsync();
+        BrowserDriver.Agent = async (name, args, ct) => Vault.Scrub(await AgentTool(name, args, ct), Vault.Secrets(store));
+        BrowserDriver.Hide = text => Vault.Scrub(text, Vault.Secrets(store));
         BrowserDriver.ListTabs = ListBrowserTabs;
         BrowserDriver.SwitchTab = SwitchBrowserTab;
         BrowserTool.VaultEntries = Vault.Load(store).Count;
@@ -61,6 +66,9 @@ public partial class MainWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ApplyAppearance();
+        Log("AgentDeck " + BuildInfo.Describe() + " started"); // the installed build's commit, for checking a deployment
+        var recorder = Flight; // Flight Recorder retention: 30 days, at most 500 runs
+        _ = Task.Run(() => { try { recorder.Prune(TimeSpan.FromDays(30), 500); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } });
         UpdateHealth();
         StartSync();
         // Tour first, then setup, so setup starts from the theme picked in the tour. Skip setup this launch if the tour opened another drawer (Hermes).
@@ -83,8 +91,10 @@ public partial class MainWindow : Window
         }
         project = selected;
         if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
-        if (selected.Agents is { Length: > 0 } members && !members.Contains(ActiveAgent?.Id ?? "") && agentProfiles.FirstOrDefault(a => members.Contains(a.Id)) is { } member)
-            AgentPick.SelectedItem = member.Name;
+        // A project with assigned agents is an orchestration chat: default to smart routing so the orchestrator plans and
+        // delegates to the whole team, rather than addressing one agent.
+        if (selected.Agents is { Length: > 0 } && ActiveAgent?.Id is { } active && !selected.Agents.Contains(active))
+            AgentPick.SelectedItem = SmartRouting;
         ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
         RefreshChips();
@@ -687,7 +697,7 @@ public partial class MainWindow : Window
                 choice.Opacity = chosen ? 1 : 0.45;
                 if (chosen) { choice.BorderBrush = (Brush)FindResource("Mint"); choice.BorderThickness = new Thickness(2); }
             }
-            else if (child is CheckBox or DockPanel) body.Children.Remove(child);
+            else if (child is CheckBox or DockPanel or TextBlock { Tag: "not-sent" }) body.Children.Remove(child);
         }
         if (!body.Children.OfType<Button>().Any(b => b.Opacity == 1))
             body.Children.Add(new TextBlock { Text = "You answered: " + answer, TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 6, 0, 0) }.Themed(TextBlock.ForegroundProperty, "Muted"));
@@ -939,6 +949,8 @@ public partial class MainWindow : Window
             Prompt.Text = asked.Text;
             Submit(this, new RoutedEventArgs());
         }));
+        if (ComfyUi.Read(current) is { } prompts)
+            bar.Children.Add(Tool("M4,20 L5,15 L16,4 L20,8 L9,19 Z M13,7 L17,11", "Edit the prompts and make it again", () => EditImagePrompts(prompts)));
         Button? pin = null;
         void PinIcon() => pin!.Content = Tool("M12,16 V22 M8,3 H16 L15,10 L18,13 H6 L9,10 Z", "", () => { }, current.Pinned).Content;
         pin = Tool("M12,16 V22 M8,3 H16 L15,10 L18,13 H6 L9,10 Z", "Pin or unpin", () =>

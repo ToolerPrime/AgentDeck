@@ -29,6 +29,7 @@ public partial class MainWindow
         ("/delegate", "Give one task to one agent: /delegate codex fix the failing test"),
         ("/switch", "Change who answers in this chat: /switch claude"),
         ("/review", "Have another agent check the last answer: /review gemini"),
+        ("/image", "Write your own positive and negative prompts for ComfyUI"),
         ("/model", "Suggest a local model for what you are doing"),
     ];
 
@@ -177,6 +178,7 @@ public partial class MainWindow
             case "/connectors": ShowConnectors(this, new RoutedEventArgs()); break;
             case "/settings": ShowSettings(this, new RoutedEventArgs()); break;
             case "/routing": ShowRouting(); break;
+            case "/image": EditImagePrompts(new ImagePrompts(rest)); break;
             case "/model":
             {
                 var last = rest.Length > 0 ? rest : entries.LastOrDefault(e => e.Author == "You")?.Text ?? "";

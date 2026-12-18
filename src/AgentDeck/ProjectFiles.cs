@@ -168,6 +168,31 @@ internal static partial class GitWorkspace
         return reviewedCommit;
     }
 
+    /// <summary>Applies one swarm task's commit on top of the integration worktree. A conflict is undone and reported, never left half-applied.</summary>
+    internal static async Task CherryPickAsync(string worktree, string storage, string commit, CancellationToken ct)
+    {
+        var hooks = await Managed(worktree, storage, ct);
+        if (!ObjectId().IsMatch(commit)) throw new InvalidOperationException("That is not a commit id.");
+        try
+        {
+            await RunAsync(worktree, ["-c", "core.hooksPath=" + hooks, "-c", "user.name=AgentDeck", "-c", "user.email=agentdeck@localhost",
+                "cherry-pick", "--no-gpg-sign", commit], ct);
+        }
+        catch (InvalidOperationException)
+        {
+            try { await RunAsync(worktree, ["cherry-pick", "--abort"], ct); } catch (InvalidOperationException) { }
+            throw;
+        }
+    }
+
+    /// <summary>Turns the integrated task commits back into staged changes on the base, so the normal review card keeps them as one commit.</summary>
+    internal static async Task UnstageCommitsAsync(string worktree, string storage, string baseCommit, CancellationToken ct)
+    {
+        await Managed(worktree, storage, ct);
+        if (!ObjectId().IsMatch(baseCommit)) throw new InvalidOperationException("That is not a commit id.");
+        await RunAsync(worktree, ["reset", "--soft", baseCommit], ct);
+    }
+
     /// <summary>Drops uncommitted worker changes. Only valid inside app-managed worktree storage.</summary>
     public static async Task DiscardAsync(string worktree, string storage, CancellationToken ct)
     {

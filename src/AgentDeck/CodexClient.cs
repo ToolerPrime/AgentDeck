@@ -9,6 +9,9 @@ internal sealed class CodexClient : IDisposable
     private readonly ProviderProcess process;
     private int nextId;
     internal Action<JsonElement>? Observe { get; init; }
+    private bool imageRun;
+    /// <summary>Runs on the plan even with purchased credits on the account, stopping while every window is still under 90% (PlanHasRoom), as image runs do.</summary>
+    internal bool PlanFirst { get; init; }
 
     private static readonly string[] Isolation = ["--disable", "shell_tool", "--disable", "hooks",
         "--disable", "apps", "--disable", "plugins", "--disable", "multi_agent",
@@ -92,6 +95,36 @@ internal sealed class CodexClient : IDisposable
         return (canRun, string.Join(" · ", percentages), parsed.ToArray());
     }
 
+    /// <summary>Clear plan quota left. With purchased credits on the account, Codex starts spending them only once the plan runs out, so an image run stops well before that.</summary>
+    internal static bool PlanHasRoom(LimitWindow[] windows) => windows.Length > 0 && windows.All(w => w.UsedPercent < 90);
+
+    /// <summary>One image from Codex's own image tool, on the ChatGPT plan. References are pictures to edit or follow.</summary>
+    public static async Task<byte[]> GenerateImageAsync(string workspace, string prompt, Attachment[] references, CancellationToken ct)
+    {
+        Effort.Value = "low"; UserInput.Value = null; McpApproval.Value = null; // this run only draws: it asks nothing and may approve nothing
+        string? png = null, failure = null;
+        using var codex = new CodexClient(workspace, useTools: false)
+        {
+            imageRun = true,
+            Observe = message =>
+            {
+                var item = message.Get("params").Get("item");
+                if (message.Str("method") != "item/completed" || item.Str("type") != "imageGeneration") return;
+                if (item.Str("result") is { Length: > 0 } data) png = data;
+                else failure = item.Get("failure").ValueKind == JsonValueKind.String ? item.Str("failure") : item.Get("failure").Str("message");
+            }
+        };
+        await codex.InitializeAsync(ct);
+        var said = "";
+        try
+        {
+            said = (await codex.RunAsync("Use the built-in image_gen tool exactly once, then reply with the word done. Do nothing else. " +
+                (references.Length > 0 ? "The attached pictures are the images to edit or use as references. " : "") + "The image to make:\n" + prompt, references, null, _ => { }, ct)).Text;
+        }
+        catch (InvalidOperationException) when (png is not null) { } // the picture is done; only the closing word was lost
+        return Convert.FromBase64String(png ?? throw new InvalidOperationException("Codex did not make an image: " + TextSafety.Clean(failure ?? said)));
+    }
+
     // Set per run by Smart routing; null keeps the old fixed medium effort.
     public static readonly AsyncLocal<string?> Effort = new();
     public static readonly AsyncLocal<string?> Model = new(); // the model picked in the composer; null lets Codex choose
@@ -115,7 +148,7 @@ internal sealed class CodexClient : IDisposable
         Action<string> delta, CancellationToken ct)
     {
         var limits = await GetLimitsAsync(ct);
-        if (!limits.CanRun)
+        if (!limits.CanRun && !((imageRun || PlanFirst) && PlanHasRoom(limits.Windows)))
             throw new InvalidOperationException(limits.Display);
         var started = await RequestAsync("thread/start", (Model.Value ?? Fallback) is { } model
             ? new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only", model }

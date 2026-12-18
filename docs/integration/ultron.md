@@ -70,5 +70,6 @@ In `--ultron-live`, approval cards are denied unless the prompt starts with `+`.
 - `ask_agent` with a real Claude Code or Codex run: neither was available to the test. The hand-off was checked with a stub in place of the other agent.
 - The Inno Setup installer was edited but not built.
 - Setup needs uv. A PC without it gets an error, not an install.
+- The model matters. `deepseek-r1-abliterated:8b` failed two requests that `qwen3.5:9b` completed, because it describes tools instead of calling them.
 - A 9B model sometimes picks an odd tool or words an answer badly. In one run it asked to open a dictionary site to translate "hello".
 - One worker serves every chat, so two Ultron tasks run one after the other.

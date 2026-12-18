@@ -168,6 +168,17 @@ public partial class MainWindow
         ((MenuItem)menu.Items[^1]).Foreground = DangerBrush;
         if (agent.Archived) row.Opacity = 0.55;
         row.ContextMenu = menu;
+        // Drag the agent onto a chat in the sidebar to add it to that project's orchestration team.
+        Point dragFrom = default;
+        row.PreviewMouseLeftButtonDown += (_, e) => dragFrom = e.GetPosition(null);
+        row.PreviewMouseMove += (_, e) =>
+        {
+            if (e.LeftButton != System.Windows.Input.MouseButtonState.Pressed) return;
+            var now = e.GetPosition(null);
+            if (Math.Abs(now.X - dragFrom.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(now.Y - dragFrom.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            DragDrop.DoDragDrop(row, new DataObject("agent-id", agent.Id), DragDropEffects.Copy);
+        };
         return row;
     }
 
@@ -336,6 +347,8 @@ public partial class MainWindow
             throw new InvalidOperationException($"This chat is set to local models only, so {agent.Name} ({agent.Thinker}) was not used. Type /routing auto to allow cloud models again.");
         LocalModel Local(string name) => roster.Models.FirstOrDefault(m => (m.Id == name || m.Name == name || m.Label == name))
             ?? throw new InvalidOperationException($"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
+        if (Thinker.Parse(agent.Thinker) is null)
+            throw new InvalidOperationException($"{agent.Name} is set to \"{agent.Thinker}\", which is not a model AgentDeck knows, so nothing was sent. Edit the agent and pick a model.");
         if (agent.Thinker == AgentKit.Auto)
         {
             delegated = false;
@@ -349,8 +362,12 @@ public partial class MainWindow
             var name = agent.Thinker.StartsWith("GGUF · ") ? agent.Thinker : agent.Thinker[9..];
             return (Agent.Ollama, worktree ? worker ?? Local(name) : Local(name));
         }
+        // Hermes and Ultron can be pointed at a cloud address in Settings; a local-only chat must not reach it on any path.
+        if (LocalOnly && (agent.Thinker is "Hermes" or "Ultron") && ThinkerBlocker(agent.Thinker, true) is { } remote) throw new InvalidOperationException(remote);
         if (agent.Thinker is "Factory droid" or "Hermes" || agent.Thinker.StartsWith("Grok · "))
         {
+            // The exact xAI model the person picked, or a plain reason; never another engine in its place.
+            if (Thinker.Parse(agent.Thinker) is { XaiApi: true } && ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
             delegated = delegated && worker is not null;
             return (agent.Thinker == "Factory droid" ? Agent.Droid : Agent.Hermes, worker);
         }
@@ -375,6 +392,26 @@ public partial class MainWindow
         return (senior, worker);
     }
 
+    /// <summary>Resolves one assigned agent to an objective provider from its Thinker, carrying the agent's name and role so the
+    /// orchestrator can delegate a sub-task to it and the worker answers in character. Returns false with a reason when the
+    /// agent's model is paused, not installed or not signed in, so the run can report who sat out.</summary>
+    internal bool TryAgentProvider(AgentProfile agent, bool localOnly, out ObjectiveProvider? provider, out string? why)
+    {
+        provider = null;
+        var roster = EffectiveRoster();
+        if (agent.Archived) { why = "is archived"; return false; }
+        if (Thinker.Parse(agent.Thinker) is { Auto: true }) { why = "uses smart routing, not a fixed model"; return false; }
+        why = ThinkerBlocker(agent.Thinker, localOnly);
+        if (why is not null) return false;
+        var t = Thinker.Parse(agent.Thinker)!;
+        if (t.Agent == Agent.Codex && !roster.Codex) { why = "Codex is not signed in"; return false; }
+        if (t.Agent == Agent.Claude && !roster.Claude) { why = "Claude Code is not signed in"; return false; }
+        LocalModel? model = null;
+        if (t.Agent == Agent.Ollama && (model = roster.Models.FirstOrDefault(m => m.Id == t.Model || m.Name == t.Model || m.Label == t.Model)) is null) { why = $"{t.Model} is not loaded in Ollama"; return false; }
+        provider = new ObjectiveProvider(t.Agent, agent.Name, model, model is null ? t.Model : null, string.IsNullOrWhiteSpace(agent.Role) ? null : agent.Role, agent.Id);
+        return true;
+    }
+
     /// <summary>The model behind a reply, for the bubble header. Null when AgentDeck cannot know it (that CLI picks on its own).</summary>
     internal static string? ModelLabel(Agent engine, LocalModel? local, AgentProfile? profile, SmartPlan? plan, string? engineModel = null) => engine switch
     {
@@ -394,7 +431,7 @@ public partial class MainWindow
         catch (IOException) { return null; }
     }
 
-    internal static string? ClaudeModel(AgentProfile agent) => agent.Thinker switch { "Claude Opus" => "opus", "Claude Sonnet" => "sonnet", var t when t.StartsWith("Claude · ") => t[9..], _ => null };
+    internal static string? ClaudeModel(AgentProfile agent) => Thinker.Parse(agent.Thinker) is { Agent: Agent.Claude } t ? t.Model : null;
     /// <summary>A specific cloud model picked in the composer's model picker.</summary>
     internal static bool PickedModel(string pick) => pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");
 

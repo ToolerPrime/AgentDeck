@@ -14,7 +14,7 @@
     <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\bridge.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\install.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Ultron\host.py;Ultron\install.ps1;Ultron\requirements.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Ultron\host.py;Ultron\housecarl.py;Ultron\install.ps1;Ultron\requirements.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Voice\install.ps1" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Voice\higgs_server.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Voice\pocket_server.py" CopyToOutputDirectory="PreserveNewest" />
@@ -35,6 +35,7 @@
     <Resource Include="artwork\model-icons-local.png" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.11.1" />
     <PackageReference Include="Jint" Version="4.18.2" />
     <PackageReference Include="iNKORE.UI.WPF.Emojis" Version="0.3.6.4" />
     <PackageReference Include="KokoroSharp.CPU" Version="0.8.5" />
@@ -56,5 +57,33 @@
     <PropertyGroup Condition="'$(MainCountExit)' == '0' And '$(MainCount)' != ''">
       <Version>0.7.$(MainCount)</Version>
     </PropertyGroup>
+  </Target>
+  <!-- Build stamp: full commit SHA and a dirty flag, read by BuildInfo. SourceRevisionId makes the SDK append "+<sha>" to InformationalVersion once (no Source Link package is referenced, so nothing else adds it). Outside git both stay "unknown" and the build still succeeds. -->
+  <Target Name="StampBuildInfo" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo">
+    <Exec Command="git rev-parse HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" ContinueOnError="true" WorkingDirectory="$(MSBuildProjectDirectory)">
+      <Output TaskParameter="ConsoleOutput" PropertyName="StampCommit" />
+      <Output TaskParameter="ExitCode" PropertyName="StampCommitExit" />
+    </Exec>
+    <Exec Command="git status --porcelain" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" ContinueOnError="true" WorkingDirectory="$(MSBuildProjectDirectory)">
+      <Output TaskParameter="ConsoleOutput" ItemName="StampStatusLine" />
+      <Output TaskParameter="ExitCode" PropertyName="StampStatusExit" />
+    </Exec>
+    <PropertyGroup>
+      <StampCommit Condition="'$(StampCommitExit)' != '0' Or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(StampCommit)', '^[0-9a-f]{40}$'))">unknown</StampCommit>
+      <StampDirty Condition="'$(StampCommit)' == 'unknown' Or '$(StampStatusExit)' != '0'">unknown</StampDirty>
+      <StampDirty Condition="'$(StampDirty)' == '' And '@(StampStatusLine)' != ''">true</StampDirty>
+      <StampDirty Condition="'$(StampDirty)' == ''">false</StampDirty>
+      <SourceRevisionId Condition="'$(StampCommit)' != 'unknown'">$(StampCommit)</SourceRevisionId>
+      <StampBuiltAt>$([System.DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))</StampBuiltAt>
+    </PropertyGroup>
+    <PropertyGroup>
+      <StampFile>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)BuildStamp.g.cs</StampFile>
+      <StampSource>namespace AgentDeck { internal static partial class BuildStamp { internal static readonly string Commit = "$(StampCommit)"%3B internal static readonly string Dirty = "$(StampDirty)"%3B internal static readonly string BuiltAtUtc = "$(StampBuiltAt)"%3B internal static readonly string Version = "$(Version)"%3B } }</StampSource>
+    </PropertyGroup>
+    <MakeDir Directories="$(MSBuildProjectDirectory)/$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(StampFile)" Lines="$(StampSource)" Overwrite="true" WriteOnlyWhenDifferent="false" />
+    <ItemGroup>
+      <Compile Include="$(StampFile)" />
+    </ItemGroup>
   </Target>
 </Project>

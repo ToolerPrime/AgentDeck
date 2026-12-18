@@ -1,5 +1,107 @@
 # AgentDeck development handoff
 
+## Tyler's Way (branch tylers-way)
+
+### Phase II (Dec 17, 2026): project leadership, conversational control, attested runtime
+
+What changed, why, results and what is not done: section 10 of `docs/tylers-way-architecture.md` and `docs/plans/phase-ii-ledger.md`. Built and checked in a Linux container only: the app and smoke project build with no warnings, and the pure-logic groups pass (`--leadership` 78, `--swarm` 29, `--orchestration` 67, `--attest` 60, `--runtime` 31, `--lifecycle` 47, `--arena` 26, `--build-info` 7, all with labelled fake providers). Nothing in Phase II has run on Windows or against a live model yet.
+
+Verify on Windows, in this order (close the installed AgentDeck first; it holds port 47821):
+
+1. `dotnet build src/AgentDeck/AgentDeck.csproj`
+2. `dotnet run --project tests/AgentDeck.Smoke` (now includes the Phase II groups)
+3. `dotnet run --project tests/AgentDeck.Smoke -- --routing`
+4. `dotnet run --project tests/AgentDeck.Smoke -- --gguf "<model name>"`
+5. `.\scripts\install.ps1 -CloseRunning` (backs up to `%LOCALAPPDATA%\AgentDeck\backups\<time>\`, run `RESTORE.ps1` there to roll back), then start AgentDeck and check the activity log's first line names the pushed commit.
+
+Manual checks for Phase II:
+
+- [ ] "Have Opus orchestrate this project and use subagents to break up the work." then a request with several parts: Mission Control shows Opus as lead, plan v1, at least two workers, an independent review.
+- [ ] "Use Opus only for planning and final review" then a project request: Opus is called twice (plan review, final review).
+- [ ] "Don't spend any more Claude usage" during a run: no further Claude calls; pending tasks move to other workers.
+- [ ] "What model would be best for this?": a recommendation, nothing starts.
+- [ ] Ultron on a GGUF model in a local-only chat with Ollama stopped.
+- [ ] llama-server ends when AgentDeck is killed from Task Manager (Job Object).
+
+
+Architecture, decisions and rollback: `docs/tylers-way-architecture.md`. Baseline is `origin/merge` at `f61a737`. **Verified on Windows (Dec 16, 2026, at `e6a5499`, RX 9070 XT PC):** `dotnet build` succeeded with no warnings; the default smoke suite passed (1,009 PASS, no failures); `--routing` passed, including the 8 new GGUF runtime checks; `--gguf` passed live on `GGUF · Qwen3.5-4B` (schema-constrained answer, streaming, token usage) through the warm llama.cpp server with no Ollama; `scripts/install.ps1` installed the build. Not yet checked by hand: the manual checklist below (GGUF tool task in a project, first-run tour with only the runtime, direct download card, read-only refusal). No benchmark has been run.
+
+What was done (oldest first, on top of `f61a737`):
+
+- `2d953a2` GGUF models in the MCP server, installer and docs; `--gguf` smoke flag (completes the port begun by `f5543d6`).
+- `5f17468` Hermes and Ollama optional: first-run tour proceeds with any ready engine; `install.ps1` takes `-WithOllama` and `-WithHermes`.
+- `57daf11` llama.cpp third-party notice.
+- `1e65f35` Ultron loopback change, reverted later on this branch after review (it admitted cloud gateways).
+- `48de44e` One warm managed `llama-server` (reuse, 10 minute idle stop, port-collision retry, `--jinja`).
+- `761cf0e`, `7ebf5a2` GGUF models run tool tasks through llama.cpp tool calling.
+- `3ecf3f0`, `ed68fca`, `d10e526` Routing scores count only verified outcomes for checkable tasks; cloud CLIs exempt.
+- `0b9d4d9` Broker enforces the read-only floor, audit events, direct downloads go through `ApproveAsync`.
+- Docs commit: `docs: document Tyler's Way architecture and migration`.
+
+Verify on Windows first, in this order (close the installed AgentDeck before the smoke run; it holds port 47821):
+
+1. `dotnet build src/AgentDeck/AgentDeck.csproj` (warnings are errors; expect to fix compile errors, since nothing was compiled).
+2. `dotnet run --project tests/AgentDeck.Smoke`
+3. `dotnet run --project tests/AgentDeck.Smoke -- --routing`
+4. `dotnet run --project tests/AgentDeck.Smoke -- --gguf "<model name>"` for a live GGUF check (needs the llama.cpp runtime and a `.gguf`; the name is the discovered model name, and with no name it uses the first GGUF found).
+
+Manual smoke checklist:
+
+- [ ] Clean launch with Ollama and Hermes not installed or running.
+- [ ] First-run tour proceeds with only the llama.cpp runtime.
+- [ ] GGUF chat answers and streams.
+- [ ] GGUF tool task inside a project (for example create a file) completes and is marked verified.
+- [ ] Ultron in a local-only chat still refuses a non-Ollama loopback gateway (port 20128); Ultron on GGUF is not wired yet.
+- [ ] A direct-link download shows an approval card in Ask mode.
+- [ ] A read-only agent is refused a download and a non-read-only tool.
+- [ ] Existing Ollama models still list and run.
+
+Behaviour changes to expect: direct downloads now ask for approval; local models and adapters lose routing score for unverified completions of checkable tasks (Codex, Claude, Gemini and Grok are exempt); `install.ps1` no longer installs Ollama or Hermes by default.
+
+Remaining work, in value order, with reasons it was deferred: see section 9 of `docs/tylers-way-architecture.md` (single routing authority, task state machine, one local tool loop, benchmark suite, Job Object for `llama-server`, VRAM-aware context and offload with Vulkan validation on the RX 9070 XT, Inno installer runtime, GGUF vision, size estimate for unnamed GGUF files).
+
+## December 15, 2026: project orchestration (swarm, governor, Mission Control)
+
+- Plan and status: `docs/plans/project-orchestration.md`. Ideas from Ruflo (MIT, ruvnet, commit 9c032d2) reimplemented natively; no code copied.
+- `ObjectiveWorkflow` is now the swarm scheduler: per-provider slots, governor lease per call, live controls, dedup, budgets, partial results, routing history. Ultron plans when on.
+- `ResourceGovernor` + `HardwareSampler`: DXGI/PDH sampling (AMD and NVIDIA), four profiles, FIFO admission; local Ollama calls go through it.
+- `ProjectMemory`: per-project instructions, decisions, findings, issues and artifacts in DeckStore; agents add them with ```finding / ```issue blocks.
+- Code tasks: each in its own worktree; cloud agents stay read-only and return edits the sandbox writes; commits are cherry-picked one at a time, validated, and offered for review with ff-only merge.
+- Mission tab: run state, task graph, per-task controls, hardware, memory, execution mode and limits.
+- Verified: 995 smoke checks; live run with Codex + local Qwen models, interrupted and resumed. Limits listed in the plan doc.
+
+## December 15, 2026: sweep fixes on branch `merge`
+
+- Branch `merge` = `ultron` plus main's back-out of Jev routing, code mode, the UAC fix and emoji (Neal moved those to trevor/main). Only conflict: the run session line; kept `Goal = ask` (question-card fix) without `CodeMode`.
+- Updater: downloads the exact installer the release lists (github.com, this repo only), checks it against GitHub's SHA-256 asset digest, and runs it from a fresh temp folder; no digest or a mismatch means it is not run. A stolen release account still gets through: sign the installer to close that.
+- Phone access: only the Tailscale login that turned it on (`remote-owner`, read from `tailscale status --json`); installs that had it on learn the owner at startup and refuse everyone until then.
+- Visual previews load mermaid 11.17.2 and KaTeX 0.16.47 with SRI hashes. The HUD map follows the weather's city instead of a hard-coded San Antonio box.
+- Not done: an auth proxy for rented GPU pods (needs a live RunPod/Vast rental to test). Supabase row-level security is not checked from here.
+
+## December 15, 2026: security sweep before going public
+
+- No secrets in any branch's history (all blobs, deleted files included). Saved keys are DPAPI-encrypted; every local server binds 127.0.0.1 and needs a key or the Tailscale check; tool file paths, zip installs and download names are confined.
+- Fixed: the Jarvis/Ultron HUD took commands (`run:`, `lock`) from any page on top and let embedded frames navigate it. Messages now count only from `https://agentdeck.jarvis/`, the HUD cannot navigate away or open windows, and the map, World Monitor and Gods Eye frames are sandboxed without top navigation.
+- Fixed: agent library files used a bare prefix test (`Library-old\x` passed) and no junction check.
+- Open, by design or out of reach: the updater runs the latest release's installer without a signature check; rented GPU pods expose Ollama on RunPod's public proxy with no key; phone access accepts any Tailscale login on the tailnet, not only the owner; the Supabase publishable key relies on row-level security; visual previews load mermaid/KaTeX from jsDelivr by major version without SRI; the HUD map is centred on San Antonio.
+
+## December 14, 2026: ComfyUI from chat, and a voice for Ultron
+
+- `ComfyUi.cs`: "use ComfyUI to make ..." starts ComfyUI when needed (found by folder, or set in Settings, Devices and generation; closed with AgentDeck if AgentDeck started it), has a local model write the positive and negative prompts, and renders. The prompts, shape and seed stay under the picture.
+- A short follow-up right after a ComfyUI picture ("make it night", "another one") changes or repeats that picture. `positive: ... negative: ...` in a message is used word for word; `/image` and the pencil under a picture open both prompts in the composer.
+- Added graphs for FLUX.2 Klein 4B and Z-Image Turbo. Measured: at guidance 1 both ignore the negative prompt completely, and above 2 (Klein) or 1.5 (Z-Image) quality drops. Guidance is raised only when there is a negative prompt, and the writer also states an exclusion in the positive prompt, which is what these models follow.
+- Ultron talks (Settings, Ultron, Voice; off by default): own wake word, red HUD, own voice made from a Kokoro voice (`UltronTone`). He shares Jarvis's mic, Whisper and HUD code. What is said to Ultron is led by Ultron, not Opus. An ElevenLabs voice would go in `SayAsync`'s `Render`, as 24 kHz PCM, for `name == "Ultron"`.
+- Run live on the RX 9070 XT: start, write, render, change, repeat, typed prompts, stop mid-render, and a spoken request answered out loud. Not run live: Ultron on the Kokoro voice (the checks used the Windows voice, to avoid the 164 MB download), a real microphone, and SDXL (no checkpoint on this PC). Attached pictures are not sent to ComfyUI.
+
+## December 14, 2026: images from Codex
+
+- `image_generate` can use Codex's built-in image tool on the ChatGPT plan (`CodexClient.GenerateImageAsync`). It is used when no image provider is set up, when the message names Codex or ChatGPT, or when the agent passes model `codex`. Attached pictures go along as edits or references. Every agent with the tool gets it, Ultron included.
+- Codex chat runs still pause when the account holds purchased credits. Image runs are allowed then only while every plan window is under 90% used, so credits are not spent. Chats set to local models only refuse images made off this PC.
+- Ultron setup no longer picks a DeepSeek R1 or uncensored model by itself: they list tools but do not call them. Default is the user's own, then `qwen3.5:9b`.
+- Merged main `9e8eca3`: image-only requests skip the chat model, and go to Codex when it is the image source.
+- Question cards: an answer is now judged by the user's own request plus the answer. The model's question used to be analyzed too, so wording like "create ... file" demanded a project folder and no answer could be sent. A rejected answer now says why on the card.
+- Run live: new image through Ultron, an edit of an existing picture through the Codex client, and the local-only refusal. Not run live: an attachment sent through the chat box.
+
 ## December 14, 2026: Ultron as the primary agent
 
 - Branch `ultron`, not merged into main. OpenUltron at `f40261a` runs as a pinned Python worker (`Ultron/host.py`, `UltronClient.cs`) and takes everyday requests first on Smart routing, on a local model. Everything else routes as before. Off until set up in Settings, Ultron.

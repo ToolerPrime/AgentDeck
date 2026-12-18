@@ -9,6 +9,9 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private HermesOptions HermesSettings => store.Load("hermes-runtime", new HermesOptions());
+    /// <summary>Hermes as set up in Settings, or the exact xAI model on xAI's own API with the person's xAI key.</summary>
+    private HermesOptions HermesFor(string? xaiModel) => xaiModel is null ? HermesSettings
+        : HermesSettings with { On = true, Model = xaiModel, BaseUrl = Thinker.XaiUrl, Secret = store.Load<string?>("xai-key", null) };
     private string HermesProfile(string? agentId, string chatId) => Path.Combine(data, "hermes-profiles", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(agentId ?? "chat:" + chatId)))[..24]);
     private Button? hermesRow;
     private string HermesSummary() { var saved = HermesSettings; return !HermesClient.Installed(saved) ? "Not set up" : saved.On ? "On · " + saved.Model : "Off"; }

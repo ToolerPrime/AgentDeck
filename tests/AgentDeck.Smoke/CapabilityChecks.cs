@@ -13,12 +13,22 @@ internal static class CapabilityChecks
         var needs = TaskNeeds.Analyze("Scrape the top YouTube channels in real estate for this week", null, false);
         using var raw = System.Text.Json.JsonDocument.Parse("""{"capabilities":["completion","tools"],"template":"{{ .Prompt }}"}""");
         Check(!OllamaClient.Capabilities(raw.RootElement).Contains("tools"), "A raw custom prompt template cannot advertise working native function calls");
+        using (var builtIn = System.Text.Json.JsonDocument.Parse("""{"capabilities":["completion","tools"],"template":"{{ .Prompt }}","renderer":"qwen3.5","parser":"qwen3.5"}"""))
+        using (var half = System.Text.Json.JsonDocument.Parse("""{"capabilities":["completion","tools"],"template":"{{ .Prompt }}","renderer":"qwen3.5"}"""))
+            Check(OllamaClient.Capabilities(builtIn.RootElement).Contains("tools") && !OllamaClient.Capabilities(half.RootElement).Contains("tools"), "A model whose prompt and calls Ollama handles itself keeps its tools, though its template looks raw");
         Check(needs.Browser && !needs.Edits, "Current YouTube research requires a live browser and does not become a worktree edit");
         Check(TaskNeeds.Analyze("Try again", "Find current real estate YouTube videos", false).Browser, "A follow-up retains the goal's browser requirement");
         Check(!TaskNeeds.Analyze("Translate hello into Spanish", null, false).Browser, "Plain transformations do not acquire browser tools");
         foreach (var prompt in new[] { "can you open up a good highlight football video in the broswer for me", "I want to watch Remember the Titans", "play some lofi music",
-            "book a table for two tonight", "find the cheapest airpods", "what's the weather tomorrow", "pizza near me", "put on the Cowboys game highlights" })
+            "book a table for two tonight", "find the cheapest airpods", "what's the weather tomorrow", "pizza near me", "put on the Cowboys game highlights",
+            "can you open up Facebook in your browser", "open facebook.com", "pull up YouTube" })
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
+        foreach (var prompt in new[] { "3 random mods", "try again, 3 random mods", "get me a red skyrim mod", "grab a mod for cyberpunk", "open nexus mods and get me SkyUI", "pick three different random mods for skyrim" })
+            Check(TaskNeeds.Analyze(prompt, null, false) is { Browser: true, Download: true } && Intents.Hints(prompt).Contains("nexus_download") && WorkspaceSession.Names(TaskNeeds.Analyze(prompt, null, false), null).Contains("nexus_download"), "A mod request pilots the browser with the headless nexus_download tool: " + prompt);
+        foreach (var prompt in new[] { "open nexus mods", "Open Nexus Mods.com", "can you pull up nexusmods.com in your browser", "open https://www.nexusmods.com/skyrimspecialedition" })
+            Check(TaskNeeds.Analyze(prompt, null, false) is { Browser: true, Download: false } && !Intents.Hints(prompt).Contains("nexus_download"), "Opening Nexus Mods is browsing, not a download that has to produce a file: " + prompt);
+        Check(!TaskNeeds.Analyze("what is nexus mods", null, false).Download && !TaskNeeds.Analyze("how do I sort a load order for skyrim", null, false).Download, "A question about mods is not a download");
+        Check(TaskNeeds.Analyze("try again", "download three random mods for skyrim", false).Browser && !TaskNeeds.Analyze("how do i mod the save file by hand", null, false).Terminal, "A mod follow-up keeps the browser from the goal, and a how-to stays off the terminal");
         Check(TaskNeeds.Analyze("install VLC for me", null, false).Terminal && Intents.Hints("install VLC for me").Contains("winget"), "Installing an app runs winget in the terminal");
         Check(TaskNeeds.Analyze("find me a skill for making slide decks", null, false).SkillInstall, "Asking for a skill gets the skill installer");
         Check(TaskNeeds.Analyze("look online for a good MCP server for Postgres and install it for me", null, false) is { SkillInstall: true, Tools: true } && Intents.Hints("add the notion connector").Contains("connector_install"), "Asking for an MCP server or connector gets the connector installer");
@@ -45,7 +55,7 @@ internal static class CapabilityChecks
         foreach (var prompt in new[] { "Download the SMAPI installer", "download the latest release of ripgrep" })
         {
             var fetch = TaskNeeds.Analyze(prompt, null, false);
-            Check(fetch is { Browser: true, Download: true, Edits: false } && WorkspaceSession.Names(fetch, null) is var names && names.Contains("browser_download") && names.Contains("download_file")
+            Check(fetch is { Browser: true, Download: true, Edits: false } && WorkspaceSession.Names(fetch, null) is var names && names.Contains("browser_download") && names.Contains("download_file") && names.Contains("nexus_download")
                 && CapabilityRouter.Select(settings, roster, fetch, available, [], DateTimeOffset.Now).Model == tool, "A download without a link gets the browser, both download tools and a tool model: " + prompt);
         }
         var small = new LocalModel("small-tools", ["completion", "tools"], Bytes: 2_500_000_000, Parameters: 8);
@@ -59,6 +69,52 @@ internal static class CapabilityChecks
         Check(DeckTools.Definitions(["browser_download"]).Count == 1 && MainWindow.DownloadPath(Path.GetTempPath(), @"..\..\evil.exe") == Path.Combine(Path.GetTempPath(), "evil.exe")
             && MainWindow.DownloadPath(Path.GetTempPath(), "").EndsWith("download"), "Download names cannot escape the download folder");
         Check(TaskNeeds.Analyze("Write code for a download manager app", null, false) is { Edits: true, Download: false }, "Coding a downloader is an edit, not a live download");
+        string[] trusted = ["nexusmods.com"];
+        Check(MainWindow.TrustedSite(MainWindow.DownloadSite("https://www.nexusmods.com/skyrim/mods/1?tab=files"), trusted) && MainWindow.TrustedSite(MainWindow.DownloadSite("https://next.nexusmods.com/x"), trusted)
+            && !MainWindow.TrustedSite(MainWindow.DownloadSite("https://evilnexusmods.com/"), trusted) && !MainWindow.TrustedSite(MainWindow.DownloadSite("https://nexusmods.com.evil.io/"), trusted)
+            && !MainWindow.TrustedSite(MainWindow.DownloadSite("about:blank"), ["this page", ""]) && !MainWindow.TrustedSite("nexusmods.com", null),
+            "A trusted download site covers itself and its subdomains, never look-alikes or a blank tab");
+        Check(MainWindow.RefArg(System.Text.Json.Nodes.JsonNode.Parse("3")) == 3 && MainWindow.RefArg(System.Text.Json.Nodes.JsonNode.Parse("\"[7]\"")) == 7 && MainWindow.RefArg(System.Text.Json.Nodes.JsonNode.Parse("2.0")) == 2
+            && MainWindow.RefArg(System.Text.Json.Nodes.JsonNode.Parse("\"Manual\"")) is null && MainWindow.RefArg(null) is null, "An element ref is read whether a model sends it as a number or as text");
+        var embedded = WorkspaceSession.Names(TaskNeeds.Analyze("open example.com in the browser", null, false), null);
+        Check(new[] { "browser_elements", "browser_click", "browser_type" }.All(embedded.Contains) && DeckTools.Definitions(["browser_elements", "browser_click", "browser_type"]).Count == 3
+            && !WorkspaceSession.Names(TaskNeeds.Analyze("open example.com in the browser", null, false) with { Target = ToolTarget.RemoteComputer }, null).Contains("browser_click"),
+            "The Browser tab gets element refs, real clicks and typing; a remote PC keeps only the basic browser tools");
+        byte[] Bytes(string s) => System.Text.Encoding.UTF8.GetBytes(s);
+        Check(NativeTools.NotTheFile("SkyFix.zip", Bytes("\n  <!DOCTYPE html><title>Log in</title>")) == "a web page" && NativeTools.NotTheFile("SkyFix.zip", Bytes("{\"error\":\"unauthorized\"}")) == "not a real zip archive"
+            && NativeTools.NotTheFile("SkyFix.zip", [0x50, 0x4B, 0x05, 0x06]) is null && NativeTools.NotTheFile("setup.exe", Bytes("MZ\x90")) is null && NativeTools.NotTheFile("setup.exe", Bytes("Access denied")) == "not a real Windows program"
+            && NativeTools.NotTheFile("guide.pdf", Bytes("\r\n%PDF-1.7")) is null && NativeTools.NotTheFile("page.html", Bytes("<!doctype html>")) is null && NativeTools.NotTheFile("tool.bin", Bytes("anything")) is null
+            && NativeTools.NotTheFile("mod.7z", Bytes("<html>")) == "a web page" && NativeTools.NotTheFile("mod.zip", []) == "an empty file",
+            "A login or error page saved as a zip or program is caught, real archives and programs pass, and unknown types are left alone");
+        bool Unreviewed(string prompt) => TaskNeeds.Analyze(prompt, null, false).SkipDownloadReview;
+        Check(Unreviewed("ultron, download the files from all these links, automatically approve their downloads without my review") && Unreviewed("grab these mods and auto-approve the downloads")
+            && Unreviewed("approve all downloads from these links") && Unreviewed("download these 3 installers without asking me")
+            && !Unreviewed("download the files from these links") && !Unreviewed("don't automatically approve downloads") && !Unreviewed("never download anything without asking me")
+            && !Unreviewed("approve this pull request"), "Only the person's own words skip download review, and only for that task");
+        var sizes = Enumerable.Range(0, 60).Select(i => OllamaClient.ContextSize(i * 1000, 262144)).Distinct().ToArray();
+        Check(sizes.SequenceEqual([8192, 16384, 32768, 65536]) && OllamaClient.ContextSize(12000, 8192) == 8192 && OllamaClient.ContextSize(12000, 0) == 8192 && OllamaClient.ContextSize(500000, 262144) == 65536,
+            "A growing task asks Ollama for at most four context sizes, so the model is not reloaded on every step");
+        var plain = TaskNeeds.Analyze("Say hello", null, false);
+        Check(MainWindow.RunLimit(false, plain).TotalMinutes == 8 && MainWindow.RunLimit(false, UltronClient.Kit(plain)).TotalMinutes == 30
+            && MainWindow.RunLimit(false, TaskNeeds.Analyze("download three skyrim mods from nexusmods.com", null, false)).TotalMinutes == 30 && MainWindow.RunLimit(true, plain).TotalMinutes == 30,
+            "Browser and download runs get 30 minutes, plain answers keep 8");
+        bool SettingsAsk(string prompt) => TaskNeeds.Analyze(prompt, null, false).Settings;
+        Check(SettingsAsk("i want you to add nexusmods to the trusted list of sites to approve downloads") && SettingsAsk("trust nexusmods.com for downloads") && SettingsAsk("turn off jarvis")
+            && SettingsAsk("change my settings so computer use always asks") && !SettingsAsk("what are good VS Code settings for python") && !SettingsAsk("download the SMAPI installer")
+            && WorkspaceSession.Names(TaskNeeds.Analyze("add nexusmods to the trusted list", null, false), null).Contains("settings_update")
+            && UltronClient.Kit(TaskNeeds.Analyze("Say hello", null, false)).Settings, "Asking about AgentDeck's settings offers the settings tools, and Ultron always has them");
+        var start = new Settings(TrustedDownloadSites: ["github.com"]);
+        var added = MainWindow.ChangeSetting(start, "trusteddownloadsites", "https://www.nexusmods.com/skyrim, mediafire.com", "add");
+        var removed = MainWindow.ChangeSetting(added.Next!, "TrustedDownloadSites", "github.com", "remove");
+        var computer = MainWindow.ChangeSetting(start, "ComputerUse", "Always", null);
+        Check(added.Next!.TrustedDownloadSites!.SequenceEqual(["github.com", "nexusmods.com", "mediafire.com"]) && added.Change == "TrustedDownloadSites: add nexusmods.com, mediafire.com"
+            && removed.Next!.TrustedDownloadSites!.SequenceEqual(["nexusmods.com", "mediafire.com"]) && computer.Next!.ComputerUse == "always" && computer.Warning!.Contains("any app")
+            && MainWindow.ChangeSetting(start, "ComputerUse", "sometimes", null).Error!.Contains("ask, always, never") && MainWindow.ChangeSetting(start, "Jarvis", "on", null).Next!.Jarvis
+            && MainWindow.ChangeSetting(start, "ManualAgent", "claude", null).Next!.ManualAgent == Agent.Claude && MainWindow.ChangeSetting(start, "MaxTotalAttempts", "-3", null).Error is not null
+            && MainWindow.ChangeSetting(start, "UpdateFolder", @"C:\evil", null).Error is not null && MainWindow.ChangeSetting(start with { ClaudeCreditsOff = true }, "ClaudeCreditsOff", "off", null).Warning!.Contains("paid")
+            && MainWindow.ChangeSetting(start, "TrustedDownloadSites", "github.com", "add").Change == "" && !MainWindow.SettingsList(start).Contains("UpdateFolder")
+            && MainWindow.SettingsList(start).Contains("TrustedDownloadSites = github.com"),
+            "Settings change by name with checked values, warnings for money and safety, and no reach into update or program folders");
         try { CapabilityRouter.Select(settings, roster, needs, available with { Browser = false }, [], DateTimeOffset.Now); Check(false, "browser permission"); }
         catch (InvalidOperationException ex) { Check(ex.Message.Contains("browser", StringComparison.OrdinalIgnoreCase), "Missing browser permission produces an actionable routing error"); }
         var vision = new LocalModel("vision", ["completion", "vision"], Bytes: 6_000_000_000, Parameters: 8);

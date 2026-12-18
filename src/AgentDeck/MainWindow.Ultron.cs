@@ -43,6 +43,14 @@ public partial class MainWindow
         return $"{pick.Label} answered:\n{reply.Text}";
     }
 
+    /// <summary>The user's own default, else the model Ultron was tested with, else the smallest fit. DeepSeek R1 and uncensored remixes list tools but rarely call them.</summary>
+    internal static string? PickUltronModel(LocalModel[] models, string? preferred)
+    {
+        var local = models.Where(m => m.Source == "local").ToArray();
+        var able = local.Where(m => m.Name == preferred || !m.Name.Contains("deepseek-r1", StringComparison.OrdinalIgnoreCase) && !ModelCatalog.Uncensored(m.Name)).ToArray();
+        return HermesClient.Pick(able, preferred ?? "qwen3.5:9b") ?? HermesClient.Pick(local, preferred);
+    }
+
     /// <summary>One step for the user: install the pinned runtime if missing, pick a local model, check it starts, turn it on.</summary>
     internal async Task<UltronOptions> SetUpUltronAsync(Action<string> report, UltronOptions wanted, CancellationToken ct)
     {
@@ -57,8 +65,9 @@ public partial class MainWindow
             store.Save("ultron-runtime", UltronSettings with { Source = options.Source, Python = options.Python }); // the install is kept even if a step below fails
         }
         if (options.Model.Length == 0)
-            options = options with { Model = HermesClient.Pick(roster.Models.Where(m => m.Source == "local").ToArray(), settings.LocalModel) ?? throw new InvalidOperationException("Ultron is installed but needs a local model that can use tools. Add one with /model in any chat, then come back.") };
+            options = options with { Model = PickUltronModel(roster.Models, settings.LocalModel) ?? throw new InvalidOperationException("Ultron is installed but needs a model. Pick GPT or Claude on your subscription below, or add a local model that can use tools with /model in any chat.") };
         options = options with { On = true };
+        if (UltronClient.OnSubscription(options) && UltronClient.Blocker(options, settings, false) is { } paused) throw new InvalidOperationException(paused);
         report("Checking Ultron…");
         await UltronClient.CheckAsync(options, UltronHome, ct);
         store.Save("ultron-runtime", options);
@@ -78,10 +87,29 @@ public partial class MainWindow
         var status = Note(Ready());
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var names = roster.Models.Where(m => m is { Source: "local", Completion: true, ViaOllama: true } && m.Capabilities.Contains("tools")).Select(m => m.Name).ToArray();
+        var ggufNames = roster.Models.Where(m => m.GgufPath is not null).Select(m => m.Name).ToArray(); // served by AgentDeck's own managed llama-server
+        var gguf = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = ggufNames, Margin = new Thickness(0, 4, 0, 10) };
+        AutomationProperties.SetName(gguf, "GGUF model Ultron uses");
         var local = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = names, Margin = new Thickness(0, 4, 0, 10) };
         AutomationProperties.SetName(local, "Model Ultron uses");
+        var planNames = UltronClient.Subscriptions.Select(s => s.Model).ToArray();
+        var plan = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = planNames, Margin = new Thickness(0, 4, 0, 10) };
+        AutomationProperties.SetName(plan, "Subscription model Ultron uses");
         var primary = Switch("Primary agent: take everyday requests first on Smart routing", saved.Primary);
         var desktop = Switch("Let Ultron use the mouse and keyboard", saved.Desktop);
+        var talk = Switch("Talk with Ultron: say \u201CUltron\u201D or click his red button, then ask", saved.Talk);
+        var readReplies = Switch("Read his answers to typed messages out loud too", saved.ReadReplies);
+        var voice = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = JarvisVoices.Select(JarvisVoiceName).ToArray(), SelectedItem = JarvisVoiceName(saved.Voice), Margin = new Thickness(0, 4, 0, 10) };
+        AutomationProperties.SetName(voice, "Ultron's voice");
+        var hear = new Button { Content = "Hear Ultron", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
+        hear.Click += async (_, _) =>
+        {
+            hear.IsEnabled = false;
+            if (!File.Exists(KokoroModel)) hear.Content = "Downloading the voice once (164 MB)\u2026";
+            await LoadVoiceAsync(null);
+            hear.Content = "Hear Ultron"; hear.IsEnabled = true;
+            await SayAsync("I am awake. Your machine is in good hands. Tell me what you want done.", who: "Ultron", show: false);
+        };
         var endpoint = Field("Ultron model endpoint", saved.BaseUrl); var customModel = Field("Ultron model name", saved.Model);
         var secret = new PasswordBox { MinHeight = 34, Margin = new Thickness(0, 4, 0, 10) }; AutomationProperties.SetName(secret, "Ultron model API key");
         var setup = new Button { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 8, 14, 8), Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas") };
@@ -97,31 +125,49 @@ public partial class MainWindow
             setup.Content = !UltronClient.Installed(saved) ? "Set up Ultron" : saved.On ? "Check Ultron" : "Turn Ultron on";
             off.Visibility = saved.On ? Visibility.Visible : Visibility.Collapsed;
             local.SelectedItem = saved.BaseUrl == UltronClient.OllamaUrl && names.Contains(saved.Model) ? saved.Model : null;
-            primary.IsChecked = saved.Primary; desktop.IsChecked = saved.Desktop;
+            gguf.SelectedItem = UltronClient.IsManagedGguf(saved) && ggufNames.Contains(saved.Model) ? saved.Model : null;
+            plan.SelectedItem = UltronClient.Subscriptions.Where(s => s.Url == saved.BaseUrl).Select(s => s.Model).FirstOrDefault();
+            primary.IsChecked = saved.Primary; desktop.IsChecked = saved.Desktop; talk.IsChecked = saved.Talk; readReplies.IsChecked = saved.ReadReplies;
             endpoint.Text = saved.BaseUrl; customModel.Text = saved.Model;
             refreshing = false;
         }
         async Task Run(UltronOptions wanted)
         {
             if (pending is not null) return;
-            setup.IsEnabled = local.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = false; cancel.Visibility = Visibility.Visible;
+            setup.IsEnabled = local.IsEnabled = gguf.IsEnabled = plan.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = false; cancel.Visibility = Visibility.Visible;
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15)); pending = deadline;
-            try { saved = await SetUpUltronAsync(text => status.Text = text, wanted, deadline.Token); secret.Clear(); status.Text = Ready(); }
+            try { saved = await SetUpUltronAsync(text => status.Text = text, wanted, deadline.Token); ApplyJarvis(); secret.Clear(); status.Text = Ready(); }
             catch (Exception ex) { saved = UltronSettings; status.Text = ex is OperationCanceledException ? "Cancelled. Your Ultron settings were not changed." : ShortError(ex); }
-            finally { pending = null; setup.IsEnabled = local.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = true; cancel.Visibility = Visibility.Collapsed; Refresh(); }
+            finally { pending = null; setup.IsEnabled = local.IsEnabled = gguf.IsEnabled = plan.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = true; cancel.Visibility = Visibility.Collapsed; Refresh(); }
         }
         setup.Click += async (_, _) => await Run(saved);
         local.SelectionChanged += async (_, _) => { if (!refreshing && local.SelectedItem is string name) { var next = saved with { Model = name, BaseUrl = UltronClient.OllamaUrl, Secret = null }; if (UltronClient.Installed(saved)) await Run(next); else saved = next; } };
+        gguf.SelectionChanged += async (_, _) => { if (!refreshing && gguf.SelectedItem is string name) { var next = saved with { Model = name, BaseUrl = UltronClient.ManagedUrl, Secret = null }; if (UltronClient.Installed(saved)) await Run(next); else saved = next; } };
+        plan.SelectionChanged += async (_, _) =>
+        {
+            if (refreshing || plan.SelectedIndex < 0) return;
+            var pick = UltronClient.Subscriptions[plan.SelectedIndex];
+            var next = saved with { Model = pick.Model, BaseUrl = pick.Url, Secret = null };
+            if (UltronClient.Installed(saved)) await Run(next); else saved = next;
+        };
         void Keep(UltronOptions next) { if (refreshing) return; saved = next; store.Save("ultron-runtime", saved); status.Text = Ready(); Refresh(); }
         primary.Click += (_, _) => Keep(saved with { Primary = primary.IsChecked == true });
         desktop.Click += (_, _) => Keep(saved with { Desktop = desktop.IsChecked == true });
-        off.Click += (_, _) => { Keep(saved with { On = false }); UltronClient.Stop(); };
+        talk.Click += (_, _) => { Keep(saved with { Talk = talk.IsChecked == true }); ApplyJarvis(); };
+        readReplies.Click += (_, _) => { Keep(saved with { ReadReplies = readReplies.IsChecked == true }); if (saved.ReadReplies) _ = LoadVoiceAsync(null); else StopVoice(); };
+        voice.SelectionChanged += (_, _) => Keep(saved with { Voice = JarvisVoices[Math.Max(0, voice.SelectedIndex)] });
+        off.Click += (_, _) => { Keep(saved with { On = false }); UltronClient.Stop(); ApplyJarvis(); };
         save.Click += async (_, _) => await Run(saved with { BaseUrl = endpoint.Text.Trim().TrimEnd('/'), Model = customModel.Text.Trim(), Secret = secret.Password.Length > 0 ? Connectors.Protect(secret.Password)
             : endpoint.Text.Trim().TrimEnd('/') == saved.BaseUrl ? saved.Secret : null }); // a saved key never goes to a different endpoint
         body.Children.Add(status);
-        Section(body, "Ultron", setup, cancel, off, Note("Model Ultron uses"), local, Note("Runs on this PC with a 32K context. A stronger model follows long instructions better; 9B or larger is a good start."));
+        Section(body, "Ultron", setup, cancel, off, Note("Model Ultron uses"), local, Note("Runs on this PC with a 32K context. A stronger model follows long instructions better; 9B or larger is a good start."),
+            Note("Or a GGUF model served by AgentDeck's own runtime, with Ollama stopped"), gguf,
+            Note("Or GPT or Claude on your subscription. Auto picks the provider and model for each task: a light GPT model for quick asks, a stronger one (or Claude) for hard ones"), plan,
+            Note("Uses your Codex (ChatGPT) or Claude Code sign-in, never API credits. Each step Ultron takes is one request on that plan, and your messages and tool results go to OpenAI or Anthropic. Slower per step than a local model; chats set to local models only will not use it."));
         Section(body, "What it may do", primary, desktop,
             Note("Mouse and keyboard control asks once per app and never works in terminals, File Explorer, system windows, code editors or AgentDeck itself. Sites you did not name, closing apps, moving files, purchases and power actions always follow the chat's approval setting."));
+        Section(body, "Voice", talk, readReplies, Note("Voice"), voice, hear,
+            Note("He listens for his name with Windows speech recognition, writes down what you say with Whisper and speaks, all on this PC. The voice downloads once (164 MB). Say \u201CUltron, stop\u201D to cut him off or cancel a run, or \u201CUltron, stop listening\u201D to close the mic."));
         body.Children.Add(Fold("Advanced", "Another model endpoint", "", Note("OpenAI-compatible endpoint. An endpoint other than Ollama on this PC counts as a cloud model: your messages and tool results go there, and chats set to local models only will not use Ultron."), endpoint,
             Note("Model name"), customModel, Note("API key (blank keeps the saved one for the same endpoint)"), secret, save));
         Refresh();

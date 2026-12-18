@@ -52,8 +52,12 @@ internal sealed class JarvisPanel : Window
                 var core = web.CoreWebView2;
                 core.Settings.AreDefaultContextMenusEnabled = false; core.Settings.IsZoomControlEnabled = false; core.Settings.IsStatusBarEnabled = false;
                 core.SetVirtualHostNameToFolderMapping("agentdeck.jarvis", Path.Combine(AppContext.BaseDirectory, "Jarvis"), CoreWebView2HostResourceAccessKind.Allow);
+                // The HUD embeds outside pages (map, World Monitor). Only the HUD itself may send commands, and the window never leaves it.
+                core.NavigationStarting += (_, e) => { if (!FromHud(e.Uri)) e.Cancel = true; };
+                core.NewWindowRequested += (_, e) => e.Handled = true;
                 core.WebMessageReceived += (_, e) =>
                 {
+                    if (!FromHud(e.Source)) return;
                     var message = e.TryGetWebMessageAsString();
                     if (message.StartsWith("run:", StringComparison.Ordinal)) { run(message[4..]); return; }
                     switch (message)
@@ -101,6 +105,12 @@ internal sealed class JarvisPanel : Window
         else { pulse.Stop(); feeds.Stop(); }
     }
 
+    internal static bool FromHud(string? uri) => uri?.StartsWith("https://agentdeck.jarvis/", StringComparison.OrdinalIgnoreCase) == true;
+
+    private string persona = "Jarvis";
+    /// <summary>Who is talking: the name on the HUD and in the transcript, and its color (Ultron's is red).</summary>
+    public void Persona(string name) { persona = name; Title = name; Send("persona", name); }
+
     // States: Listening, Thinking, Speaking, Standing by.
     public void State(string name, string? detail = null)
     {
@@ -109,7 +119,7 @@ internal sealed class JarvisPanel : Window
         Send("state", name);
         if (name == "Listening") { Send("heard", ""); Send("said", ""); }
         if (detail is not null) Send("said", detail);
-        if (name == "Speaking" && !string.IsNullOrWhiteSpace(detail)) Turn("Jarvis", detail);
+        if (name == "Speaking" && !string.IsNullOrWhiteSpace(detail)) Turn(persona, detail);
         if (name is "Standing by" or "Thinking") Level(0);
         Reveal();
     }

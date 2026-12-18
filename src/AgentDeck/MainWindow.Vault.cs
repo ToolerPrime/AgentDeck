@@ -20,7 +20,7 @@ public partial class MainWindow
         WebView2? web = null;
         string? host;
         if (session.Needs.Target == ToolTarget.PersonalBrowser) host = Vault.NormalizeSite(args["site"]?.GetValue<string>() ?? "");
-        else { web = await AgentBrowser(); host = web.Source is { Scheme: "http" or "https" } page ? page.IdnHost : null; }
+        else { web = await OpenBrowserForAgentAsync(show: true); host = web.Source is { Scheme: "http" or "https" } page ? page.IdnHost : null; }
         if (string.IsNullOrEmpty(host)) return "Error: open the sign-in page first" + (web is null ? ", and pass its site." : ".");
         if (kind == "code" && web is null) return "Error: ask the person to type the code in their browser, then continue when they say they are done.";
         var saved = Vault.Load(store).FirstOrDefault(e => Vault.HostMatches(e.Site, host));

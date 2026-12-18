@@ -17,6 +17,17 @@ public partial class MainWindow
         public string Title { get; set; } = "New tab";
         public string? Error { get; set; }
         public Task<bool>? Initialization { get; set; }
+        /// <summary>The task working in this tab. While it runs, no other task is given the tab.</summary>
+        public object? Owner { get; set; }
+        /// <summary>Order of claims: a task's newest tab is the one it works in (a click that opens a new tab moves it there).</summary>
+        public long Claimed { get; set; }
+        public string? Chat { get; set; }
+        /// <summary>Opened for a task, not by the person, so another task may reuse it once it is free.</summary>
+        public bool ForAgent { get; init; }
+        public DownloadWatch? Watch { get; set; }
+        /// <summary>A click or Enter whose page had not answered when the tool replied. Nothing else is clicked until it is settled, so a slow form is not sent twice.</summary>
+        public (string What, NavigationWatch Page)? Unsettled { get; set; }
+        public bool Leased => Owner is WorkspaceSession { Active: true } or BrowserOwner { Active: true };
     }
 
     private readonly List<BrowserTab> browserTabs = [];
@@ -129,13 +140,15 @@ public partial class MainWindow
         AddBrowserTab(focusAddress: true);
     }
 
-    private BrowserTab AddBrowserTab(bool focusAddress = false, bool popup = false)
+    private BrowserTab AddBrowserTab(bool focusAddress = false, bool popup = false, object? owner = null, bool select = true)
     {
-        var tab = new BrowserTab();
+        var tab = new BrowserTab { ForAgent = owner is not null };
+        if (owner is not null) Claim(tab, owner);
         if (!popup) tab.Web.Loaded += async (_, _) => await StartBrowserTabAsync(tab);
         browserTabs.Add(tab);
+        if (!select) ShowBrowserTabs(); // off screen before it joins the page, so it never flashes over the tab in view
         browserPages!.Children.Add(tab.Web);
-        SelectBrowserTab(tab);
+        if (select) SelectBrowserTab(tab); else RefreshBrowserTabs();
         if (focusAddress) browserAddress!.Focus();
         return tab;
     }
@@ -143,8 +156,26 @@ public partial class MainWindow
     internal bool SwitchBrowserTab(int index)
     {
         if (index < 0 || index >= browserTabs.Count) return false;
-        SelectBrowserTab(browserTabs[index]);
+        var tab = browserTabs[index];
+        if (BrowserUser is { } user)
+        {
+            if (tab.Leased && !ReferenceEquals(tab.Owner, user)) throw new InvalidOperationException($"Tab {index} is in use by another task. Use a tab of your own, or navigate in the one you have.");
+            var inView = selectedBrowserTab is null || ReferenceEquals(selectedBrowserTab.Owner, user);
+            Claim(tab, user);
+            if (!inView) { ShowBrowserTabs(); return true; } // someone else's tab is in view; leave it there
+        }
+        SelectBrowserTab(tab);
         return true;
+    }
+
+    private long browserClaims;
+    /// <summary>Who is asking for the browser: the task whose tool call this is, or a run that has no tool session.</summary>
+    private static object? BrowserUser => (object?)WorkspaceSession.Current.Value ?? BrowserOwner.Current.Value;
+    private void Claim(BrowserTab tab, object owner)
+    {
+        tab.Owner = owner;
+        tab.Chat = (owner as WorkspaceSession)?.ProjectId;
+        tab.Claimed = ++browserClaims;
     }
 
     internal void CloseBrowserTab(int index)
@@ -153,6 +184,8 @@ public partial class MainWindow
         var tab = browserTabs[index];
         browserTabs.RemoveAt(index);
         browserPages!.Children.Remove(tab.Web);
+        // A window that closes itself before any file started was only a step on the way; the page that opened it may still start the file.
+        if (tab.Watch is { } watch && !(watch.Popups.Remove(tab) && !watch.Seen.Task.IsCompleted)) watch.Closed();
         tab.Web.Dispose();
         if (selectedBrowserTab == tab)
             SelectBrowserTab(browserTabs.Count == 0 ? null : browserTabs[Math.Min(index, browserTabs.Count - 1)]);
@@ -162,10 +195,20 @@ public partial class MainWindow
     private void SelectBrowserTab(BrowserTab? selected)
     {
         selectedBrowserTab = selected;
-        foreach (var tab in browserTabs)
-            tab.Web.Visibility = tab == selected && tab.Error is null ? Visibility.Visible : Visibility.Collapsed;
+        ShowBrowserTabs();
         RefreshBrowserTabs();
         UpdateBrowserAddress(true);
+    }
+
+    // A tab a running task works in stays laid out at full size, moved out of view: a collapsed page stops its timers and gets no clicks or screenshots.
+    private void ShowBrowserTabs()
+    {
+        foreach (var tab in browserTabs)
+        {
+            var working = tab != selectedBrowserTab && tab.Leased;
+            tab.Web.Margin = working ? new Thickness(-20000, 0, 20000, 0) : default;
+            tab.Web.Visibility = tab.Error is null && (working || tab == selectedBrowserTab) ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void RefreshBrowserTabs()
@@ -209,13 +252,26 @@ public partial class MainWindow
             await tab.Web.EnsureCoreWebView2Async(environment);
             if (!browserTabs.Contains(tab)) return false;
             var core = tab.Web.CoreWebView2!;
+            if (!KeepWindowOnPageClose(tab.Web, core)) Log("Browser: this WebView2 version may close AgentDeck when a page closes its window");
             core.SourceChanged += (_, _) => { if (tab == selectedBrowserTab) UpdateBrowserAddress(false); };
             core.DocumentTitleChanged += (_, _) =>
             {
                 tab.Title = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "New tab" : core.DocumentTitle;
                 RefreshBrowserTabs();
             };
-            core.NewWindowRequested += BrowserPopup;
+            core.NewWindowRequested += (_, e) => BrowserPopup(tab, e);
+            core.WindowCloseRequested += (_, _) => Dispatcher.InvokeAsync(async () =>
+            {
+                if (tab.Watch is { Refuse: false } watch && watch.Seen.Task.IsCompleted) await watch.Result.Task; // the page closes its window as soon as the file starts; the file goes first
+                CloseBrowserTab(browserTabs.IndexOf(tab));
+            });
+            core.DownloadStarting += (_, e) => BrowserDownloadStarting(tab, e);
+            // Chromium blocks a site's second scripted download in a tab ("tried to download multiple files"). While the agent is downloading,
+            // that is the point; each file still goes through the approval.
+            core.PermissionRequested += (_, e) =>
+            {
+                if (e.PermissionKind == CoreWebView2PermissionKind.MultipleAutomaticDownloads && tab.Watch is { Refuse: false }) e.State = CoreWebView2PermissionState.Allow;
+            };
             return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or ArgumentException
@@ -230,15 +286,35 @@ public partial class MainWindow
         }
     }
 
-    private async void BrowserPopup(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    /// <summary>The WebView2 WPF control answers a page's window.close() by closing the whole WPF window it sits in (WebView2Base,
+    /// SDK 1.0.4370). In AgentDeck that is the main window: it closed the app, or with a task running cancelled every task.
+    /// Only the tab closes (WindowCloseRequested above), so the control's own handler is taken off. Returns false if the SDK no longer has it.</summary>
+    internal static bool KeepWindowOnPageClose(Microsoft.Web.WebView2.Wpf.WebView2 web, CoreWebView2 core)
+    {
+        const System.Reflection.BindingFlags Own = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+        // The handler lives on the control's inner WebView2Base (its field m_webview2Base in this SDK), not on the control itself.
+        foreach (var field in typeof(Microsoft.Web.WebView2.Wpf.WebView2).GetFields(Own))
+            if (field.FieldType.GetMethod("CoreWebView2_WindowCloseRequested", Own) is { } closes && field.GetValue(web) is { } inner)
+            {
+                core.WindowCloseRequested -= (EventHandler<object>)Delegate.CreateDelegate(typeof(EventHandler<object>), inner, closes);
+                return true;
+            }
+        return false;
+    }
+
+    private async void BrowserPopup(BrowserTab opener, CoreWebView2NewWindowRequestedEventArgs e)
     {
         e.Handled = true;
-        if (!e.IsUserInitiated || !Uri.TryCreate(e.Uri, UriKind.Absolute, out var url) ||
+        // A download page that counts down first opens its window without a click of its own; the task asked for that download.
+        if (!e.IsUserInitiated && opener.Watch is not { Refuse: false } || !Uri.TryCreate(e.Uri, UriKind.Absolute, out var url) ||
             url.Scheme is not ("http" or "https" or "about")) return;
         var deferral = e.GetDeferral();
         try
         {
-            var tab = AddBrowserTab(popup: true);
+            // The task follows its page into the new tab, as a person would; the tab it came from stays its own.
+            var tab = AddBrowserTab(popup: true, owner: opener.Leased ? opener.Owner : null, select: opener == selectedBrowserTab);
+            tab.Watch = opener.Watch;
+            opener.Watch?.Popups.Add(tab);
             if (await StartBrowserTabAsync(tab)) e.NewWindow = tab.Web.CoreWebView2;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
@@ -250,15 +326,39 @@ public partial class MainWindow
 
     private string ListBrowserTabs() => browserTabs.Count == 0 ? "No browser tabs are open." :
         string.Join("\n", browserTabs.Select((tab, index) =>
-            $"[{index}] {tab.Title} {tab.Web.Source}{(tab == selectedBrowserTab ? " (active)" : "")}"));
+            $"[{index}] " + (tab.Leased && !ReferenceEquals(tab.Owner, BrowserUser) ? "(in use by another task)" : $"{tab.Title} {tab.Web.Source}{(tab == (OwnTab() ?? selectedBrowserTab) ? " (active)" : "")}")));
 
-    private async Task<WebView2> OpenBrowserForAgentAsync()
+    private BrowserTab? OwnTab() => BrowserUser is { } user ? browserTabs.Where(t => ReferenceEquals(t.Owner, user)).MaxBy(t => t.Claimed) : null;
+
+    /// <summary>The tab the asking task works in. It keeps its own tab for its whole run, so tasks running side by side never act on each
+    /// other's page: the first one takes the tab in view, the next gets a free one or a new one behind it.</summary>
+    private async Task<BrowserTab> AgentTabAsync(bool show = false)
     {
         if (tool != "Browser" || MonitorPanel.Visibility != Visibility.Visible)
             ShowTool("Browser", false);
-        var tab = selectedBrowserTab ?? AddBrowserTab();
-        return await StartBrowserTabAsync(tab) ? tab.Web
+        var user = BrowserUser;
+        var tab = OwnTab();
+        if (tab is null)
+        {
+            var chat = (user as WorkspaceSession)?.ProjectId;
+            tab = selectedBrowserTab is { Leased: false } inView ? inView
+                : browserTabs.FirstOrDefault(t => t.ForAgent && !t.Leased && t.Chat == chat) ?? browserTabs.FirstOrDefault(t => t.ForAgent && !t.Leased)
+                ?? AddBrowserTab(owner: user, select: selectedBrowserTab is null);
+            if (user is not null) Claim(tab, user);
+            ShowBrowserTabs();
+        }
+        if (show && tab != selectedBrowserTab) SelectBrowserTab(tab);
+        return await StartBrowserTabAsync(tab) ? tab
             : throw new InvalidOperationException(tab.Error ?? "The browser tab was closed.");
+    }
+
+    private async Task<WebView2> OpenBrowserForAgentAsync(bool show = false) => (await AgentTabAsync(show)).Web;
+
+    /// <summary>After the person worked in the browser for a task, it goes on from the page they left in view.</summary>
+    private string FollowPerson(string reply)
+    {
+        if (BrowserUser is { } user && selectedBrowserTab is { } tab && (!tab.Leased || ReferenceEquals(tab.Owner, user))) Claim(tab, user);
+        return reply;
     }
 
     private static Uri BrowserAddress(string text)

@@ -4,10 +4,15 @@ AgentDeck's own source has no license file yet; the owner has not chosen one. Th
 
 ## Packages (NuGet)
 
-Licenses read from each package's nuspec in the local NuGet cache on 2026-12-11.
+Licenses read from each package's nuspec in the local NuGet cache on 2026-12-11; Acornima, AngleSharp, iNKORE, Jint and KokoroSharp rows added 2026-12-18.
 
 | Package | Version | License |
 |---|---|---|
+| Acornima (transitive, via Jint) | 1.9.1 | BSD-3-Clause |
+| AngleSharp | 1.11.1 | MIT (added 2026-12-18 for page reading in `WebSearch.cs`; parses only, runs no scripts) |
+| iNKORE.UI.WPF.Emojis | 0.3.6.4 | MIT |
+| Jint | 4.18.2 | BSD-2-Clause |
+| KokoroSharp.CPU | 0.8.5 | MIT |
 | Microsoft.Web.WebView2 | 1.0.4370.26 | Microsoft BSD-style (LICENSE.txt in the package) |
 | NAudio.Wasapi | 2.2.1 | MIT |
 | NAudio.WinMM | 2.2.1 | MIT |
@@ -16,6 +21,14 @@ Licenses read from each package's nuspec in the local NuGet cache on 2026-12-11.
 | System.Speech | 8.0.0 | MIT |
 | Whisper.net | 1.9.1 | MIT |
 | Whisper.net.Runtime | 1.9.1 | MIT |
+
+Test-only, not shipped with the app: `src/AgentDeck.Playwright` is referenced only by `tests/AgentDeck.Smoke` and runs only with `AGENTDECK_PLAYWRIGHT=1`.
+
+| Package | Version | License |
+|---|---|---|
+| Microsoft.Playwright | 1.66.1 | MIT (uses the installed Edge channel; `playwright install` is never run, so no browser is downloaded) |
+| System.ComponentModel.Annotations (transitive, via Playwright) | 5.0.0 | MIT |
+| Microsoft.Bcl.AsyncInterfaces (transitive, via Playwright) | 6.0.0 | MIT |
 
 ## Bundled files
 
@@ -32,6 +45,11 @@ Licenses read from each package's nuspec in the local NuGet cache on 2026-12-11.
 - `src/AgentDeck/Ultron/host.py` is AgentDeck's own. It changes OpenUltron's behavior while it runs (model client, approvals, tool list, startup-app listing) and leaves the downloaded files as they are. OpenUltron is not affiliated with AgentDeck.
 - Setup also installs the packages pinned in `src/AgentDeck/Ultron/requirements.txt` from PyPI, each under its own license.
 
+## llama.cpp (downloaded at setup, not shipped)
+
+- Source: https://github.com/ggml-org/llama.cpp, release `b13097` (the tag pinned in `scripts/Install-LocalRuntime.ps1`), MIT. Copyright The ggml authors.
+- `scripts/Install-LocalRuntime.ps1` downloads the prebuilt Windows Vulkan x64 release archive, checks its SHA-256 and unpacks it under `%LOCALAPPDATA%\AgentDeck\runtime`. AgentDeck runs `llama-server.exe` as a separate local process (`src/AgentDeck/LocalInference.cs`). No llama.cpp source file or binary is in this repository or the installer.
+
 ## OpenJarvis (ideas only, no code)
 
 - Source: https://github.com/open-jarvis/OpenJarvis, commit `5d8352a340a6bf65e0fb3b423d86351ce258a9f3`, Apache-2.0, no NOTICE file at that commit.
@@ -47,3 +65,31 @@ Licenses read from each package's nuspec in the local NuGet cache on 2026-12-11.
 Parts of OpenJarvis carry code ported from other MIT projects (IPW, hybrid-local-cloud-compute, mini-SWE-agent) without their notices. None of those parts were used.
 
 Full comparison: [docs/integration/openjarvis-comparison.md](docs/integration/openjarvis-comparison.md).
+
+## Advanced tooling review (2026-12-18): upstream projects checked
+
+License files read through the GitHub API on 2026-12-18 at the default-branch commit shown. "Status" says what AgentDeck does with each. Full reasoning: [docs/integration/adr/0005-advanced-tooling-decisions.md](docs/integration/adr/0005-advanced-tooling-decisions.md).
+
+| Project | Commit checked | License file | Status |
+|---|---|---|---|
+| microsoft/playwright-dotnet | `55e00c0c7745` | MIT | Test-only executor (package row above); browsers not downloaded, uses installed Edge |
+| microsoft/playwright-mcp | `8725bb0ab679` | Apache-2.0 | Reference only, not used |
+| FlaUI/FlaUI | `fd7cc64ab019` | MIT (`LICENSE.txt`) | Patterns only, re-implemented on existing UIA code; no package |
+| microsoft/UFO | `eae3c0a8d168` | MIT | Reference only |
+| ServiceNow/BrowserGym | `2706238abbbb` | Apache-2.0 (GitHub reports NOASSERTION; file text is Apache-2.0) | Not vendored; Python, test-only adapter design |
+| ServiceNow/AgentLab | `8488c564eea0` | Apache-2.0 (same note) | Not used |
+| microsoft/OmniParser | `a25511420c07` | Root `LICENSE` is CC-BY-4.0; README says v2 detector and caption weights are MIT and older Ultralytics detectors AGPL | Not used; no code or weights until the owner resolves per-file and per-weight rights |
+| walidboulanouar/freefall | `67d375713405` | MIT | Not bundled; optional local trial only |
+| bytedance/UI-TARS-desktop | `3ac2cb8d946d` | Apache-2.0 | Not used; benchmark candidate |
+| saadkamal/opensky | `4c1b65e199a2` | MIT | Ideas only (numbered controls, saved workflows) |
+| ggml-org/llama.cpp | `b8cf501a3b19` (runtime pinned at `b13097`) | MIT | Already used; official `b13097` release builds have `LLAMA_LLGUIDANCE` OFF |
+| guidance-ai/llguidance | `6eff6ccb329b` | MIT | Not used (needs a custom llama.cpp build with Rust) |
+| searxng/searxng | `d370bd309721` | AGPL-3.0 | Optional user-run service reached over HTTP; no code copied or bundled |
+| AngleSharp/AngleSharp | `645e95ec48f2` | MIT | NuGet 1.11.1 |
+| temporalio/sdk-dotnet | `5234b3fea77f` | MIT | Not used (would need a Temporal cluster) |
+| open-telemetry/opentelemetry-dotnet | `48203169f361` | Apache-2.0 (`LICENSE.TXT`) | Not used yet |
+| microsoft/markitdown | `3ad018d01cdd` | MIT | Not used (PdfPig covers PDFs) |
+| unclecode/crawl4ai | `67b33bd827ca` | Apache-2.0 | Not used |
+| asg017/sqlite-vec | `04d28bd21773` | Dual `LICENSE-APACHE` and `LICENSE-MIT` | Not used (qmd covers memory search) |
+| xlang-ai/OSWorld | `824274da8935` | Apache-2.0 | Not used (needs VMs) |
+| Skyvern-AI/skyvern | `ad97a63219c2` | AGPL-3.0 | Not used |

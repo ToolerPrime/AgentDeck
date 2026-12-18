@@ -23,10 +23,13 @@ public partial class MainWindow
         }
         Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
         if (Cloud.Session is not null || Connectors.Personal) _ = RefreshAppsAsync();
+        remoteOwner = store.Load<string?>("remote-owner", null);
         if (store.Load("remote", false))
         {
             try { StartRemote(); }
             catch (System.Net.HttpListenerException ex) { Log("Phone access could not start: " + ex.Message); }
+            if (RemoteOwner is null) // turned on before owner checks existed: learn the account, and refuse everyone until then
+                _ = Task.Run(async () => { try { var owner = (await TailscaleServeAsync(null)).Owner; await Dispatcher.InvokeAsync(() => RemoteOwner = owner); } catch (Exception ex) { Log("Phone access could not read your Tailscale account: " + ex.Message); } });
         }
     }
 
@@ -220,9 +223,11 @@ public partial class MainWindow
             {
                 var turnOn = !store.Load("remote", false);
                 if (turnOn) StartRemote(); else StopRemote();
-                var address = await TailscaleServeAsync(turnOn);
+                var (address, owner) = await TailscaleServeAsync(turnOn);
+                if (turnOn && owner is null) throw new InvalidOperationException("Tailscale did not say which account it is signed in with. Sign in to Tailscale and try again.");
+                RemoteOwner = owner;
                 store.Save("remote", turnOn);
-                remoteState.Text = turnOn ? $"On: {address} (only your tailnet can open it)" : "Off.";
+                remoteState.Text = turnOn ? $"On: {address} (only {owner} can open it)" : "Off.";
                 remoteButton.Content = turnOn ? "Turn off phone access" : "Turn on phone access";
                 Log(turnOn ? $"Phone access on at {address}" : "Phone access off");
             }

@@ -9,11 +9,25 @@ namespace AgentDeck;
 internal sealed record ImageProvider(bool On = false, string Url = "", string Model = "", string ProtectedKey = "");
 internal static class ImageGeneration
 {
-    public static async Task<string> GenerateAsync(ImageProvider provider, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler = null, string? model = null)
+    /// <summary>Codex draws when the user names it or the agent picks it, and whenever no image provider is set up.</summary>
+    internal static bool UsesCodex(ImageProvider provider, string goal, string? model) =>
+        !provider.On || model == "codex" || NamesCodex(goal);
+    internal static bool NamesCodex(string goal) => System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(codex|chatgpt)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    internal static readonly string[] ComfyChoices = ["comfyui", "klein", "z-image", "ideogram", "flux-schnell", "sdxl"];
+
+    /// <summary>ComfyUI draws when the user names it, types their own prompts or changes a picture it made, when it is the saved provider,
+    /// and when nothing else may or can (a chat limited to local models, or Codex signed out).</summary>
+    internal static bool UsesComfy(ImageProvider provider, string goal, string? model, bool continuing, bool installed, bool codexAllowed)
+    {
+        if (ComfyUi.Asks(goal) || ComfyUi.Named(goal)) return true;
+        if (model == "codex" || NamesCodex(goal)) return false;
+        return continuing || ComfyUi.IsServer(provider) || installed && (ComfyChoices.Contains(model) || !provider.On && !codexAllowed);
+    }
+
+    public static async Task<string> GenerateAsync(ImageProvider provider, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler = null)
     {
         if (prompt.Trim().Length is < 1 or > 12000) throw new InvalidOperationException("Image prompts must contain 1 to 12,000 characters.");
-        if (provider.On && ComputeDevices.Endpoint(provider.Url) is { IsLoopback: true, Port: 8188 } comfy)
-            return await ComfyAsync(comfy, model is { Length: > 0 } and not "auto" ? model : provider.Model, prompt.Trim(), folder, ct, handler);
         if (!provider.On || provider.Model.Length == 0) throw new InvalidOperationException("Configure and enable an image provider in Settings first.");
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false }, handler is null) { BaseAddress = ComputeDevices.Endpoint(provider.Url), Timeout = TimeSpan.FromMinutes(4) };
         if (provider.ProtectedKey.Length > 0) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Connectors.Unprotect(provider.ProtectedKey));
@@ -29,34 +43,44 @@ internal static class ImageGeneration
         }
         using var json = JsonDocument.Parse(buffer.ToArray());
         var encoded = json.RootElement.Get("data").Items().FirstOrDefault().Str("b64_json") ?? throw new InvalidOperationException("The image provider must return base64 image data.");
-        var png = Convert.FromBase64String(encoded);
+        return await SaveAsync(Convert.FromBase64String(encoded), folder, ct);
+    }
+
+    internal static async Task<string> SaveAsync(byte[] png, string folder, CancellationToken ct)
+    {
         if (png.Length > 20 * 1024 * 1024 || png.Length < 8 || !png.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })) throw new InvalidOperationException("The provider did not return a supported PNG image.");
         Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
         await File.WriteAllBytesAsync(path, png, ct); return path;
     }
 
-    /// <summary>ComfyUI on this PC (its default port 8188), so images are free and local. The model picks the graph:
-    /// FLUX 3 Klein by default (fast, photoreal), Ideogram 4.6 for words in the image, FLUX.1 schnell, or any SDXL checkpoint file.
+    /// <summary>ComfyUI on this PC (its default port 8188), so images are free and local. The model (see ComfyPick) picks the graph.
     /// Local chat models leave the GPU first and ComfyUI frees it after, since a 12 GB card holds one of them at a time.</summary>
-    internal static async Task<string> ComfyAsync(Uri server, string model, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler = null)
+    internal static async Task<string> ComfyAsync(Uri server, string model, ImagePrompts prompts, string folder, CancellationToken ct, HttpMessageHandler? handler = null)
     {
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
-        if (handler is null) await OllamaClient.ReleaseGpuAsync();
-        var graph = JsonSerializer.SerializeToNode(ComfyGraph(model, prompt, Random.Shared.NextInt64(1, 1L << 48)));
+        if (handler is null) await OllamaClient.ReleaseGpuAsync(ct); // AgentDeck's own models only; another app's model keeps its VRAM
+        var graph = JsonSerializer.SerializeToNode(ComfyGraph(model, prompts));
         HttpResponseMessage queued;
         try { queued = await client.PostAsJsonAsync("prompt", new { prompt = graph }, ct); }
-        catch (HttpRequestException) { throw new InvalidOperationException("ComfyUI is not running on port 8188. Start it (run_nvidia_gpu.bat in the ComfyUI folder) and ask again."); }
+        catch (HttpRequestException) { throw new InvalidOperationException("ComfyUI stopped answering on port 8188. Ask again to start it."); }
         using (queued)
         {
             var body = await queued.Content.ReadAsStringAsync(ct);
             if (!queued.IsSuccessStatusCode) throw new InvalidOperationException($"ComfyUI refused the image job ({(int)queued.StatusCode}). Check that the model's files are in ComfyUI's models folders: " + TextSafety.Clean(body.Length > 300 ? body[..300] : body));
             var id = JsonDocument.Parse(body).RootElement.Str("prompt_id") ?? throw new InvalidOperationException("ComfyUI did not return a job id.");
+            // Stop ends the render too, not only the wait for it.
+            using var stopped = ct.Register(() => _ = Task.Run(async () =>
+            {
+                using var stop = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(5) };
+                try { (await stop.PostAsJsonAsync("queue", new { delete = new[] { id } })).Dispose(); (await stop.PostAsJsonAsync("interrupt", new { prompt_id = id })).Dispose(); }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { }
+            }));
             for (var wait = 0; wait < 1800; wait++) // the first image after a start loads the model from disk
             {
                 await Task.Delay(handler is null ? 1000 : 1, ct);
                 using var history = JsonDocument.Parse(await client.GetStringAsync("history/" + id, ct));
                 if (history.RootElement.Get(id) is not { ValueKind: JsonValueKind.Object } job) continue;
-                if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException("ComfyUI failed to render the image. Its console shows why.");
+                if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException("ComfyUI failed to render the image: " + (RenderError(job) ?? "its log (ComfyUI\\user\\comfyui.log) shows why") + ".");
                 var image = job.Get("outputs").Get("9").Get("images").Items().FirstOrDefault();
                 if (image.Str("filename") is not { } name) continue;
                 var png = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(image.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(image.Str("type") ?? "output")}", ct);
@@ -68,8 +92,26 @@ internal static class ImageGeneration
         }
     }
 
+    private static string? RenderError(JsonElement job) => job.Get("status").Get("messages").Items().Where(m => m.ValueKind == JsonValueKind.Array && m.GetArrayLength() > 1 && m[0].ToString() == "execution_error")
+        .Select(m => m[1].Str("exception_message")).OfType<string>().Select(e => TextSafety.Clean(MainWindow.Cap(e.Trim().TrimEnd('.'), 300))).FirstOrDefault();
+
+    /// <summary>The model to render with: the wanted one when it is installed, else the best one that is. Names are the files ComfyUI lists.</summary>
+    internal static string ComfyPick(string? wanted, ComfyModels have)
+    {
+        if (have.Checkpoints.Concat(have.Diffusion).FirstOrDefault(f => f.Equals(wanted, StringComparison.OrdinalIgnoreCase) || ComfyLabel(f) == wanted) is { } exact) return exact;
+        string? File(string family) => family == "sdxl" ? have.Checkpoints.FirstOrDefault(c => !c.Contains("flux", StringComparison.OrdinalIgnoreCase) && !c.Contains("wan", StringComparison.OrdinalIgnoreCase))
+            : have.Diffusion.FirstOrDefault(d => ComfyFamily(d) == family && !d.Contains("9b", StringComparison.OrdinalIgnoreCase)); // 9B Klein needs another text encoder
+        string[] order = wanted switch { "z-image" or "ideogram" or "flux-schnell" or "sdxl" => [wanted], _ => [] };
+        return order.Concat(["klein", "flux2-klein", "z-image", "flux-schnell", "sdxl", "ideogram"]).Select(File).FirstOrDefault(f => f is not null)
+            ?? throw new InvalidOperationException("ComfyUI is running but has no image model AgentDeck can use. Add FLUX Klein, Z-Image Turbo, FLUX.1 schnell, Ideogram or an SDXL checkpoint to its models folders.");
+    }
+
+    internal static string ComfyLabel(string model) => ComfyFamily(model) switch { "klein" => "FLUX 3 Klein", "flux2-klein" => "FLUX.2 Klein", "z-image" => "Z-Image Turbo", "ideogram" => "Ideogram 4.6", "flux-schnell" => "FLUX.1 schnell", _ => System.IO.Path.GetFileNameWithoutExtension(model) };
+
     internal static string ComfyFamily(string model) => model.ToLowerInvariant() switch
     {
+        var m when m.Contains("z_image") || m.Contains("z-image") => "z-image",
+        var m when (m.Contains("flux-2") || m.Contains("flux2")) && m.Contains("klein") => "flux2-klein",
         var m when m.Contains("ideogram") => "ideogram",
         var m when m.Contains("schnell") || m.Contains("flux1") || m.Contains("flux-1") => "flux-schnell",
         var m when m.Contains("sdxl") || m.Contains("sd_xl") || m.EndsWith(".safetensors") && !m.Contains("flux") && !m.Contains("klein") => "sdxl",
@@ -77,23 +119,25 @@ internal static class ImageGeneration
     };
 
     // Node graphs follow each model's own ComfyUI workflow and recommended sampler settings.
-    internal static Dictionary<string, object> ComfyGraph(string model, string prompt, long seed)
+    // The few-step models ignore a negative prompt at guidance 1. A little guidance lets it count; more burns the picture (measured: Klein 2, Z-Image 1.5).
+    internal static Dictionary<string, object> ComfyGraph(string model, ImagePrompts prompts)
     {
-        const int size = 1024;
+        var (prompt, negative, _, seed, _) = prompts; var (width, height) = prompts.Size;
         static object[] At(string node, int slot = 0) => [node, slot];
+        string File(string usual) => model.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? model : usual;
         var family = ComfyFamily(model);
         var graph = new Dictionary<string, object>
         {
-            ["5"] = new { class_type = family switch { "sdxl" => "EmptyLatentImage", "flux-schnell" => "EmptySD3LatentImage", _ => "EmptyFlux2LatentImage" }, inputs = new { width = size, height = size, batch_size = 1 } },
+            ["5"] = new { class_type = family switch { "sdxl" => "EmptyLatentImage", "flux-schnell" or "z-image" => "EmptySD3LatentImage", _ => "EmptyFlux2LatentImage" }, inputs = new { width, height, batch_size = 1 } },
             ["9"] = new { class_type = "SaveImage", inputs = new { filename_prefix = "agentdeck", images = At("8") } },
         };
         object Sampler(int steps, double cfg, string sampler, string scheduler, object model) => new { class_type = "KSampler", inputs = new { seed, steps, cfg, sampler_name = sampler, scheduler, denoise = 1.0,
             model, positive = At("6"), negative = At("7"), latent_image = At("5") } };
         if (family == "sdxl")
         {
-            graph["1"] = new { class_type = "CheckpointLoaderSimple", inputs = new { ckpt_name = model.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? model : "sd_xl_base_1.0.safetensors" } };
+            graph["1"] = new { class_type = "CheckpointLoaderSimple", inputs = new { ckpt_name = File("sd_xl_base_1.0.safetensors") } };
             graph["6"] = new { class_type = "CLIPTextEncode", inputs = new { text = prompt, clip = At("1", 1) } };
-            graph["7"] = new { class_type = "CLIPTextEncode", inputs = new { text = "blurry, low quality, watermark, text, deformed", clip = At("1", 1) } };
+            graph["7"] = new { class_type = "CLIPTextEncode", inputs = new { text = negative.Length > 0 ? negative : "blurry, low quality, watermark, text, deformed", clip = At("1", 1) } };
             graph["10"] = Sampler(28, 6.0, "dpmpp_2m", "karras", At("1"));
             graph["8"] = new { class_type = "VAEDecode", inputs = new { samples = At("10"), vae = At("1", 2) } };
             return graph;
@@ -102,28 +146,47 @@ internal static class ImageGeneration
         graph["8"] = new { class_type = "VAEDecode", inputs = new { samples = At("10"), vae = At("3") } };
         switch (family)
         {
+            case "flux2-klein": // FLUX.2 Klein 4B distilled: 4 steps
+                graph["1"] = new { class_type = "UNETLoader", inputs = new { unet_name = File("flux-2-klein-4b.safetensors"), weight_dtype = "default" } };
+                graph["2"] = new { class_type = "CLIPLoader", inputs = new { clip_name = "qwen_3_4b.safetensors", type = "flux2" } };
+                graph["3"] = new { class_type = "VAELoader", inputs = new { vae_name = "flux2-vae.safetensors" } };
+                graph["7"] = new { class_type = "CLIPTextEncode", inputs = new { text = negative, clip = At("2") } };
+                graph["11"] = new { class_type = "CFGGuider", inputs = new { model = At("1"), positive = At("6"), negative = At("7"), cfg = negative.Length > 0 ? 2.0 : 1.0 } };
+                graph["12"] = new { class_type = "KSamplerSelect", inputs = new { sampler_name = "euler" } };
+                graph["13"] = new { class_type = "RandomNoise", inputs = new { noise_seed = seed } };
+                graph["14"] = new { class_type = "Flux2Scheduler", inputs = new { steps = 4, width, height } };
+                graph["10"] = new { class_type = "SamplerCustomAdvanced", inputs = new { noise = At("13"), guider = At("11"), sampler = At("12"), sigmas = At("14"), latent_image = At("5") } };
+                break;
+            case "z-image": // Z-Image Turbo: 8 steps
+                graph["1"] = new { class_type = "UNETLoader", inputs = new { unet_name = File("z_image_turbo_int8_convrot.safetensors"), weight_dtype = "default" } };
+                graph["2"] = new { class_type = "CLIPLoader", inputs = new { clip_name = "qwen_3_4b.safetensors", type = "lumina2" } };
+                graph["3"] = new { class_type = "VAELoader", inputs = new { vae_name = "ae.safetensors" } };
+                graph["4"] = new { class_type = "ModelSamplingAuraFlow", inputs = new { model = At("1"), shift = 3.0 } };
+                graph["7"] = new { class_type = "CLIPTextEncode", inputs = new { text = negative, clip = At("2") } };
+                graph["10"] = Sampler(8, negative.Length > 0 ? 1.5 : 1.0, "res_multistep", "simple", At("4"));
+                break;
             case "ideogram": // 12 steps, no guidance (Ideogram's V4_6_TURBO_12 preset)
-                graph["1"] = new { class_type = "UNETLoader", inputs = new { unet_name = "ideogram_4.6_int8_convrot.safetensors", weight_dtype = "default" } };
+                graph["1"] = new { class_type = "UNETLoader", inputs = new { unet_name = File("ideogram_4.6_int8_convrot.safetensors"), weight_dtype = "default" } };
                 graph["2"] = new { class_type = "CLIPLoader", inputs = new { clip_name = "qwen3vl_8b_int8_convrot.safetensors", type = "ideogram4" } };
                 graph["3"] = new { class_type = "VAELoader", inputs = new { vae_name = "flux2-vae.safetensors" } };
                 graph["11"] = new { class_type = "BasicGuider", inputs = new { model = At("1"), conditioning = At("6") } };
                 graph["12"] = new { class_type = "KSamplerSelect", inputs = new { sampler_name = "euler" } };
                 graph["13"] = new { class_type = "RandomNoise", inputs = new { noise_seed = seed } };
-                graph["14"] = new { class_type = "Ideogram4Scheduler", inputs = new { steps = 12, width = size, height = size, mu = 1.25, std = 2.25 } };
+                graph["14"] = new { class_type = "Ideogram4Scheduler", inputs = new { steps = 12, width, height, mu = 1.25, std = 2.25 } };
                 graph["10"] = new { class_type = "SamplerCustomAdvanced", inputs = new { noise = At("13"), guider = At("11"), sampler = At("12"), sigmas = At("14"), latent_image = At("5") } };
                 break;
             case "flux-schnell": // 4 steps, no guidance; weights cast to fp8 so the 12B model fits beside the encoders
-                graph["1"] = new { class_type = "UNETLoader", inputs = new { unet_name = "flux1-schnell.safetensors", weight_dtype = "fp8_e4m3fn" } };
+                graph["1"] = new { class_type = "UNETLoader", inputs = new { unet_name = File("flux1-schnell.safetensors"), weight_dtype = "fp8_e4m3fn" } };
                 graph["2"] = new { class_type = "DualCLIPLoader", inputs = new { clip_name1 = "clip_l.safetensors", clip_name2 = "t5xxl_fp8_e4m3fn.safetensors", type = "flux" } };
                 graph["3"] = new { class_type = "VAELoader", inputs = new { vae_name = "ae.safetensors" } };
                 graph["7"] = new { class_type = "CLIPTextEncode", inputs = new { text = "", clip = At("2") } };
                 graph["10"] = Sampler(4, 1.0, "euler", "simple", At("1"));
                 break;
             default: // FLUX 3 Klein distilled: 16 steps, no guidance, shift log(16)
-                graph["1"] = new { class_type = "UNETLoader", inputs = new { unet_name = "flux3-image-klein-nvfp4.safetensors", weight_dtype = "default" } };
+                graph["1"] = new { class_type = "UNETLoader", inputs = new { unet_name = File("flux3-image-klein-nvfp4.safetensors"), weight_dtype = "default" } };
                 graph["2"] = new { class_type = "CLIPLoader", inputs = new { clip_name = "qwen3vl_4b_int8_convrot.safetensors", type = "flux3" } };
                 graph["3"] = new { class_type = "VAELoader", inputs = new { vae_name = "flux2-vae.safetensors" } };
-                graph["4"] = new { class_type = "ModelSamplingFlux", inputs = new { model = At("1"), max_shift = Math.Log(16), base_shift = Math.Log(16), width = size, height = size } };
+                graph["4"] = new { class_type = "ModelSamplingFlux", inputs = new { model = At("1"), max_shift = Math.Log(16), base_shift = Math.Log(16), width, height } };
                 graph["7"] = new { class_type = "CLIPTextEncode", inputs = new { text = "", clip = At("2") } };
                 graph["10"] = Sampler(16, 1.0, "euler", "simple", At("4"));
                 break;

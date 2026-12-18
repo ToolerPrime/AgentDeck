@@ -1,0 +1,148 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows.Controls;
+using AgentDeck;
+
+// The recovery table: going in circles, making progress, a blocked step, and handing a stuck task on. SCRIPTED: canned models, no network. Slow downloads
+// and slow forms are in ReleaseBrowserChecks, on a real page.
+internal static class RecoveryChecks
+{
+    private static void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS: " + message); }
+    private static readonly LocalModel Model = new("qwen3.5:9b", ["completion", "tools"]) { ContextTokens = 65536 };
+
+    /// <summary>Runs the app's tool loop with a list of calls and what the page answers. Returns the calls that really ran.</summary>
+    private static async Task<(List<string> Ran, string End, WorkspaceSession Session)> Play(string[] calls, Func<string, int, string> page)
+    {
+        var ran = new List<string>();
+        using var session = new WorkspaceSession { Goal = "x", Needs = TaskNeeds.Analyze("Open the page in the browser and click through it", null, false), Invoke = (name, args, _) =>
+        {
+            var key = args["text"]?.GetValue<string>() ?? name;
+            ran.Add(key);
+            return Task.FromResult(page(key, ran.Count(r => r == key)));
+        } };
+        WorkspaceSession.Current.Value = session;
+        var at = 0;
+        try
+        {
+            var result = await LocalWorkspace.RunAsync(Model, "go", [], _ => { }, CancellationToken.None, (_, _, _, _) =>
+            {
+                var call = at < calls.Length ? calls[at] : null; at++;
+                if (call == "!") throw new InvalidOperationException("The local model reached its output limit before finishing this step."); // Ollama's own words for it
+                var message = call is null ? new JsonObject { ["role"] = "assistant", ["content"] = "Finished." }
+                    : new JsonObject { ["role"] = "assistant", ["content"] = "", ["tool_calls"] = new JsonArray(new JsonObject { ["function"] = new JsonObject { ["name"] = call.StartsWith("browser_") ? call : "browser_click", ["arguments"] = call.StartsWith("browser_") ? [] : new JsonObject { ["text"] = call } } }) };
+                return Task.FromResult((JsonDocument.Parse(message.ToJsonString()).RootElement.Clone(), (int?)1, (int?)1));
+            });
+            return (ran, result.Text, session);
+        }
+        catch (InvalidOperationException ex) { return (ran, RouteFailure.Classify(ex) + ": " + ex.Message, session); }
+    }
+
+    /// <summary>Local-first recovery: which local model, if any, gets the next try after one acted wrongly while a paid route is on.</summary>
+    private static void LocalFirst()
+    {
+        var failed = new LocalModel("qwen3.5:9b", ["completion", "tools"]);
+        var proven = new LocalModel("gemma4:12b", ["completion", "tools"]) { Bytes = 8 };
+        var provenSmall = new LocalModel("qwen3:4b", ["completion", "tools"]) { Bytes = 3 };
+        var untried = new LocalModel("mistral:7b", ["completion", "tools"]);
+        var noTools = new LocalModel("chat:3b", ["completion"]);
+        var remote = new LocalModel("big:70b", ["completion", "tools"], Source: "pc-2");
+        var record = new Dictionary<string, (int, int)> { ["gemma4:12b"] = (4, 1), ["qwen3:4b"] = (4, 1), ["chat:3b"] = (9, 0), ["pc-2::big:70b"] = (9, 0), ["mistral:7b"] = (0, 0) };
+        LocalModel[] Keep(FailureKind kind, int used = 0, bool on = true, double minutes = 10, params LocalModel[] left) =>
+            LocalFirstRecovery.Keep(kind, left.Length > 0 ? left : [proven, provenSmall, untried, noTools, remote], failed, used, on, TimeSpan.FromMinutes(minutes), m => record.GetValueOrDefault(m.Id));
+        Check(Keep(FailureKind.FalseClaim) is [{ Name: "qwen3:4b" }], "SCRIPTED: after a false claim, one other local tool model with verified runs gets the next try (best record, then smallest)");
+        Check(Keep(FailureKind.Stalled, used: 1).Length == 0, "SCRIPTED: local-first switches at most once; the next failure goes to the paid route");
+        Check(Keep(FailureKind.MissingTool, on: false).Length == 0, "SCRIPTED: with LocalFirstRecovery off, the paid route takes it at once (the old behaviour)");
+        Check(Keep(FailureKind.FalseClaim, minutes: 1).Length == 0, "SCRIPTED: no local retry when under two minutes of the run are left");
+        Check(Keep(FailureKind.FalseClaim, left: [untried, noTools, remote]).Length == 0, "SCRIPTED: an untried, tool-less or other-PC model is never guessed at");
+        Check(Keep(FailureKind.PermissionDenied).Length == 0 && Keep(FailureKind.Network).Length == 0 && Keep(FailureKind.UsageLimit).Length == 0,
+            "SCRIPTED: permission, network and plan-limit failures never trigger a local model swap");
+        Check(new Settings().LocalFirstRecovery, "Local-first recovery is on by default and can be turned off in settings");
+    }
+
+    public static async Task RunAsync()
+    {
+        LocalFirst();
+        var same =await Play(["A", "A", "A", "A", "A", "A", "A", "A"], (_, _) => "Clicked. Page: same");
+        Check(same.Ran.Count == 2 && same.End.StartsWith("Stalled"), $"SCRIPTED: two identical clicks without progress are the limit; the third does not run and the run ends as stalled, not completed ({same.End})");
+        var turns = await Play(["A", "B", "A", "B", "A", "B", "A", "B", "A", "B", "A", "B"], (key, _) => "Clicked " + key);
+        Check(string.Concat(turns.Ran) == "ABAB" && turns.End.StartsWith("Stalled"), "SCRIPTED: A-B-A-B without progress is caught before another A runs: " + string.Concat(turns.Ran) + " / " + turns.End);
+        var rescued = await Play(["A", "A", "A", "browser_elements", "B"], (key, n) => key == "browser_elements" ? "[7] button \"Next\"" : key == "B" ? "Clicked B. Page: two" : "Clicked. Page: same");
+        Check(string.Join(",", rescued.Ran) == "A,A,browser_elements,B" && rescued.End == "Finished.", "SCRIPTED: after the refusal the model can look again, take another way and finish");
+        var forward = await Play(["A", "browser_read", "A", "browser_read", "A"], (key, n) => key + " page " + n);
+        Check(forward.Ran.Count == 5 && forward.End == "Finished.", "SCRIPTED: the same click between real progress runs every time (A, progress, A, progress, A)");
+        var blocked = await Play(["A", "B", "C", "D", "E", "F"], (_, _) => "Error: the user declined this download.");
+        Check(blocked.End.Contains("permission") && RouteFailure.Next(RouteFailure.Classify(new InvalidOperationException(blocked.End)), 0) == NextStep.Stop && blocked.Ran.Count == 6, "SCRIPTED: a refused permission or sign-in ends as blocked, and no other model is tried: " + blocked.End);
+        Check(RouteFailure.Next(FailureKind.Stalled, 0) == NextStep.SwitchRoute && RouteFailure.Next(FailureKind.MissingTool, 0) == NextStep.SwitchRoute && RouteFailure.Next(FailureKind.Network, 0) == NextStep.RetrySame && RouteFailure.Next(FailureKind.Network, 1) == NextStep.SwitchRoute
+            && RouteFailure.Next(FailureKind.PermissionDenied, 0) == NextStep.Stop && RouteFailure.Next(FailureKind.Stalled, 0, 3, 2, 3) == NextStep.Stop, "Stalled and tool-less models are replaced, a network error is retried once, a permission is never worked around, and a spent budget stops");
+        var cut = await Play(["A", "!", "B"], (key, _) => "Clicked " + key);
+        var cutTwice = await Play(["A", "!", "!", "B"], (key, _) => "Clicked " + key);
+        Check(string.Concat(cut.Ran) == "AB" && cut.End == "Finished." && cutTwice.Ran.Count == 1 && cutTwice.End.StartsWith("Stalled"), "SCRIPTED: a step cut off at the output limit is asked for again once, shorter; a second one counts as stuck");
+        Checkpoint();
+        WorkspaceSession.Current.Value = null;
+        await Task.Run(Handoffs);
+    }
+
+    private static void Checkpoint()
+    {
+        using var session = new WorkspaceSession { Goal = "x", Needs = TaskNeeds.Analyze("Download the tool in the browser", null, false), Invoke = (name, _, _) => Task.FromResult(name == "browser_open" ? "Loaded: Tool page\nhttps://example.com/?token=abc123" : "Clicked https://example.com/?token=abc123") };
+        foreach (var tool in new[] { "browser_open", "browser_click" }) session.CallAsync(tool, new() { ["url"] = "https://example.com/?token=abc123", ["text"] = "private words" }, default).GetAwaiter().GetResult();
+        session.RecordDownload(new VerifiedDownload("C:\\Users\\someone\\tool.zip", 1, "x", "", 0));
+        var text = session.Checkpoint("went in circles", TimeSpan.FromMinutes(12), 2);
+        Check(text.Contains("Tool page") && text.Contains("tool.zip") && text.Contains("do not download again") && text.Contains("12 minutes") && text.Contains("Attempts left after this one: 2") && text.Contains("tab is still open")
+            && !text.Contains("abc123") && !text.Contains("private words") && !text.Contains("someone"), "The state handed on has the steps, saved files, time and attempts left, and no address, token, typed text or private path");
+    }
+
+    private static void Handoffs()
+    {
+        TestWindow.IdlePc();
+        var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-recovery", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "notes.txt"), "The answer is 42.");
+        var sent = new List<(Agent Agent, string? Model, string Prompt, string? Tab)>();
+        Func<Agent, Exception?> fails = _ => null;
+        Coordinator.Transport = async (agent, model, prompt, _, ct) =>
+        {
+            var session = WorkspaceSession.Current.Value;
+            lock (sent) sent.Add((agent, model?.Name, prompt, session?.Id));
+            if (session is not null && session.Allowed.Contains("file_read")) await session.CallAsync("file_read", new() { ["path"] = "notes.txt" }, ct); // real work before the trouble starts
+            return fails(agent) is { } error ? throw error : new AgentResult("The answer is 42.", 1, 1);
+        };
+        try
+        {
+            TestWindow.Run(folder, async (window, store) =>
+            {
+                async Task<string> Send(string id, bool localOnly)
+                {
+                    lock (sent) sent.Clear();
+                    window.SetProjectsForTests(new Project(id, id, folder, ""));
+                    window.Field<HashSet<string>>("localOnlyChats").Clear();
+                    if (localOnly) window.Field<HashSet<string>>("localOnlyChats").Add(id);
+                    window.Field("roster", new Roster(true, true, [Model, new("gemma:12b", ["completion", "tools"])]));
+                    window.Field<System.Collections.IList>("entries").Clear();
+                    ((TextBox)window.FindName("Prompt")).Text = "Read the file notes.txt in this folder and tell me the answer in it";
+                    await (Task)window.Invoke("SubmitPromptAsync")!;
+                    return string.Join("\n", window.Field<System.Collections.IList>("entries").Cast<Entry>().Where(e => e.Author != "You").Select(e => e.Author + ": " + e.Text));
+                }
+                string Who() => string.Join(", ", sent.Select(s => s.Agent + "/" + s.Model));
+
+                fails = agent => agent == Agent.Ollama ? new StalledException("The model repeated the same step.") : null;
+                var hybrid = await Send("h1", false);
+                Check(sent.Count == 2 && sent[0].Agent == Agent.Ollama && sent[1].Agent is Agent.Codex or Agent.Claude && hybrid.Contains("42"), $"SCRIPTED: a stalled local model hands the task on once, to one eligible stand-in ({Who()})");
+                Check(sent[1].Prompt.Contains("went in circles") && sent[1].Prompt.Contains("file_read") && sent[1].Prompt.Contains("Attempts left") && sent[1].Tab == sent[0].Tab, "SCRIPTED: it goes on in the same tool session, with the steps that ran and the budget that is left");
+
+                var strict = await Send("h2", true);
+                Check(sent.Count >= 1 && sent.All(s => s.Agent == Agent.Ollama) && !strict.Contains("The answer is 42."), $"SCRIPTED: the same stall in a local-only chat makes no call outside this PC and is not reported as done ({Who()}) {strict}");
+
+                fails = _ => new StalledException("The model repeated the same step.");
+                var spent = await Send("h3", false);
+                Check(sent.Count <= window.Field<Settings>("settings").MaxTotalAttempts && !spent.Contains("The answer is 42.") && sent.Count(s => s.Agent != Agent.Ollama) <= 1, $"SCRIPTED: when the stand-in is stuck too, the run ends within its attempts and says so ({Who()}) {spent}");
+
+                fails = agent => agent == Agent.Ollama ? new InvalidOperationException("Stopped: the task needs your permission or a sign-in.") : null;
+                var denied = await Send("h4", false);
+                Check(sent.Count == 1 && denied.Contains("permission"), $"SCRIPTED: a task that waits for a permission or sign-in spends no cloud call ({Who()}) {denied}");
+            }, new Settings(CodexPaused: false, ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true, UpdateNotify: false, Mode: "Local-first"));
+        }
+        finally { Coordinator.Transport = null; }
+    }
+}

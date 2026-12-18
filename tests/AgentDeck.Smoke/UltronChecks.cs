@@ -1,4 +1,5 @@
 using AgentDeck;
+using NAudio.Wave;
 using System.IO;
 using System.Reflection;
 using System.Windows.Controls;
@@ -45,9 +46,51 @@ internal static class UltronChecks
         }
         UltronClient.Validate(o);
 
+        foreach (var (agent, model, url) in UltronClient.Subscriptions)
+        {
+            var sub = o with { Model = model, BaseUrl = url };
+            UltronClient.Validate(sub);
+            Check(UltronClient.Subscription(sub) == agent && !UltronClient.OnThisPc(sub) && !Leads("hi", sub, localOnly: true), $"{model} is a subscription model that never counts as local");
+        }
+        UltronOptions On(Agent? agent) => UltronClient.Subscriptions.Single(x => x.Agent == agent) is var p ? o with { Model = p.Model, BaseUrl = p.Url } : o;
+        var gpt = On(Agent.Codex); var claude = On(Agent.Claude); var auto = On(null);
+        Check(Leads("hi", gpt) && !Leads("hi", gpt, s with { CodexPaused = true }) && Leads("hi", gpt, s with { LocalPaused = true }), "GPT follows the Codex pause, not the local one");
+        Check(!Leads("hi", claude) && !Leads("hi", claude, s with { ClaudePaused = false }) && Leads("hi", claude, s with { ClaudePaused = false, ClaudeCreditsOff = true }), "Claude needs Claude unpaused and usage credits confirmed off");
+        Check(Leads("hi", auto) && Leads("hi", auto, s with { CodexPaused = true, ClaudePaused = false, ClaudeCreditsOff = true }) && !Leads("hi", auto, s with { CodexPaused = true }),
+            "Auto runs while either subscription is usable and stops only when both are out");
+        var both = s with { ClaudePaused = false, ClaudeCreditsOff = true };
+        string Describe(UltronPick[] picks) => string.Join(" > ", picks.Select(p => $"{p.Agent} {string.Join("/", p.Models)} {p.Effort}".Trim()));
+        Check(Describe(UltronClient.Picks(auto, both, Tier.Light)) == "Codex gpt-5.6-terra/gpt-5.5 low > Claude claude-opus-4-8" && Describe(UltronClient.Picks(auto, both, Tier.Standard)) == "Codex gpt-5.6-terra/gpt-5.5 medium > Claude claude-opus-4-8"
+            && Describe(UltronClient.Picks(auto, both, Tier.Heavy)) == "Claude claude-opus-4-8 > Codex gpt-6-astra/gpt-5.6-sol high", "Auto picks GPT Terra (low effort for quick asks, medium for standard work), and Claude Opus 4.8 first for hard tasks");
+        Check(Describe(UltronClient.Picks(auto, s, Tier.Heavy)) == "Codex gpt-6-astra/gpt-5.6-sol high" && UltronClient.Picks(gpt, both, Tier.Heavy).All(p => p.Agent == Agent.Codex) && UltronClient.Picks(o, both, Tier.Heavy).Length == 0,
+            "Paused Claude drops out of Auto, a fixed choice stays with its provider, and a local model has no subscription picks");
+        Check(UltronBridge.ChooseModel(["gpt-5.6-terra", "gpt-5.5"], ["gpt-5.5", "gpt-6-astra"]) == "gpt-5.5" && UltronBridge.ChooseModel(["gpt-5.6-luna"], ["gemma4:26b"]) is null,
+            "Only a GPT model the sign-in offers is used; otherwise Codex keeps its default");
+        var parsed = UltronBridge.Parse("""Sure: {"content":"","tool_calls":[{"name":"web_search","arguments":"{\"query\":\"x\"}"},{"name":"","arguments":"{}"}]}""");
+        Check(parsed["tool_calls"] is System.Text.Json.Nodes.JsonArray { Count: 1 } calls && calls[0]!["function"]!["name"]!.ToString() == "web_search" && calls[0]!["function"]!["arguments"]!.ToString() == """{"query":"x"}""",
+            "A bridged reply becomes OpenAI-style tool calls, and a nameless call is dropped");
+        var tools = System.Text.Json.JsonDocument.Parse("""[{"type":"function","function":{"name":"browser_download","parameters":{"type":"object","properties":{"click":{"type":"string"},"timeout_seconds":{"type":"integer"}}}}}]""").RootElement;
+        var pairs = UltronBridge.Parse("""{"content":"","tool_calls":[{"name":"browser_download","args":[{"key":"click","value":"Slow \"download\" 300"},{"key":"timeout_seconds","value":"600"}]}]}""", tools);
+        Check(System.Text.Json.Nodes.JsonNode.Parse(pairs["tool_calls"]![0]!["function"]!["arguments"]!.ToString()) is System.Text.Json.Nodes.JsonObject a && a["click"]!.GetValue<string>() == "Slow \"download\" 300" && a["timeout_seconds"]!.GetValue<int>() == 600,
+            "Key/value arguments reach the tool intact: a text stays text (quotes and all) and an integer becomes a number");
+        Check(UltronBridge.Parse("Just text, no JSON.") is var plain && plain["content"]!.ToString() == "Just text, no JSON." && plain["tool_calls"] is null, "A reply that is not the JSON object is a plain answer, never a tool call");
+        using (var turn = System.Text.Json.JsonDocument.Parse("""{"m":[{"role":"system","content":"S"},{"role":"user","content":"U"},{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"get_weather","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"sunny"}],"t":[{"type":"function","function":{"name":"get_weather","description":"Weather","parameters":{"type":"object"}}}]}"""))
+        {
+            var prompt = UltronBridge.Prompt(turn.RootElement.GetProperty("m"), turn.RootElement.GetProperty("t"));
+            Check(prompt.Contains("- get_weather: Weather") && prompt.Contains("(called get_weather with {})") && prompt.Contains("[result of get_weather]\nsunny".Replace("\n", Environment.NewLine)), "The bridged prompt lists the tools, the calls made and their results");
+        }
+
+        LocalModel Tooled(string name, long bytes) => new(name, ["completion", "tools"]) { Bytes = bytes };
+        LocalModel[] shelf = [Tooled("huihui_ai/deepseek-r1-abliterated:8b", 5), Tooled("reviewer-qwen:latest", 6), Tooled("qwen3.5:9b", 7)];
+        Check(MainWindow.PickUltronModel(shelf, null) == "qwen3.5:9b" && MainWindow.PickUltronModel(shelf, "reviewer-qwen:latest") == "reviewer-qwen:latest" && MainWindow.PickUltronModel(shelf[..1], null) == shelf[0].Name,
+            "Setup gives Ultron the user's default or a model that really calls tools, and a weak one only when nothing else is there");
+
         WorkspaceSession Session(string prompt) => new() { Needs = Needs(prompt), Goal = prompt, Invoke = (_, _, _) => Task.FromResult("ok") };
-        Check(!UltronClient.DeckNames(Session("open https://example.com in the browser")).Any(n => n.StartsWith("browser_")) && UltronClient.DeckNames(Session("download the latest 7zip installer")).Contains("browser_download")
-            && UltronClient.DeckNames(Session("list my routines")).Contains("routine_list"), "Ultron uses its own browser, and AgentDeck's verified one for downloads");
+        Check(UltronClient.DeckNames(Session("open https://example.com in the browser")).Contains("browser_open") && UltronClient.OwnBrowser.Contains("open_website") && UltronClient.DeckNames(Session("download the latest 7zip installer")).Contains("browser_download")
+            && UltronClient.DeckNames(Session("list my routines")).Contains("routine_list"), "Ultron opens sites in AgentDeck's Browser tab, never its own Edge window or the default browser");
+        var kit = new WorkspaceSession { Needs = Needs("Open Nexus Mods.com"), ToolNeeds = UltronClient.Kit(Needs("Open Nexus Mods.com")), Goal = "x", Invoke = (_, _, _) => Task.FromResult("ok") };
+        Check(new[] { "browser_open", "browser_read", "browser_run_js", "browser_download", "download_file", "terminal_run" }.All(UltronClient.DeckNames(kit).Contains) && !Needs("hello there").Tools && kit.Needs is { Browser: true, Download: false },
+            "Ultron gets the browser, downloads and the terminal on every task, while what the words asked for still decides routing and the did-it-act check");
 
         using var store = new DeckStore(Path.Combine(folder, "deck.db"));
         store.Save("settings", new Settings(SetupComplete: true, AutoSkills: false)); store.Save("ultron-runtime", o);
@@ -103,8 +146,62 @@ internal static class UltronChecks
             Console.WriteLine($"  set up in {wait.Elapsed.TotalSeconds:0}s: {setup.GetAwaiter().GetResult().Python}");
         }
         var entries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
+        // AGENTDECK_LIVE_CODEX_EDIT names a PNG: Codex edits it on the ChatGPT plan, which uses a little of its quota.
+        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_CODEX_EDIT") is { Length: > 0 } picture)
+        {
+            var edited = CodexClient.GenerateImageAsync(Path.Combine(folder, "codex"), "Change only the robot's color to bright orange. Keep everything else the same.", [new Attachment("robot.png", picture, new FileInfo(picture).Length, 1, 1)], CancellationToken.None);
+            Pump(() => edited.IsCompleted);
+            File.WriteAllBytes(Path.ChangeExtension(picture, ".edited.png"), edited.GetAwaiter().GetResult());
+        }
         foreach (var raw in prompts)
         {
+            // "?question|answer": the agent asks with a card, and the answer is typed into it and sent with its button.
+            if (raw.StartsWith('?') && raw[1..].Split('|') is [var question, var reply])
+            {
+                typeof(MainWindow).GetMethod("AddEntry", Flags)!.Invoke(window, [new Entry("Ollama / test · Response", "```question\n" + System.Text.Json.JsonSerializer.Serialize(new { question, options = new[] { "Download PNG", "Generate Embedded" }, multi = false }) + "\n```", [])]);
+                var drawn = System.Diagnostics.Stopwatch.StartNew(); Pump(() => drawn.ElapsedMilliseconds > 400);
+                var card = (Border)typeof(MainWindow).GetField("lastQuestion", Flags)!.GetValue(window)!;
+                var row = ((Panel)card.Child).Children.OfType<DockPanel>().Single();
+                ((Grid)row.Children.OfType<Border>().Single().Child).Children.OfType<TextBox>().Single().Text = reply;
+                var from = entries.Count;
+                row.Children.OfType<Button>().Single().RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                var busy = (Func<bool>)(() => (bool)typeof(MainWindow).GetField("preparing", Flags)!.GetValue(window)! || typeof(MainWindow).GetProperty("activeRun", Flags)!.GetValue(window) is not null);
+                Pump(() => !busy());
+                Console.WriteLine($"? {question} -> {reply}\n  {((TextBlock)window.FindName("ComposerStatus")).Text}\n  card: {string.Join(" / ", ((Panel)card.Child).Children.OfType<TextBlock>().Skip(1).Select(t => t.Text))}");
+                foreach (var e in entries.Skip(from)) Console.WriteLine($"  [{e.Author}] {e.Text.ReplaceLineEndings(" ")}{(e.Attachments.Length > 0 ? " + picture" : "")}");
+                continue;
+            }
+            // "~request": said out loud by the Windows voice, heard by the wake recognizer and Whisper, answered by Ultron through the speakers.
+            if (raw.StartsWith('~'))
+            {
+                typeof(MainWindow).GetField("kokoro", Flags | BindingFlags.Static)!.SetValue(null, Task.FromResult<KokoroSharp.KokoroWavSynthesizer?>(null)); // no 164 MB download for a check
+                var wav = Path.Combine(folder, "said.wav");
+                using (var voice = new System.Speech.Synthesis.SpeechSynthesizer()) { voice.SetOutputToWaveFile(wav, new(16000, System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono)); voice.Speak("Ultron, " + raw[1..]); }
+                using var ear = MainWindow.WakeEngine(System.Speech.Recognition.SpeechRecognitionEngine.InstalledRecognizers().First(r => r.Culture.TwoLetterISOLanguageName == "en"), "jarvis", "ultron");
+                ear.SetInputToWaveFile(wav); var said = ear.Recognize();
+                Check(said is not null && MainWindow.IsWake(said) && MainWindow.Called(said.Text) == "Ultron", "A spoken request wakes Ultron");
+                var start = entries.Count; var clock = System.Diagnostics.Stopwatch.StartNew();
+                var answer = window.WakeAsync(MainWindow.WakeAudio(said!.Audio), "Ultron");
+                JarvisPanel Hud() => (JarvisPanel)typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window)!;
+                var web = (Microsoft.Web.WebView2.Wpf.WebView2?)null;
+                Pump(() => { web ??= typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window) is JarvisPanel ui ? (Microsoft.Web.WebView2.Wpf.WebView2)typeof(JarvisPanel).GetField("web", Flags)!.GetValue(ui)! : null; return answer.IsCompleted || web?.CoreWebView2 is not null && clock.Elapsed.TotalSeconds > 6; });
+                if (web?.CoreWebView2 is { } core)
+                {
+                    using var shot = File.Create(Path.Combine(folder, "hud.png")); var capture = core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, shot);
+                    Pump(() => capture.IsCompleted); Console.WriteLine("  HUD: " + shot.Name);
+                }
+                Pump(() => answer.IsCompleted); answer.GetAwaiter().GetResult();
+                entries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
+                foreach (var e in entries.Skip(start)) Console.WriteLine($"  [{e.Author}] {e.Text.ReplaceLineEndings(" ")}");
+                Console.WriteLine($"  spoken in {clock.Elapsed.TotalSeconds:0}s:\n  {Hud().TranscriptText().ReplaceLineEndings("\n  ")}");
+                // Whisper understands his voice, so a person can too.
+                var sound = MainWindow.UltronTone((byte[])typeof(MainWindow).GetMethod("WindowsVoice", Flags | BindingFlags.Static)!.Invoke(null, ["The calculator is open. Tell me what you want done."])!);
+                var sixteen = new NAudio.Wave.SampleProviders.WdlResamplingSampleProvider(new NAudio.Wave.RawSourceWaveStream(sound, 0, sound.Length, new NAudio.Wave.WaveFormat(24000, 16, 1)).ToSampleProvider(), 16000).ToWaveProvider16();
+                using var small = new MemoryStream(); var part = new byte[16000]; for (int n; (n = sixteen.Read(part, 0, part.Length)) > 0;) small.Write(part, 0, n);
+                var understood = Task.Run(() => MainWindow.Transcribe(small.ToArray())); Pump(() => understood.IsCompleted);
+                Check(understood.Result.Contains("calculator is open", StringComparison.OrdinalIgnoreCase) && understood.Result.Contains("want done", StringComparison.OrdinalIgnoreCase), "Ultron's voice is understood: " + understood.Result);
+                continue;
+            }
             var allow = raw.StartsWith('+'); var prompt = raw.TrimStart('+', '!');
             var before = entries.Count;
             ((TextBox)window.FindName("Prompt")).Text = prompt;

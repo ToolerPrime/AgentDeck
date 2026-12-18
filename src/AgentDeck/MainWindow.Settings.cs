@@ -57,7 +57,16 @@ public partial class MainWindow
         var browser = new CheckBox { Content = Wrapped("Let agents use my Chrome (Chrome asks before each connection)"),
             IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
         var control = new CheckBox { Content = Wrapped("Let agents control the browser (click, type, navigate in the Browser tab)"),
-            IsChecked = settings.BrowserControl, ToolTip = "Separate from the Chrome toggle. Local models drive the Browser tab directly; Codex and Claude Code reach it on a local debugging port (restart AgentDeck after changing this)." };
+            IsChecked = settings.BrowserControl, ToolTip = "Separate from the Chrome toggle. Local models drive the Browser tab directly; Codex and Claude Code use AgentDeck's own browser tools, each task in its own tab. No debugging port is opened." };
+        var trustedNote = new TextBlock { Text = "Sites agents may download from without asking, one per line (a site covers its subdomains). The download card's Always allow adds to this.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Foreground = (Brush)FindResource("Muted") };
+        var trusted = new TextBox { Text = string.Join(Environment.NewLine, settings.TrustedDownloadSites ?? []), AcceptsReturn = true, MinHeight = 44, Margin = new Thickness(0, 4, 0, 6), TextWrapping = TextWrapping.NoWrap };
+        AutomationProperties.SetName(trusted, "Trusted download sites");
+        var searxNote = new TextBlock { Text = "Your own SearXNG address, for searching without opening a browser (optional; its settings.yml must allow the json format).", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Foreground = (Brush)FindResource("Muted") };
+        var searx = new TextBox { Text = settings.SearxngUrl ?? "", Margin = new Thickness(0, 4, 0, 6), ToolTip = "For example http://127.0.0.1:8888. Leave empty to search in the Browser tab." };
+        AutomationProperties.SetName(searx, "SearXNG address");
+        var probe = new CheckBox { Content = Wrapped("Test each local model's tool and picture support once before trusting it"), IsChecked = settings.ProbeLocalModels,
+            ToolTip = "Runs a short check the first time a model build is used. A model that only claims tool calling is then not given tool tasks." };
+        var localFirst = new CheckBox { Content = Wrapped("When a local model fails a task, try one other proven local model before a cloud agent"), IsChecked = settings.LocalFirstRecovery };
         // Like Grok Bot's local tool permission: ask per app (default), always, or never.
         var computerChoices = new[] { ("ask", "Computer use: ask before each new app"), ("always", "Computer use: let agents use any app without asking"), ("never", "Computer use: off") };
         var computer = new ComboBox { ItemsSource = computerChoices.Select(c => c.Item2).ToArray(), SelectedIndex = Math.Max(0, Array.FindIndex(computerChoices, c => c.Item1 == settings.ComputerUse)), Margin = new Thickness(0, 8, 0, 4),
@@ -256,6 +265,8 @@ public partial class MainWindow
                 Jarvis = jarvisOn.IsChecked == true, JarvisVoice = JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)],
                 JarvisEngine = engineOf[(string)jarvisEngine.SelectedItem], JarvisServer = jarvisServer.Text.Trim(), JarvisShare = jarvisShare.IsChecked == true, JarvisClip = cloneClip.Text.Trim(), JarvisClipText = cloneText.Text.Trim(),
                 GodsEye = godsEye.IsChecked == true, GodsEyeDir = godsEyeDir.Text.Trim(), WorldMonitor = worldMonitor.IsChecked == true, WorldMonitorDir = worldMonitorDir.Text.Trim(),
+                SearxngUrl = WebSearch.Instance(searx.Text)?.AbsoluteUri, ProbeLocalModels = probe.IsChecked == true, LocalFirstRecovery = localFirst.IsChecked == true,
+                TrustedDownloadSites = trusted.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(t => DownloadSite(t.Contains("://") ? t : "https://" + t)).Where(t => t.Length > 0).Distinct().Order().ToArray() is { Length: > 0 } sites ? sites : null,
                 LocalServers = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(u => LocalServers.Parse(u) is not null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } urls ? urls : null };
             LocalServers.Urls = settings.LocalServers ?? [];
             settings = applyLlm(settings);
@@ -439,7 +450,7 @@ public partial class MainWindow
 
         Section(Page("Notifications", "", () => readNotify() is { Sounds: true } n ? $"Sounds on, volume {n.Volume:P0}" : "Sounds off"), "Sounds and alerts", notifyUi);
 
-        Section(Page("Devices and tools", "", () => $"Chrome access {OnOff(browser)}, browser control {OnOff(control)}, computer use {computerChoices[Math.Max(0, computer.SelectedIndex)].Item1}"), "Browser and devices", browser, control, computer, devices);
+        Section(Page("Devices and tools", "", () => $"Chrome access {OnOff(browser)}, browser control {OnOff(control)}, computer use {computerChoices[Math.Max(0, computer.SelectedIndex)].Item1}"), "Browser and devices", browser, control, trustedNote, trusted, searxNote, searx, computer, devices, probe, localFirst);
 
         BuildAccountPage(Page("Account and sharing", "\uE77B", AccountSummary));
 

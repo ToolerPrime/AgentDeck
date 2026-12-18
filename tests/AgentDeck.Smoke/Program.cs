@@ -1,7 +1,7 @@
 using System.IO;
 using AgentDeck;
 
-return await RunAsync(args);
+return await ProviderChecks.StandInAsync(args) ?? await RunAsync(args);
 
 static async Task<int> RunAsync(string[] args)
 {
@@ -9,6 +9,28 @@ static async Task<int> RunAsync(string[] args)
     {
         // Live check against this PC: static init order once left Ollama with no address and nothing else caught it.
         if (args.Contains("--discover")) { var watch = System.Diagnostics.Stopwatch.StartNew(); try { using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25)); foreach (var m in await LocalInference.DiscoverAsync(limit.Token)) Console.WriteLine(m.Name); } catch (Exception ex) { Console.WriteLine("FAILED: " + ex); } Console.WriteLine($"{watch.ElapsedMilliseconds} ms"); return 0; }
+        if (Array.IndexOf(args, "--gguf") is var ggufIndex && ggufIndex >= 0)
+        {
+            try
+            {
+            using var localTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+            var localModels = await LocalInference.DiscoverAsync(localTimeout.Token);
+            var model = ggufIndex + 1 < args.Length
+                ? localModels.Single(m => m.GgufPath is not null && m.Name == args[ggufIndex + 1])
+                : localModels.First(m => m.GgufPath is not null);
+            using var schema = System.Text.Json.JsonDocument.Parse("""{"type":"object","properties":{"answer":{"type":"string","enum":["MINT"]}},"required":["answer"],"additionalProperties":false}""");
+            var streamed = new System.Text.StringBuilder();
+            var result = await LocalInference.RunAsync(model, "Answer with an answer property containing MINT.",
+                [], chunk => streamed.Append(chunk), localTimeout.Token, schema.RootElement);
+            using var answer = System.Text.Json.JsonDocument.Parse(result.Text);
+            Require(answer.RootElement.GetProperty("answer").GetString() == "MINT", "Portable GGUF returns schema-constrained text");
+            Require(streamed.Length > 0, "Portable GGUF streams text");
+            Require(result.InputTokens > 0 && result.OutputTokens > 0, "Portable GGUF reports token usage");
+            Console.WriteLine($"{model.Name}: {result.Text} ({result.InputTokens}/{result.OutputTokens} tokens)");
+            return 0;
+            }
+            finally { LocalInference.Shutdown(force: true); }
+        }
         if (args.Contains("--connections")) { await CommunicationChecks.RunAsync(); return 0; }
         if (args.Contains("--github-live"))
         {
@@ -25,6 +47,7 @@ static async Task<int> RunAsync(string[] args)
             CapabilityChecks.Run();
             await AdaptiveRoutingChecks.RunAsync();
             await LocalServerChecks.RunAsync();
+            GgufRuntimeChecks.Run();
             await GeneralWorkspaceChecks.RunAsync();
             await ComputeChecks.RunAsync();
             return 0;
@@ -35,8 +58,66 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--ultron")) { RunUltron(); return 0; }
         if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
+        if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
+        if (args.Contains("--browser-live")) { ReleaseBrowserChecks.Run(); return 0; }
+        if (args.Contains("--all")) return await SuiteRunner.RunAsync(args);
+        if (args.Contains("--suites")) { SuiteRunnerChecks.Run(); LiveBenchChecks.Run(); return 0; }
+        if (args.Contains("--probe-checks")) { await ProbeChecks.RunAsync(); return 0; }
+        if (Array.IndexOf(args, "--probe") is var pr and >= 0 && pr + 1 < args.Length) { await ProbeChecks.LiveAsync(args[pr + 1]); return 0; }
+        if (Array.IndexOf(args, "--browser-model") is >= 0 and var live && live + 1 < args.Length) return await LiveBench.BrowserModelAsync(args, args[live + 1]);
+        if (args.Contains("--config")) { ConfigEditChecks.Run(); return 0; }
+        if (args.Contains("--websearch")) { await WebSearchChecks.RunAsync(); return 0; }
+        if (args.Contains("--actions")) { await ActionLedgerChecks.RunAsync(); return 0; }
+        if (args.Contains("--scope")) { await ScopeChecks.RunAsync(args); return 0; }
+        if (args.Contains("--voicecontrol")) { VoiceControlChecks.Run(); return 0; }
+        if (args.Contains("--artifacts")) { await ArtifactChecks.RunAsync(); return 0; }
+        if (args.Contains("--recovery")) { await RecoveryChecks.RunAsync(); return 0; }
+        if (args.Contains("--providers")) { ProviderChecks.Run(); return 0; }
+        if (args.Contains("--assets")) { await AssetChecks.RunAsync(); return 0; }
+        if (args.Contains("--team")) { TeamRoutingChecks.Run(); return 0; }
+        if (args.Contains("--build-info")) { BuildInfoChecks.Run(); return 0; }
+        if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
+        if (args.Contains("--memory")) { await MemoryChecks.RunAsync(); return 0; }
+        if (args.Contains("--runtime")) { RuntimePlanChecks.Run(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
+        if (args.Contains("--attest")) { AttestationChecks.Run(); return 0; }
+        if (args.Contains("--arena")) { await ArenaChecks.RunAsync(); return 0; }
+        if (Array.IndexOf(args, "--arena-live") is var al and >= 0) { var arenaOk = await ArenaChecks.LiveAsync(args[al + 1]); return args.Contains("--strict") && !arenaOk ? 1 : 0; }
+        if (args.Contains("--swarm")) { using var swarmLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await SchedulerChecks.RunAsync(swarmLimit.Token); await OrchestrationChecks.RunAsync(swarmLimit.Token); return 0; }
+        if (args.Contains("--lifecycle")) { LifecycleChecks.Run(); return 0; }
+        if (args.Contains("--swarm-live"))
+        {
+            var liveFolder = Path.Combine(Path.GetTempPath(), "AgentDeck-swarm-live", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(liveFolder);
+            using var liveLimit = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+            await SchedulerChecks.RunLiveAsync(liveFolder, liveLimit.Token);
+            return 0;
+        }
+        if (args.Contains("--mission"))
+        {
+            Exception? missionFailed = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var app = new App { IsTestHost = true, ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                    app.InitializeComponent();
+                    var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-ui-smoke", Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(folder);
+                    OrchestrationChecks.RunUi(folder);
+                    app.Shutdown();
+                }
+                catch (Exception ex) { missionFailed = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (missionFailed is not null) throw missionFailed;
+            return 0;
+        }
         if (args.Contains("--intent")) { RoutingIntentChecks.Run(); await DelegationChecks.RunAsync(); return 0; }
+        if (args.Contains("--orchestration")) { OrchestrationIntentChecks.Run(); return 0; }
+        if (args.Contains("--leadership")) { using var leadLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await LeadershipChecks.RunAsync(leadLimit.Token); return 0; }
         WorkspaceUiChecks.Run(args.Contains("--browser-local"));
         RunUltron();
         await GitHubChecks.RunAsync();
@@ -49,6 +130,8 @@ static async Task<int> RunAsync(string[] args)
         LocalSkillChecks.Run();
         SmartChecks.Run();
         await JevChecks.RunAsync();
+        await GovernorChecks.RunAsync();
+        await MemoryChecks.RunAsync();
         CapabilityChecks.Run();
         RoutingIntentChecks.Run();
         await DelegationChecks.RunAsync();
@@ -189,6 +272,16 @@ static async Task<int> RunAsync(string[] args)
             "Failed worker task retries once, then fails and blocks the rest when no senior is available");
 
         await ObjectiveChecks.RunAsync(db, Require, ct);
+        await SchedulerChecks.RunAsync(ct);
+        await OrchestrationChecks.RunAsync(ct);
+        // Phase II groups (each also runs alone with its flag).
+        await LeadershipChecks.RunAsync(ct);
+        OrchestrationIntentChecks.Run();
+        RuntimePlanChecks.Run();
+        AttestationChecks.Run();
+        LifecycleChecks.Run();
+        BuildInfoChecks.Run();
+        await ArenaChecks.RunAsync();
         if (args.Contains("--objective-local"))
             await ObjectiveChecks.RunLocalAsync(directory, Require, ct);
 

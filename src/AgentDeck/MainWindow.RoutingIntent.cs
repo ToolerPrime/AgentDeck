@@ -10,7 +10,7 @@ public partial class MainWindow
     private readonly HashSet<string> privacyAnswered = [];
 
     /// <summary>This chat is limited to local models ("use only local models"), until /routing auto.</summary>
-    internal bool LocalOnly => project is { } p && localOnlyChats.Contains(p.Id);
+    internal bool LocalOnly => project is { } p && IsLocalOnly(p.Id);
 
     internal string[] RoutingChoices() => agentProfiles.Where(a => !a.Archived).Select(a => a.Name).Concat(ModelChoices()).Distinct().ToArray();
 
@@ -25,17 +25,28 @@ public partial class MainWindow
     {
         var thinker = agentProfiles.FirstOrDefault(a => a.Name == pick)?.Thinker ?? pick;
         if (LocalOnly && IsCloudPick(thinker)) return $"This chat is set to local models only, so {pick} was not used. Type /routing auto to allow cloud models again.";
+        return ThinkerBlocker(thinker, LocalOnly);
+    }
+
+    /// <summary>Why a model label cannot take work right now, or null. The one eligibility check for solo chats, project teams and /delegate.</summary>
+    internal string? ThinkerBlocker(string thinker, bool localOnly)
+    {
+        if (Thinker.Parse(thinker) is not { } t) return $"\"{thinker}\" is not a model AgentDeck knows, so nothing was sent to it. Edit the agent and pick a model.";
+        if (localOnly && t.Cloud) return $"{thinker} runs in the cloud and this project is local only.";
         var s = Effective();
         string? Missing(string command, string label) => ToolPath.Find(command) is null ? $"{label} is not installed on this PC. Set it up from Help, Tour, Engines." : null;
         return thinker switch
         {
+            _ when t.Auto => null,
             _ when thinker.StartsWith("Codex") => Missing("codex", "Codex") ?? (s.CodexPaused ? "Codex is paused or over its usage limit (Settings, LLMs)." : null),
             _ when thinker.StartsWith("Claude") => Missing("claude", "Claude Code") ?? (s.ClaudePaused || !s.ClaudeCreditsOff ? "Claude is paused, over its usage limit, or needs usage credits confirmed off (Settings, LLMs)." : null),
             "Gemini CLI" => Missing("gemini", "Gemini CLI"),
             "Grok Build" => Missing("grok", "Grok Build"),
             "Factory droid" => Missing("droid", "Factory droid"),
-            "Ultron" => UltronClient.Blocker(UltronSettings, s, LocalOnly),
-            "Hermes" => HermesClient.Installed(HermesSettings) ? null : "Hermes is not set up yet (Settings, Hermes).",
+            "Ultron" => UltronClient.Blocker(UltronSettings, s, localOnly),
+            _ when t.XaiApi => !HermesClient.Installed(HermesSettings) ? $"{thinker} runs on xAI's API through Hermes, and Hermes is not set up yet (Settings, Hermes). Grok Build is the one that uses a Grok subscription."
+                : store.Load<string?>("xai-key", null) is null ? $"{thinker} runs on xAI's API, which needs its own xAI API key and is billed separately from a Grok subscription. Add the key from the Grok menu under the chat, or pick Grok Build." : null,
+            "Hermes" => HermesClient.Blocker(HermesSettings, s, localOnly),
             _ when thinker.StartsWith("Ollama · ") || thinker.StartsWith("GGUF · ") => s.LocalPaused ? "Local models are paused in Settings." : null,
             _ => null,
         };

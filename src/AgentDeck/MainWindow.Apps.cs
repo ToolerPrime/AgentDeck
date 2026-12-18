@@ -450,7 +450,7 @@ public partial class MainWindow
     private async Task<string> HandOffBrowserAsync(JsonObject args, CancellationToken ct)
     {
         var reason = args["reason"]?.GetValue<string>() is { Length: > 0 } r ? TextSafety.Clean(r) : "Take a look in the browser, then hand it back when you're done.";
-        var web = await OpenBrowserForAgentAsync();
+        var web = await OpenBrowserForAgentAsync(show: true);
         var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var preview = new Image { Stretch = Stretch.UniformToFill, StretchDirection = StretchDirection.Both };
         var frame = new Border { Height = 230, CornerRadius = new CornerRadius(12), ClipToBounds = true, Background = Res("Canvas"), Margin = new Thickness(0, 12, 0, 12), Child = preview, Cursor = Cursors.Hand, ToolTip = "Take over" };
@@ -500,7 +500,7 @@ public partial class MainWindow
         {
             using var stop = ct.Register(() => done.TrySetCanceled());
             return await done.Task.WaitAsync(TimeSpan.FromMinutes(9)) == "done"
-                ? "The person finished in the browser and handed it back. Read the page again before you continue."
+                ? FollowPerson("The person finished in the browser and handed it back. Read the page again before you continue.")
                 : "The person skipped this step. Continue without it, or ask what they would like instead.";
         }
         catch (TimeoutException) { Settle("skip", "Timed out"); return "The person did not take this step yet. Tell them what is left and stop."; }

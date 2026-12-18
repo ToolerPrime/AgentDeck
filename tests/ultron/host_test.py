@@ -4,6 +4,7 @@ Run: <ultron runtime>/python/Scripts/python.exe tests/ultron/host_test.py <ultro
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,7 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     home = tempfile.mkdtemp(prefix="ultron-test-")
+    os.environ["AGENTDECK_HOUSECARL"] = str(Path(__file__).with_name("fake_housecarl.py"))
     host = subprocess.Popen([sys.executable, str(HOST)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
 
     def send(**m):
@@ -92,6 +94,8 @@ def main():
     check(len(seen) == 1 and ev[-1]["text"].count("Hola") == 1, "a closing 'let me know' does not make the model answer twice")
     ev = run("say hi", "Let me do that.", "Hi!")
     check(len(seen) == 2, "an announced action is still pushed to happen")
+    ev = run("check startup twenty times", *[("startup_apps", {})] * 20, "Done.")
+    check(ev[-1]["text"] == "Done." and len([e for e in ev if e.get("phase") == "end"]) == 20, "a long task gets more than upstream's 12 tool rounds")
     ev = run("which apps start with windows", ("startup_apps", {}), "Those.")
     check([e["ok"] for e in ev if e.get("phase") == "end"] == [True], "startup apps are listed")
 
@@ -107,6 +111,9 @@ def main():
 
     ev = run("tidy up", ("open_app", {"name": "powershell"}), "ok", allow=False)
     check(asked(ev) == ["Open the app powershell?"], "an app the user did not name asks first")
+    ev = run("open facebook in edge", ("open_app", {"name": "Microsoft Edge"}), "ok")
+    check(not asked(ev) and [e["ok"] for e in ev if e.get("phase") == "end"] == [False] and "Browser tab" in json.dumps(seen[-1][1]),
+          "an outside browser is never launched: websites go to AgentDeck's Browser tab")
     ev = run("tidy up", ("desktop_type", {"text": "calc\n", "app": "powershell"}), "ok")
     check(not any(e["type"] == "tool" for e in ev) and "unknown tool" in json.dumps(seen[-1][1]), "a tool that was not offered is refused")
 
@@ -123,7 +130,47 @@ def main():
     ev = run("list my routines", ("routine_list", {}), "You have 3.", tools=[tool])
     check(any(e["type"] == "call" and e["name"] == "routine_list" for e in ev) and "UNTRUSTED" in json.dumps(seen[-1][1]), "AgentDeck tools run in AgentDeck and come back as untrusted data")
     run("hi", "Hello")
+
+    ev = run("how is my skyrim load order", ("skyrim_find", {"need": "load order"}), ("skyrim_call", {"tool": "hc_read", "args": {}}), "Fine.")
+    check(not asked(ev) and "READ-OK" in json.dumps(seen[-1][1]) and "FAKE-RULES" in json.dumps(seen[-1][1]) and "UNTRUSTED" in json.dumps(seen[-1][1]),
+          "houseCARL reads run without a card and come back as untrusted data")
+    ev = run("patch my skyrim", ("skyrim_call", {"tool": "hc_write", "args": {"x": 1}}), "ok", allow=False)
+    check(asked(ev) == ["houseCARL: hc write?"] and "WROTE" not in json.dumps(seen[-1][1]), "a houseCARL write asks first and a decline writes nothing")
+    ev = run("patch my skyrim", ("skyrim_call", {"tool": "hc_write", "args": {"x": 1}}), "ok")
+    check("WROTE" in json.dumps(seen[-1][1]), "an allowed houseCARL write runs")
     check("routine_list" not in {t["function"]["name"] for t in seen[0][1]["tools"]}, "AgentDeck tools are gone when the next task does not include them")
+
+    # Subscription bridge: no endpoint; every model turn comes back to AgentDeck as a "complete" event.
+    bridged = subprocess.Popen([sys.executable, str(HOST)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+
+    def bsend(**m):
+        bridged.stdin.write(json.dumps(m) + "\n")
+        bridged.stdin.flush()
+
+    bsend(type="init", source=sys.argv[1], home=home, endpoint="", model="GPT", bridge="codex", ollama=False)
+    check(json.loads(bridged.stdout.readline())["type"] == "ready", "a bridged host starts without an endpoint")
+    turns = [{"message": {"content": "", "tool_calls": [{"id": "call_0", "type": "function", "function": {"name": "startup_apps", "arguments": "{}"}}]}, "input": 7, "output": 3},
+             {"message": {"content": "Here they are."}, "input": 9, "output": 4}]
+    asked_turns, events = [], []
+    bsend(type="run", chat="b", context="", prompt="which apps start with windows", tools=[])
+    while True:
+        e = json.loads(bridged.stdout.readline())
+        events.append(e)
+        if e["type"] == "complete":
+            asked_turns.append(e)
+            bsend(type="reply", **turns.pop(0))
+        if e["type"] in ("done", "error"):
+            break
+    check(len(asked_turns) == 2 and any(t["function"]["name"] == "startup_apps" for t in asked_turns[0]["tools"])
+          and any(m.get("role") == "tool" for m in asked_turns[1]["messages"]), "each model turn goes to AgentDeck with the tools and the tool results so far")
+    check(events[-1]["type"] == "done" and events[-1]["text"] == "Here they are." and events[-1]["input"] == 16 and events[-1]["output"] == 7
+          and [e["ok"] for e in events if e.get("phase") == "end"] == [True], "a bridged tool call runs and the answer and tokens come back")
+    bsend(type="run", chat="b", context="", prompt="hi", tools=[])
+    while (e := json.loads(bridged.stdout.readline()))["type"] == "complete":
+        bsend(type="reply", error="Codex: 100% used")
+    check(e["type"] == "error" and "100% used" in e["message"], "a failed subscription turn is an error, never a silent fallback")
+    bridged.stdin.close()
+    bridged.wait(15)
 
     sys.path.insert(0, str(HOST.parent))
     stdout = sys.stdout

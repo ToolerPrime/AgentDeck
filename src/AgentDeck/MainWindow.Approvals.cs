@@ -68,11 +68,18 @@ internal static class Approvals
 
 public partial class MainWindow
 {
+    /// <summary>Whether the session's agent is in read-only approval mode. Safe to call from any thread: the agent list belongs to the UI thread.</summary>
+    private bool AgentReadOnly(WorkspaceSession? session)
+    {
+        bool Read() => Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId)) == Approvals.ReadOnly;
+        return Dispatcher.CheckAccess() ? Read() : Dispatcher.Invoke<bool>(Read);
+    }
+
     /// <summary>The one gate for agent actions. wouldAsk is whether the chat's run mode asks for this action at all.</summary>
-    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk)
+    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk, AgentProfile? agentOverride = null, (string Label, Func<string> Allow)? also = null)
     {
         var session = WorkspaceSession.Current.Value;
-        var agent = agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId);
+        var agent = agentOverride ?? agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId);
         var mode = Approvals.Of(agent);
         if (mode == Approvals.ReadOnly) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
         if (!wouldAsk || mode == Approvals.RunEverything || settings.BypassPermissions) return (true, "");
@@ -85,6 +92,7 @@ public partial class MainWindow
             if (allow) { Log($"Auto review allowed {title}: {reason}"); return (true, ""); }
             note = "Auto review didn't allow this: " + reason;
         }
+        else if (mode == Approvals.JevReview && DelegationChain.LocalOnlyRun.Value) note = "This chat stays on this PC, so Jev was not asked.";
         else if (mode == Approvals.JevReview)
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(session?.Stop ?? default);
@@ -94,7 +102,7 @@ public partial class MainWindow
             if (allow) { Log($"Jev review allowed {title}: {verdict}"); return (true, ""); }
             note = verdict;
         }
-        return await AskInChatAsync(title, detail, note, key) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
+        return await AskInChatAsync(title, detail, note, key, also) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
     }
 
     // "Always allow" in a chat with no saved agent: remembered for that chat until AgentDeck closes. Agent chats save a rule instead.
@@ -136,7 +144,7 @@ public partial class MainWindow
     }
 
     /// <summary>Allow / Deny card inside the chat that asked, like Grok Bot's inline approvals. It stays with the chat when you switch away and back.</summary>
-    internal Task<bool> AskInChatAsync(string title, string detail, string? note = null, string? alwaysKey = null)
+    internal Task<bool> AskInChatAsync(string title, string detail, string? note = null, string? alwaysKey = null, (string Label, Func<string> Allow)? also = null)
     {
         var session = WorkspaceSession.Current.Value;
         if (session is null || !live.TryGetValue(session.ProjectId, out var chat))
@@ -169,6 +177,13 @@ public partial class MainWindow
             var always = new Button { Content = "Always allow", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0), ToolTip = "Allow this every time: saved to the agent's rules, or for this chat when it has no agent" };
             always.Click += (_, _) => { if (!done.Task.IsCompleted) Answer(true, RememberAlways(session, alwaysKey)); };
             buttons.Children.Add(always);
+        }
+        // A wider "always" the caller defines, such as trusting a site for downloads; it allows this action and returns the line for the card.
+        if (also is { } extra)
+        {
+            var wider = new Button { Content = extra.Label, Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0) };
+            wider.Click += (_, _) => { if (!done.Task.IsCompleted) Answer(true, extra.Allow()); };
+            buttons.Children.Add(wider);
         }
         buttons.Children.Add(deny);
         var words = new StackPanel();

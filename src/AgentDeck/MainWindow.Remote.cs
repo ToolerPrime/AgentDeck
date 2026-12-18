@@ -16,7 +16,11 @@ public partial class MainWindow
     internal static readonly int RemotePort = int.TryParse(Environment.GetEnvironmentVariable("AGENTDECK_REMOTE_PORT"), out var port) && port is > 1024 and < 65536 ? port : 47821;
     private HttpListener? remote;
 
-    internal static bool RemoteAllowed(string? login) => !string.IsNullOrWhiteSpace(login);
+    // Only the tailnet account that turned phone access on: a tailnet can hold other people, and shared machines reach it too.
+    internal static bool RemoteAllowed(string? login, string? owner) =>
+        !string.IsNullOrWhiteSpace(login) && !string.IsNullOrWhiteSpace(owner) && string.Equals(login.Trim(), owner.Trim(), StringComparison.OrdinalIgnoreCase);
+    private string? remoteOwner; // read on request threads, so kept in memory; loaded with the connectors
+    internal string? RemoteOwner { get => remoteOwner; set { remoteOwner = value; store.Save("remote-owner", value); } }
     // The header alone can be typed by any program on this PC; the connection must also come from the Tailscale service. Tests swap this out.
     internal Func<IPEndPoint?, IPEndPoint?, bool> RemotePeerTrusted = LoopbackPeer.FromService;
 
@@ -49,7 +53,7 @@ public partial class MainWindow
         var (request, response) = (context.Request, context.Response);
         try
         {
-            if (!RemoteAllowed(request.Headers["Tailscale-User-Login"]) || !RemotePeerTrusted(request.RemoteEndPoint, request.LocalEndPoint))
+            if (!RemoteAllowed(request.Headers["Tailscale-User-Login"], RemoteOwner) || !RemotePeerTrusted(request.RemoteEndPoint, request.LocalEndPoint))
             {
                 response.StatusCode = 403;
                 return;
@@ -89,8 +93,18 @@ public partial class MainWindow
         finally { response.Close(); }
     }
 
-    // Runs `tailscale serve --bg` for the local page and returns the tailnet address.
-    internal static async Task<string> TailscaleServeAsync(bool on)
+    /// <summary>The tailnet address of this PC and the login name of the account it is signed in with, from `tailscale status --json`.</summary>
+    internal static (string Address, string? Owner) TailscaleSelf(string statusJson)
+    {
+        var root = JsonDocument.Parse(statusJson).RootElement;
+        var self = root.GetProperty("Self");
+        var owner = self.TryGetProperty("UserID", out var id) && root.TryGetProperty("User", out var users) && users.TryGetProperty(id.ToString(), out var user)
+            && user.TryGetProperty("LoginName", out var login) ? login.GetString() : null;
+        return ($"https://{self.GetProperty("DNSName").GetString()?.TrimEnd('.')}/", owner);
+    }
+
+    // Runs `tailscale serve --bg` for the local page and returns the tailnet address and the signed-in account.
+    internal static async Task<(string Address, string? Owner)> TailscaleServeAsync(bool? on)
     {
         if (ToolPath.Find("tailscale") is not { } exe)
             throw new InvalidOperationException("Tailscale is not installed. Get it at tailscale.com/download and sign in.");
@@ -105,14 +119,13 @@ public partial class MainWindow
             if (p.ExitCode != 0) throw new InvalidOperationException("tailscale: " + Cap((error + output).Trim(), 400));
             return output;
         }
-        if (!on)
+        if (on == false)
         {
             await Run("serve", "--https=443", "off");
-            return "";
+            return ("", null);
         }
-        await Run("serve", "--bg", "--https=443", $"http://127.0.0.1:{RemotePort}");
-        var name = JsonDocument.Parse(await Run("status", "--json")).RootElement.GetProperty("Self").GetProperty("DNSName").GetString()?.TrimEnd('.');
-        return $"https://{name}/";
+        if (on == true) await Run("serve", "--bg", "--https=443", $"http://127.0.0.1:{RemotePort}"); // null: only read who is signed in
+        return TailscaleSelf(await Run("status", "--json"));
     }
 
     private const string RemotePage = """

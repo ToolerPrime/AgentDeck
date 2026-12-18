@@ -25,6 +25,14 @@
               <Ellipse Width="9" Height="9"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#7FE9FF" Offset="0.5"/><GradientStop Color="#005CE1FF" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             </Grid>
           </Button>
+          <Button x:Name="UltronButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="UltronClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Ultron: click, or say &#x201C;Ultron&#x201D;. Right-click to stop listening." AutomationProperties.Name="Talk to Ultron">
+            <Grid Width="24" Height="24">
+              <Ellipse Fill="#FF4438" Opacity="0.18"><Ellipse.Effect><BlurEffect Radius="6"/></Ellipse.Effect></Ellipse>
+              <Ellipse Stroke="#FF6A5E" StrokeThickness="1.2" StrokeDashArray="5 2.2" Opacity="0.9"/>
+              <Ellipse Width="9" Height="9"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#FF6A5E" Offset="0.5"/><GradientStop Color="#00FF4438" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
+            </Grid>
+          </Button>
+          <Button x:Name="MemoryButton" Style="{StaticResource QuietButton}" Content="RAM" Click="FreeMemoryClick" AutomationProperties.Name="Free memory" Margin="0,0,6,0"/>
           <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsage" AutomationProperties.Name="Usage limits" Margin="0,0,6,0"/>
           <Popup x:Name="UsagePopup" PlacementTarget="{Binding ElementName=UsageButton}" Placement="Bottom" HorizontalOffset="-260" VerticalOffset="6"
                  StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade" KeyDown="UsageKeyDown">
@@ -124,7 +132,7 @@
             <DockPanel Margin="4,0,0,6"><Button DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="28" Height="28" Click="NewAgent" ToolTip="New agent: its own picture, soul, memory and models" AutomationProperties.Name="New agent"><TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"/></Button>
               <TextBlock Text="Agents" FontSize="13" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/></DockPanel>
             <StackPanel x:Name="AgentProfiles" Margin="0,0,0,8"/>
-          <ListBox x:Name="ProjectsList" Background="Transparent" SelectionChanged="ProjectChanged" ContextMenuOpening="ProjectMenu" Margin="0,0,0,8" AutomationProperties.Name="Chats" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="Right-click to choose agents or rename">
+          <ListBox x:Name="ProjectsList" Background="Transparent" SelectionChanged="ProjectChanged" ContextMenuOpening="ProjectMenu" AllowDrop="True" DragOver="ProjectDragOver" Drop="ProjectDrop" Margin="0,0,0,8" AutomationProperties.Name="Chats" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="Right-click to choose agents or rename. Drag an agent here to add it to this chat's team.">
             <ListBox.Template><ControlTemplate TargetType="ListBox"><Border Background="{TemplateBinding Background}"><ItemsPresenter/></Border></ControlTemplate></ListBox.Template>
             <ListBox.ContextMenu><ContextMenu/></ListBox.ContextMenu>
             <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
@@ -248,6 +256,7 @@
             <Border x:Name="ToolIndicator" Height="2" VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="0" Background="{DynamicResource Mint}" CornerRadius="1"><Border.RenderTransform><TranslateTransform x:Name="ToolIndicatorMove"/></Border.RenderTransform></Border>
             <StackPanel x:Name="ToolTabs" Orientation="Horizontal" Margin="0,0,0,4">
               <Button Style="{StaticResource ToolTab}" Tag="Activity" Content="Overview" Click="ShowTool"/>
+              <Button Style="{StaticResource ToolTab}" Tag="Mission" Content="Mission" Click="ShowTool" ToolTip="Mission Control: this project's agents, tasks, hardware and memory"/>
               <Button Style="{StaticResource ToolTab}" Tag="Files" Content="Files" Click="ShowTool"/>
               <Button Style="{StaticResource ToolTab}" Tag="Changes" Content="Changes" Click="ShowTool"/>
               <Button Style="{StaticResource ToolTab}" Tag="Browser" Content="Browser" Click="ShowTool"/>

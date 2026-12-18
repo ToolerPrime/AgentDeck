@@ -17,10 +17,11 @@ public partial class MainWindow
     private void InitCompute()
     {
         InitCloud();
+        InitMemory();
         computeNodes = store.Load<List<ComputeNode>>("compute-nodes", []);
         ComputeDevices.Configure(computeNodes);
         ApplyComputeShare();
-        Closed += (_, _) => computeHost?.Dispose();
+        Closed += (_, _) => { computeHost?.Dispose(); ComfyUi.Stop(); };
     }
 
     private void ApplyComputeShare()
@@ -146,18 +147,111 @@ public partial class MainWindow
             session.CapturedImage = path; AddCapturedImage(path);
             return JsonSerializer.Serialize(new { path });
         }
+        // The other computer hashed the file where it was saved; the receipt keeps which computer that is, and the path stays a path there.
+        // It is not a file on this PC, so it never stands in for one a task needs here.
+        if (name == "browser_download" && text.StartsWith("{\"saved\"", StringComparison.Ordinal) && JsonNode.Parse(text) is JsonObject saved)
+        {
+            saved["machine"] = node.Name;
+            saved["device"] = node.Id;
+            saved["note"] = $"Verified on device {node.Name}, not transferred to this PC.";
+            text = saved.ToJsonString();
+            session.RecordDownload(text);
+        }
         return text;
     }
 
-    private async Task<string> GenerateImageForTask(JsonObject args, CancellationToken ct)
+    /// <summary>Codex is signed in and not paused, so its image tool can be used.</summary>
+    private bool CodexImages => codexUsage is not null && !settings.CodexPaused;
+
+    private async Task<string> GenerateImageForTask(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         var provider = store.Load("image-provider", new ImageProvider());
-        var path = await ImageGeneration.GenerateAsync(provider, args["prompt"]?.GetValue<string>() ?? "", System.IO.Path.Combine(data, "generated"), ct, model: args["model"]?.GetValue<string>());
+        var prompt = args["prompt"]?.GetValue<string>() ?? ""; var model = args["model"]?.GetValue<string>(); var folder = System.IO.Path.Combine(data, "generated");
+        var localOnly = session.ProjectId is { } here && IsLocalOnly(here);
+        var previous = args["previous"] is JsonObject last ? last.Deserialize<ImagePrompts>() : null;
+        if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(entries), ComfyFolder is not null, CodexImages && !localOnly))
+            try { return await ComfyImageAsync(provider, prompt, args["negative_prompt"]?.GetValue<string>(), model, previous, session, folder, ct); }
+            finally { ComposerStatus.Text = ""; } // "Rendering" must not outlive a stopped or failed picture
+        var codex = ImageGeneration.UsesCodex(provider, session.Goal, model);
+        if (localOnly && (codex || ComputeDevices.Endpoint(provider.Url) is not { IsLoopback: true }))
+            throw new InvalidOperationException("This chat is set to local models only, and the image would be made off this PC. Type /routing auto to allow it.");
+        string path;
+        if (codex)
+        {
+            if (!CodexImages) throw new InvalidOperationException("Codex cannot make images right now. Sign in to Codex and turn it on in Settings, or set up an image provider in Settings, Devices and generation.");
+            if (prompt.Trim().Length is < 1 or > 12000) throw new InvalidOperationException("Image prompts must contain 1 to 12,000 characters.");
+            path = await ImageGeneration.SaveAsync(await CodexClient.GenerateImageAsync(Workspace, prompt.Trim(), session.Attachments.Where(a => a.Width > 0).ToArray(), ct), folder, ct);
+        }
+        else path = await ImageGeneration.GenerateAsync(provider, prompt, folder, ct);
+        return AddGenerated(path, codex ? "Generated image · Codex" : "Generated image");
+    }
+
+    private string AddGenerated(string path, string text)
+    {
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
         var attachment = new Attachment(System.IO.Path.GetFileName(path), path, new System.IO.FileInfo(path).Length, image.PixelWidth, image.PixelHeight);
-        AddEntry(new Entry("AgentDeck", "Generated image", [attachment]));
+        AddEntry(new Entry("AgentDeck", text, [attachment]));
         AgentActivity.Report(ActivityKind.File, path);
         return JsonSerializer.Serialize(new { path, image.PixelWidth, image.PixelHeight });
+    }
+
+    private string? ComfyFolder => ComfyUi.Folder(store.Load("comfyui-folder", ""));
+
+    /// <summary>A picture from ComfyUI: the user's own prompts word for word when they gave any, else prompts a local model writes from what they said.</summary>
+    private async Task<string> ComfyImageAsync(ImageProvider provider, string asked, string? negative, string? model, ImagePrompts? previous, WorkspaceSession session, string folder, CancellationToken ct)
+    {
+        void Say(string text) => ComposerStatus.Text = text;
+        var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
+        await ComfyUi.EnsureAsync(server, ComfyFolder, Say, ct);
+        var wanted = ComfyUi.ModelNamed(session.Goal) ?? (model is null or "auto" or "comfyui" or "codex" ? previous?.Model is { Length: > 0 } same ? same : provider.Model : model);
+        var file = ImageGeneration.ComfyPick(wanted, await ComfyUi.ModelsAsync(server, ct));
+        var typed = ComfyUi.Manual(session.Goal);
+        ImagePrompts prompts; string? note = null;
+        if (typed is { Positive.Length: > 0 }) prompts = typed;
+        else if (negative is { Length: > 0 }) prompts = new(asked.Trim(), negative.Trim(), ComfyUi.ShapeOf(session.Goal));
+        else if (previous is not null && ComfyUi.WantsAnother(session.Goal)) prompts = previous with { Seed = 0 };
+        else
+        {
+            var request = ComfyUi.Plain(asked);
+            try
+            {
+                if (PromptWriter() is not { } writer) throw new InvalidOperationException("no local model is on");
+                Say($"Writing the prompts with {writer.Name}…");
+                prompts = await ComfyUi.WriteAsync(request, ImageGeneration.ComfyFamily(file), previous, async (messages, stop) => (await OllamaClient.ChatAsync(writer, messages, [], stop)).Message.Str("content") ?? "", ct);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or JsonException)
+            {
+                note = $"Your own words were used as the prompt, because it could not be written for you ({ShortError(ex).TrimEnd('.')}).";
+                prompts = previous is null ? new(request) : previous with { Positive = previous.Positive.TrimEnd('.', ' ') + ". " + request };
+            }
+            if (typed is { Negative.Length: > 0 }) prompts = prompts with { Negative = typed.Negative };
+            if (ComfyUi.ShapeOf(session.Goal) is var shape and not "square") prompts = prompts with { Shape = shape };
+        }
+        if (prompts.Positive.Length is < 1 or > 12000) throw new InvalidOperationException("Image prompts must contain 1 to 12,000 characters.");
+        var all = session.Goal + "\n" + prompts.Positive;
+        if (ModelCatalog.Explicit().IsMatch(all) && ModelCatalog.Minor().IsMatch(all)) throw new InvalidOperationException("AgentDeck does not make sexual content involving minors.");
+        prompts = prompts with { Seed = prompts.Seed > 0 ? prompts.Seed : Random.Shared.NextInt64(1, 1L << 48), Model = ImageGeneration.ComfyLabel(file) };
+        Say($"Rendering with {prompts.Model}…");
+        var path = await ImageGeneration.ComfyAsync(server, file, prompts, folder, ct);
+        return AddGenerated(path, ComfyUi.Describe(prompts) + (note is null ? "" : "\n\n" + note));
+    }
+
+    /// <summary>The local model that writes image prompts: Ultron's when it runs on this PC, else the user's default or the best fit.</summary>
+    private LocalModel? PromptWriter()
+    {
+        if (settings.LocalPaused) return null;
+        var able = roster.Models.Where(m => m is { Source: "local", Completion: true, ViaOllama: true } && settings.OffModels?.Contains(m.Name) != true).ToArray();
+        var ultron = UltronSettings;
+        return able.FirstOrDefault(m => UltronClient.OnThisPc(ultron) && m.Name == ultron.Model) ?? (PickUltronModel(able, settings.LocalModel) is { } name ? able.FirstOrDefault(m => m.Name == name) : null);
+    }
+
+    /// <summary>Puts prompts in the composer for the user to write or change; they are then rendered word for word.</summary>
+    private void EditImagePrompts(ImagePrompts prompts)
+    {
+        Prompt.Text = $"Use ComfyUI{(ImageGeneration.ComfyChoices.FirstOrDefault(c => c == ComfyUi.ModelNamed(prompts.Model)) is { } model ? " with " + model : "")}{(prompts.Shape == "square" ? "" : $", {prompts.Shape} format")}\npositive: {prompts.Positive}\nnegative: {prompts.Negative}";
+        Prompt.CaretIndex = Prompt.Text.IndexOf("\nnegative:", StringComparison.Ordinal);
+        Prompt.Focus();
+        ComposerStatus.Text = "Edit either prompt and send. They are used exactly as written; leave negative empty if you don't need it.";
     }
 
     private void EditCompute()
@@ -232,8 +326,23 @@ public partial class MainWindow
             }
             catch (Exception ex) { state.Text = ShortError(ex); }
         };
-        Section(body, "Image generation", enabled, Hint("OpenAI-compatible API base URL, including /v1/ if required. The provider must support images/generations with PNG base64 output. Free on this PC: ComfyUI at http://127.0.0.1:8188 (no key)."), endpoint,
-            Hint("Model. With ComfyUI: auto (FLUX 3 Klein), ideogram (words in the image), flux-schnell, sdxl or a checkpoint file name. The agent can pick per image."), model, Hint("API key (leave blank to keep saved key)"), imageKey, saveImage);
+        var everything = new CheckBox { Content = new TextBlock { Text = "Make every image with ComfyUI unless I name another", TextWrapping = TextWrapping.Wrap }, IsChecked = ComfyUi.IsServer(image), Margin = new Thickness(0, 0, 0, 4) };
+        var comfyFolder = Input(store.Load("comfyui-folder", "") is { Length: > 0 } set ? set : ComfyFolder ?? "", "ComfyUI folder");
+        var saveComfy = new Button { Content = "Save ComfyUI", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
+        var comfyState = Hint(ComfyFolder is { } at ? "Found at " + at + "." : "Not found on this PC.");
+        saveComfy.Click += (_, _) =>
+        {
+            var typed = comfyFolder.Text.Trim().Trim('"');
+            if (typed.Length > 0 && ComfyUi.Layout(typed) is null) { comfyState.Text = "That folder has no ComfyUI that can be started. Choose the one that holds python_embeded, or a checkout with a .venv folder."; return; }
+            store.Save("comfyui-folder", typed);
+            if (everything.IsChecked == true) store.Save("image-provider", new ImageProvider(true, ComfyUi.Local.ToString(), "auto"));
+            else if (ComfyUi.IsServer(image)) store.Save("image-provider", new ImageProvider());
+            EditCompute();
+        };
+        Section(body, "ComfyUI on this PC", comfyState, Hint("Free and private. Say \"use ComfyUI to make a lighthouse at dusk, no people\": a local model writes the positive and negative prompts, and AgentDeck starts ComfyUI when it is needed. To write them yourself, type /image, or use the pencil under a finished picture."),
+            everything, Hint("Folder (blank finds it)"), comfyFolder, saveComfy);
+        Section(body, "Image generation", enabled, Hint("OpenAI-compatible API base URL, including /v1/ if required. The provider must support images/generations with PNG base64 output. Without a provider, images come from Codex on your ChatGPT plan; say \"use Codex\" to pick it any time."), endpoint,
+            Hint("Model"), model, Hint("API key (leave blank to keep saved key)"), imageKey, saveImage);
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
     }
 }

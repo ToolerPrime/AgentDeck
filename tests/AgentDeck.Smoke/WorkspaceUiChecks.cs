@@ -33,6 +33,7 @@ internal static class WorkspaceUiChecks
         using var store = new DeckStore(Path.Combine(folder, "test.db"));
         store.Save("settings", new Settings(SetupComplete: true));
         CheckSidebarAndToolbar(store, folder);
+        CheckObjectiveTools(folder);
         if (sidebarOnly)
         {
             app.Shutdown();
@@ -50,12 +51,12 @@ internal static class WorkspaceUiChecks
         Require(LimitHandoff.IsUsageLimit("You have hit your usage limit") && !LimitHandoff.IsUsageLimit("file not found") && ModelBadges.Find("Claude Opus") is null && Brand.Slug("Claude Opus") == "claude" && ModelBadges.Find("Codex") is null && new LocalModel("GGUF · x", ["completion"]) { GgufPath = "x.gguf" }.GgufPath is not null, "Usage-limit handoff, real Claude/Codex marks and GGUF models are wired in");
         Require(MainWindow.RankSkills([new Capability("video-editing", "Cut and caption videos", "Claude", "skill", "Portable", "a", "", ""), new Capability("seo-audit", "Audit a site", "Claude", "skill", "Portable", "b", "", "")], "edit my video")[0].Name == "video-editing" && SkillStack.All.Length >= 8, "Skill search ranks by what you want to do and stacks are defined");
         {
-            // Tour: every missing engine has a clickable Get it button (Hermes opens AgentDeck's own installer) and the last step offers every theme.
+            // Tour: every missing engine has a clickable Get it button (Hermes, optional, opens AgentDeck's own installer) and the last step offers every theme.
             var tour = window.TourSteps();
             var preflight = (Panel)tour[1].Extra!()!;
             var states = preflight.Children.OfType<DockPanel>().Select(row => row.Children[0]).ToList();
             Require(states.Count == 7 && states.All(state => state is Button { Content: "Get it" or "Set up" } or TextBlock { Text: "Ready" }), "Tour engine rows are Ready or a clickable button");
-            Require(tour[1].Ready is not null && tour.Count(step => step.Ready is not null) == 1 && states[^1] is Button { Content: "Set up" } or TextBlock, "Hermes is the one required tour step and sets up in place");
+            Require(tour[1].Ready is not null && tour.Count(step => step.Ready is not null) == 1 && states[^1] is Button { Content: "Set up" } or TextBlock, "The engines tour step is the one gated step (any engine unlocks it) and Hermes sets up in place");
             Require(preflight.Children.OfType<DockPanel>().All(row => row.MinHeight == 36 && row.Children[0] is not Button { Margin.Bottom: > 0 } && (row.Children[0] is not TextBlock label || label.Foreground == ((System.Windows.Shapes.Ellipse)row.Children[1]).Fill)), "Tour engine rows stand the same height and every Ready label matches its dot");
             var themes = (WrapPanel)((ScrollViewer)tour[^1].Extra!()!).Content;
             Require(themes.Children.Count == Appearance.Themes.Length, "Tour offers every theme");
@@ -137,6 +138,59 @@ internal static class WorkspaceUiChecks
         CheckGoalAndChat(folder);
         if (liveBrowser) CheckLiveBrowser(folder);
         app.Shutdown();
+    }
+
+    /// <summary>Which team calls give a local model tools, and that the assigned agent's read-only mode still holds there.</summary>
+    private static void CheckObjectiveTools(string folder)
+    {
+        using var store = new DeckStore(Path.Combine(folder, "objective-tools.db"));
+        store.Save("settings", new Settings(SetupComplete: true));
+        store.Save("agents", new List<AgentProfile> { new("reader", "Reader", "Ollama · fixture", Approvals: Approvals.ReadOnly), new("worker", "Worker", "Ollama · fixture") });
+        var window = new MainWindow(store, folder);
+        var owner = new Project("team", "Team", folder, "");
+        ObjectiveStep Step(string title, string objective) => new(new WorkTask("t1", title, objective, "Done", []), ObjectiveRole.Routine);
+        var download = Step("Get the mod", "Download Nexus mod 1187 for Skyrim Special Edition");
+        ObjectiveProvider Local(string id) => new(Agent.Ollama, id, new LocalModel("fixture", ["completion", "tools"]), AgentId: id);
+        // The prompt always repeats the objective, so it names a download even when the task does not.
+        WorkspaceSession? Open(ObjectiveProvider provider, ObjectiveStep? step, bool code = false, object? schema = null) =>
+            window.ObjectiveToolSession(owner, code, provider, step, schema, "Objective: download Nexus mod 1187", CancellationToken.None);
+        static bool NoTools(WorkspaceSession? s) => s is null || s.Allowed.Length == 0; // a local model gets an empty session, so its chat has no browser loop to fall back to
+
+        using (var session = Open(Local("worker"), download))
+            Require(session is { AgentId: "worker", ProjectId: "team" } && session.Allowed.Contains("nexus_download") && session.IsReadOnly!() == false, "A local team worker's download task gets the download tools as its own agent");
+        using (var session = Open(Local("reader"), download))
+        {
+            var refused = session!.CallAsync("nexus_download", [], CancellationToken.None).GetAwaiter().GetResult();
+            Require(refused.Contains("read only"), "A read-only agent working on a team task is refused a download");
+        }
+        Require(NoTools(Open(Local("worker"), null)), "The final write-up of a download objective gets no tools, so it cannot download again");
+        Require(NoTools(Open(Local("worker"), Step("Summarize", "List the three main points in a short paragraph"))), "A text task stays text even when the objective mentions a download");
+        ObjectiveStep As(ObjectiveRole role, string title, string objective) => Step(title, objective) with { Role = role };
+        Require(NoTools(Open(Local("worker"), download, schema: "{}")) && NoTools(Open(new(Agent.Ollama, "chat", new LocalModel("chat", ["completion"])), download)) && NoTools(Open(new(Agent.Gemini, "Gemini CLI"), download)),
+            "Structured replies, models without tools and read-only CLIs get no tool session");
+        // A Git project: fetching and research work, code changes stay in the isolated worktree.
+        string[] changes = ["terminal_run", "settings_update", "computer_action", "github_sync", "skill_install", "agent_update", "image_generate"];
+        using (var session = Open(Local("worker"), download, code: true))
+            Require(session is { ToolPipe: not null } && session.Allowed.Contains("nexus_download") && session.Allowed.Contains("browser_download") && !session.Allowed.Intersect(changes).Any(), "In a Git project a download task gets the browser and download tools and nothing that changes code or settings");
+        using (var session = Open(Local("worker"), As(ObjectiveRole.Review, "Check the docs", "Research the current documentation online and read the project files"), code: true))
+            Require(session is not null && session.Allowed.Contains("browser_open") && session.Allowed.Contains("file_read") && !session.Allowed.Contains("download_file") && !session.Allowed.Intersect(changes).Any(), "In a Git project a research task can browse and read files");
+        Require(NoTools(Open(Local("worker"), As(ObjectiveRole.Implementation, "Fix parser", "Fix the parser function in the app code and run the tests"), code: true))
+            && NoTools(Open(Local("worker"), As(ObjectiveRole.Implementation, "Button", "Implement the download button on the settings page"), code: true))
+            && MainWindow.StepNeeds(true, As(ObjectiveRole.Implementation, "Data", "Download the sample dataset from https://example.com/data.zip")) is { Download: true, Edits: false, Terminal: false },
+            "In a Git project an implementation task keeps the sandbox; only one that does nothing but fetch a file uses the download tools");
+        using (var session = Open(new(Agent.Codex, "Codex"), download))
+            Require(session is { ToolPipe: not null } && session.Allowed.Contains("download_file"), "A cloud worker's download goes through AgentDeck's own tools, so its file is verified too");
+        using (var session = Open(new(Agent.Hermes, "Grok", CloudModel: "grok-4"), null, schema: "{}"))
+            Require(session is { Allowed.Length: 0, Hermes: { Model: "grok-4", BaseUrl: Thinker.XaiUrl, On: true } } && !session.Approve!("t", "d", true).GetAwaiter().GetResult().Ok, "A named Grok model on a team keeps its exact model and endpoint, and a text step may not act");
+        // Which words oblige a task to produce a file.
+        string[] fetch = ["Download the 7-Zip installer", "Open the release page and download the Windows build", "Use the browser to download the file. Save it"];
+        string[] talk = ["Find the download link for the Windows build", "Find the page to download VLC", "Compare the download sizes", "Report how to download it"];
+        Require(fetch.All(t => MainWindow.Fetches(Step("Task", t))) && !talk.Any(t => MainWindow.Fetches(Step("Task", t))), "Only a task that says to fetch a file owes one");
+        Require(MainWindow.CannotDo(false, new(Agent.Gemini, "Gemini CLI"), download) is not null && MainWindow.CannotDo(false, Local("worker"), download) is null && MainWindow.CannotDo(false, new(Agent.Gemini, "Gemini CLI"), Step("Find", "Find the download link")) is null,
+            "A download task never goes to a model that has no way to save a file");
+        Require(MainWindow.ObjectiveCallLimit(false, Local("worker"), download) == TimeSpan.FromMinutes(30) && MainWindow.ObjectiveCallLimit(false, Local("worker"), Step("Read", "Read the project files")) == TimeSpan.FromMinutes(8)
+            && MainWindow.ObjectiveCallLimit(false, Local("worker"), null) is null && MainWindow.ObjectiveCallLimit(true, Local("worker"), As(ObjectiveRole.Implementation, "Fix", "Fix the app code")) is null, "A local tool task gets the same time a normal chat gives it; other team calls keep the default");
+        window.Close();
     }
 
     private static void CheckSidebarAndToolbar(DeckStore store, string folder)
@@ -313,9 +367,14 @@ internal static class WorkspaceUiChecks
                     System.Net.HttpListenerContext context;
                     try { context = await server.GetContextAsync(); } catch { return; }
                     var file = context.Request.Url!.AbsolutePath.EndsWith(".bin");
-                    var body = file ? payload : System.Text.Encoding.UTF8.GetBytes("<!doctype html><title>Releases</title><a href=\"/tool.bin\">Download installer</a>");
+                    var fake = context.Request.Url!.AbsolutePath == "/fake.zip"; // a sign-in page served under the file's name
+                    var body = file ? payload : System.Text.Encoding.UTF8.GetBytes(fake ? "<!doctype html><title>Log in</title><form>Log in to download</form>" : context.Request.Url!.AbsolutePath == "/shadow" ? ShadowPage : context.Request.Url!.AbsolutePath == "/manual"
+                        // A mod-site download page: the file starts a few seconds after the button, from a script, not a link.
+                        ? "<!doctype html><title>Files</title><button onclick=\"setTimeout(()=>location.href='/tool.bin',3000)\">Slow download</button>"
+                        : "<!doctype html><title>Releases</title><nav><a href=\"/history\">Download history</a></nav><a href=\"/tool.bin\">Download installer</a> <a href=\"/manual\">Manual download</a>");
                     context.Response.ContentType = file ? "application/octet-stream" : "text/html";
                     if (file) context.Response.AddHeader("Content-Disposition", "attachment; filename=\"..\\..\\tool.bin\"");
+                    if (fake) context.Response.AddHeader("Content-Disposition", "attachment; filename=\"SkyFix.zip\"");
                     await context.Response.OutputStream.WriteAsync(body);
                     context.Response.Close();
                 }
@@ -330,9 +389,53 @@ internal static class WorkspaceUiChecks
             var clicked = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync(null, "Download installer", _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved)).RootElement;
             Require(clicked.GetProperty("saved").GetString() is { } second && second != path && Path.GetFileName(second) == "tool (2).bin" && File.ReadAllBytes(second).SequenceEqual(payload),
                 "browser_download clicks a link by its text and never overwrites an earlier file");
+            await (await BrowserDriver.Open!()).CoreWebView2.ExecuteScriptAsync($"location.href='http://127.0.0.1:{port}/'");
+            await Task.Delay(1500);
+            var menu = await window.BrowserDownloadAsync(null, "Download", _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved);
+            Require(menu.StartsWith('{') && System.Text.Json.JsonDocument.Parse(menu).RootElement.GetProperty("saved").GetString() is { } fromPage && File.ReadAllBytes(fromPage).SequenceEqual(payload),
+                "Clicking \"Download\" picks the page's download link, not a \"Download history\" link in the site menu" + (menu.StartsWith('{') ? "" : ": " + menu));
             var declined = await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/tool.bin", null, _ => Task.FromResult(false), TimeSpan.FromSeconds(30), saved);
-            Require(declined.StartsWith("Error: the user declined") && Directory.GetFiles(saved).Length == 2, "A declined download saves nothing");
+            Require(declined.StartsWith("Error: the user declined") && Directory.GetFiles(saved).Length == 3, "A declined download saves nothing");
+            await (await BrowserDriver.Open!()).CoreWebView2.ExecuteScriptAsync($"location.href='http://127.0.0.1:{port}/'");
+            await Task.Delay(1500);
+            var hop = System.Diagnostics.Stopwatch.StartNew();
+            var next = await window.BrowserDownloadAsync(null, "Manual download", _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved);
+            Require(next.StartsWith("No file yet: the click opened another page") && next.Contains("/manual") && hop.Elapsed < TimeSpan.FromSeconds(20),
+                "A click that only opens the next download page says so quickly instead of failing after the full wait");
+            var slow = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync(null, "Slow download", async _ => { await Task.Delay(TimeSpan.FromSeconds(2)); return true; }, TimeSpan.FromSeconds(30), saved)).RootElement;
+            Require(slow.GetProperty("saved").GetString() is { } third && File.ReadAllBytes(third).SequenceEqual(payload),
+                "A countdown button that starts the file from a script is downloaded, with the approval time off the start clock");
+            var faked = await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/fake.zip", null, _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved);
+            Require(faked.StartsWith("Error: the site sent a web page instead of the file") && !File.Exists(Path.Combine(saved, "SkyFix.zip")),
+                "A sign-in page saved as a zip is deleted and reported as not the file, never as a download: " + faked);
+            await ExerciseControls(port, saved, payload);
             server.Stop();
+        }
+
+        // Nexus Mods draws its download buttons in a web component's shadow root and ignores script clicks: browser_elements must list them,
+        // and browser_click, browser_type and browser_download must reach them with real input.
+        async Task ExerciseControls(int port, string saved, byte[] payload)
+        {
+            var core = (await BrowserDriver.Open!()).CoreWebView2;
+            async Task Load() { await core.ExecuteScriptAsync($"location.href='http://127.0.0.1:{port}/shadow'"); await Task.Delay(2000); }
+            await Load();
+            var list = await window.BrowserElementsAsync();
+            var manual = System.Text.RegularExpressions.Regex.Match(list, @"\[(\d+)\] button ""Manual""");
+            var history = System.Text.RegularExpressions.Regex.Match(list, @"\[(\d+)\] link ""Download history"".*\(site menu\)");
+            Require(manual.Success && history.Success && int.Parse(manual.Groups[1].Value) < int.Parse(history.Groups[1].Value) && list.Contains("\"Frame button\"") && list.Contains("password \"") && !list.Contains("hunter2"),
+                "browser_elements lists buttons inside shadow roots and frames with refs, puts site-menu links last and never shows a password: " + list.ReplaceLineEndings(" | "));
+            var got = await window.BrowserDownloadAsync(null, null, _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved, int.Parse(manual.Groups[1].Value));
+            Require(got.StartsWith('{') && File.ReadAllBytes(System.Text.Json.JsonDocument.Parse(got).RootElement.GetProperty("saved").GetString()!).SequenceEqual(payload),
+                "browser_download by ref clicks a shadow-root button that ignores script clicks, and saves the file: " + got);
+            await Load();
+            var clicked = await window.BrowserClickAsync(null, "Trusted only");
+            Require(core.DocumentTitle == "trusted" && clicked.StartsWith("Clicked button \"Trusted only\""), "browser_click sends a real click that a site can tell from a script: " + clicked);
+            await window.BrowserClickAsync(null, "Frame button");
+            Require(core.DocumentTitle == "frame", "browser_click reaches a button inside a same-site frame");
+            var typed = await window.BrowserTypeAsync(null, "Search mods", "skyui", submit: true);
+            Require(core.DocumentTitle == "searched:skyui", "browser_type types into a field and presses Enter: " + typed);
+            Require((await window.BrowserTypeAsync(null, "Password", "secret", submit: false)).Contains("never types passwords"), "browser_type refuses password fields");
+            Require((await window.BrowserClickAsync(99999, null)).Contains("Call browser_elements again"), "A stale ref says to list the page again");
         }
 
         static async Task ShowPage(Microsoft.Web.WebView2.Wpf.WebView2 web, string title)
@@ -602,6 +705,9 @@ internal static class WorkspaceUiChecks
         Require(window.NoAgentReason().StartsWith("No agent") && window.NoAgentReason().Contains("Settings"), "With no agent available the composer says which providers are out and why");
         Require(window.FindName("VersionText") is null && MainWindow.BuildLabel.StartsWith("v0.") && MainWindow.BuildLabel.Contains(" · ")
             && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Settings.cs")).Contains("$\"{BuildLabel}, update notices"), "The version and build live in Settings, Updates, not the top bar");
+        window.RemoteOwner = "you@example.com";
+        Require(MainWindow.TailscaleSelf("""{"Self":{"DNSName":"pc.tail1.ts.net.","UserID":42},"User":{"42":{"LoginName":"you@example.com"},"7":{"LoginName":"guest@example.com"}}}""") == ("https://pc.tail1.ts.net/", "you@example.com")
+            && !MainWindow.RemoteAllowed("you@example.com", null) && MainWindow.RemoteAllowed(" YOU@example.com", "you@example.com"), "Phone access knows the signed-in Tailscale account and refuses everyone until it does");
         window.StartRemote();
         using (var http = new System.Net.Http.HttpClient())
         {
@@ -612,6 +718,9 @@ internal static class WorkspaceUiChecks
             forged.Headers.Add("Tailscale-User-Login", "you@example.com");
             Require(http.Send(forged).StatusCode == System.Net.HttpStatusCode.Forbidden, "Phone access refuses a local program that types the Tailscale header itself");
             window.RemotePeerTrusted = (_, _) => true; // stand in for the Tailscale service, which the test cannot be
+            using var stranger = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{MainWindow.RemotePort}/thread");
+            stranger.Headers.Add("Tailscale-User-Login", "guest@example.com");
+            Require(http.Send(stranger).StatusCode == System.Net.HttpStatusCode.Forbidden, "Phone access refuses other people on the tailnet");
             var page = http.Send(asked);
             Require(blocked == System.Net.HttpStatusCode.Forbidden && page.IsSuccessStatusCode && page.Content.ReadAsStringAsync().GetAwaiter().GetResult().Contains("AgentDeck"),
                 "Phone access page answers only requests that come through Tailscale serve");
@@ -905,4 +1014,25 @@ internal static class WorkspaceUiChecks
         if (!condition) throw new InvalidOperationException(message);
         Console.WriteLine("PASS: " + message);
     }
+
+    private const string ShadowPage = """
+        <!doctype html><title>Mod files</title>
+        <nav><a href="/history">Download history</a></nav>
+        <mod-download></mod-download>
+        <button id="t">Trusted only</button>
+        <input placeholder="Search mods" id="s">
+        <input type="password" aria-label="Password" value="hunter2">
+        <iframe srcdoc="<button onclick=&quot;parent.document.title='frame'&quot;>Frame button</button>" style="height:60px"></iframe>
+        <script>
+          customElements.define('mod-download', class extends HTMLElement {
+            connectedCallback() {
+              const root = this.attachShadow({ mode: 'open' });
+              root.innerHTML = '<button>Vortex</button><button id="m">Manual</button>';
+              root.getElementById('m').addEventListener('click', e => { if (e.isTrusted) location.href = '/tool.bin'; });
+            }
+          });
+          document.getElementById('t').addEventListener('click', e => { if (e.isTrusted) document.title = 'trusted'; });
+          document.getElementById('s').addEventListener('keydown', e => { if (e.key === 'Enter') document.title = 'searched:' + e.target.value; });
+        </script>
+        """;
 }

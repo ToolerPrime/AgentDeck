@@ -14,7 +14,7 @@ internal static class JevChecks
         Require(Jev.ApprovalVerdict(0.95).Allow && !Jev.ApprovalVerdict(0.89).Allow && !Jev.ApprovalVerdict(null).Allow, "Jev review allows only at 0.9 or above, and never when Jev is silent");
         Require(Jev.Flag("page text", 0.8).StartsWith(Jev.InjectionWarning) && Jev.Flag("page text", 0.5) == "page text" && Jev.Flag("page text", null) == "page text", "Injection screen warns at 0.7 and leaves text alone otherwise");
         Require(await Jev.InjectionAsync("browser_open", "opened https://example.com", default) is null && await Jev.InjectionAsync("terminal_read", "PS> dir", default) is null, "Only pages, files and messages are screened; terminal output never leaves");
-        Require(Jev.ScreenedTools.Order().SequenceEqual(new[] { "browser_read", "browser_run_js", "communications", "file_read" }), "Pages, page scripts, files and messages are all screened");
+        Require(Jev.ScreenedTools.Order().SequenceEqual(new[] { "browser_elements", "browser_read", "browser_run_js", "communications", "file_read" }), "Pages, page scripts, files and messages are all screened");
         var reshaped = JsonDocument.Parse("{\"answers\":{\"safe\":0.9,\"injection\":[1]}}").RootElement;
         Require(Jev.Noul(reshaped, "safe") is null && Jev.Score(reshaped, "injection") is null && Jev.Noul(JsonDocument.Parse("[]").RootElement, "safe") is null, "A reshaped Jev reply reads as no answer instead of throwing");
 
@@ -74,6 +74,9 @@ internal static class JevChecks
         var viaSession = await coded.CallAsync(CodeRunner.Tool, new JsonObject { ["code"] = "tools.file_read({ path: 'x' }).path" }, default);
         Require(viaSession.EndsWith("Result:\nx") && coded.Calls == 1, "run_code goes through the session, so each inner call is counted and scoped");
         Require(DeckTools.Definitions([CodeRunner.Tool]).Count == 1, "run_code is in the MCP tool list for Codex and Claude");
+        string Code(string file) => System.IO.File.ReadAllText(RoutingIntentChecks.SourceFile(file));
+        Require(Code("MainWindow.Runtime.cs").Contains("LocalOnly ? settings with { JevRouting = false } : settings") && Code("MainWindow.Tools.cs").Contains("!Jev.Ready || DelegationChain.LocalOnlyRun.Value")
+            && Code("MainWindow.Approvals.cs").Contains("mode == Approvals.JevReview && DelegationChain.LocalOnlyRun.Value"), "A local-only chat never sends its prompt, pages or actions to Jev");
         Require(LocalServers.ProfileOf(LocalServers.Parse("http://127.0.0.1:8080/v1")!) == "llama.cpp server", "The 8080 profile name, part of saved model ids, is unchanged");
 #endif
     }

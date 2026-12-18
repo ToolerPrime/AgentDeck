@@ -38,7 +38,7 @@ public partial class MainWindow
     {
         var chat = live[owner.Id] = new LiveChat(stop, chatEntries, locked);
         RunChat.Value = owner.Id;
-        DelegationChain.LocalOnlyRun.Value = localOnlyChats.Contains(owner.Id); // child agents and their MCP calls stay local
+        DelegationChain.LocalOnlyRun.Value = IsLocalOnly(owner.Id); // child agents and their MCP calls stay local
         SetBusy(true);
         return chat;
     }
@@ -60,6 +60,7 @@ public partial class MainWindow
     {
         usage = store.Load<List<Assignment>>("assignments", []);
         InitializeRouting();
+        ResourceGovernor.Shared.Profile = store.Load("resource-profile", ResourceProfile.Balanced);
         runs = store.Load<List<RunRecord>>("runs", []);
         for (var i = 0; i < runs.Count; i++)
         {
@@ -210,6 +211,15 @@ public partial class MainWindow
     {
         if ((preparing || activeRun is not null) && !silentPrompt && Prompt.Text.Trim() is { Length: > 0 } waiting && !waiting.StartsWith('/'))
         {
+            // Steering a running project ("don't spend any more Claude usage") applies at the run's next step instead of waiting
+            // for the run to end; a task the message also carried waits in the queue as usual.
+            if (!preparing && liveObjectives.ContainsKey(project!.Id))
+            {
+                var clean = TextSafety.Clean(waiting);
+                var steer = ApplyOrchestrationIntent(clean);
+                if (steer.Stop) { ComposerStatus.Text = "Applied to the running project; it takes effect at its next step."; return; }
+                if (steer.Prompt != clean) waiting = steer.Prompt;
+            }
             queuedMessages.Add((project!.Id, TextSafety.Clean(waiting)));
             Prompt.Clear();
             ComposerStatus.Text = queuedMessages.Count == 1 ? "Queued. It sends when the agent finishes this step." : $"{queuedMessages.Count} messages queued. They send in order when the agent finishes.";
@@ -230,6 +240,9 @@ public partial class MainWindow
 
     internal static string ChatMode(string mode, string? root, bool edits = true) => mode == "Full" && (root is null || !edits) ? "Ask" : mode;
 
+    /// <summary>How long one run may take. Browsing and downloading on a local model takes a minute or more per step, so 8 minutes cut those tasks off half way.</summary>
+    internal static TimeSpan RunLimit(bool worktree, TaskNeeds tools) => TimeSpan.FromMinutes(worktree || tools.Browser || tools.Download ? 30 : 8);
+
     private async Task SubmitPromptAsync()
     {
         // Locals on purpose: the run keeps its own chat and message list even after you switch to another chat.
@@ -238,15 +251,22 @@ public partial class MainWindow
         var source = answerPrompt ?? Prompt.Text; // a question-card answer never passes through the composer
         if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(source))
             return;
+        if (!jarvisWorking && !routineRunning) StopVoice(); // a new typed message ends an answer still being read out
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(source.Trim());
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
+        // "Have Opus orchestrate this", "use Codex to review", "don't spend more Claude usage": the project's leadership policy.
+        var led = ApplyOrchestrationIntent(prompt);
+        if (led.Stop) return;
+        prompt = led.Prompt;
         var routed = ApplyRoutingIntent(prompt);
         if (routed.Stop) return;
         prompt = routed.Prompt;
         if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
-        if (!AskForFolder(prompt)) return;
-        project = this.project ?? project;
+        // What the user wants, in their own words. A question card's text is the model's: "create ... a file?" must not turn an image request into file work.
+        var ask = answerPrompt is null ? prompt : AnswerAsk(entries.LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text, prompt);
+        if (!AskForFolder(ask)) return;
+        project = this.project ?? project; // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
         // Like Grok and Jarvis: small talk is answered at once with no model, and every task gets a line the moment you send it.
         if (answerPrompt is null && !routineRunning && draft.Count == 0 && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName) is { } quick)
         {
@@ -254,20 +274,37 @@ public partial class MainWindow
             Prompt.Clear();
             return;
         }
-        ComposerStatus.Text = QuickReplies.Ack(prompt); // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
+        ComposerStatus.Text = QuickReplies.Ack(prompt);
         Attachment[] sent = answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
-        var needs = TaskNeeds.Analyze(prompt, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
-        routeTrace = new RouteTrace(prompt); downloadVerified = false;
+        var needs = TaskNeeds.Analyze(ask, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
+        if (answerPrompt is not null && needs.Tools) prompt = prompt.Replace(AnswerBrief, AnswerFinish); // a brief reply would leave the task undone
+        routeTrace = new RouteTrace(prompt);
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         if (uncensoredChats.Contains(project.Id) && !ModelCatalog.Minor().IsMatch(prompt)) needs = needs with { Explicit = true };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
-        if (!routineRunning && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
+        if (!routineRunning && answerPrompt is null && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
         if (needs.Routines && !needs.Edits) mode = "Ask"; // One scheduler operation, including when a multi-agent mode was selected.
         var orchestrate = mode == "Orchestrate";
         var swarm = mode == "Swarm";
+        // The project's execution mode: Automatic sends only a request with several independent parts to the scheduler.
+        var autoSwarm = false;
+        if (!orchestrate && !swarm && !routineRunning && answerPrompt is null && images.Length == 0 && routed.Pick is null && ActiveAgent is null &&
+            !needs.Routines && mode is "Ask" or "Build" or "Full" && (project.Agents is { Length: > 0 } || Orchestration.Starts(RunSettingsFor(project.Id).Execution, ask)))
+        {
+            orchestrate = autoSwarm = true;
+            routeTrace.Ok(project.Agents is { Length: > 0 }
+                ? "Project has assigned agents: the orchestrator plans and delegates to them"
+                : $"Project execution {RunSettingsFor(project.Id).Execution}: Ultron plans this as parallel tasks");
+        }
+        // A message that set a lead or advisor and carried a task runs it as a project under that policy (never the single-agent path).
+        if (led.Orchestrate && !orchestrate && !swarm && !routineRunning && images.Length == 0 && routed.Pick is null)
+        {
+            orchestrate = true;
+            routeTrace.Ok("Leadership set in this message: the project scheduler runs it");
+        }
         var planOnly = mode == "Plan";
         var worktreeRun = mode is "Build" or "Full";
         var delegated = DelegateTask.IsChecked == true || worktreeRun || planOnly;
@@ -278,6 +315,10 @@ public partial class MainWindow
         if (preferred is not null) routeTrace.Ok($"Saved preference: {preferred.Agent} for \"{preferred.Topic}\" (capability checks still apply)");
         // "/delegate codex …" picks the agent for this one run; a saved preference is the weakest pick and never counts as a named one.
         var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
+        // "make it darker" right after a ComfyUI picture changes that picture.
+        var alone = TaskNeeds.Analyze(ask, null, images.Length > 0);
+        var change = agent is null && answerPrompt is null && images.Length == 0 && !(alone with { ImageGeneration = false }).Tools && !alone.Edits && !alone.CodeRun && !ComfyUi.Asks(ask) ? ComfyUi.FollowUp(ask, entries) : null;
+        if (change is not null) needs = alone with { ImageGeneration = true, Tier = Tier.Standard };
         var hermesOptions = HermesSettings;
         // uv moved or removed the Python Hermes's environment was built on: rebuild it once (the pinned source and settings stay) instead of failing every run.
         if (hermesOptions.On && File.Exists(hermesOptions.Python) && !HermesClient.BaseInterpreter(hermesOptions.Python))
@@ -289,8 +330,7 @@ public partial class MainWindow
         }
         var ultronOptions = UltronSettings;
         // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
-        if (agent?.Thinker.StartsWith("Grok · ") == true)
-            hermesOptions = hermesOptions with { On = true, Model = agent.Thinker[7..], BaseUrl = "https://api.x.ai/v1", Secret = store.Load<string?>("xai-key", null) };
+        if (Thinker.Parse(agent?.Thinker) is { XaiApi: true } xai) hermesOptions = HermesFor(xai.Model);
         (Agent Agent, LocalModel? Model) route;
         string context;
         WorkspaceAccess access = new();
@@ -318,9 +358,12 @@ public partial class MainWindow
             // A spoken command: no auto-attached skills (a style skill like caveman would be read aloud), the strongest Claude unless one was picked, and the HUD's readings.
             if (jarvisWorking)
             {
-                ClaudeClient.Model.Value ??= "opus";
-                if (JarvisFeeds.Last is null) await JarvisFeeds.SampleAsync();
-                context += "\n\n" + JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null);
+                if (speaker != "Ultron")
+                {
+                    ClaudeClient.Model.Value ??= "opus";
+                    if (JarvisFeeds.Last is null) await JarvisFeeds.SampleAsync();
+                }
+                context += "\n\n" + (speaker == "Ultron" ? UltronBrief : JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null));
             }
             if (settings.AutoSkills && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
             {
@@ -347,6 +390,13 @@ public partial class MainWindow
                 throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
             if (swarm && (SwarmMembers().Length < 2 || images.Length > 0))
                 throw new InvalidOperationException("Swarm needs at least two saved agents (use + under the chat) and text only.");
+            if (autoSwarm && context.Length > 20000)
+            {
+                // The person chose this team; sending the message to one other model instead would change who gets it.
+                if (project.Agents is { Length: > 0 })
+                    throw new InvalidOperationException($"Not sent: this message with its attachments and skills is {context.Length:N0} characters, and a project team takes up to 20,000. Shorten it, or pick one agent under the chat to send it to that agent alone.");
+                orchestrate = false; // too long to plan: the normal single-agent path takes it
+            }
             if (orchestrate)
             {
                 if (images.Length > 0 || context.Length > 20000)
@@ -370,7 +420,7 @@ public partial class MainWindow
                 if (Smart.Active(settings))
                 {
                     using var judging = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-                    plan = await Smart.PlanAsync(settings, prompt, images.Length > 0, judging.Token);
+                    plan = await Smart.PlanAsync(LocalOnly ? settings with { JevRouting = false } : settings, prompt, images.Length > 0, judging.Token); // a local-only chat never goes to TypeSafe
                     ComposerStatus.Text = plan.Describe();
                     // Jev thinks the task holds private data: the user decides, once per chat, whether it stays on this PC.
                     if (plan.Private && !LocalOnly && privacyAnswered.Add(project.Id) && await AskInChatAsync("Keep this chat on local models?",
@@ -389,7 +439,10 @@ public partial class MainWindow
                     ClaudeClient.Model.Value ??= size.ClaudeModel; CodexClient.Model.Value ??= size.CodexModel; CodexClient.Effort.Value ??= size.CodexEffort;
                 }
                 Smart.Current.Value = plan;
-                route = Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now);
+                try { route = Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now); }
+                // Ultron can be the only ready agent (say, GPT on a plan that also holds credits): let it take what it leads on below.
+                catch (InvalidOperationException ex) when (ex.Message.StartsWith("No available agent", StringComparison.Ordinal) && !delegated && (!jarvisWorking || speaker == "Ultron")
+                    && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly)) { route = default; }
             }
             needs = needs with { ContextTokens = (context.Length + 3) / 4 };
             if (!worktreeRun && !planOnly && !swarm)
@@ -414,7 +467,7 @@ public partial class MainWindow
                     if (UltronClient.Blocker(ultronOptions, Effective(), LocalOnly) is { } off) throw new InvalidOperationException(off);
                     route = (Agent.Ultron, null); routeLine = "Ultron · " + ultronOptions.Model;
                 }
-                else if (agent is null && !delegated && !strict && !jarvisWorking && UltronClient.Leads(needs, ultronOptions, Effective(), LocalOnly))
+                else if (agent is null && !delegated && !strict && (!jarvisWorking || speaker == "Ultron") && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly))
                 {
                     route = (Agent.Ultron, null); autoUltron = true; routeLine = "Ultron · " + ultronOptions.Model + " · primary agent";
                 }
@@ -422,9 +475,19 @@ public partial class MainWindow
                 {
                     HermesClient.Validate(hermesOptions);
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
-                    if (LocalOnly && !new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("This chat is set to local models only, and Hermes is set to a model off this PC. Type /routing auto to allow it.");
-                    route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + " · task-scoped AgentDeck tools";
+                    if (LocalOnly && !HermesClient.OnThisPc(hermesOptions)) throw new InvalidOperationException("This chat is set to local models only, and Hermes is set to a model that may run off this PC. Type /routing auto to allow it.");
+                    if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
+                    route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + (agent.Thinker == "Hermes" ? "" : " · xAI API, billed to your xAI key") + " · task-scoped AgentDeck tools";
                 }
+                else if (agent?.Thinker == "Grok Build" && !strict && CapabilityRouter.ReadOnlyTask(needs))
+                {
+                    if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
+                    route = (Agent.Grok, null); routeLine = "Grok Build · your Grok subscription, read-only";
+                }
+                // Both Grok choices are a named model: say what they cannot do instead of sending the task to another one.
+                else if (agent is not null && (agent.Thinker == "Grok Build" || agent.Thinker.StartsWith("Grok · ")))
+                    throw new InvalidOperationException(strict ? $"{agent.Thinker} was not used: the mode in Settings is {settings.Mode}."
+                        : $"{agent.Thinker} cannot take this task: it needs {needs.Describe()}, which AgentDeck does not give it. Pick another agent, or Smart routing to let AgentDeck choose.");
                 else
                 {
                     var eligible = CapabilityRouter.Select(Effective(), inventory, needs, access, usage, DateTimeOffset.Now);
@@ -480,11 +543,12 @@ public partial class MainWindow
         catch (Exception ex) { ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex); return; }
 
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
+        using var cancellation = new CancellationTokenSource(RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : needs));
         WorkspaceSession? session = null;
-        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome,
+        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
+            ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : null, DownloadsUnreviewed = needs.SkipDownloadReview,
             Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
-            Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode,
+            Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -553,7 +617,7 @@ public partial class MainWindow
                     route = researcher.Choice;
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
                     WorkspaceSession? research = null;
-                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token, CodeMode = settings.CodeMode,
+                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(research),
                         Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, research!, ct)).Task.Unwrap() };
                     workspaceSession = research; WorkspaceSession.Current.Value = research;
                     var findings = "";
@@ -578,8 +642,9 @@ public partial class MainWindow
                     InvalidOperationException? blocked = null;
                     if (directImage)
                     {
-                        var ask = new System.Text.Json.Nodes.JsonObject { ["prompt"] = System.Text.RegularExpressions.Regex.Replace(prompt, @"^\s*(please\s+)?(can you\s+)?(generate|draw|render|make|create|design)\s+(me\s+)?(an?\s+)?(image|picture|illustration)\s+(of\s+)?", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
-                        await GenerateImageForTask(ask, cancellation.Token);
+                        var request = new System.Text.Json.Nodes.JsonObject { ["prompt"] = System.Text.RegularExpressions.Regex.Replace(ask, @"^\s*(please\s+)?(can you\s+)?(generate|draw|render|make|create|design)\s+(me\s+)?(an?\s+)?(image|picture|illustration)\s+(of\s+)?", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
+                        if (change is not null) request["previous"] = System.Text.Json.JsonSerializer.SerializeToNode(change);
+                        await GenerateImageForTask(request, session, cancellation.Token);
                         answer = "Here's your image.";
                     }
                     else try { await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token); }
@@ -632,6 +697,8 @@ public partial class MainWindow
                 {
                     var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, needs, access, usage, DateTimeOffset.Now);
                     routeTrace.Fail("Ultron failed: " + ShortError(ex));
+                    Log("Ultron failed: " + ShortError(ex));
+                    session.ToolNeeds = null; // the fallback agent gets the tools the task asked for, not Ultron's kit
                     route = fallback.Choice;
                     routeLine = "Fallback: " + fallback.Describe() + " · Ultron failed";
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
@@ -649,18 +716,21 @@ public partial class MainWindow
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
-                catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && session.Calls == 0 && !delegated && settings.Mode != "Manual assignment" &&
+                catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && (session.Calls == 0 || ex is StalledException) && !delegated && settings.Mode != "Manual assignment" &&
                     settings.AutoEscalation && routed.Pick is null && RouteFailure.Next(RouteFailure.Classify(ex), 0, 1, settings.MaxFailedAttemptsPerAgent, settings.MaxTotalAttempts) != NextStep.Stop)
                 {
                     // Small local models often say they did something without calling a tool, or cannot take the tools at all. A passing
                     // network problem gets another try on the same model; anything else moves to another route. Settings bound it: tries per
                     // model and tries for the whole request, first one included (Codex or Claude first when they are on). Then say plainly what
                     // would work instead of a dead end. An agent the user named (/delegate) is never swapped silently: that path does not get here.
-                    // Nothing has run yet (session.Calls == 0), so a retry cannot repeat a side effect.
+                    // Nothing has run yet (session.Calls == 0), so a retry cannot repeat a side effect. The one exception is a model that went in
+                    // circles: the task is handed on once, in the same tool session (same browser tab, same saved files), with what already worked.
                     var tried = new HashSet<string> { route.Model.Id };
                     var error = ex;
                     var retried = 0;
                     var tries = 1; // the first try already failed
+                    var localSwitches = 0; // LocalFirstRecovery: one other verified local model at most
+                    bool Retryable(Exception again) => session.Calls == 0 && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop;
                     for (var attempt = 0; ; attempt++)
                     {
                         var failed = route.Model;
@@ -673,14 +743,23 @@ public partial class MainWindow
                             routeTrace.Ok("Retrying the same route after a short wait");
                             await Task.Delay(1500, cancellation.Token);
                             try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
-                            catch (Exception again) when (RouteFailure.Next(RouteFailure.Classify(again), retried) != NextStep.Stop) { error = again; attempt--; continue; }
+                            catch (Exception again) when (Retryable(again) || again is StalledException) { error = again; attempt--; continue; }
                         }
                         RecordOutcome(RouteStats.Key(route.Agent, failed), needs.Primary, false, false, kind, runClock.Elapsed.TotalSeconds, null);
                         var remaining = capabilityRoster with { Models = capabilityRoster.Models.Where(m => !tried.Contains(m.Id) && (error is not System.Net.Http.HttpRequestException || failed?.Source == "local" || m.Source != failed?.Source)).ToArray() };
                         // A full GPU or a dead local service fails every model on it: go straight to Codex or Claude instead of spending the tries.
                         var localDown = kind is FailureKind.OutOfMemory or FailureKind.Network && failed?.Source == "local";
                         if (kind == FailureKind.OutOfMemory) remaining = remaining with { Models = remaining.Models.Where(m => failed is null || m.Source != failed.Source || m.Bytes < failed.Bytes).ToArray() };
-                        if ((localDown || kind is FailureKind.FalseClaim or FailureKind.MissingTool) && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
+                        var paidOn = remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused;
+                        if (localDown && paidOn) remaining = remaining with { Models = [] };
+                        else if (kind is FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled && paidOn)
+                        {
+                            // Local first: one other local model with verified successes for this kind of task, then the paid route.
+                            var keep = LocalFirstRecovery.Keep(kind, remaining.Models, failed, localSwitches, settings.LocalFirstRecovery, RunLimit(false, needs) - runClock.Elapsed,
+                                m => RouteStats.Current.Count(RouteStats.Key(Agent.Ollama, m), needs.Primary, DateTimeOffset.Now));
+                            remaining = keep.Length > 0 ? remaining with { Models = keep, Codex = false, Claude = false, Gemini = false, Grok = false } : remaining with { Models = [] };
+                            if (keep.Length > 0) { localSwitches++; routeTrace.Ok($"Local first: {keep[0].Label} has verified {needs.Primary} runs on this PC, so it tries before a paid route"); }
+                        }
                         CapabilityRoute? fallback;
                         try { fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now); }
                         catch (InvalidOperationException) when (attempt > 0 || remaining.Models.Length == 0) { fallback = null; }
@@ -701,9 +780,9 @@ public partial class MainWindow
                         if (streaming is not null) { ShowAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
                         tries++;
                         // The next model hears what went wrong, so it does not repeat the same miss (prior attempts travel with the task).
-                        var handoff = context + $"\n\nAn earlier attempt by {failed?.Label ?? "another model"} stopped: {RouteFailure.Label(kind)}. Do the task with real actions and say what you checked.";
+                        var handoff = context + session.Checkpoint($"{RouteFailure.Label(kind)} ({failed?.Label ?? "local model"})", RunLimit(false, needs) - runClock.Elapsed, settings.MaxTotalAttempts - tries) + "\nDo the task with real actions and say what you checked.";
                         try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
-                        catch (Exception again) when (route.Model is not null && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop) { error = again; retried = 0; }
+                        catch (Exception again) when (route.Model is not null && Retryable(again)) { error = again; retried = 0; }
                     }
                 }
             }
@@ -731,13 +810,19 @@ public partial class MainWindow
                 {
                     // Only work AgentDeck saw happen counts as verified: a tool that really ran, or a download it checked itself.
                     var completed = status == "Completed";
-                    var verified = completed && (needs.Download ? downloadVerified : needs.Tools && session.SuccessfulCalls > 0);
+                    // A task meant to change something is verified only by a successful call to a tool that is not read-only.
+                    // Files are checked again here: a receipt whose file was deleted or changed since does not count, and every expected file needs its own.
+                    var missing = completed && needs.Download ? session.MissingArtifacts : Array.Empty<ArtifactExpectation>();
+                    var verified = completed && (needs.Download ? session.Downloads.Length > 0 && missing.Length == 0 : needs.Tools && (WorkspaceSession.ChangesState(needs) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
                     RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, completed, verified, failure, runClock.Elapsed.TotalSeconds, spent);
-                    if (completed && needs.Download && !downloadVerified)
+                    if (completed && needs is { Download: true, ExecutionRequired: true } && missing.Length > 0)
                     {
-                        routeTrace.Fail("No download was verified in this run");
-                        AddEntry(new Entry("AgentDeck", "Heads up: AgentDeck did not verify any download in this run. If the answer above says a file was saved, check the folder before relying on it.", []));
+                        // Not a success: the run asked for a file AgentDeck cannot show it has.
+                        status = "Needs review: download not verified";
+                        var which = session.Downloads.Length == 0 ? "any download" : "every requested file (missing: " + string.Join(", ", missing.Select(m => m.ToString())) + ")";
+                        routeTrace.Fail("Not verified: " + which);
+                        AddEntry(new Entry("AgentDeck", $"Heads up: AgentDeck did not verify {which} in this run. If the answer above says a file was saved, check the folder before relying on it.", []));
                     }
                     else if (completed) routeTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : needs.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
                     routeTrace.Finish(!completed ? "NOT COMPLETED" : verified ? "COMPLETED and verified" : "COMPLETED, unverified", spent);
@@ -748,6 +833,8 @@ public partial class MainWindow
                 Notify(lastText.Contains("```question") || status.StartsWith("Plan") ? NotifyEvent.Question : status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification,
                     $"{project.Name}: {status}");
                 if (status == "Completed" && Visible()) AskFinished();
+                if (status == "Completed" && route.Agent == Agent.Ultron && !jarvisWorking && !routineRunning && Visible() && UltronSettings.ReadReplies && entries.LastOrDefault(e => e.Author != "You") is { Text.Length: > 0 } said)
+                    _ = SayAsync(Spoken(said.Text), who: "Ultron", show: false);
                 if (status is "Completed" or "Failed" && !routineRunning) _ = SuggestModelAsync(needs, prompt);
                 MarkUnread(run.Project, agent);
                 RefreshSidebar();
@@ -796,7 +883,7 @@ public partial class MainWindow
             // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
             entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary)));
             if (agent is not null) Remember(agent, item.Output);
-            if (!lessonOnly) Learn(item.Output);
+            if (!lessonOnly) Learn(item.Output, run.Project);
             SaveEntries(run.Project);
             streaming = null;
             if (liveRow == chat.Row) liveRow = null;
@@ -1029,9 +1116,11 @@ public partial class MainWindow
     // Like Grok Bot: picking an answer goes straight back to the model. The composer is never touched; the card shows what you chose.
     private async void AnswerQuestion(string question, string answer, bool fresh)
     {
+        var card = lastQuestion;
         if (activeRun is not null || preparing)
         {
             ComposerStatus.Text = "Wait for the current run to finish, then answer.";
+            NotSent(card);
             return;
         }
         answerPrompt = AnswerText(question, answer);
@@ -1039,11 +1128,28 @@ public partial class MainWindow
         silentPrompt = true;
         try { await SubmitAsync(); }
         finally { silentPrompt = false; answerPrompt = null; }
+        if (card is not null && ReferenceEquals(card, lastQuestion)) NotSent(card); // still open, so nothing was sent
+    }
+
+    /// <summary>Says on the card itself why an answer did not go out; the line under the composer is easy to miss.</summary>
+    private void NotSent(Border? card)
+    {
+        if (card?.Child is not StackPanel body) return;
+        var note = body.Children.OfType<TextBlock>().FirstOrDefault(t => (string?)t.Tag == "not-sent");
+        if (note is null)
+        {
+            note = new TextBlock { Tag = "not-sent", TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 8, 0, 0) }.Themed(TextBlock.ForegroundProperty, "Muted");
+            System.Windows.Automation.AutomationProperties.SetLiveSetting(note, System.Windows.Automation.AutomationLiveSetting.Polite);
+            body.Children.Add(note);
+        }
+        note.Text = "Not sent. " + ComposerStatus.Text;
     }
 
     // Answer first, then an explicit "reply briefly" ("carry on" sent an 8B model into an endless monologue): "Answer to your question X: Red" read to a small model as a cue to ask X again.
     private const string AnswerMark = " (my answer to your question \"";
-    internal static string AnswerText(string question, string answer) => $"{answer}{AnswerMark}{question}\"). Reply to my answer briefly, then stop; do not ask that question again.";
+    internal static string AnswerText(string question, string answer) => $"{answer}{AnswerMark}{question}\"). {AnswerBrief}";
+    internal const string AnswerBrief = "Reply to my answer briefly, then stop; do not ask that question again.", AnswerFinish = "Now finish my request with that answer; do not ask that question again.";
+    internal static string AnswerAsk(string? request, string answered) => $"{request}\n{AnswerOf(answered)}".Trim();
     internal static string? AnswerOf(string text) => text.IndexOf(AnswerMark, StringComparison.Ordinal) is var mark and > 0 ? text[..mark]
         : text.IndexOf("\": ", StringComparison.Ordinal) is var at and >= 0 ? text[(at + 3)..] : null; // chats saved before the change
 
@@ -1068,6 +1174,7 @@ public partial class MainWindow
         contextParts.Add(("Connectors", context.Length - mark));
         mark = context.Length;
         context.Append(ProjectContext());
+        if (FamilyOf(project?.Id) is { } family) context.Append(ProjectMemory.Context(store, family, prompt));
         // "@Project" in the message brings that chat's latest messages along.
         foreach (var other in projects.Where(p => p.Id != project?.Id && prompt.Contains("@" + p.Name, StringComparison.OrdinalIgnoreCase)).Take(3))
         {

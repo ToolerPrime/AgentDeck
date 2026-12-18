@@ -6,7 +6,7 @@ namespace AgentDeck;
 
 // Outside readings for Jarvis's full-screen dashboard: local weather, a stock watchlist and top headlines.
 // Free sources with no key. Each piece fails on its own (null) so one dead feed never blanks the others.
-internal sealed record WeatherNow(double Temp, int Code, double Wind, double High, double Low, string Place);
+internal sealed record WeatherNow(double Temp, int Code, double Wind, double High, double Low, string Place, double? Lat = null, double? Lon = null);
 internal sealed record Quote(string Symbol, double Price, double Change, double[] Points);
 internal sealed record FeedSample(WeatherNow? Weather, Quote[] Quotes, string[] News, string AsOf);
 
@@ -54,7 +54,7 @@ internal static class JarvisFeeds
         var now = doc.RootElement.GetProperty("current");
         var day = doc.RootElement.GetProperty("daily");
         return new WeatherNow(Math.Round(now.GetProperty("temperature_2m").GetDouble()), now.GetProperty("weather_code").GetInt32(), Math.Round(now.GetProperty("wind_speed_10m").GetDouble()),
-            Math.Round(day.GetProperty("temperature_2m_max")[0].GetDouble()), Math.Round(day.GetProperty("temperature_2m_min")[0].GetDouble()), place);
+            Math.Round(day.GetProperty("temperature_2m_max")[0].GetDouble()), Math.Round(day.GetProperty("temperature_2m_min")[0].GetDouble()), place, Math.Round(lat, 1), Math.Round(lon, 1)); // city-level is all the map needs
     }
 
     private static async Task<Quote> QuoteAsync(string symbol)

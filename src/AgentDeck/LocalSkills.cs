@@ -13,7 +13,7 @@ internal static class LocalSkills
     public static string LibraryRoot => System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "LocalAI", "skills");
 
-    private sealed record Definition(string Name, string[] Keywords, string Sha256);
+    private sealed record Definition(string Name, string[] Keywords, string Sha256, string? WorkflowSha256 = null);
     private sealed record Catalog(int Version, Definition[] Skills);
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -70,6 +70,35 @@ internal static class LocalSkills
         {
             return [];
         }
+    }
+
+    /// <summary>The download workflows of installed skills: WORKFLOW.json beside SKILL.md, only when its bytes match the hash in the catalog.</summary>
+    public static AssetWorkflow[] Workflows(string? root = null)
+    {
+        try
+        {
+            root = Path.GetFullPath(root ?? LibraryRoot);
+            var catalogFile = Path.Combine(root, "catalog.json");
+            if (!Directory.Exists(root) || Linked(root) || !File.Exists(catalogFile) || Linked(catalogFile) || new FileInfo(catalogFile).Length > 81920) return [];
+            if (JsonSerializer.Deserialize<Catalog>(File.ReadAllText(catalogFile), JsonOptions) is not { Version: 1, Skills.Length: > 0 and <= 64 } catalog) return [];
+            var found = new List<AssetWorkflow>();
+            foreach (var skill in catalog.Skills.Where(s => s is { Name: not null, WorkflowSha256: not null } && Regex.IsMatch(s.Name, "^qwen-[a-z0-9-]{1,58}$")))
+            {
+                var folder = Path.Combine(root, skill.Name);
+                var file = Path.Combine(folder, "WORKFLOW.json");
+                if (!Directory.Exists(folder) || Linked(folder) || !File.Exists(file) || Linked(file) || new FileInfo(file).Length > 6000) continue;
+                var bytes = File.ReadAllBytes(file);
+                var hash = Convert.ToHexString(SHA256.HashData(bytes));
+                if (!hash.Equals(skill.WorkflowSha256, StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    if (JsonSerializer.Deserialize<AssetWorkflow>(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), JsonOptions) is { } workflow && workflow.Problem() is null) found.Add(workflow with { Name = skill.Name, Id = hash });
+                }
+                catch (JsonException) { }
+            }
+            return found.ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or System.Security.SecurityException) { return []; }
     }
 
     public static string Augment(string prompt, string? root = null)

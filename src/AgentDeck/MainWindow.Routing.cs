@@ -11,13 +11,14 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private RouteTrace? routeTrace;
-    private bool downloadVerified;
 
     private void InitializeRouting()
     {
         try { RouteStats.Current = new(store.Journal<RouteOutcome>("route-outcome", 2000)); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Text.Json.JsonException) { RouteStats.Current = new([]); }
         RouteStats.Current.Policy = SavedPolicy(RoutePolicy.StoreKey) ?? RoutePolicy.Default;
+        // One row per tool call (name, decision, result flag, duration), never its arguments or output. Written on the UI thread like the rest of the store.
+        ToolAudit.Sink = item => Dispatcher.BeginInvoke(() => { try { store.Append("tool-audit", item); } catch (InvalidOperationException) { } });
         var (active, history) = (RouteStats.Current.Policy, RouteStats.Current.Items.ToArray());
         _ = Task.Run(() => PolicyGate.Evaluate(active, history, DateTimeOffset.Now))
             .ContinueWith(t => { if (t.IsCompletedSuccessfully) Dispatcher.InvokeAsync(() => Judge(active, t.Result)); }, TaskScheduler.Default);
@@ -75,6 +76,15 @@ public partial class MainWindow
         string? reply = null;
         try
         {
+            // The same gate as the download tool: read-only agents are refused and the card is shown. ChatMode turns Full into Ask for a task
+            // without edits, so the agent's download tool asks here too.
+            if (await ApproveAsync($"Download from {url.Host}?", $"{Path.GetFileName(url.LocalPath)} to {folder}. It is saved only, never opened or run.", true, ActiveAgent) is { Ok: false } no)
+            {
+                routeTrace.Fail("Download not approved: " + no.Why);
+                routeTrace.Finish("NOT COMPLETED: " + RouteFailure.Label(FailureKind.PermissionDenied));
+                reply = "Nothing was downloaded. " + TextSafety.Clean(no.Why.Replace("Error: ", "", StringComparison.Ordinal));
+                return true;
+            }
             for (var attempt = 0; ; attempt++)
             {
                 try

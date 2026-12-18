@@ -16,10 +16,10 @@ public partial class MainWindow
     internal TourStep[] TourSteps() =>
     [
         new("WELCOME ABOARD", "Hop on deck.",
-            "AgentDeck puts Codex, Claude Code, Ollama and Hermes on one bridge. You give the mission. Your crew does the work."),
+            "AgentDeck puts Codex, Claude Code, Ollama, Hermes and its own built-in local runtime on one bridge. You give the mission. Your crew does the work."),
         new("PRE-FLIGHT CHECK", "Engines.",
-            "Ollama is free and runs models on this PC. Hermes is AgentDeck's own agent runtime, so set it up here before moving on. Add Codex, Claude, Gemini or Grok when you want more power. Each signs in with its own account, no key to paste.", PreflightList,
-            () => HermesClient.Installed(HermesSettings)),
+            "AgentDeck runs GGUF models on this PC with its built-in local runtime, no Ollama needed. You only need one engine to continue: that runtime, Ollama, Codex, Claude, Gemini, Grok or Hermes. Hermes is optional. Each cloud engine signs in with its own account, no key to paste.", PreflightList,
+            AnyEngineReady),
         new("LOCAL MODELS", "Sized for this PC.", LocalModelsBrief()),
         new("YOUR CREW", "Chats and agents live on the left.",
             "Press + to start a chat, open a project folder, or hire an agent. A blue dot means someone answered you. Right-click a chat to pick who works on it."),
@@ -42,6 +42,11 @@ public partial class MainWindow
             + "Find models from the library button at the bottom of the sidebar: chat, coding, uncensored, image, video and voice.";
     }
 
+    // The step lets you move on once any engine can run: the built-in llama.cpp runtime, a local or cloud CLI, or Hermes.
+    private bool AnyEngineReady() =>
+        LocalInference.RuntimeInstalled || HermesClient.Installed(HermesSettings)
+        || new[] { "ollama", "codex", "claude", "gemini", "grok" }.Any(command => ToolPath.Find(command) is not null);
+
     private FrameworkElement PreflightList()
     {
         var list = new StackPanel { Margin = new Thickness(0, 18, 0, 0) };
@@ -51,12 +56,12 @@ public partial class MainWindow
             ("Ollama  ·  free, local", ToolPath.Find("ollama") is not null, () => Open("https://ollama.com/download")),
             ("Codex", ToolPath.Find("codex") is not null, () => Open("https://developers.openai.com/codex/cli")),
             ("Claude Code", ToolPath.Find("claude") is not null, () => Open("https://claude.com/claude-code")),
-            // Hermes is built in: its button installs and checks it right here, and the step waits for it.
+            // Hermes is optional: its button installs and checks it right here, but the step no longer waits for it.
             // Gemini and Grok: Set up installs the CLI if needed and runs its own browser sign-in in a console window.
             ("Gemini CLI", ToolPath.Find("gemini") is not null, () => { }),
             ("Grok Build", ToolPath.Find("grok") is not null, () => { }),
             ("Ultron  ·  primary agent", UltronClient.Installed(UltronSettings), () => { }),
-            ("Hermes  ·  built in, required", HermesClient.Installed(HermesSettings), () => { }),
+            ("Hermes  ·  optional", HermesClient.Installed(HermesSettings), () => { }),
         ];
         static TextBlock ReadyLabel() => new() { Text = "Ready", FontSize = 13, Foreground = TourAccent, VerticalAlignment = VerticalAlignment.Center };
         foreach (var (name, ready, get) in engines)
@@ -118,6 +123,7 @@ public partial class MainWindow
                     Environment.SetEnvironmentVariable("PATH", string.Join(";", new[] { current }.Concat(added)));
                     var ready = exit == 0 && ToolPath.Find(agent.Command) is not null; // installed and the sign-in window closed cleanly
                     if (ready) ShowReady(); else { cli.Content = "Set up"; cli.IsEnabled = true; }
+                    tourGate?.Invoke();
                 };
             }
             else if (state is Button other) other.Click += (_, _) => get();
@@ -170,7 +176,7 @@ public partial class MainWindow
 
     private Window? tourWindow;
 
-    private static readonly SolidColorBrush TourAccent = new(Color.FromRgb(0x8F, 0xD3, 0xFF));
+    private static readonly SolidColorBrush TourAccent = (SolidColorBrush)new SolidColorBrush(Color.FromRgb(0x8F, 0xD3, 0xFF)).GetAsFrozen();
 
     internal void ShowTour()
     {
@@ -233,7 +239,7 @@ public partial class MainWindow
             back.Visibility = index == 0 ? Visibility.Collapsed : Visibility.Visible;
             skip.Visibility = index == steps.Length - 1 ? Visibility.Collapsed : Visibility.Visible;
             next.Content = index == 0 ? "Let's go" : index == steps.Length - 1 ? "Launch" : "Next";
-            tourGate = () => { next.IsEnabled = steps[index].Ready?.Invoke() ?? true; next.ToolTip = next.IsEnabled ? null : "Set up Hermes first"; };
+            tourGate = () => { next.IsEnabled = steps[index].Ready?.Invoke() ?? true; next.ToolTip = next.IsEnabled ? null : "Set up one engine first"; };
             tourGate();
             dots.Children.Clear();
             for (var i = 0; i < steps.Length; i++)

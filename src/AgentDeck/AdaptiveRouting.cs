@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace AgentDeck;
 
-internal enum FailureKind { None, MissingTool, PermissionDenied, Network, InvalidOutput, ContextLimit, UsageLimit, FalseClaim, Cancelled, OutOfMemory, Unknown }
+internal enum FailureKind { None, MissingTool, PermissionDenied, Network, InvalidOutput, ContextLimit, UsageLimit, FalseClaim, Cancelled, OutOfMemory, Unknown, Stalled }
 internal enum NextStep { Stop, RetrySame, SwitchRoute }
 
 /// <summary>Turns an exception into a routing decision, so the same route never repeats a failure that cannot change.</summary>
@@ -22,6 +22,7 @@ internal static class RouteFailure
         {
             OperationCanceledException => FailureKind.Cancelled,
             UnexecutedToolTaskException => FailureKind.FalseClaim,
+            StalledException => FailureKind.Stalled,
             DownloadVerificationException or JsonException => FailureKind.InvalidOutput,
             UnauthorizedAccessException => FailureKind.PermissionDenied,
             // A full GPU fails the same way on every retry and on every model that size or larger.
@@ -44,7 +45,7 @@ internal static class RouteFailure
     public static NextStep Next(FailureKind kind, int sameRouteRetries) => kind switch
     {
         FailureKind.Network or FailureKind.InvalidOutput => sameRouteRetries == 0 ? NextStep.RetrySame : NextStep.SwitchRoute,
-        FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.ContextLimit or FailureKind.UsageLimit or FailureKind.OutOfMemory => NextStep.SwitchRoute,
+        FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.ContextLimit or FailureKind.UsageLimit or FailureKind.OutOfMemory or FailureKind.Stalled => NextStep.SwitchRoute,
         _ => NextStep.Stop // permission, cancellation, unknown: never worked around
     };
 
@@ -58,14 +59,36 @@ internal static class RouteFailure
     }
 
     /// <summary>Outages, permission refusals, plan limits and cancellations are not the executor's fault and do not lower its record.</summary>
-    public static bool Blames(FailureKind kind) => kind is FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.InvalidOutput or FailureKind.ContextLimit or FailureKind.Unknown;
+    public static bool Blames(FailureKind kind) => kind is FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.InvalidOutput or FailureKind.ContextLimit or FailureKind.Unknown or FailureKind.Stalled;
 
     public static string Label(FailureKind kind) => kind switch
     {
         FailureKind.MissingTool => "missing tool or ability", FailureKind.PermissionDenied => "permission denied", FailureKind.Network => "temporary network error",
         FailureKind.InvalidOutput => "invalid output", FailureKind.ContextLimit => "context or output limit", FailureKind.UsageLimit => "usage limit reached",
-        FailureKind.FalseClaim => "claimed the work without doing it", FailureKind.OutOfMemory => "not enough free GPU memory", FailureKind.Cancelled => "cancelled", _ => "unclassified error"
+        FailureKind.FalseClaim => "claimed the work without doing it", FailureKind.OutOfMemory => "not enough free GPU memory", FailureKind.Cancelled => "cancelled", FailureKind.Stalled => "went in circles without progress", _ => "unclassified error"
     };
+}
+
+/// <summary>
+/// Which local models may still take a task after a local model acted wrongly (answered without acting, lacked a tool, went in circles)
+/// while a paid route is on. Losing one local model is no proof another cannot do it, but guessing is costly, so the rule is narrow:
+/// at most one switch, only to a different tool-capable local model that has verified successes for this kind of task on this PC,
+/// only with time left, and only when the setting is on. Anything else leaves no local model, so the paid route takes the task next.
+/// Failures a model cannot fix (permission, cancellation, unknown) never get here: RouteFailure.Next stops them.
+/// </summary>
+internal static class LocalFirstRecovery
+{
+    public static readonly TimeSpan MinimumLeft = TimeSpan.FromMinutes(2);
+
+    public static LocalModel[] Keep(FailureKind kind, IEnumerable<LocalModel> remaining, LocalModel? failed, int localSwitchesUsed, bool enabled, TimeSpan left,
+        Func<LocalModel, (int Completed, int Failed)> record)
+    {
+        if (!enabled || localSwitchesUsed > 0 || left < MinimumLeft || kind is not (FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled)) return [];
+        return remaining.Where(m => m.Source == "local" && m.Id != failed?.Id && m.Capabilities.Contains("tools"))
+            .Select(m => (Model: m, Record: record(m))).Where(c => c.Record.Completed > 0 && c.Record.Completed >= c.Record.Failed)
+            .OrderByDescending(c => RouteStats.Score(c.Record.Completed, c.Record.Failed, 2)).ThenBy(c => c.Model.Bytes)
+            .Take(1).Select(c => c.Model).ToArray();
+    }
 }
 
 /// <summary>One finished attempt. Verified means tools really ran or AgentDeck checked the result itself; a plain text answer is unverified.</summary>
@@ -90,11 +113,25 @@ internal sealed class RouteStats(IEnumerable<RouteOutcome> saved)
         if (items.Count > 2000) items.RemoveRange(0, items.Count - 2000);
     }
 
+    /// <summary>Kinds of task AgentDeck can check for itself (a tool really ran, a download was verified). A plain text answer cannot be checked.</summary>
+    public static bool Verifiable(string capability) => capability is "download" or "apps" or "browser" or "terminal" or "files" or "tools";
+
+    /// <summary>A success for scoring: finished, and for a checkable kind of task also verified. Unverified completions count as neither success nor failure.</summary>
+    public static bool Succeeded(RouteOutcome o) => o.Completed && (o.Verified || !Verifiable(o.Capability) || OwnTools(o.Executor));
+
+    /// <summary>Cloud CLIs and engines like Hermes and Droid often work with their own built-in shell, file and browser tools, which AgentDeck cannot observe, so a missing
+    /// AgentDeck tool call is no evidence against them. The verified-only rule applies to local models and adapters that use AgentDeck's tools.</summary>
+    public static bool OwnTools(string executor) => executor is nameof(Agent.Codex) or nameof(Agent.Claude) or nameof(Agent.Gemini) or nameof(Agent.Grok) or nameof(Agent.Hermes) or nameof(Agent.Droid);
+
     public (int Completed, int Failed) Count(string executor, string capability, DateTimeOffset now, int? days = null)
     {
         var recent = items.Where(o => o.Executor == executor && o.Capability == capability && o.At >= now.AddDays(-(days ?? Policy.Days))).ToArray();
-        return (recent.Count(o => o.Completed), recent.Count(o => !o.Completed && RouteFailure.Blames(o.Failure)));
+        return (recent.Count(Succeeded), recent.Count(o => !o.Completed && RouteFailure.Blames(o.Failure)));
     }
+
+    /// <summary>Finished runs of a checkable kind of task that nothing confirmed. Kept apart from successes and failures.</summary>
+    public int Unverified(string executor, string capability, DateTimeOffset now, int? days = null) =>
+        items.Count(o => o.Executor == executor && o.Capability == capability && o.At >= now.AddDays(-(days ?? Policy.Days)) && o.Completed && !Succeeded(o));
 
     /// <summary>0 to 1. Starts at 0.5 with no history, and a couple of results move it only a little.</summary>
     public double Score(string executor, string capability, DateTimeOffset now)
@@ -110,7 +147,7 @@ internal sealed class RouteStats(IEnumerable<RouteOutcome> saved)
     public bool Rested(string executor, string capability, DateTimeOffset now)
     {
         var week = items.Where(o => o.Executor == executor && o.Capability == capability && o.At >= now.AddDays(-7)).ToArray();
-        return !week.Any(o => o.Completed) && week.Count(o => o.Failure is FailureKind.MissingTool or FailureKind.FalseClaim) >= 3;
+        return !week.Any(Succeeded) && week.Count(o => o.Failure is FailureKind.MissingTool or FailureKind.FalseClaim) >= 3;
     }
 }
 
@@ -159,7 +196,7 @@ internal static class PolicyGate
     public static Verdict Evaluate(RoutePolicy active, IEnumerable<RouteOutcome> history, DateTimeOffset now)
     {
         // Only results the executor answers for count, the same filter as RouteStats.Count.
-        var scored = history.Where(o => o.Completed || RouteFailure.Blames(o.Failure)).OrderBy(o => o.At).ToArray();
+        var scored = history.Where(o => o.Completed ? RouteStats.Succeeded(o) : RouteFailure.Blames(o.Failure)).OrderBy(o => o.At).ToArray();
         var cut = scored.Length * 3 / 4;
         var held = scored.Length - cut;
         if (held < MinHeldOut) return new(false, active, 0, 0, held, $"Not enough results to judge a change yet ({held} of {MinHeldOut} held-out results).", now);

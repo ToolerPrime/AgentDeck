@@ -47,7 +47,7 @@ internal static class ExternalCli
     private struct ProcessBasicInformation { public nint Exit, Peb, Affinity, Priority, Id, ParentId; }
     [DllImport("ntdll.dll")] private static extern int NtQueryInformationProcess(nint handle, int cls, ref ProcessBasicInformation info, int size, out int returned);
 
-    private static int ParentOf(Process p)
+    internal static int ParentOf(Process p)
     {
         try
         {

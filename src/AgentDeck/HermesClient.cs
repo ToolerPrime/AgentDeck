@@ -40,6 +40,18 @@ internal static class HermesClient
         if (string.IsNullOrWhiteSpace(options.Model)) throw new InvalidOperationException("Choose a model for Hermes in Settings, under Hermes.");
         if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out var url) || url.UserInfo.Length > 0 || url.Query.Length > 0 || url.Fragment.Length > 0 || url.Scheme != "https" && !(url.Scheme == "http" && url.IsLoopback)) throw new InvalidOperationException("Hermes needs an HTTPS model endpoint, or HTTP on loopback for a local model.");
     }
+    /// <summary>True only for a model that runs on this PC. Another loopback port can be a gateway that forwards to cloud providers, and Ollama's "-cloud" models run remotely.
+    /// The listener behind the address is checked each time (RuntimeAttestation.Classify), not only the port number.</summary>
+    internal static bool OnThisPc(HermesOptions o) => Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url) && RuntimeAttestation.IsLocal(RuntimeAttestation.Classify(url))
+        && !RuntimeAttestation.RemoteModelName(o.Model);
+
+    /// <summary>Why Hermes cannot run under the current settings, or null.</summary>
+    internal static string? Blocker(HermesOptions o, Settings settings, bool localOnly) =>
+        !Installed(o) ? "Hermes is not set up yet (Settings, Hermes)."
+        : settings.LocalPaused && OnThisPc(o) ? "Local models are paused in Settings."
+        : localOnly && !OnThisPc(o) ? "This chat is set to local models only, and Hermes is set to a model that may run off this PC. Type /routing auto to allow it."
+        : null;
+
     internal static JsonObject Config(bool localOllama = false)
     {
         var config = new JsonObject { ["mcp_servers"] = JsonNode.Parse("{" + DeckTools.ClaudeServers + "}"), ["agent"] = new JsonObject { ["max_turns"] = 24 }, ["memory"] = new JsonObject { ["memory_enabled"] = true }, ["tools"] = new JsonObject { ["tool_search"] = new JsonObject { ["enabled"] = "off" } } };
@@ -50,6 +62,8 @@ internal static class HermesClient
     {
         var session = WorkspaceSession.Current.Value ?? throw new InvalidOperationException("Hermes requires an active AgentDeck task.");
         var options = session.Hermes ?? throw new InvalidOperationException("Configure Hermes runtime first."); Validate(options);
+        // Checked again at dispatch: the address may have changed hands since the run was planned.
+        if (DelegationChain.Current.LocalOnly && !OnThisPc(options)) throw new InvalidOperationException("This chat is set to local models only, and Hermes's model address could not be verified as running on this PC, so nothing was sent.");
         var home = session.HermesHome ?? throw new InvalidOperationException("No isolated Hermes profile was assigned.");
         Directory.CreateDirectory(home);
         using var lease = await LocalLease.AcquireAsync(Path.Combine(home, "agentdeck-runtime.lock"), ct);

@@ -53,6 +53,26 @@ internal static class GeneralWorkspaceChecks
         try { await session.CallAsync("image_generate", [], CancellationToken.None); Check(false, "scope"); } catch (UnauthorizedAccessException) { Check(true, "A task cannot silently acquire unrelated generation capabilities"); }
         session.Dispose();
         try { await session.CallAsync("file_read", [], CancellationToken.None); Check(false, "stale"); } catch (InvalidOperationException) { Check(true, "Expired model sessions cannot execute later tool calls"); }
+
+        // The local tool loop offers and runs nexus_download for a download task. That a team task gets such a session at all is
+        // checked on a real MainWindow in WorkspaceUiChecks.CheckObjectiveTools.
+        var downloadCalls = new List<string>();
+        using (var download = new WorkspaceSession { Needs = TaskNeeds.Analyze("Download Nexus mod 1187 for Skyrim Special Edition", null, false), Root = "C:/fixture",
+            Invoke = (name, _, _) => { downloadCalls.Add(name); return Task.FromResult("Saved C:/fixture/Downloads/AgentDeck/mod.zip (12 MB, sha256 abc123)"); } })
+        {
+            WorkspaceSession.Current.Value = download;
+            var downloadStep = 0;
+            var downloaded = await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Download the mod", [], _ => { }, CancellationToken.None,
+                (_, _, tools, _) =>
+                {
+                    Check(tools.Any(t => JsonSerializer.Serialize(t).Contains("nexus_download")), "A download task offers a local model the nexus_download tool");
+                    return downloadStep++ == 0
+                        ? Task.FromResult((JsonDocument.Parse("""{"content":"","tool_calls":[{"function":{"name":"nexus_download","arguments":{"mod":"1187"}}}]}""").RootElement.Clone(), (int?)4, (int?)2))
+                        : Task.FromResult((JsonDocument.Parse("""{"content":"The mod was downloaded and verified."}""").RootElement.Clone(), (int?)4, (int?)2));
+                });
+            Check(downloadCalls.SequenceEqual(["nexus_download"]) && downloaded.Text.Contains("downloaded"), "The local tool loop executes the download tool through the broker");
+        }
+        await RepeatsAsync(needs with { Browser = true, Terminal = true, Edits = false, Routines = true });
         using (var unexecuted = new WorkspaceSession { Needs = TaskNeeds.Analyze("Create a routine every hour", null, false), Invoke = (_, _, _) => Task.FromResult("not reached") })
         {
             WorkspaceSession.Current.Value = unexecuted;
@@ -65,10 +85,84 @@ internal static class GeneralWorkspaceChecks
             catch (UnexecutedToolTaskException) { Check(unexecuted.Calls == 0, "Repeated action claims without tool calls are rejected instead of displayed as success"); }
         }
 
+        // The broker policy: read-only is enforced at CallAsync for every path, unannotated tools fail closed, and each call leaves an audit count.
+        var reached = new List<string>();
+        var readOnlyMode = true;
+        var (callsBefore, deniedBefore, failedBefore) = (ToolAudit.Calls, ToolAudit.Denied, ToolAudit.Failed);
+        using (var broker = new WorkspaceSession { Needs = needs with { Files = true, Terminal = true, Edits = false }, Root = "C:/fixture", IsReadOnly = () => readOnlyMode,
+            Invoke = (name, _, _) => { reached.Add(name); return Task.FromResult(name == "file_read" ? "contents" : "Error: fixture failure"); } })
+        {
+            var refused = await broker.CallAsync("terminal_run", [], CancellationToken.None);
+            Check(refused.StartsWith("Error:", StringComparison.Ordinal) && refused.Contains("read only") && reached.Count == 0, "A read-only agent is refused a mutating tool at the broker before any handler runs");
+            Check(await broker.CallAsync("file_read", [], CancellationToken.None) == "contents" && reached.SequenceEqual(["file_read"]), "A read-only agent can still call read-only tools");
+            Check(broker.SuccessfulCalls == 1 && broker.SuccessfulActions == 0, "A read-only call counts as a call but not as an action that changed something");
+            Check(ToolAudit.Calls == callsBefore + 2 && ToolAudit.Denied == deniedBefore + 1, "Every call, allowed or denied, increments the audit counters");
+            readOnlyMode = false;
+            Check((await broker.CallAsync("terminal_run", [], CancellationToken.None)).Contains("fixture failure") && ToolAudit.Failed == failedBefore + 1 && broker.SuccessfulActions == 0, "Outside read-only mode the handler runs and a failed call is counted as an error, not an action");
+        }
+        var seen = new List<ToolAuditEvent>();
+        ToolAudit.Sink = seen.Add;
+        ToolAudit.Record("file_read", true, true, 3);
+        ToolAudit.Sink = null;
+        Check(seen.Count == 1 && seen[0].Tool == "file_read" && seen[0].Allowed && seen[0].Ok, "Audit events carry the tool name and outcome, with no arguments or results");
+        Check(!DeckTools.IsReadOnly(new System.Text.Json.Nodes.JsonObject { ["name"] = "fixture" }) && !DeckTools.IsReadOnly("not_a_tool") && DeckTools.IsReadOnly("file_read") && !DeckTools.IsReadOnly("terminal_run"), "A tool with no annotation, or an unknown name, is treated as not read-only");
+        Check(DeckTools.AllowedWhenReadOnly("browser_open") && !DeckTools.AllowedWhenReadOnly("browser_run_js") && !DeckTools.AllowedWhenReadOnly("download_file"), "Read-only mode still lets an agent open pages but not run scripts or download");
+
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-generated-fixture", Guid.NewGuid().ToString("N"));
         using var handler = new ImageFixture();
         var image = await ImageGeneration.GenerateAsync(new ImageProvider(true, "http://127.0.0.1:51234/v1/", "fixture"), "A diagram", folder, CancellationToken.None, handler);
         Check(File.Exists(image) && handler.Path == "/v1/images/generations", "Image requests call the configured provider and save a real PNG artifact");
+        var own = new ImageProvider(true, "http://127.0.0.1:8188", "auto");
+        Check(ImageGeneration.UsesCodex(new ImageProvider(), "make an image of a boat", null) && !ImageGeneration.UsesCodex(own, "make an image of a boat", null)
+            && ImageGeneration.UsesCodex(own, "use codex to make an image of a boat", null) && ImageGeneration.UsesCodex(own, "make an image", "codex"), "Codex makes images when asked for by name, or when no image provider is set up");
+        LimitWindow Used(double percent) => new("window", percent, null);
+        Check(CodexClient.PlanHasRoom([Used(40), Used(89)]) && !CodexClient.PlanHasRoom([Used(5), Used(90)]) && !CodexClient.PlanHasRoom([]), "Codex images stop before the plan runs out, so purchased credits are not spent");
+        try { await ImageGeneration.SaveAsync("not a picture"u8.ToArray(), folder, CancellationToken.None); Check(false, "bad image"); } catch (InvalidOperationException) { Check(true, "Anything that is not a PNG is refused"); }
+        foreach (var ask in new[] { "make an image of a red boat", "use codex's image gen skill to make a mascot", "draw me a cat", "design a poster for my yard sale" })
+            Check(TaskNeeds.Analyze(ask, null, false).ImageGeneration, $"An image request gets the image tool: {ask}");
+        Check(!TaskNeeds.Analyze("add a wallpaper picker file to the app code", null, false).ImageGeneration && !TaskNeeds.Analyze("draw a conclusion from this", null, false).ImageGeneration, "Coding and ordinary wording do not trigger image generation");
+    }
+
+    /// <summary>The local tool loop stops a model going in circles without refusing steps that recur while the task moves on.</summary>
+    private static async Task RepeatsAsync(TaskNeeds needs)
+    {
+        // Runs the scripted calls through the real loop. reply gets the tool name and how many times that tool has run.
+        async Task<(List<string> Ran, string Seen)> Drive(string script, Func<string, int, string> reply)
+        {
+            var ran = new List<string>(); var seen = ""; var next = 0; var plan = script.Split(' ');
+            WorkspaceSession session = null!;
+            session = new WorkspaceSession { Needs = needs, Root = "C:/fixture", Invoke = (name, _, _) =>
+            {
+                ran.Add(name);
+                var text = reply(name, ran.Count(r => r == name));
+                if (name == "browser_screenshot") { session.CapturedImage = Path.Combine(Path.GetTempPath(), "agentdeck-shot-" + Guid.NewGuid().ToString("N") + ".png"); File.WriteAllText(session.CapturedImage, text); text = session.CapturedImage; }
+                return Task.FromResult(text);
+            } };
+            using (session)
+            {
+                WorkspaceSession.Current.Value = session;
+                await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Work", [], _ => { }, CancellationToken.None, (_, messages, _, _) =>
+                {
+                    seen = JsonSerializer.Serialize(messages);
+                    var json = next < plan.Length ? "{\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"" + plan[next++] + "\",\"arguments\":{}}}]}" : """{"content":"Finished."}""";
+                    return Task.FromResult((JsonDocument.Parse(json).RootElement.Clone(), (int?)1, (int?)1));
+                });
+            }
+            return (ran, seen);
+        }
+        const string refused = "brings nothing new";
+
+        var paging = await Drive("browser_read browser_click browser_read browser_click browser_read browser_click browser_read", (name, n) => name == "browser_read" ? "page " + n : "Clicked Next");
+        Check(paging.Ran.Count == 7 && !paging.Seen.Contains(refused), "Clicking Next and reading the new page can go on past the third identical call");
+        var turns = await Drive("browser_click browser_open browser_click browser_open browser_click browser_open", (name, _) => name);
+        Check(turns.Ran.Count == 4 && turns.Seen.Contains(refused), "Two actions taking turns with nothing new are refused before a third round runs");
+        var waiting = await Drive("terminal_read terminal_read terminal_read terminal_read", (_, n) => n < 4 ? "building" : "BUILD_DONE");
+        Check(waiting.Ran.Count == 4 && waiting.Seen.Contains(refused) && waiting.Seen.Contains("BUILD_DONE"), "Waiting on a slow command is flagged as a repeat but still sees it finish");
+        Check((await Drive("terminal_run terminal_run terminal_run", (_, n) => "took " + n + " ms")).Ran.Count == 2, "A command repeated with nothing else in between stops at two, even when its output differs");
+        Check((await Drive("routine_create routine_list routine_create routine_list routine_create", (name, n) => name + n)).Ran.Count(r => r == "routine_create") == 2, "A tool that makes something never runs a third identical time");
+        var still = await Drive("browser_screenshot browser_screenshot browser_screenshot", (_, _) => "same picture");
+        Check(still.Seen.Contains(refused), "An unchanged screen counts as a repeat although every screenshot has a new file name");
+        Check(!(await Drive("browser_screenshot browser_screenshot browser_screenshot", (_, n) => "picture " + n)).Seen.Contains(refused), "A changing screen can be looked at again");
     }
 
     public static async Task UiAsync(string folder)

@@ -291,6 +291,9 @@ internal static class Coordinator
         return plan;
     }
 
+    /// <summary>Tests put a recording stand-in here, at the last step before a model is called. Null in the app.</summary>
+    internal static Func<Agent, LocalModel?, string, object?, CancellationToken, Task<AgentResult>>? Transport { get; set; }
+
     internal static async Task<AgentResult> ExecuteAsync(Agent agent, LocalModel? model, string stage, string prompt,
         Attachment[] images, object? schema, string workspace, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
     {
@@ -325,6 +328,10 @@ internal static class Coordinator
             AgentResult result;
             switch (agent)
             {
+                case var _ when Transport is { } stand:
+                    dispatched = true;
+                    result = await stand(agent, model, prompt, schema, ct);
+                    break;
                 case Agent.Codex:
                     using (var codex = new CodexClient(workspace))
                     {
@@ -360,10 +367,15 @@ internal static class Coordinator
                         result = result with { Text = UnwrapJson(result.Text) };
                     break;
                 default:
-                    dispatched = true;
                     var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
+                    // Local-only is enforced here, where the request leaves, not only when the route was chosen: the endpoint is checked now.
+                    if (DelegationChain.Current.LocalOnly && await RuntimeAttestation.LocalDispatchBlockerAsync(localModel, OllamaClient.Address, ct) is { } leaves)
+                        throw new InvalidOperationException(leaves);
+                    dispatched = true;
                     result = localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalServers.ToolChatAsync)
+                        : localModel.GgufPath is not null && schema is null && images.Length == 0 && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                        ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalInference.ToolChatAsync)
                         : !localModel.ViaOllama
                         ? await LocalInference.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema)
                         : schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }

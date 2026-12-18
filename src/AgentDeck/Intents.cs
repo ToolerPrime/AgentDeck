@@ -2,13 +2,15 @@ using System.Text.RegularExpressions;
 
 namespace AgentDeck;
 
-internal sealed record Intent(string Name, Regex When, bool Browser, bool Terminal, bool Skill, string Hint);
+internal sealed record Intent(string Name, Regex When, bool Browser, bool Terminal, bool Skill, string Hint, bool Download = false);
 
 // Everyday requests that need a tool even though they never say "browser" or "terminal". Each one turns on the tool the job needs
 // and adds one line telling the agent how to finish it, so "I want to watch Remember the Titans" ends with it playing, not a paragraph.
 internal static class Intents
 {
     private static Regex R(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    // The whole request is to open Nexus Mods: nothing to download, so it must not be held to producing a file.
+    private const string OpenModSite = @"\A\s*(?:(?:please|can you|could you)\s+)*(?:open(?:\s+up)?|go to|visit|pull up|bring up|load|launch|navigate to|take me to|show me)\s+(?:the\s+)?(?:https?://)?(?:www\.)?nexus\s*mods?(?:\.com(?:/\S*)?)?(?:\s+(?:web)?(?:site|page))?(?:\s+(?:in|on|with)\s+(?:\w+(?:'s)?\s+){0,3}(?:browser|tab))?(?:\s+(?:please|for me))?\W*\z";
     internal static readonly Intent[] All =
     [
         new("watch", R(@"\b(?:(?:want to|wanna|like to|let'?s|can i|help me|i'?m going to|gonna|time to)\s+(?:watch|stream)\b(?!\s+(?:out|for|the (?:logs?|build|files?|folder|output|tests?))\b)|(?:watch|stream)\b.{0,60}\b(?:movie|film|tv show|series|episode|season|documentary|trailer|the game|match|on (?:netflix|hulu|prime|disney|max|peacock|youtube|tubi)))"), true, false, false,
@@ -25,6 +27,10 @@ internal static class Intents
             "For places: use Google Maps in the Browser tab and give real names, distance, hours and a link."),
         new("live", R(@"\b(weather|forecast|score of|who won|stock price|share price|exchange rate|traffic|flight status|tracking number|track my (order|package))\b"), true, false, false,
             "This needs live data: look it up in the Browser tab and give the number with its source and time."),
+        new("mod site", R(OpenModSite), true, false, false,
+            "To open Nexus Mods: browser_open the address the user gave, or https://www.nexusmods.com. Download nothing unless asked."),
+        new("mod", R(@"\A(?!" + OpenModSite + @")[\s\S]*?(?:\bnexus\s*mods?\b|\bnexusmods?\b|\b(?:mod|mods|modlist|mod list|load order)\b.{0,40}\b(?:skyrim|stardew|cyberpunk|fallout|oblivion|starfield|nexus|game)\b|\b(?:skyrim|stardew|cyberpunk|fallout|oblivion|starfield)\b.{0,40}\bmods?\b|\b(?:download|get|grab|install|find|pick|want|need|fetch|save)\b.{0,30}\bmods?\b|\b(?:\d+|a|an|some|few|several|couple|two|three|random)\s+(?:\w+\s+){0,3}mods?\b)"), true, false, false,
+            "To get a game mod: download it with nexus_download {\"mod\": <id or mod URL>}, which fetches it headlessly through Nexus Premium (no browser, no countdown, works even for manager-only mods). If you do not have the mod id, find it first with browser_open/browser_read on nexusmods.com. Download any missing requirements the same way. Use the tools; never reply with a plan or a code block instead of calling them. Follow the qwen-nexus-mods steps if present.", Download: true),
         new("account", R(@"\b(sign up|log ?in to|fill (out|in)|apply for|submit (the|a|my) form|unsubscribe)\b"), true, false, false,
             "For forms and accounts: fill what you know in the Browser tab. The user types passwords, card numbers and one-time codes, and confirms the final submit."),
         new("install", R(@"\b(install|uninstall|reinstall)\b(?!.{0,40}\bskills?\b).{0,50}\b(app|apps|program|software|application|driver|tool|cli|chrome|firefox|vlc|spotify|discord|steam|zoom|python|node|git|vs ?code|7-?zip|obs)\b"), false, true, false,

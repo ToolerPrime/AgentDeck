@@ -19,6 +19,7 @@ internal static class FeatureChecks
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var dispatcher = Dispatcher.CurrentDispatcher;
         ChatCopyChecks.Run(folder);
+        OrchestrationChecks.RunUi(folder);
         DraftCardChecks.Run(folder);
         JarvisChecks.Run(folder);
         var task = RunAsync(folder);

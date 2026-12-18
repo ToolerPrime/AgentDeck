@@ -204,10 +204,19 @@ internal static partial class Vault
         foreach (var secret in secrets)
             if (secret.Length >= 4)
             {
+                // Page scripts come back JSON-encoded, twice when the script itself returns JSON.stringify(...), so a quote or
+                // backslash in a password is escaped once or more and the plain match misses. Three layers, deepest first.
+                // Browsers escape the JavaScript way (\"), .NET's default the \u0022 way, so both chains are covered.
+                var forms = new List<string>();
+                foreach (var options in new[] { RelaxedJson, System.Text.Json.JsonSerializerOptions.Default })
+                    for (var (form, layer) = (secret, 0); layer < 3; layer++)
+                    {
+                        var next = System.Text.Json.JsonSerializer.Serialize(form, options)[1..^1];
+                        if (next == form) break;
+                        forms.Add(form = next);
+                    }
+                foreach (var form in forms.Distinct().OrderByDescending(f => f.Length)) text = text.Replace(form, "[vault secret]");
                 text = text.Replace(secret, "[vault secret]");
-                // Page scripts come back JSON-encoded, where a quote or backslash in a password is escaped and the raw match misses.
-                var escaped = System.Text.Json.JsonSerializer.Serialize(secret, RelaxedJson)[1..^1];
-                if (escaped != secret) text = text.Replace(escaped, "[vault secret]");
             }
         return text;
     }

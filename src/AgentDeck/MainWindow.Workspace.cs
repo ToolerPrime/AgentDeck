@@ -206,7 +206,7 @@ public partial class MainWindow
         tool = name;
         if (name != "Activity" && !tools.ContainsKey(name))
         {
-            var view = name switch { "Files" => FilesView(), "Changes" => ChangesView(), "Browser" => BrowserView(), _ => TerminalView() };
+            var view = name switch { "Files" => FilesView(), "Changes" => ChangesView(), "Browser" => BrowserView(), "Mission" => MissionView(), _ => TerminalView() };
             tools[name] = view;
             ToolHost.Children.Add(view);
         }
@@ -239,6 +239,7 @@ public partial class MainWindow
     {
         if (tool == "Files" && fileTree is not null) LoadTree();
         if (tool == "Changes" && changeList is not null) _ = LoadChanges();
+        if (tool == "Mission") RefreshMission();
         if (pty is not null && terminalRoot != Root)
         {
             terminalRoot = Root;
@@ -382,11 +383,11 @@ public partial class MainWindow
         catch (System.ComponentModel.Win32Exception) { return "git is not installed or not on PATH."; }
     }
 
-    // One environment for every WebView2 in the app (they must agree on options). With agent control on it opens the local debugging port
-    // that Codex and Claude Code reach through chrome-devtools-mcp.
+    // One environment for every WebView2 in the app (they must agree on options). It never opens a remote debugging port: a port reaches every
+    // task's tab and any local process, so agents drive tabs only through AgentDeck's managed browser tools (CoreWebView2 calls, per-task tabs).
     private Task<CoreWebView2Environment>? webEnvironment;
     private Task<CoreWebView2Environment> WebEnvironment() => webEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"),
-        new CoreWebView2EnvironmentOptions(BrowserDriver.Control ? $"--remote-debugging-port={BrowserDriver.Port}" : ""));
+        new CoreWebView2EnvironmentOptions(BrowserDriver.EnvironmentArguments));
 
     // Tool calls from agents (DeckTools): they run in the visible Terminal and Browser tabs.
     private async Task<string> AgentTool(string name, System.Text.Json.Nodes.JsonObject args, CancellationToken ct = default)
@@ -416,14 +417,31 @@ public partial class MainWindow
                 var url = Uri.TryCreate(text, UriKind.Absolute, out var full) && full.Scheme is "http" or "https" ? full
                     : !text.Contains(' ') && text.Contains('.') ? new Uri("https://" + text)
                     : new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
-                var web = await AgentBrowser();
+                var tab = await AgentTabAsync();
+                var web = tab.Web;
+                var core = web.CoreWebView2;
                 var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                void Loaded(object? s, CoreWebView2NavigationCompletedEventArgs e) => done.TrySetResult(e.IsSuccess);
-                web.CoreWebView2.NavigationCompleted += Loaded;
-                Log("Agent opened " + url.AbsoluteUri);
-                web.CoreWebView2.Navigate(url.AbsoluteUri);
-                var ok = await Task.WhenAny(done.Task, Task.Delay(30_000)) == done.Task && done.Task.Result;
-                web.CoreWebView2.NavigationCompleted -= Loaded;
+                ulong? id = null; // only this navigation counts, not an earlier one that ends now because of it
+                void Starting(object? s, CoreWebView2NavigationStartingEventArgs e) => id ??= e.NavigationId;
+                void Loaded(object? s, CoreWebView2NavigationCompletedEventArgs e) { if (e.NavigationId == id) done.TrySetResult(e.IsSuccess); }
+                core.NavigationStarting += Starting;
+                core.NavigationCompleted += Loaded;
+                // A link that is a file would be saved without the download approval, so it is stopped and the agent is told what to use.
+                var guard = tab.Watch is null ? tab.Watch = new DownloadWatch { Refuse = true } : null;
+                bool ok;
+                try
+                {
+                    Log("Agent opened " + url.GetLeftPart(UriPartial.Path));
+                    core.Navigate(url.AbsoluteUri);
+                    ok = await Task.WhenAny(done.Task, Task.Delay(30_000, ct)) == done.Task && done.Task.Result;
+                    if (!ok && guard is { Seen.Task.IsCompleted: false }) await Task.WhenAny(guard.Seen.Task, Task.Delay(500, ct));
+                }
+                finally
+                {
+                    if (guard is not null) Unwatch(guard);
+                    if (web.CoreWebView2 is { } still) { still.NavigationStarting -= Starting; still.NavigationCompleted -= Loaded; }
+                }
+                if (guard?.Stopped is { Count: > 0 } files) return $"Error: that address is a file ({string.Join(", ", files)}), not a page, so nothing was opened or saved. Call browser_download with this url to save and verify it.";
                 return $"{(ok ? "Loaded" : "Still loading or failed")}: {web.CoreWebView2.DocumentTitle}\n{web.Source}" + await SignInHint(web);
             }
             case "browser_download":
@@ -431,19 +449,51 @@ public partial class MainWindow
                 var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
                 if (Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == WorkspaceSession.Current.Value?.AgentId)) == Approvals.ReadOnly)
                     return "Error: this agent is read only, so it cannot download files.";
-                async Task<bool> Approve(string question) => (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan")).Ok;
-                return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)));
+                // Trust goes by the site the agent downloads from (the page it clicked on, or a direct link's site), not the file server, which is often a CDN.
+                var url = args["url"]?.GetValue<string>();
+                var from = DownloadSite(string.IsNullOrWhiteSpace(url) ? (await AgentBrowser()).CoreWebView2.Source : url);
+                // The approval runs in the browser's download event, which does not carry this task: decide and remember the chat now,
+                // or the card loses its chat and becomes a separate dialog.
+                var task = WorkspaceSession.Current.Value;
+                var unreviewed = task?.DownloadsUnreviewed == true;
+                async Task<bool> Approve(string question)
+                {
+                    if (task is { Active: false }) return false; // a slow site started the file after its task had ended
+                    if (unreviewed || TrustedSite(from, settings.TrustedDownloadSites)) { Log(unreviewed ? "Download saved without review, as asked for this task" : "Download from a trusted site saved without asking"); return true; }
+                    WorkspaceSession.Current.Value = task;
+                    return (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan", also: from.Length == 0 ? null : ("Always allow from " + from, () => TrustDownloads(from)))).Ok;
+                }
+                var sub = args["folder"]?.GetValue<string>() ?? "";
+                if (sub.Length > 0 && !AssetRequest.SafeFolder(sub)) return "Error: folder must be a plain folder name inside the download folder.";
+                var saved = await BrowserDownloadAsync(url, args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)), sub.Length > 0 ? Path.Combine(DownloadFolder, sub) : null, RefArg(args["ref"]),
+                    name: args["file_name"]?.GetValue<string>(), sha256: args["sha256"]?.GetValue<string>(), ct: ct);
+                task?.RecordDownload(saved); // completed in WebView2, hashed on disk
+                return saved;
+            }
+            case "web_search":
+            {
+                if (WebSearch.Instance(settings.SearxngUrl) is not { } instance) return "Error: no SearXNG instance is set up. Use browser_open to search instead.";
+                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+                try { return await JevScreenAsync(name, WebSearch.Describe(await WebSearch.SearchAsync(http, instance, Arg("query"), args["language"]?.ToString(), args["time_range"]?.ToString(), Num("max_results", 8, 20), ct)), ct); }
+                catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+                { return "Error: search failed: " + TextSafety.Clean(ex.Message); }
+            }
+            case "web_read":
+            {
+                try { return await JevScreenAsync(name, WebSearch.Describe(await WebSearch.ReadAsync(Arg("url"), ct)), ct); }
+                catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or InvalidOperationException or TaskCanceledException && !ct.IsCancellationRequested)
+                { return "Error: " + TextSafety.Clean(ex.Message) + " Use browser_open for pages that need scripts or a sign-in."; }
             }
             case "browser_read":
             {
                 var web = await AgentBrowser();
                 // innerText has no URLs, so a model could not open a result it read about; the visible links go along with the text.
-                var json = await web.CoreWebView2.ExecuteScriptAsync(BrowserReadScript);
-                var page = System.Text.Json.JsonSerializer.Deserialize<string>(json) ?? "";
-                var max = Num("max_chars", 20_000, 100_000);
-                return await JevScreenAsync(name, page.Length > max ? page[..max] + "\n[truncated]" : page, ct) + await SignInHint(web);
+                var page = await PageTextAsync(web.CoreWebView2, RefArg(args["from"]) ?? 0, Num("max_chars", 12_000, 100_000));
+                return await JevScreenAsync(name, page, ct) + await SignInHint(web);
             }
-            case "browser_run_js" or "browser_sign_in":
+            case "browser_elements":
+                return await BrowserElementsAsync(args["query"]?.GetValue<string>(), RefArg(args["from"]) ?? 0, args["wait_seconds"] is { } wait ? Num("wait_seconds", 3, 30) : 3, ct);
+            case "browser_run_js" or "browser_sign_in" or "browser_click" or "browser_type":
             {
                 // Your own request asking for the browser is the permission; only saved-password sign-in still asks.
                 // Consent is per site, like Grok Bot's page consent: a script on a new site asks again.
@@ -451,14 +501,17 @@ public partial class MainWindow
                 if (WorkspaceSession.Current.Value is { } scope)
                 {
                     var site = SiteOf(web.Source?.ToString());
-                    var wouldAsk = !scope.ApprovedSites.Contains(site) && !settings.BrowserControl && !(name == "browser_run_js" && scope.Needs.Browser);
+                    var wouldAsk = !scope.ApprovedSites.Contains(site) && !settings.BrowserControl && !(name is "browser_run_js" or "browser_click" or "browser_type" && scope.Needs.Browser);
                     if (await ApproveAsync(name == "browser_sign_in" ? $"Sign in on {site} with a saved login?" : $"Control pages on {site}?", scope.Goal, wouldAsk) is { Ok: false } no) return no.Why;
                     scope.ApprovedSites.Add(site);
                 }
+                if (name == "browser_click") return await BrowserClickAsync(RefArg(args["ref"]), args["text"]?.GetValue<string>(),
+                    args["x"] is { } x && args["y"] is { } y ? (x.GetValue<double>(), y.GetValue<double>()) : null);
+                if (name == "browser_type") return await BrowserTypeAsync(RefArg(args["ref"]), args["field"]?.GetValue<string>(), Arg("text"), args["submit"]?.GetValue<bool>() == true);
                 if (name == "browser_sign_in")
                     return await SignInAsync(web, Arg("label"), Arg("field"), args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
                 Log("Agent ran a script in the Browser");
-                return await web.CoreWebView2.ExecuteScriptAsync(Arg("script"));
+                return await RunPageScriptAsync(web.CoreWebView2, Arg("script"));
             }
             case "computer_windows" or "computer_screenshot" or "computer_elements" or "computer_action":
                 return await ComputerToolAsync(name, args);
@@ -466,25 +519,21 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Runs an agent's script and says when it failed; the plain call answers null for an error, which reads like success.</summary>
+    private static async Task<string> RunPageScriptAsync(CoreWebView2 core, string script)
+    {
+        var result = await core.ExecuteScriptWithResultAsync(script);
+        // Models write a function body with "return" in it. That is a syntax error, so nothing has run yet and it is safe to run it as one.
+        if (!result.Succeeded && result.Exception?.Message.Contains("Illegal return", StringComparison.Ordinal) == true)
+            result = await core.ExecuteScriptWithResultAsync("(() => {" + script + "\n})()");
+        return result.Succeeded ? result.ResultAsJson : "Error: the script failed: " + (result.Exception?.Message is { Length: > 0 } why ? why[..Math.Min(why.Length, 300)] : "unknown error");
+    }
+
     private Task<WebView2> AgentBrowser() => OpenBrowserForAgentAsync();
 
     /// <summary>The site a page belongs to, for per-site consent: its host without "www.", or "this page" for blank and local pages.</summary>
     internal static string SiteOf(string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Host.Length > 0 ? (uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host).ToLowerInvariant() : "this page";
-
-    internal const string BrowserReadScript = """
-        (() => {
-          const seen = new Set(), links = [];
-          for (const a of document.querySelectorAll('a[href]')) {
-            const text = (a.title || a.getAttribute('aria-label') || a.innerText || '').trim().replace(/\s+/g, ' ');
-            if (!text || !a.href.startsWith('http') || seen.has(a.href) || !a.getClientRects().length) continue;
-            seen.add(a.href); links.push('- ' + text.slice(0, 100) + ' -> ' + a.href);
-            if (links.length >= 60) break;
-          }
-          return document.title + '\n' + location.href + '\n\n' + (document.body ? document.body.innerText : '').slice(0, 60000)
-            + (links.length ? '\n\nLinks (open one with browser_open):\n' + links.join('\n') : '');
-        })()
-        """;
 
     /// <summary>browser_sign_in: AgentDeck reads the page's host itself (the model cannot claim a site), resolves the saved value, and types it. The reply never holds the value.</summary>
     internal static async Task<string> SignInAsync(WebView2 web, string label, string field, string? selector, IReadOnlyList<VaultEntry> entries, Action<VaultAudit> audit)
