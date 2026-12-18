@@ -20,8 +20,11 @@ internal static class CapabilityChecks
             "book a table for two tonight", "find the cheapest airpods", "what's the weather tomorrow", "pizza near me", "put on the Cowboys game highlights",
             "can you open up Facebook in your browser", "open facebook.com", "pull up YouTube" })
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
-        foreach (var prompt in new[] { "3 random mods", "try again, 3 random mods", "get me a red skyrim mod", "grab a mod for cyberpunk", "open nexus mods", "pick three different random mods for skyrim" })
+        foreach (var prompt in new[] { "3 random mods", "try again, 3 random mods", "get me a red skyrim mod", "grab a mod for cyberpunk", "open nexus mods and get me SkyUI", "pick three different random mods for skyrim" })
             Check(TaskNeeds.Analyze(prompt, null, false) is { Browser: true, Download: true } && Intents.Hints(prompt).Contains("nexus_download") && WorkspaceSession.Names(TaskNeeds.Analyze(prompt, null, false), null).Contains("nexus_download"), "A mod request pilots the browser with the headless nexus_download tool: " + prompt);
+        foreach (var prompt in new[] { "open nexus mods", "Open Nexus Mods.com", "can you pull up nexusmods.com in your browser", "open https://www.nexusmods.com/skyrimspecialedition" })
+            Check(TaskNeeds.Analyze(prompt, null, false) is { Browser: true, Download: false } && !Intents.Hints(prompt).Contains("nexus_download"), "Opening Nexus Mods is browsing, not a download that has to produce a file: " + prompt);
+        Check(!TaskNeeds.Analyze("what is nexus mods", null, false).Download && !TaskNeeds.Analyze("how do I sort a load order for skyrim", null, false).Download, "A question about mods is not a download");
         Check(TaskNeeds.Analyze("try again", "download three random mods for skyrim", false).Browser && !TaskNeeds.Analyze("how do i mod the save file by hand", null, false).Terminal, "A mod follow-up keeps the browser from the goal, and a how-to stays off the terminal");
         Check(TaskNeeds.Analyze("install VLC for me", null, false).Terminal && Intents.Hints("install VLC for me").Contains("winget"), "Installing an app runs winget in the terminal");
         Check(TaskNeeds.Analyze("find me a skill for making slide decks", null, false).SkillInstall, "Asking for a skill gets the skill installer");

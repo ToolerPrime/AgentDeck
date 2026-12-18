@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using AgentDeck;
 
-// The RAM button's optimiser: what it reports, that it only reaches AgentDeck's own process tree, and one real trim of this test process.
+// The RAM button's optimiser: what it reports, and TrimOwnTree, which stays inside AgentDeck's own process tree. The button itself trims every
+// process this user can open (TrimAll); that is not run here because it would touch the other apps on this PC.
 internal static class MemoryChecks
 {
     static void Require(bool condition, string message)
@@ -22,9 +23,9 @@ internal static class MemoryChecks
         var released = false;
         var free = new Queue<double>([5.0, 8.2]);
         var summary = await MemoryOptimizer.FreeAsync(() => Task.FromResult(new[] { "qwen4" }), () => { released = true; return Task.CompletedTask; }, () => 3, () => free.Dequeue());
-        Require(released && summary.StartsWith("Freed 3.2 GB: unloaded 1 model, trimmed 3 AgentDeck processes. 8.2 GB free now."), "Freeing unloads models, trims, and reports what it freed");
+        Require(released && summary.StartsWith("Freed 3.2 GB: unloaded 1 model, trimmed 3 processes. 8.2 GB free now."), "Freeing unloads models, trims, and reports what it freed");
         summary = await MemoryOptimizer.FreeAsync(() => Task.FromResult(Array.Empty<string>()), () => Task.CompletedTask, () => 1, () => 6);
-        Require(summary.StartsWith("Freed 0.0 GB: no model was loaded, trimmed 1 AgentDeck process."), "Nothing loaded is reported plainly and never as negative");
+        Require(summary.StartsWith("Freed 0.0 GB: no model was loaded, trimmed 1 process."), "Nothing loaded is reported plainly and never as negative");
 
         using var me = Process.GetCurrentProcess();
         var before = me.WorkingSet64;

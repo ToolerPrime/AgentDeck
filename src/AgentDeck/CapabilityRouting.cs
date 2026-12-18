@@ -24,15 +24,16 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             // A site named by its address or a well-known name: "open facebook.com", "pull up YouTube".
             || Has(@"\b(open|go to|pull up|bring up|load|visit|navigate to)\b (?:up )?(?:the )?([\w-]+\.(com|org|net|io|ai|dev|gov|edu|co|tv|app|us)\b|(facebook|youtube|reddit|instagram|amazon|netflix|wikipedia|linkedin|tiktok|ebay|twitch|google maps)\b)")
             || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
+        var explains = Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b");
         // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.
-        var download = !edit && Has(@"\b(download|fetch and save|save a copy of)\b") && !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b");
+        var download = !edit && Has(@"\b(download|fetch and save|save a copy of)\b") && !explains;
         if (download && !Has(@"https?://")) browser = true;
         var files = edit || Has(@"\b(read|inspect|list|open|review|check|scan|audit|examine|explore|look (?:at|through|into|in)|go through)\b.{0,50}\b(files?|folders?|repo|repository|directory|codebase|project)\b");
         var terminal = Has(@"\b(run|execute)\b.{0,50}\b(command|script|tests?|build|powershell|terminal)\b");
         // Everyday requests (watch a movie, book a table, install an app) that need a tool without naming it.
         var intents = Intents.Match(text);
         if (intents.Any(i => i.Browser)) browser = true;
-        if (intents.Any(i => i.Download) && !edit) download = true;
+        if (intents.Any(i => i.Download) && !edit && !explains) download = true;
         if (intents.Any(i => i.Terminal) && !edit) terminal = true;
         var scheduledRequest = Has(@"^\s*(schedule|remind me|(?:create|make|set up) (?:a |an |the )?routine(?: to | for | that |$))");
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
@@ -76,7 +77,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             : Has(@"\b(twitter|tweets?|x\.com|x posts?|posts? on x|on x(?! ?axis))\b") ? "social"
             : Has(@"\b(fact.?check|is it true|true or false|debunk|verify (this|that|the|these) (claims?|statements?|facts?|quotes?))\b") ? "facts" : null;
         return new(browser || target != ToolTarget.Embedded, images || desktop, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
-            !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop,
+            !explains, desktop,
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
             personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null, lead)
             // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
