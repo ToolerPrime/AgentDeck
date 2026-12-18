@@ -54,7 +54,7 @@ internal static class RenderAudit
             Snap(root, w, h, Path.Combine(output, $"settings-{w}.png"));
             // Each category opens its own page in the same drawer; "Back to settings" returns to the list.
             var list = (StackPanel)((StackPanel)window.FindName("SettingsBody")).Children[0];
-            foreach (var page in new[] { "Appearance", "API keys", "Agents and models", "Routing", "Ultron", "Hermes" })
+            foreach (var page in new[] { "Appearance", "API keys", "Agents and models", "Routing", "Devices and tools", "Ultron", "Hermes" })
             {
                 Press(list, page);
                 var shown = ((StackPanel)window.FindName("SettingsBody")).Children.OfType<StackPanel>().First(p => p.Visibility == Visibility.Visible);
