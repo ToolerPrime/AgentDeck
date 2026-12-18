@@ -28,7 +28,7 @@ dotnet run --project tests/AgentDeck.Smoke -- --all --report all.json
 | Item | Done | Evidence |
 |---|---|---|
 | One test runner | `--all` with JSON report | `--suites` 11 |
-| Strict live modes | `--browser-model <model>` and `--probe <model>` write machine-readable results and fail on any skipped step | LiveBench code; live runs need a tool-capable model (see Blocked) |
+| Strict live modes | `--browser-model <model>` and `--probe <model>` write machine-readable results and fail on any skipped step | LiveBench code; live results under Measurements |
 | Baseline failures | `--browser-live` hang fixed (window.close). `--team` installed-skill leak fixed. `--providers` fixed: each stand-in turn waited out the 30 s resource admission on a busy PC; the suite now stubs the governor like the others. No timeout was raised | all three exit 0 |
 | Scoped `.cfg`/`.ini` editing | `edit_setting`, off until the owner turns on `ConfigEditing`. Existing keys only, backup first, atomic replace, encodings kept byte for byte, credentials and build/test configs refused | `--config` 22 |
 | Arena | A refusal by policy is recorded as Refused and left out of success rates | `--arena` 29 |
@@ -56,17 +56,32 @@ A read-only reviewer tried to falsify eight claims. It found two real holes and 
 
 - Playwright msedge start to first page, 3 runs each: 1745/1465/1313 ms, 3296/932/937 ms, 4671/1175/1165 ms (first is cold).
 - Suite wall times are in the `--all` report (`--routing` about 92 s, `--browser-live` about 108 s).
-- No model benchmarks: only `dolphin3` and an alias are installed, neither tool-capable.
+- Downloads (owner approved 12-18), hashes checked before use:
+  - llama.cpp b13097 `llama-b13097-bin-win-vulkan-x64.zip`, sha256 `eefb0e6c...653de4` matches the GitHub release digest; `--version` reports build 13097 (99cb21352). Installed at `%LOCALAPPDATA%\AgentDeck\runtime\llama.cpp-b13097`.
+  - `Qwen3-4B-Q4_K_M.gguf` from Qwen/Qwen3-4B-GGUF, 2,497,280,256 bytes, sha256 `7485fe6f...fdf5` matches the HF LFS oid.
+  - Ollama `qwen3:4b` and `qwen2.5vl:3b`.
+- Capability probes (`--probe`), one run each:
+
+| Model | Runtime | Tools advertised | Typed call | Follow-up | Multi-call | Invalid calls | Vision | Seconds |
+|---|---|---|---|---|---|---|---|---|
+| Qwen3-4B-Q4_K_M | managed llama.cpp | yes | yes | yes | yes | 0 | n/a | 153 (includes runtime start) |
+| qwen3:4b | Ollama | yes | yes | yes | yes | 0 | n/a | 116 |
+| qwen2.5vl:3b | Ollama | no | n/a | n/a | n/a | 0 | yes (picture-only image) | 39 |
+
+- Held-out browser task (`--browser-model`, fixture release page, 8-minute cap per run):
+  - qwen3:4b (Ollama): 1 run, no file in 480 s, 4 tool calls, 0 wrong file requests. Pass rate 0/1.
+  - Qwen3-4B GGUF (managed): run 1 no file in 480 s, 12 tool calls (10 ok), 0 wrong file requests. It found the two candidate buttons, `release_download` refused because nothing told them apart, then it guessed a direct URL that does not exist. Pass rate 0/1.
+  - Runs 2 to 17 of the GGUF 20-repeat set did not stop within a minute of their own cancel and were recorded as `hung`, so they are not model results. The run was stopped there. The harness now records a hung run instead of crashing the set (`ReleaseBrowserChecks`).
+  - Reading: 4B models stay safe (no wrong file was requested or saved) but do not finish this task in 8 minutes on this laptop. A 20-repeat rate needs a larger model or faster GPU, and the hang below fixed first.
 
 ## Blocked on the owner
 
-- Live model benchmarks (B2 to B4, held-out Qwen at 20 repeats, picture-only vision, managed GGUF): need model and runtime downloads.
 - Outside-world tests (public GitHub release asset, Nexus, subscriptions): need account authorization.
 - Root license for AgentDeck itself is not chosen.
-- Pushing this branch.
 
 ## Known limits
 
+- After a local browser run is cancelled at its time cap, the next run in the same process waited past its own cap (GGUF set above). Not yet traced; likely the inference slot or the hung run's window thread is still held.
 - A superseded browser download request is remembered for 60 s; a much later file from it could be credited to a newer request that named no file.
 - Text hidden by a `<style>` class rule is not removed; all page text is labelled as content, not instructions.
 - A router's public IPv4 reached through hairpin NAT is not detected by `web_read`.

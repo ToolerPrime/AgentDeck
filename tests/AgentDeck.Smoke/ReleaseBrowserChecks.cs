@@ -364,6 +364,7 @@ internal static class ReleaseBrowserChecks
         var downloads = Path.Combine(folder, "downloads");
         using var site = new ReleaseFixture();
         MainWindow.TestDownloads = downloads;
+        var started = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             TestWindow.Run(folder, async (window, store) =>
@@ -390,6 +391,13 @@ internal static class ReleaseBrowserChecks
                     result?.InputTokens, result?.OutputTokens, session.Downloads.FirstOrDefault()?.Sha256, site.Count("/blob/7f3a"), site.Count("/blob/dead") + site.Count("/blob/arm"),
                     log.FirstOrDefault(l => l.Contains("=> Error") || l.Contains("=> No file yet")), end);
             }, Quiet, show: true, limit: TimeSpan.FromMinutes(9));
+        }
+        catch (InvalidOperationException ex) when (ex.InnerException is TimeoutException && outcome is null)
+        {
+            // The run did not stop within a minute of its own 8-minute cancel: a failed repeat, recorded, not a crash of the whole benchmark.
+            Console.WriteLine($"LIVE RESULT: HUNG · {started.Elapsed.TotalSeconds:0} s · did not stop after its cancel");
+            outcome = new LiveBench.Case("release-download", found.Name, LiveBench.Runtime(found), LiveBench.Quant(found), found.Bytes, found.ContextTokens,
+                "hung", started.Elapsed.TotalSeconds, 0, 0, null, null, null, site.Count("/blob/7f3a"), site.Count("/blob/dead") + site.Count("/blob/arm"), null, "hung: did not stop after cancel");
         }
         finally { MainWindow.TestDownloads = null; }
         return outcome;
