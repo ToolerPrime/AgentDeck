@@ -52,11 +52,20 @@ public partial class MainWindow
     {
         if (voiceScope is { Active: true } scope && !scope.Stop.IsCancellationRequested) return scope;
         voiceStop = new CancellationTokenSource();
-        return voiceScope = new WorkspaceSession
+        WorkspaceSession? made = null;
+        return voiceScope = made = new WorkspaceSession
         {
             Goal = "Voice control of " + (DesktopControl.Windows().FirstOrDefault(w => w.Handle == voiceTarget)?.App ?? "a window"),
-            Needs = TaskNeeds.Analyze("use the app on screen", null, false),
-            Invoke = (_, _, _) => Task.FromResult("Error: voice control runs only desktop actions."),
+            Needs = TaskNeeds.Analyze("use the app on screen", null, false) with { Desktop = true },
+            RestrictTools = ["computer_elements", "computer_action"],
+            // Through CallAsync like every tool: counted, audited, scoped to these two tools, ended by stop.
+            Invoke = async (name, args, _) =>
+            {
+                var previous = WorkspaceSession.Current.Value;
+                WorkspaceSession.Current.Value = made;
+                try { return await ComputerToolAsync(name, args); }
+                finally { WorkspaceSession.Current.Value = previous; }
+            },
             Stop = voiceStop.Token,
         };
     }
@@ -88,8 +97,10 @@ public partial class MainWindow
                 var scope = VoiceScope();
                 if (scope.Frame?.Elements?.FirstOrDefault(e => e.Number == command.Number) is not { } element) return $"There's no control {command.Number}. Say show numbers first.";
                 var result = await ClickAsync(scope, element, ring);
-                if (result.StartsWith("Done", StringComparison.Ordinal)) voiceSteps.Add(new(element.Name, element.Type));
-                return result.StartsWith("Done", StringComparison.Ordinal) ? "Done." : Spoken(result.Replace("Error: ", ""));
+                if (!result.StartsWith("Done", StringComparison.Ordinal)) return Spoken(result.Replace("Error: ", ""));
+                // Only a control that its name and type pick out alone can be found again; otherwise a repeat could press its twin.
+                if (element.Name.Length > 0 && scope.Frame!.Elements!.Count(e => e.Name == element.Name && e.Type == element.Type) == 1) { voiceSteps.Add(new(element.Name, element.Type)); return "Done."; }
+                return "Done. That control has no unique name, so it will not be part of a repeat.";
             }
             case VoiceKind.Repeat:
             {
@@ -113,10 +124,7 @@ public partial class MainWindow
     private async Task<DesktopControl.ElementRef[]> ListControlsAsync(WorkspaceSession scope)
     {
         HideNumbers(); // never in the picture, never under a click
-        var previous = WorkspaceSession.Current.Value;
-        WorkspaceSession.Current.Value = scope;
-        try { await ComputerToolAsync("computer_elements", new JsonObject { ["window"] = voiceTarget }); }
-        finally { WorkspaceSession.Current.Value = previous; }
+        await scope.CallAsync("computer_elements", new JsonObject { ["window"] = voiceTarget }, scope.Stop);
         voiceApp = DesktopControl.Windows().FirstOrDefault(w => w.Handle == voiceTarget)?.App ?? voiceApp;
         return scope.Frame?.Elements ?? [];
     }
@@ -125,10 +133,9 @@ public partial class MainWindow
     {
         HideNumbers();
         ring?.Hide(); // the ring must not cover the control: ActAsync refuses a point that another window covers
-        var previous = WorkspaceSession.Current.Value;
-        WorkspaceSession.Current.Value = scope;
-        try { return await ComputerToolAsync("computer_action", new JsonObject { ["action"] = "click", ["element"] = element.Number, ["frame"] = scope.Frame!.Id }); }
-        finally { WorkspaceSession.Current.Value = previous; (ring as JarvisPanel)?.Reveal(); }
+        try { return await scope.CallAsync("computer_action", new JsonObject { ["action"] = "click", ["element"] = element.Number, ["frame"] = scope.Frame!.Id }, scope.Stop); }
+        catch (InvalidOperationException) when (scope.Stop.IsCancellationRequested) { return "Error: voice control was stopped, so nothing was clicked."; }
+        finally { (ring as JarvisPanel)?.Reveal(); }
     }
 
     /// <summary>A click-through, never-focused layer with a number at each control's center.</summary>

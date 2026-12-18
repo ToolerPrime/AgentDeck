@@ -60,6 +60,21 @@ internal static class ConfigEditChecks
             Check(Throws<InvalidOperationException>(() => box.EditSetting("new.cfg", null, "a", "1")) && !File.Exists(Path.Combine(root, "new.cfg")), "a missing file is not created");
             Check(Throws<UnauthorizedAccessException>(() => box.EditSetting("app.cfg", null, "timeout", "sk-ant-api03-" + new string('a', 40))),
                 "a credential-like value is refused");
+            var creds = Path.Combine(root, "db.cfg");
+            File.WriteAllText(creds, "[db]\npassword=old\nurl=sqlite:///x\n");
+            Check(Throws<UnauthorizedAccessException>(() => box.EditSetting("db.cfg", "db", "password", "correct horse battery"))
+                && Throws<UnauthorizedAccessException>(() => box.EditSetting("db.cfg", "db", "url", "postgresql://u:pass@h/db"))
+                && File.ReadAllText(creds) == "[db]\npassword=old\nurl=sqlite:///x\n",
+                "a password-named key, whatever its value, and a URL with a password in it are refused and the file is untouched");
+            File.WriteAllText(Path.Combine(root, "alembic.ini"), "[alembic]\nscript_location=x\n");
+            Check(Throws<UnauthorizedAccessException>(() => box.EditSetting("alembic.ini", "alembic", "script_location", "y")), "alembic.ini (a database migration config) is refused too");
+            var mixed = Path.Combine(root, "mixed.cfg");
+            byte[] mixedBytes = [0xEF, 0xBB, 0xBF, .. Encoding.ASCII.GetBytes("; caf"), 0xE9, (byte)'\n', .. Encoding.ASCII.GetBytes("level=1\n")];
+            File.WriteAllBytes(mixed, mixedBytes);
+            Check(Throws<InvalidOperationException>(() => box.EditSetting("mixed.cfg", null, "level", "2")) && File.ReadAllBytes(mixed).SequenceEqual(mixedBytes),
+                "a UTF-8 file with a stray Windows-1252 byte is refused rather than rewritten with a replacement character");
+            Check(Throws<InvalidOperationException>(() => box.EditSetting("legacy.cfg", null, "level", "\u2192")) && File.ReadAllBytes(ansi)[^2] == (byte)'2',
+                "a value the file's Windows-1252 encoding cannot store is refused, not written as ?");
             var target = Path.Combine(storage, "real.cfg");
             File.WriteAllText(target, "a=1\n");
             var link = Path.Combine(root, "link.cfg");

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace AgentDeck;
 
@@ -75,9 +76,11 @@ internal static class ConfigEdit
     {
         Encoding? bom = bytes switch
         {
-            [0xEF, 0xBB, 0xBF, ..] => new UTF8Encoding(true), [0xFF, 0xFE, ..] => new UnicodeEncoding(false, true), [0xFE, 0xFF, ..] => new UnicodeEncoding(true, true), _ => null
+            [0xEF, 0xBB, 0xBF, ..] => new UTF8Encoding(true, true), [0xFF, 0xFE, ..] => new UnicodeEncoding(false, true, true), [0xFE, 0xFF, ..] => new UnicodeEncoding(true, true, true), _ => null
         };
-        if (bom is not null) return (bom.GetString(bytes, bom.GetPreamble().Length, bytes.Length - bom.GetPreamble().Length), bom);
+        // Strict: a stray byte in another encoding would come back as U+FFFD and be written out changed, so such a file is refused instead.
+        try { if (bom is not null) return (bom.GetString(bytes, bom.GetPreamble().Length, bytes.Length - bom.GetPreamble().Length), bom); }
+        catch (DecoderFallbackException) { throw new InvalidOperationException("The file mixes encodings, so it cannot be edited without changing other lines."); }
         try { return (new UTF8Encoding(false, true).GetString(bytes), new UTF8Encoding(false)); }
         catch (DecoderFallbackException) { var ansi = CodePagesEncoding(); return (ansi.GetString(bytes), ansi); }
     }
@@ -95,7 +98,10 @@ internal sealed partial class WorkerSandbox
     public string BackupFolder { get; init; } = Path.Combine(Path.GetTempPath(), "AgentDeck-config-backup");
 
     // Test and build runners read these, so changing one could change what the approved validation command does.
-    private static readonly string[] ToolConfigs = ["setup.cfg", "tox.ini", "pytest.ini", "mypy.ini", ".flake8", "pylintrc", ".pylintrc", "nuget.config"];
+    private static readonly string[] ToolConfigs = ["setup.cfg", "tox.ini", "pytest.ini", "mypy.ini", ".flake8", "pylintrc", ".pylintrc", "nuget.config", "alembic.ini", "behave.ini", "uwsgi.ini"];
+
+    [GeneratedRegex(@"pass(word|wd)?|pwd|secret|token|api[_.-]?key|credential|private[_.-]?key", RegexOptions.IgnoreCase)] private static partial Regex SecretKey();
+    [GeneratedRegex(@"://[^/\s:@]+:[^/\s@]+@")] private static partial Regex UrlWithPassword();
 
     public string EditSetting(string relative, string? section, string key, string value)
     {
@@ -114,7 +120,9 @@ internal sealed partial class WorkerSandbox
         if (text.Contains('\0')) throw new InvalidOperationException($"'{relative}' is binary.");
         var (edited, result) = ConfigEdit.Apply(text, section, key, value);
         if (edited is null || edited == text) return result;
-        if (TextSafety.Clean($"{key}={value}") != $"{key}={value}") throw new UnauthorizedAccessException("The new value looks like a credential.");
+        if (SecretKey().IsMatch(key) || UrlWithPassword().IsMatch(value) || TextSafety.Clean($"{key}={value}") != $"{key}={value}")
+            throw new UnauthorizedAccessException("That setting holds a credential, so workers cannot set it. Ask the person to change it themselves.");
+        if (encoding.GetString(encoding.GetBytes(edited)) != edited) throw new InvalidOperationException("The new value has characters this file's encoding cannot store.");
         if (++writes > MaxWrites) throw new InvalidOperationException($"The run reached its limit of {MaxWrites} file writes.");
         var backup = Path.Combine(BackupFolder, Guid.NewGuid().ToString("N"), Path.GetFileName(full));
         Directory.CreateDirectory(Path.GetDirectoryName(backup)!);

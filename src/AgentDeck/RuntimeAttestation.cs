@@ -136,6 +136,10 @@ internal sealed class RuntimeAttestation
 
     internal static bool IsOllamaProcess(string name) => name.StartsWith("ollama", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Inference servers that answer on this PC themselves. A tunnel (ssh, a VPN client) or a proxy on the same port is not one of them.</summary>
+    internal static bool IsLocalInferenceProcess(string name) => IsOllamaProcess(name)
+        || new[] { "llama-server", "llama-cpp-server", "lms", "LM Studio", "koboldcpp", "koboldcpp_cu12", "jan" }.Contains(name, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>True when something listens on this port and every listener a loopback client could reach is an Ollama process.</summary>
     internal static bool OllamaListening(int port) => ListenersOn(port) is { Length: > 0 } all && all.All(l => IsOllamaProcess(l.Process));
 
@@ -151,10 +155,12 @@ internal sealed class RuntimeAttestation
             var size = 0;
             _ = GetExtendedTcpTable(0, ref size, false, family, 3 /* TCP_TABLE_OWNER_PID_LISTENER */, 0);
             if (size <= 0) continue;
+            size += 4096; // the table can grow between the two calls
             var table = Marshal.AllocHGlobal(size);
             try
             {
-                if (GetExtendedTcpTable(table, ref size, false, family, 3, 0) != 0) continue;
+                // Unreadable means unknown, never empty: an unnamed listener fails every "only X listens here" check.
+                if (GetExtendedTcpTable(table, ref size, false, family, 3, 0) != 0) { found.Add(new(-1, "")); continue; }
                 var rows = Marshal.ReadInt32(table);
                 var width = family == 2 ? 24 : 56; // MIB_TCPROW_OWNER_PID, MIB_TCP6ROW_OWNER_PID
                 for (var i = 0; i < rows; i++)
@@ -204,7 +210,13 @@ internal sealed class RuntimeAttestation
     {
         if (model.Source != "local") return $"{model.Label} runs on another computer and this chat is local only.";
         if (model.GgufPath is not null) return null;
-        if (model.Server is { } server) return server.Base.IsLoopback ? null : $"{model.Name} is served off this PC and this chat is local only.";
+        if (model.Server is { } server)
+        {
+            // Loopback is not proof: an ssh tunnel or a cloud proxy can listen there. Every listener on the port must be a known local inference program.
+            if (!server.Base.IsLoopback) return $"{model.Name} is served off this PC and this chat is local only.";
+            return ListenersOn(server.Base.Port) is { Length: > 0 } all && all.All(l => IsLocalInferenceProcess(l.Process)) ? null
+                : $"The program answering at {server.Base.Host}:{server.Base.Port} for {model.Name} could not be verified as an inference server on this PC (it may be a tunnel or a gateway), so this local-only chat did not send it anything.";
+        }
         if (RemoteModelName(model.Name)) return $"{model.Name} is an Ollama cloud model, so it runs off this PC and this chat is local only.";
         if (Classify(ollama) != EndpointClass.OllamaDefault)
             return $"The program answering at {ollama.Host}:{ollama.Port} could not be verified as Ollama on this PC (it may be a gateway, or Ollama is not running), so nothing was sent. Start Ollama and try again.";

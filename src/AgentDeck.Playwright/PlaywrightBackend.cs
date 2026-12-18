@@ -230,10 +230,16 @@ public sealed class PlaywrightBackend : IBrowserBackend
             await download.CancelAsync();
             return $"Error: the page started {file}, not {name}, so it was stopped and nothing was saved.";
         }
+        // Saved under a private name first, then given its real name without ever replacing a file that is already there.
+        var staging = Path.Combine(folder, "." + Guid.NewGuid().ToString("N") + ".part");
+        await download.SaveAsAsync(staging);
+        if (await download.FailureAsync() is { } failed) { File.Delete(staging); return "Error: the download failed: " + failed; }
         var path = Path.Combine(folder, file);
-        for (var i = 2; File.Exists(path); i++) path = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(file)} ({i}){Path.GetExtension(file)}");
-        await download.SaveAsAsync(path);
-        if (await download.FailureAsync() is { } failed) { File.Delete(path); return "Error: the download failed: " + failed; }
+        for (var i = 2; ; i++)
+        {
+            try { File.Move(staging, path, overwrite: false); break; }
+            catch (IOException) when (File.Exists(path) && i < 1000) { path = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(file)} ({i}){Path.GetExtension(file)}"); }
+        }
         var bytes = await File.ReadAllBytesAsync(path, ct);
         var receipt = JsonSerializer.Serialize(new
         {

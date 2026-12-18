@@ -119,7 +119,7 @@ internal static class OllamaClient
         return dropped;
     }
 
-    /// <summary>Models AgentDeck sent a chat to through this PC's Ollama since it started. Another app may use the same model.</summary>
+    /// <summary>Models AgentDeck loaded through this PC's Ollama since it started: chatted to when the last model list showed them not resident. ponytail: that list can be minutes old, so a model another app loaded in between still counts as ours.</summary>
     internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Owned = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Which loaded models an unload may touch: all of them only when shared was asked for.</summary>
@@ -273,7 +273,7 @@ internal static class OllamaClient
         var content = messages.ToArray();
         using var remote = ComputeDevices.Client(model);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
-        if (remote is null) Owned.TryAdd(model.Name, 0);
+        if (remote is null && !model.Loaded) Owned.TryAdd(model.Name, 0); // already resident when last listed: another app loaded it, so it is not ours to unload
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
@@ -322,7 +322,7 @@ internal static class OllamaClient
         };
         using var remote = ComputeDevices.Client(model);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
-        if (remote is null) Owned.TryAdd(model.Name, 0);
+        if (remote is null && !model.Loaded) Owned.TryAdd(model.Name, 0); // already resident when last listed: another app loaded it, so it is not ours to unload
         using var response = await (remote ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         // Ollama says why in the body (a full GPU, a missing model); the router needs that to pick the next route.
         if (!response.IsSuccessStatusCode)

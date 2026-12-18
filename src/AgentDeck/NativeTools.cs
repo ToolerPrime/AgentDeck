@@ -159,7 +159,9 @@ internal static class NativeTools
                 var range = response.Content.Headers.ContentRange;
                 var version = response.Headers.ETag is { IsWeak: false } e ? e.ToString() : null;
                 resumed = resume is { } r && range is { From: { } start, Length: { } length } && start == r.Offset && length == r.Record.Total
-                    && (r.Record.ETag is null || version is null || version == r.Record.ETag);
+                    // The 206 must name the same version itself; a server that ignores If-Range and sends no validator is not trusted.
+                    && (r.Record.ETag is { } tag ? version == tag
+                        : response.Content.Headers.LastModified?.ToString("R", System.Globalization.CultureInfo.InvariantCulture) == r.Record.LastModified);
                 if (!resumed)
                 {
                     Discard(part, record);

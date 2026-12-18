@@ -47,6 +47,17 @@ internal static class AttestationChecks
             Check(RuntimeAttestation.Classify(new Uri("https://api.example.com/v1")) == EndpointClass.Remote && RuntimeAttestation.Classify(new Uri("http://192.168.1.5:50123/v1")) == EndpointClass.Remote, "Remote hosts are Remote, even on the attested port");
             Check(RuntimeAttestation.IsLocal(EndpointClass.AttestedManaged) && RuntimeAttestation.IsLocal(EndpointClass.OllamaDefault)
                 && !RuntimeAttestation.IsLocal(EndpointClass.UnknownLoopback) && !RuntimeAttestation.IsLocal(EndpointClass.Remote), "Local-only policy accepts only AttestedManaged and OllamaDefault");
+            // A listed local server: loopback alone is not proof, the program holding the port must be an inference server.
+            string? Listed(params RuntimeAttestation.Listener[] on)
+            {
+                RuntimeAttestation.ListenersOn = port => port == 8080 ? on : [];
+                var listed = new LocalModel("llama.cpp · qwen", ["completion"]) { Server = new OpenAiServer("llama.cpp", new Uri("http://127.0.0.1:8080/v1/"), "qwen") };
+                return RuntimeAttestation.LocalDispatchBlockerAsync(listed, new Uri("http://127.0.0.1:11434"), default).GetAwaiter().GetResult();
+            }
+            Check(Listed(new RuntimeAttestation.Listener(5, "llama-server")) is null, "A listed loopback server held by llama-server may take a local-only chat");
+            Check(Listed(new RuntimeAttestation.Listener(6, "ssh")) is { } tunnel && tunnel.Contains("tunnel"), "A listed loopback server that is an ssh tunnel is refused for a local-only chat");
+            Check(Listed() is not null && Listed(new RuntimeAttestation.Listener(5, "llama-server"), new RuntimeAttestation.Listener(-1, "")) is not null, "Nobody listening, or a listener table that could not be read, is refused (fails closed)");
+            RuntimeAttestation.ListenersOn = port => port == 11434 ? [new(77, "ollama")] : [];
 
             // The ultron option for a managed model, with the Ultron policy helpers.
             var ultron = new UltronOptions(true, "", "", a.ModelName, UltronClient.ManagedUrl);
