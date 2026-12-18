@@ -47,7 +47,9 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // After a local model answers without acting or goes in circles, one other local model with a verified record for this kind of task tries before a paid route.
     bool LocalFirstRecovery = true,
     // Check once per model build that advertised tool calling and vision really work before trusting them (CapabilityProbe). Off by default.
-    bool ProbeLocalModels = false);
+    bool ProbeLocalModels = false,
+    // Optional SearXNG instance for web_search (an AGPL service the user runs; never bundled). Unset = no search tool.
+    string? SearxngUrl = null);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch
