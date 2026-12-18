@@ -212,7 +212,7 @@ public partial class MainWindow
                     AgentActivity.Report(ActivityKind.File, "Download · " + link.Host);
                     try
                     {
-                        var saved = await NativeTools.DownloadAsync(link, folder, line => Dispatcher.InvokeAsync(() => ExecutionStatus.Text = line), ct, args["file_name"]?.GetValue<string>(), args["sha256"]?.GetValue<string>());
+                        var saved = await NativeTools.DownloadAsync(link, folder, line => Dispatcher.InvokeAsync(() => ExecutionStatus.Text = line), ct, args["file_name"]?.GetValue<string>(), args["sha256"]?.GetValue<string>(), owner: session.Id);
                         session.RecordDownload(saved);
                         routeTrace?.Ok("File downloaded and verified by AgentDeck: " + Path.GetFileName(saved.Path));
                         return saved.Describe();
@@ -244,12 +244,8 @@ public partial class MainWindow
                     AgentActivity.Report(ActivityKind.File, "Nexus download · " + resolved.FileName);
                     try
                     {
-                        var saved = await NativeTools.DownloadAsync(resolved.Uri, folder, line => Dispatcher.InvokeAsync(() => ExecutionStatus.Text = line), ct, resolved.FileName, null);
-                        if (resolved.Bytes is { } size && size != saved.Bytes)
-                        {
-                            File.Delete(saved.Path); // this attempt's own file
-                            throw new DownloadVerificationException($"Nexus lists {resolved.FileName} as {size:N0} bytes but {saved.Bytes:N0} arrived, so it was not kept.");
-                        }
+                        // Nexus lists the file's size: checked before the file takes its name, so nothing is moved into place and then deleted.
+                        var saved = await NativeTools.DownloadAsync(resolved.Uri, folder, line => Dispatcher.InvokeAsync(() => ExecutionStatus.Text = line), ct, resolved.FileName, null, expectedBytes: resolved.Bytes, owner: session.Id);
                         session.RecordDownload(saved);
                         routeTrace?.Ok("Nexus file downloaded and verified by AgentDeck: " + Path.GetFileName(saved.Path));
                         return saved.Describe() + $" Nexus file id {resolved.FileId}{(resolved.Version.Length > 0 ? ", version " + resolved.Version : "")}.{resolved.Note}";
@@ -265,6 +261,8 @@ public partial class MainWindow
                     string Text(string key) => args[key]?.GetValue<string>()?.Trim() ?? "";
                     var request = new AssetRequest(Text("source"), Text("release"), Text("platform"), Text("file_name"), Text("folder"), Text("sha256"));
                     if (request.Problem() is { } wrong) return "Error: " + wrong;
+                    // A release names its file: the task is done only with that file (and its checksum, when one is given), not with any file.
+                    session.Expect(new ArtifactExpectation(request.FileName, request.Sha256.Length > 0 ? request.Sha256 : null));
                     var stale = store.Load<HashSet<string>>("workflow-stale", []);
                     var workflow = AssetWorkflows.For(new Uri(request.Source), LocalSkills.Workflows(), stale);
                     // Each step goes back through the session, so it is scoped, counted and approved like the agent's own call.

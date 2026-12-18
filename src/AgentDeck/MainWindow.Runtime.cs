@@ -786,13 +786,18 @@ public partial class MainWindow
                     // Only work AgentDeck saw happen counts as verified: a tool that really ran, or a download it checked itself.
                     var completed = status == "Completed";
                     // A task meant to change something is verified only by a successful call to a tool that is not read-only.
-                    var verified = completed && (needs.Download ? session.Downloads.Length > 0 : needs.Tools && (WorkspaceSession.ChangesState(needs) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
+                    // Files are checked again here: a receipt whose file was deleted or changed since does not count, and every expected file needs its own.
+                    var missing = completed && needs.Download ? session.MissingArtifacts : Array.Empty<ArtifactExpectation>();
+                    var verified = completed && (needs.Download ? session.Downloads.Length > 0 && missing.Length == 0 : needs.Tools && (WorkspaceSession.ChangesState(needs) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
                     RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, completed, verified, failure, runClock.Elapsed.TotalSeconds, spent);
-                    if (completed && session.DownloadMissing)
+                    if (completed && needs is { Download: true, ExecutionRequired: true } && missing.Length > 0)
                     {
-                        routeTrace.Fail("No download was verified in this run");
-                        AddEntry(new Entry("AgentDeck", "Heads up: AgentDeck did not verify any download in this run. If the answer above says a file was saved, check the folder before relying on it.", []));
+                        // Not a success: the run asked for a file AgentDeck cannot show it has.
+                        status = "Needs review: download not verified";
+                        var which = session.Downloads.Length == 0 ? "any download" : "every requested file (missing: " + string.Join(", ", missing.Select(m => m.ToString())) + ")";
+                        routeTrace.Fail("Not verified: " + which);
+                        AddEntry(new Entry("AgentDeck", $"Heads up: AgentDeck did not verify {which} in this run. If the answer above says a file was saved, check the folder before relying on it.", []));
                     }
                     else if (completed) routeTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : needs.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
                     routeTrace.Finish(!completed ? "NOT COMPLETED" : verified ? "COMPLETED and verified" : "COMPLETED, unverified", spent);
