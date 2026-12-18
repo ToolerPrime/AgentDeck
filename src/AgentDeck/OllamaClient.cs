@@ -223,8 +223,10 @@ internal static class OllamaClient
     internal static string[] Capabilities(JsonElement metadata)
     {
         var capabilities = metadata.Get("capabilities").Items().Select(x => x.GetString()).OfType<string>();
-        // Raw custom templates omit tool definitions and tool-call framing even when GGUF metadata advertises tools.
-        if (System.Text.RegularExpressions.Regex.IsMatch(metadata.Str("template") ?? "", @"^\s*\{\{\s*\.Prompt\s*\}\}\s*$")) capabilities = capabilities.Where(c => c != "tools");
+        // Raw custom templates omit tool definitions and tool-call framing even when GGUF metadata advertises tools. Not so when Ollama formats
+        // the prompt and reads the calls itself (qwen3.5, gemma4): then the template is only a placeholder that looks just as raw.
+        var builtIn = metadata.Str("renderer") is { Length: > 0 } && metadata.Str("parser") is { Length: > 0 };
+        if (!builtIn && System.Text.RegularExpressions.Regex.IsMatch(metadata.Str("template") ?? "", @"^\s*\{\{\s*\.Prompt\s*\}\}\s*$")) capabilities = capabilities.Where(c => c != "tools");
         return capabilities.ToArray();
     }
 

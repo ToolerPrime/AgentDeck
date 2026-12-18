@@ -52,6 +52,12 @@ Built: everything in the table above, plus `Orchestration.cs` (execution modes a
 Mission Control tab (`MainWindow.MissionControl.cs`). Smoke suite: 995 PASS, 0 FAIL. Checks run with `--swarm`
 (scheduler and orchestration), `--mission` (Mission Control on a real window), `--governor` and `--swarm-live`.
 
+Browser and delegation checks, each in its own process because each opens the app's real window (they are not part of the
+run without flags): `--assets` (release workflow, scripted page and mocked Nexus API), `--team` (who gets which task,
+scripted models), `--recovery` (stalls, refusals, handing a task on, scripted models), `--providers` (what each model is
+offered and what its calls do, stand-in models) and `--browser-live` (real WebView2 against a page on this PC). Real local
+model: `--browser-model <name>` and `--arena-live <name>`. Those two print what happened and do not fail the run.
+
 | Acceptance test | How it was shown |
 |---|---|
 | Simple request stays on one agent; complex one is decomposed | `Orchestration.Starts` checks; live run planned 3 parallel tasks |

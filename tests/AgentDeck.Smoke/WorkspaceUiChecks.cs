@@ -154,6 +154,7 @@ internal static class WorkspaceUiChecks
         // The prompt always repeats the objective, so it names a download even when the task does not.
         WorkspaceSession? Open(ObjectiveProvider provider, ObjectiveStep? step, bool code = false, object? schema = null) =>
             window.ObjectiveToolSession(owner, code, provider, step, schema, "Objective: download Nexus mod 1187", CancellationToken.None);
+        static bool NoTools(WorkspaceSession? s) => s is null || s.Allowed.Length == 0; // a local model gets an empty session, so its chat has no browser loop to fall back to
 
         using (var session = Open(Local("worker"), download))
             Require(session is { AgentId: "worker", ProjectId: "team" } && session.Allowed.Contains("nexus_download") && session.IsReadOnly!() == false, "A local team worker's download task gets the download tools as its own agent");
@@ -162,12 +163,33 @@ internal static class WorkspaceUiChecks
             var refused = session!.CallAsync("nexus_download", [], CancellationToken.None).GetAwaiter().GetResult();
             Require(refused.Contains("read only"), "A read-only agent working on a team task is refused a download");
         }
-        Require(Open(Local("worker"), null) is null, "The final write-up of a download objective gets no tools, so it cannot download again");
-        Require(Open(Local("worker"), Step("Summarize", "List the three main points in a short paragraph")) is null, "A text task stays text even when the objective mentions a download");
-        Require(Open(Local("worker"), download, code: true) is null && Open(Local("worker"), download, schema: "{}") is null && Open(new(Agent.Codex, "Codex"), download) is null,
-            "Code runs, structured replies and cloud workers get no local tool session");
+        Require(NoTools(Open(Local("worker"), null)), "The final write-up of a download objective gets no tools, so it cannot download again");
+        Require(NoTools(Open(Local("worker"), Step("Summarize", "List the three main points in a short paragraph"))), "A text task stays text even when the objective mentions a download");
+        ObjectiveStep As(ObjectiveRole role, string title, string objective) => Step(title, objective) with { Role = role };
+        Require(NoTools(Open(Local("worker"), download, schema: "{}")) && NoTools(Open(new(Agent.Ollama, "chat", new LocalModel("chat", ["completion"])), download)) && NoTools(Open(new(Agent.Gemini, "Gemini CLI"), download)),
+            "Structured replies, models without tools and read-only CLIs get no tool session");
+        // A Git project: fetching and research work, code changes stay in the isolated worktree.
+        string[] changes = ["terminal_run", "settings_update", "computer_action", "github_sync", "skill_install", "agent_update", "image_generate"];
+        using (var session = Open(Local("worker"), download, code: true))
+            Require(session is { ToolPipe: not null } && session.Allowed.Contains("nexus_download") && session.Allowed.Contains("browser_download") && !session.Allowed.Intersect(changes).Any(), "In a Git project a download task gets the browser and download tools and nothing that changes code or settings");
+        using (var session = Open(Local("worker"), As(ObjectiveRole.Review, "Check the docs", "Research the current documentation online and read the project files"), code: true))
+            Require(session is not null && session.Allowed.Contains("browser_open") && session.Allowed.Contains("file_read") && !session.Allowed.Contains("download_file") && !session.Allowed.Intersect(changes).Any(), "In a Git project a research task can browse and read files");
+        Require(NoTools(Open(Local("worker"), As(ObjectiveRole.Implementation, "Fix parser", "Fix the parser function in the app code and run the tests"), code: true))
+            && NoTools(Open(Local("worker"), As(ObjectiveRole.Implementation, "Button", "Implement the download button on the settings page"), code: true))
+            && MainWindow.StepNeeds(true, As(ObjectiveRole.Implementation, "Data", "Download the sample dataset from https://example.com/data.zip")) is { Download: true, Edits: false, Terminal: false },
+            "In a Git project an implementation task keeps the sandbox; only one that does nothing but fetch a file uses the download tools");
+        using (var session = Open(new(Agent.Codex, "Codex"), download))
+            Require(session is { ToolPipe: not null } && session.Allowed.Contains("download_file"), "A cloud worker's download goes through AgentDeck's own tools, so its file is verified too");
+        using (var session = Open(new(Agent.Hermes, "Grok", CloudModel: "grok-4"), null, schema: "{}"))
+            Require(session is { Allowed.Length: 0, Hermes: { Model: "grok-4", BaseUrl: Thinker.XaiUrl, On: true } } && !session.Approve!("t", "d", true).GetAwaiter().GetResult().Ok, "A named Grok model on a team keeps its exact model and endpoint, and a text step may not act");
+        // Which words oblige a task to produce a file.
+        string[] fetch = ["Download the 7-Zip installer", "Open the release page and download the Windows build", "Use the browser to download the file. Save it"];
+        string[] talk = ["Find the download link for the Windows build", "Find the page to download VLC", "Compare the download sizes", "Report how to download it"];
+        Require(fetch.All(t => MainWindow.Fetches(Step("Task", t))) && !talk.Any(t => MainWindow.Fetches(Step("Task", t))), "Only a task that says to fetch a file owes one");
+        Require(MainWindow.CannotDo(false, new(Agent.Gemini, "Gemini CLI"), download) is not null && MainWindow.CannotDo(false, Local("worker"), download) is null && MainWindow.CannotDo(false, new(Agent.Gemini, "Gemini CLI"), Step("Find", "Find the download link")) is null,
+            "A download task never goes to a model that has no way to save a file");
         Require(MainWindow.ObjectiveCallLimit(false, Local("worker"), download) == TimeSpan.FromMinutes(30) && MainWindow.ObjectiveCallLimit(false, Local("worker"), Step("Read", "Read the project files")) == TimeSpan.FromMinutes(8)
-            && MainWindow.ObjectiveCallLimit(false, Local("worker"), null) is null && MainWindow.ObjectiveCallLimit(true, Local("worker"), download) is null, "A local tool task gets the same time a normal chat gives it; other team calls keep the default");
+            && MainWindow.ObjectiveCallLimit(false, Local("worker"), null) is null && MainWindow.ObjectiveCallLimit(true, Local("worker"), As(ObjectiveRole.Implementation, "Fix", "Fix the app code")) is null, "A local tool task gets the same time a normal chat gives it; other team calls keep the default");
         window.Close();
     }
 

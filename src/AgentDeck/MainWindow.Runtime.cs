@@ -271,7 +271,7 @@ public partial class MainWindow
         var images = sent.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(ask, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
         if (answerPrompt is not null && needs.Tools) prompt = prompt.Replace(AnswerBrief, AnswerFinish); // a brief reply would leave the task undone
-        routeTrace = new RouteTrace(prompt); downloadVerified = false;
+        routeTrace = new RouteTrace(prompt);
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         if (uncensoredChats.Contains(project.Id) && !ModelCatalog.Minor().IsMatch(prompt)) needs = needs with { Explicit = true };
@@ -322,8 +322,7 @@ public partial class MainWindow
         }
         var ultronOptions = UltronSettings;
         // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
-        if (agent?.Thinker.StartsWith("Grok · ") == true)
-            hermesOptions = hermesOptions with { On = true, Model = agent.Thinker[7..], BaseUrl = "https://api.x.ai/v1", Secret = store.Load<string?>("xai-key", null) };
+        if (Thinker.Parse(agent?.Thinker) is { XaiApi: true } xai) hermesOptions = HermesFor(xai.Model);
         (Agent Agent, LocalModel? Model) route;
         string context;
         WorkspaceAccess access = new();
@@ -385,9 +384,10 @@ public partial class MainWindow
                 throw new InvalidOperationException("Swarm needs at least two saved agents (use + under the chat) and text only.");
             if (autoSwarm && context.Length > 20000)
             {
-                orchestrate = false; // too long to plan: the normal single-agent path takes it
+                // The person chose this team; sending the message to one other model instead would change who gets it.
                 if (project.Agents is { Length: > 0 })
-                    routeTrace.Ok("Message over 20,000 characters: too long to split across the team, so one agent takes it. Shorten it to orchestrate with the team.");
+                    throw new InvalidOperationException($"Not sent: this message with its attachments and skills is {context.Length:N0} characters, and a project team takes up to 20,000. Shorten it, or pick one agent under the chat to send it to that agent alone.");
+                orchestrate = false; // too long to plan: the normal single-agent path takes it
             }
             if (orchestrate)
             {
@@ -460,9 +460,19 @@ public partial class MainWindow
                 {
                     HermesClient.Validate(hermesOptions);
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
-                    if (LocalOnly && !new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("This chat is set to local models only, and Hermes is set to a model off this PC. Type /routing auto to allow it.");
-                    route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + " · task-scoped AgentDeck tools";
+                    if (LocalOnly && !HermesClient.OnThisPc(hermesOptions)) throw new InvalidOperationException("This chat is set to local models only, and Hermes is set to a model that may run off this PC. Type /routing auto to allow it.");
+                    if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
+                    route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + (agent.Thinker == "Hermes" ? "" : " · xAI API, billed to your xAI key") + " · task-scoped AgentDeck tools";
                 }
+                else if (agent?.Thinker == "Grok Build" && !strict && CapabilityRouter.ReadOnlyTask(needs))
+                {
+                    if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
+                    route = (Agent.Grok, null); routeLine = "Grok Build · your Grok subscription, read-only";
+                }
+                // Both Grok choices are a named model: say what they cannot do instead of sending the task to another one.
+                else if (agent is not null && (agent.Thinker == "Grok Build" || agent.Thinker.StartsWith("Grok · ")))
+                    throw new InvalidOperationException(strict ? $"{agent.Thinker} was not used: the mode in Settings is {settings.Mode}."
+                        : $"{agent.Thinker} cannot take this task: it needs {needs.Describe()}, which AgentDeck does not give it. Pick another agent, or Smart routing to let AgentDeck choose.");
                 else
                 {
                     var eligible = CapabilityRouter.Select(Effective(), inventory, needs, access, usage, DateTimeOffset.Now);
@@ -691,18 +701,20 @@ public partial class MainWindow
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
-                catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && session.Calls == 0 && !delegated && settings.Mode != "Manual assignment" &&
+                catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && (session.Calls == 0 || ex is StalledException) && !delegated && settings.Mode != "Manual assignment" &&
                     settings.AutoEscalation && routed.Pick is null && RouteFailure.Next(RouteFailure.Classify(ex), 0, 1, settings.MaxFailedAttemptsPerAgent, settings.MaxTotalAttempts) != NextStep.Stop)
                 {
                     // Small local models often say they did something without calling a tool, or cannot take the tools at all. A passing
                     // network problem gets another try on the same model; anything else moves to another route. Settings bound it: tries per
                     // model and tries for the whole request, first one included (Codex or Claude first when they are on). Then say plainly what
                     // would work instead of a dead end. An agent the user named (/delegate) is never swapped silently: that path does not get here.
-                    // Nothing has run yet (session.Calls == 0), so a retry cannot repeat a side effect.
+                    // Nothing has run yet (session.Calls == 0), so a retry cannot repeat a side effect. The one exception is a model that went in
+                    // circles: the task is handed on once, in the same tool session (same browser tab, same saved files), with what already worked.
                     var tried = new HashSet<string> { route.Model.Id };
                     var error = ex;
                     var retried = 0;
                     var tries = 1; // the first try already failed
+                    bool Retryable(Exception again) => session.Calls == 0 && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop;
                     for (var attempt = 0; ; attempt++)
                     {
                         var failed = route.Model;
@@ -715,14 +727,14 @@ public partial class MainWindow
                             routeTrace.Ok("Retrying the same route after a short wait");
                             await Task.Delay(1500, cancellation.Token);
                             try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
-                            catch (Exception again) when (RouteFailure.Next(RouteFailure.Classify(again), retried) != NextStep.Stop) { error = again; attempt--; continue; }
+                            catch (Exception again) when (Retryable(again) || again is StalledException) { error = again; attempt--; continue; }
                         }
                         RecordOutcome(RouteStats.Key(route.Agent, failed), needs.Primary, false, false, kind, runClock.Elapsed.TotalSeconds, null);
                         var remaining = capabilityRoster with { Models = capabilityRoster.Models.Where(m => !tried.Contains(m.Id) && (error is not System.Net.Http.HttpRequestException || failed?.Source == "local" || m.Source != failed?.Source)).ToArray() };
                         // A full GPU or a dead local service fails every model on it: go straight to Codex or Claude instead of spending the tries.
                         var localDown = kind is FailureKind.OutOfMemory or FailureKind.Network && failed?.Source == "local";
                         if (kind == FailureKind.OutOfMemory) remaining = remaining with { Models = remaining.Models.Where(m => failed is null || m.Source != failed.Source || m.Bytes < failed.Bytes).ToArray() };
-                        if ((localDown || kind is FailureKind.FalseClaim or FailureKind.MissingTool) && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
+                        if ((localDown || kind is FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled) && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
                         CapabilityRoute? fallback;
                         try { fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now); }
                         catch (InvalidOperationException) when (attempt > 0 || remaining.Models.Length == 0) { fallback = null; }
@@ -743,9 +755,9 @@ public partial class MainWindow
                         if (streaming is not null) { ShowAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
                         tries++;
                         // The next model hears what went wrong, so it does not repeat the same miss (prior attempts travel with the task).
-                        var handoff = context + $"\n\nAn earlier attempt by {failed?.Label ?? "another model"} stopped: {RouteFailure.Label(kind)}. Do the task with real actions and say what you checked.";
+                        var handoff = context + session.Checkpoint($"{RouteFailure.Label(kind)} ({failed?.Label ?? "local model"})", RunLimit(false, needs) - runClock.Elapsed, settings.MaxTotalAttempts - tries) + "\nDo the task with real actions and say what you checked.";
                         try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
-                        catch (Exception again) when (route.Model is not null && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop) { error = again; retried = 0; }
+                        catch (Exception again) when (route.Model is not null && Retryable(again)) { error = again; retried = 0; }
                     }
                 }
             }
@@ -774,10 +786,10 @@ public partial class MainWindow
                     // Only work AgentDeck saw happen counts as verified: a tool that really ran, or a download it checked itself.
                     var completed = status == "Completed";
                     // A task meant to change something is verified only by a successful call to a tool that is not read-only.
-                    var verified = completed && (needs.Download ? downloadVerified : needs.Tools && (WorkspaceSession.ChangesState(needs) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
+                    var verified = completed && (needs.Download ? session.Downloads.Length > 0 : needs.Tools && (WorkspaceSession.ChangesState(needs) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
                     RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, completed, verified, failure, runClock.Elapsed.TotalSeconds, spent);
-                    if (completed && needs.Download && !downloadVerified)
+                    if (completed && session.DownloadMissing)
                     {
                         routeTrace.Fail("No download was verified in this run");
                         AddEntry(new Entry("AgentDeck", "Heads up: AgentDeck did not verify any download in this run. If the answer above says a file was saved, check the folder before relying on it.", []));

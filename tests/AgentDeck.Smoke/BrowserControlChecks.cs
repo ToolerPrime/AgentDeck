@@ -60,8 +60,10 @@ internal static class BrowserControlChecks
             spin.Dequeue();
             return Task.FromResult((JsonDocument.Parse("{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"scroll\",\"arguments\":{\"direction\":\"down\"}}}]}").RootElement.Clone(), (int?)5, (int?)2));
         }
-        var spun = LocalBrowser.RunAsync(model, "spin", _ => { }, Path.GetTempPath(), CancellationToken.None, SpinChat, (_, _, _) => { spins++; return Task.FromResult("same"); }).GetAwaiter().GetResult();
-        Require(spun.Text.Contains("repeated") && spins == 3, "Browser loop stops when the same action keeps returning the same result");
+        var stalled = false;
+        try { LocalBrowser.RunAsync(model, "spin", _ => { }, Path.GetTempPath(), CancellationToken.None, SpinChat, (_, _, _) => { spins++; return Task.FromResult("same"); }).GetAwaiter().GetResult(); }
+        catch (StalledException) { stalled = true; }
+        Require(stalled && spins == 2, $"Browser loop stops when the same action keeps returning the same result, and reports it as stalled instead of as an answer (stalled {stalled}, {spins} calls)");
 
         // The same click is fine again once the page has shown something new.
         script = new Queue<string>(["click", "read_page", "click", "read_page", "click", "read_page", "done"]);

@@ -176,7 +176,7 @@ public partial class MainWindow
 
     private Window? tourWindow;
 
-    private static readonly SolidColorBrush TourAccent = new(Color.FromRgb(0x8F, 0xD3, 0xFF));
+    private static readonly SolidColorBrush TourAccent = (SolidColorBrush)new SolidColorBrush(Color.FromRgb(0x8F, 0xD3, 0xFF)).GetAsFrozen();
 
     internal void ShowTour()
     {

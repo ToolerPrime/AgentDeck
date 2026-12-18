@@ -291,6 +291,9 @@ internal static class Coordinator
         return plan;
     }
 
+    /// <summary>Tests put a recording stand-in here, at the last step before a model is called. Null in the app.</summary>
+    internal static Func<Agent, LocalModel?, string, object?, CancellationToken, Task<AgentResult>>? Transport { get; set; }
+
     internal static async Task<AgentResult> ExecuteAsync(Agent agent, LocalModel? model, string stage, string prompt,
         Attachment[] images, object? schema, string workspace, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
     {
@@ -325,6 +328,10 @@ internal static class Coordinator
             AgentResult result;
             switch (agent)
             {
+                case var _ when Transport is { } stand:
+                    dispatched = true;
+                    result = await stand(agent, model, prompt, schema, ct);
+                    break;
                 case Agent.Codex:
                     using (var codex = new CodexClient(workspace))
                     {

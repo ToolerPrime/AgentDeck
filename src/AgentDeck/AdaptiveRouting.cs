@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace AgentDeck;
 
-internal enum FailureKind { None, MissingTool, PermissionDenied, Network, InvalidOutput, ContextLimit, UsageLimit, FalseClaim, Cancelled, OutOfMemory, Unknown }
+internal enum FailureKind { None, MissingTool, PermissionDenied, Network, InvalidOutput, ContextLimit, UsageLimit, FalseClaim, Cancelled, OutOfMemory, Unknown, Stalled }
 internal enum NextStep { Stop, RetrySame, SwitchRoute }
 
 /// <summary>Turns an exception into a routing decision, so the same route never repeats a failure that cannot change.</summary>
@@ -22,6 +22,7 @@ internal static class RouteFailure
         {
             OperationCanceledException => FailureKind.Cancelled,
             UnexecutedToolTaskException => FailureKind.FalseClaim,
+            StalledException => FailureKind.Stalled,
             DownloadVerificationException or JsonException => FailureKind.InvalidOutput,
             UnauthorizedAccessException => FailureKind.PermissionDenied,
             // A full GPU fails the same way on every retry and on every model that size or larger.
@@ -44,7 +45,7 @@ internal static class RouteFailure
     public static NextStep Next(FailureKind kind, int sameRouteRetries) => kind switch
     {
         FailureKind.Network or FailureKind.InvalidOutput => sameRouteRetries == 0 ? NextStep.RetrySame : NextStep.SwitchRoute,
-        FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.ContextLimit or FailureKind.UsageLimit or FailureKind.OutOfMemory => NextStep.SwitchRoute,
+        FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.ContextLimit or FailureKind.UsageLimit or FailureKind.OutOfMemory or FailureKind.Stalled => NextStep.SwitchRoute,
         _ => NextStep.Stop // permission, cancellation, unknown: never worked around
     };
 
@@ -58,13 +59,13 @@ internal static class RouteFailure
     }
 
     /// <summary>Outages, permission refusals, plan limits and cancellations are not the executor's fault and do not lower its record.</summary>
-    public static bool Blames(FailureKind kind) => kind is FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.InvalidOutput or FailureKind.ContextLimit or FailureKind.Unknown;
+    public static bool Blames(FailureKind kind) => kind is FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.InvalidOutput or FailureKind.ContextLimit or FailureKind.Unknown or FailureKind.Stalled;
 
     public static string Label(FailureKind kind) => kind switch
     {
         FailureKind.MissingTool => "missing tool or ability", FailureKind.PermissionDenied => "permission denied", FailureKind.Network => "temporary network error",
         FailureKind.InvalidOutput => "invalid output", FailureKind.ContextLimit => "context or output limit", FailureKind.UsageLimit => "usage limit reached",
-        FailureKind.FalseClaim => "claimed the work without doing it", FailureKind.OutOfMemory => "not enough free GPU memory", FailureKind.Cancelled => "cancelled", _ => "unclassified error"
+        FailureKind.FalseClaim => "claimed the work without doing it", FailureKind.OutOfMemory => "not enough free GPU memory", FailureKind.Cancelled => "cancelled", FailureKind.Stalled => "went in circles without progress", _ => "unclassified error"
     };
 }
 

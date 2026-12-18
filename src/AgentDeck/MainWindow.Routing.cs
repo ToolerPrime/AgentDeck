@@ -11,7 +11,6 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private RouteTrace? routeTrace;
-    private bool downloadVerified;
 
     private void InitializeRouting()
     {

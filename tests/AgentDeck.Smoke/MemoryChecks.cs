@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using AgentDeck;
 
-// The RAM button's optimiser: what it reports, and TrimOwnTree, which stays inside AgentDeck's own process tree. The button itself trims every
-// process this user can open (TrimAll); that is not run here because it would touch the other apps on this PC.
+// The RAM button's optimiser: what it reports, and TrimOwnTree, which stays inside AgentDeck's own process tree and is all a click does.
+// The advanced whole-PC trim (TrimAll, PurgeStandby) is not run here because it would touch the other apps on this PC.
 internal static class MemoryChecks
 {
     static void Require(bool condition, string message)
@@ -26,6 +26,24 @@ internal static class MemoryChecks
         Require(released && summary.StartsWith("Freed 3.2 GB: unloaded 1 model, trimmed 3 processes. 8.2 GB free now."), "Freeing unloads models, trims, and reports what it freed");
         summary = await MemoryOptimizer.FreeAsync(() => Task.FromResult(Array.Empty<string>()), () => Task.CompletedTask, () => 1, () => 6);
         Require(summary.StartsWith("Freed 0.0 GB: no model was loaded, trimmed 1 process."), "Nothing loaded is reported plainly and never as negative");
+
+        var (trim, purge) = MemoryOptimizer.Scope(wholePc: false);
+        Require(trim.Method.Name == nameof(MemoryOptimizer.TrimOwnTree) && purge is null && MemoryOptimizer.Tip(8, 32, []).Contains("AgentDeck's own processes"),
+            "A click trims AgentDeck's own processes only and never the standby cache");
+        (trim, purge) = MemoryOptimizer.Scope(wholePc: true);
+        Require(trim.Method.Name == nameof(MemoryOptimizer.TrimAll) && purge?.Method.Name == nameof(MemoryOptimizer.PurgeStandby), "The whole-PC trim exists only behind its own explicit choice");
+        // A real second process: started by us it is in the tree, and its own pid alone never pulls in its parent.
+        using (var child = Process.Start(new ProcessStartInfo("cmd.exe") { ArgumentList = { "/c", "ping -n 20 127.0.0.1 >nul" }, CreateNoWindow = true, UseShellExecute = false })!)
+        {
+            var live = Process.GetProcesses();
+            var map = live.ToDictionary(p => p.Id, ExternalCli.ParentOf);
+            foreach (var p in live) p.Dispose();
+            var ours = MemoryOptimizer.Descendants(Environment.ProcessId, map);
+            var explorer = Process.GetProcessesByName("explorer").FirstOrDefault()?.Id;
+            var inTree = ours.Contains(child.Id);
+            child.Kill(true);
+            Require(inTree && (explorer is null || !ours.Contains(explorer.Value)) && ours.Count < map.Count, $"Against the real process list the trim covers {ours.Count} of {map.Count} processes: ours, not the rest of the PC");
+        }
 
         using var me = Process.GetCurrentProcess();
         var before = me.WorkingSet64;

@@ -4,9 +4,10 @@ using System.Runtime.InteropServices;
 namespace AgentDeck;
 
 /// <summary>
-/// AgentDeck's own memory optimiser: frees what AgentDeck itself holds, never other apps. It unloads local models (Ollama and
-/// AgentDeck's GGUF server; a request in progress finishes first) and trims the working sets of AgentDeck's process tree
-/// (WebView2, Ultron and Hermes workers). No admin, no drivers, no input hooks.
+/// AgentDeck's own memory optimiser. By default it frees what AgentDeck itself holds, never other apps: it unloads local models
+/// (Ollama and AgentDeck's GGUF server; a request in progress finishes first) and trims the working sets of AgentDeck's process
+/// tree (WebView2, Ultron and Hermes workers). Trimming the whole PC is a separate choice the person makes each time.
+/// No drivers, no input hooks.
 /// </summary>
 internal static class MemoryOptimizer
 {
@@ -20,7 +21,7 @@ internal static class MemoryOptimizer
     internal static string Tip(double freeGb, double totalGb, IReadOnlyCollection<string> loaded) =>
         $"{freeGb:0.0} of {totalGb:0.0} GB RAM free" + (Low(freeGb) ? " (low)" : "") +
         (loaded.Count > 0 ? $"\nLoaded: {string.Join(", ", loaded)}" : "\nNo local model loaded") +
-        "\nClick to free memory: unloads local models, trims every process and purges the cached (standby) memory.";
+        "\nClick to free memory: unloads local models and trims AgentDeck's own processes. Right-click for the whole PC.";
 
     internal static string Summary(double beforeGb, double afterGb, int models, int trimmed, bool? standby = null) =>
         $"Freed {Math.Max(0, afterGb - beforeGb):0.0} GB: {(models == 0 ? "no model was loaded" : models == 1 ? "unloaded 1 model" : $"unloaded {models} models")}, " +
@@ -28,29 +29,27 @@ internal static class MemoryOptimizer
         standby switch { true => ", purged the standby cache", false => " (run AgentDeck as administrator to also purge the standby cache)", _ => "" } +
         $". {afterGb:0.0} GB free now. The next local reply loads its model again.";
 
-    /// <summary>Unloads local models and trims AgentDeck's processes; returns the summary line. <paramref name="release"/> is replaceable for tests.</summary>
-    internal static async Task<string> FreeAsync(Func<Task<string[]>> loaded, Func<Task> release, Func<int> trim, Func<double> freeGb)
+    /// <summary>Unloads local models, trims, and returns the summary line. Every part is replaceable for tests.</summary>
+    internal static async Task<string> FreeAsync(Func<Task<string[]>> loaded, Func<Task> release, Func<int> trim, Func<double> freeGb, Func<bool>? purge = null)
     {
         var before = freeGb();
         var models = (await loaded()).Length;
         await release();
         var trimmed = trim();
-        await Task.Delay(500); // Windows moves trimmed and unloaded pages to the free list shortly after
-        return Summary(before, freeGb(), models, trimmed);
+        var standby = purge?.Invoke();
+        await Task.Delay(500); // Windows moves trimmed, unloaded and purged pages to the free list shortly after
+        return Summary(before, freeGb(), models, trimmed, standby);
     }
 
-    /// <summary>The header button: unloads local models, trims every accessible process, and purges the standby cache when elevated. Returns the summary line.</summary>
-    internal static async Task<string> FreeAsync()
+    /// <summary>The header button. wholePc also trims other apps and, when elevated, purges the standby cache.</summary>
+    internal static Task<string> FreeAsync(bool wholePc = false)
     {
-        double Free() => ComputeHost.Memory().Available;
-        var before = Free();
-        var models = (await OllamaClient.LoadedModelsAsync(default)).Length;
-        await OllamaClient.ReleaseGpuAsync();
-        var trimmed = TrimAll();
-        var standby = PurgeStandby();
-        await Task.Delay(500); // Windows moves trimmed, unloaded and purged pages to the free list shortly after
-        return Summary(before, Free(), models, trimmed, standby);
+        var (trim, purge) = Scope(wholePc);
+        return FreeAsync(() => OllamaClient.LoadedModelsAsync(default), () => OllamaClient.ReleaseGpuAsync(), trim, () => ComputeHost.Memory().Available, purge);
     }
+
+    /// <summary>What one press may touch: AgentDeck's own process tree, or every process plus the standby cache.</summary>
+    internal static (Func<int> Trim, Func<bool>? Purge) Scope(bool wholePc) => wholePc ? (TrimAll, PurgeStandby) : (TrimOwnTree, null);
 
     /// <summary>Empties the working sets of this process and every process it started, directly or not. Returns how many were trimmed.</summary>
     internal static int TrimOwnTree()
@@ -58,7 +57,10 @@ internal static class MemoryOptimizer
         var all = Process.GetProcesses();
         try
         {
-            var parents = all.ToDictionary(p => p.Id, ExternalCli.ParentOf);
+            // Windows reuses process ids. A "parent" that started after its child is another program that got the old id.
+            static DateTime Started(Process p) { try { return p.StartTime; } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return DateTime.MaxValue; } }
+            var started = all.ToDictionary(p => p.Id, Started);
+            var parents = all.ToDictionary(p => p.Id, p => ExternalCli.ParentOf(p) is var id && started.TryGetValue(id, out var at) && at <= started[p.Id] ? id : -1);
             var mine = Descendants(Environment.ProcessId, parents);
             var trimmed = 0;
             foreach (var p in all.Where(p => mine.Contains(p.Id)))
@@ -71,7 +73,7 @@ internal static class MemoryOptimizer
         finally { foreach (var p in all) p.Dispose(); }
     }
 
-    /// <summary>The root and everything below it in a pid to parent-pid map. Pids reused by Windows after a parent exits are not followed past the root.</summary>
+    /// <summary>The root and everything below it in a pid to parent-pid map.</summary>
     internal static HashSet<int> Descendants(int root, IReadOnlyDictionary<int, int> parents)
     {
         var found = new HashSet<int> { root };

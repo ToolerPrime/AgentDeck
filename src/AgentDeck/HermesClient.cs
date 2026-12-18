@@ -40,6 +40,17 @@ internal static class HermesClient
         if (string.IsNullOrWhiteSpace(options.Model)) throw new InvalidOperationException("Choose a model for Hermes in Settings, under Hermes.");
         if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out var url) || url.UserInfo.Length > 0 || url.Query.Length > 0 || url.Fragment.Length > 0 || url.Scheme != "https" && !(url.Scheme == "http" && url.IsLoopback)) throw new InvalidOperationException("Hermes needs an HTTPS model endpoint, or HTTP on loopback for a local model.");
     }
+    /// <summary>True only for a model that runs on this PC. Another loopback port can be a gateway that forwards to cloud providers, and Ollama's "-cloud" models run remotely.</summary>
+    internal static bool OnThisPc(HermesOptions o) => Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url) && RuntimeAttestation.IsLocal(RuntimeAttestation.Classify(url))
+        && !o.Model.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) && !o.Model.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Why Hermes cannot run under the current settings, or null.</summary>
+    internal static string? Blocker(HermesOptions o, Settings settings, bool localOnly) =>
+        !Installed(o) ? "Hermes is not set up yet (Settings, Hermes)."
+        : settings.LocalPaused && OnThisPc(o) ? "Local models are paused in Settings."
+        : localOnly && !OnThisPc(o) ? "This chat is set to local models only, and Hermes is set to a model that may run off this PC. Type /routing auto to allow it."
+        : null;
+
     internal static JsonObject Config(bool localOllama = false)
     {
         var config = new JsonObject { ["mcp_servers"] = JsonNode.Parse("{" + DeckTools.ClaudeServers + "}"), ["agent"] = new JsonObject { ["max_turns"] = 24 }, ["memory"] = new JsonObject { ["memory_enabled"] = true }, ["tools"] = new JsonObject { ["tool_search"] = new JsonObject { ["enabled"] = "off" } } };

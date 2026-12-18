@@ -66,7 +66,7 @@ public partial class MainWindow
     }
     private Task<string> SessionTool(string name, JsonObject args, string? session)
     {
-        if (live.Values.Select(c => c.Session).Append(workspaceSession).FirstOrDefault(s => s is { Active: true } && s.Id == session) is not { } active) return Task.FromResult("Error: this task session has ended or is not authorized.");
+        if (live.Values.Select(c => c.Session).Append(workspaceSession).Concat(stepSessions.Values).FirstOrDefault(s => s is { Active: true } && s.Id == session) is not { } active) return Task.FromResult("Error: this task session has ended or is not authorized.");
         return active.CallAsync(name, args, active.Stop);
     }
     // Every tool reply is scrubbed of saved passwords, 2FA keys and API keys before a model reads it (a script could read back a filled box).
@@ -108,6 +108,7 @@ public partial class MainWindow
             "browser_sign_in" or "browser_ask_login" => "Signing in",
             "browser_download" or "download_file" => host is null ? "Downloading the file" : "Downloading from " + host,
             "nexus_download" => "Downloading a mod from Nexus",
+            "release_download" => "Getting the release file",
             "terminal_run" => "Running a command",
             "terminal_read" => "Checking the terminal",
             "files_list" => "Looking through the files",
@@ -212,7 +213,7 @@ public partial class MainWindow
                     try
                     {
                         var saved = await NativeTools.DownloadAsync(link, folder, line => Dispatcher.InvokeAsync(() => ExecutionStatus.Text = line), ct, args["file_name"]?.GetValue<string>(), args["sha256"]?.GetValue<string>());
-                        downloadVerified = true;
+                        session.RecordDownload(saved);
                         routeTrace?.Ok("File downloaded and verified by AgentDeck: " + Path.GetFileName(saved.Path));
                         return saved.Describe();
                     }
@@ -229,28 +230,52 @@ public partial class MainWindow
                     var key = Vault.Key("NEXUS_API_KEY");
                     if (string.IsNullOrWhiteSpace(key)) return "Error: no NEXUS_API_KEY saved. Add the user's Nexus API key in Settings, Devices and tools, API keys (name it NEXUS_API_KEY); get it at nexusmods.com/users/myaccount?tab=api.";
                     NexusApi.NexusFile resolved;
-                    try { resolved = await NexusApi.ResolveAsync(mod, args["game"]?.GetValue<string>(), args["file"]?.GetValue<string>(), key, ct); }
+                    var into = args["folder"]?.GetValue<string>() ?? "";
+                    if (into.Length > 0 && !AssetRequest.SafeFolder(into)) return "Error: folder must be a plain folder name inside the download folder.";
+                    try { resolved = await NexusApi.ResolveAsync(mod, args["game"]?.GetValue<string>(), args["file"]?.ToString(), key, ct, args["version"]?.GetValue<string>(), args["file_name"]?.GetValue<string>()); }
                     catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or InvalidOperationException or TaskCanceledException)
                     {
                         routeTrace?.Fail("Nexus lookup failed: " + ex.Message);
                         return "Error: " + TextSafety.Clean(ex.Message);
                     }
-                    var folder = NativeTools.DownloadFolder(session.Root);
+                    var folder = Path.Combine(NativeTools.DownloadFolder(session.Root), into);
                     var site = DownloadSite(resolved.Uri.AbsoluteUri);
                     if (!session.DownloadsUnreviewed && !TrustedSite(site, settings.TrustedDownloadSites) && await ApproveAsync($"Download {resolved.FileName} from {resolved.Uri.Host}?", $"{resolved.FileName}{(resolved.Version.Length > 0 ? " (" + resolved.Version + ")" : "")} to {folder}. It is saved only, never opened or run.", session.Permission != "Full", also: site.Length == 0 ? null : ("Always allow from " + site, () => TrustDownloads(site))) is { Ok: false } no) return no.Why;
                     AgentActivity.Report(ActivityKind.File, "Nexus download · " + resolved.FileName);
                     try
                     {
                         var saved = await NativeTools.DownloadAsync(resolved.Uri, folder, line => Dispatcher.InvokeAsync(() => ExecutionStatus.Text = line), ct, resolved.FileName, null);
-                        downloadVerified = true;
+                        if (resolved.Bytes is { } size && size != saved.Bytes)
+                        {
+                            File.Delete(saved.Path); // this attempt's own file
+                            throw new DownloadVerificationException($"Nexus lists {resolved.FileName} as {size:N0} bytes but {saved.Bytes:N0} arrived, so it was not kept.");
+                        }
+                        session.RecordDownload(saved);
                         routeTrace?.Ok("Nexus file downloaded and verified by AgentDeck: " + Path.GetFileName(saved.Path));
-                        return saved.Describe();
+                        return saved.Describe() + $" Nexus file id {resolved.FileId}{(resolved.Version.Length > 0 ? ", version " + resolved.Version : "")}.{resolved.Note}";
                     }
                     catch (Exception ex) when (ex is DownloadVerificationException or System.Net.Http.HttpRequestException or IOException or InvalidOperationException)
                     {
                         routeTrace?.Fail("Nexus download not accepted: " + ex.Message);
                         return "Error: " + TextSafety.Clean(ex.Message);
                     }
+                }
+                case "release_download":
+                {
+                    string Text(string key) => args[key]?.GetValue<string>()?.Trim() ?? "";
+                    var request = new AssetRequest(Text("source"), Text("release"), Text("platform"), Text("file_name"), Text("folder"), Text("sha256"));
+                    if (request.Problem() is { } wrong) return "Error: " + wrong;
+                    var stale = store.Load<HashSet<string>>("workflow-stale", []);
+                    var workflow = AssetWorkflows.For(new Uri(request.Source), LocalSkills.Workflows(), stale);
+                    // Each step goes back through the session, so it is scoped, counted and approved like the agent's own call.
+                    var outcome = await AssetWorkflows.RunAsync(workflow, request, session.CallAsync, () => session.Downloads, ct);
+                    if (outcome.End == WorkflowEnd.Stale && workflow.Id != "builtin")
+                    {
+                        // Remembered by content hash: a corrected workflow has a new one and is used again at once.
+                        stale.Add(workflow.Id); store.Save("workflow-stale", stale);
+                        Log($"Workflow {workflow.Name} no longer fits its site and is set aside until it is updated");
+                    }
+                    return outcome.Text;
                 }
                 case "image_generate": return await GenerateImageForTask(args, session, ct);
                 case "speech_generate": return await Task.Run(() => SpeakToFile(args["text"]?.GetValue<string>() ?? ""), ct);

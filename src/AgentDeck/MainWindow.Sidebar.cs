@@ -198,7 +198,7 @@ public partial class MainWindow
 
     private void SidebarFilter(object sender, TextChangedEventArgs e) => ApplySidebarFilter();
 
-    internal static readonly SolidColorBrush DangerBrush = new(Color.FromRgb(0xE5, 0x48, 0x4D));
+    internal static readonly SolidColorBrush DangerBrush = (SolidColorBrush)new SolidColorBrush(Color.FromRgb(0xE5, 0x48, 0x4D)).GetAsFrozen();
     private bool showArchived;
 
     private void ToggleArchived(object sender, RoutedEventArgs e)

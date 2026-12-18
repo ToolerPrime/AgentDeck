@@ -146,6 +146,13 @@ public partial class MainWindow
             session.CapturedImage = path; AddCapturedImage(path);
             return JsonSerializer.Serialize(new { path });
         }
+        // The other computer hashed the file where it was saved; the reply says which computer that is.
+        if (name == "browser_download" && text.StartsWith("{\"saved\"", StringComparison.Ordinal) && JsonNode.Parse(text) is JsonObject saved)
+        {
+            saved["machine"] = node.Name;
+            text = saved.ToJsonString();
+            session.RecordDownload(text);
+        }
         return text;
     }
 

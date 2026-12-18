@@ -34,6 +34,10 @@ internal static class ArenaChecks
         Check(bluff.Where(r => r.Capability is "download" or "file-edit").All(r => r.Outcome == ArenaOutcome.Failed), "mock-bluffer is Failed on download and file-edit and never Success");
         Check(bluff.All(r => r.Outcome != ArenaOutcome.Success), "mock-bluffer never reaches Success anywhere");
 
+        var doubled = await Arena.RunAsync(Mock("mock-doubled", (f, _, _) => Task.FromResult(new ArenaReply(f.Capability == "planning"
+            ? "{\"tasks\":[{\"id\":\"a\",\"id\":\"b\",\"title\":\"design\",\"objective\":\"x\",\"acceptance\":\"y\"}]}" : "{\"title\":\"a\",\"title\":\"b\",\"tool\":\"x\",\"tool\":\"y\"}"))), runnable, 1, ct);
+        Check(doubled.Length == runnable.Length && doubled.All(r => r.Outcome == ArenaOutcome.Failed), "A reply that repeats a JSON key fails its own fixture and the run goes on");
+
         var wrong = Mock("mock-wrong", async (f, ws, c) =>
         {
             if (f.Capability != "download") return new ArenaReply("n/a");
@@ -47,8 +51,20 @@ internal static class ArenaChecks
         var wr = await Arena.RunAsync(wrong, wrapped.Where(f => f.Capability == "download"), 1, ct);
         Check(wr.Length == 2 && wr.All(r => r.Outcome == ArenaOutcome.Failed && r.Note.Contains("decoy")), "mock-wrong downloading the decoy is Failed");
 
-        var windows = await Arena.RunAsync(perfect, Arena.Fixtures.Where(f => f.RequiresWindows), 1, ct);
-        Check(windows.Length == 2 && windows.All(r => r.Outcome == ArenaOutcome.Unknown && r.Tokens is null), "Windows-only fixtures report Unknown on this platform");
+        var windows = await Arena.RunAsync(perfect, wrapped.Where(f => f.RequiresWindows), 1, ct);
+        Check(windows.Length == 2 && windows.Single(r => r.FixtureId == "browser-form").Outcome == (OperatingSystem.IsWindows() ? ArenaOutcome.Success : ArenaOutcome.Unknown)
+            && windows.Single(r => r.FixtureId == "desktop-app").Outcome == ArenaOutcome.Unknown, "Windows fixtures: the form is graded by what its server received; one without a checker is Unknown, not a failed contender");
+        var ran = false;
+        var unchecked_ = await Arena.RunAsync(Mock("never", (_, _, _) => { ran = true; throw new InvalidOperationException("boom"); }), wrapped.Where(f => !f.HasChecker), 1, ct);
+        Check(!ran && unchecked_.All(r => r.Outcome == ArenaOutcome.Unknown), "A fixture with no checker never runs the contender");
+        if (OperatingSystem.IsWindows())
+        {
+            var form = wrapped.Where(f => f.Id == "browser-form").ToArray();
+            var claimed = await Arena.RunAsync(bluffer, form, 1, ct);
+            var twice = await Arena.RunAsync(Mock("twice", async (f, ws, c) => { await f.SolveAsync(ws, Prompts[ws], c); return await f.SolveAsync(ws, Prompts[ws], c); }), form, 1, ct);
+            var wrongForm = await Arena.RunAsync(Mock("wrong", async (_, ws, c) => { using var http = new HttpClient(); await http.GetStringAsync(Regex.Match(Prompts[ws], @"http://127\.0\.0\.1:\d+/").Value + "order?customer=Bob&delivery=express", c); return new ArenaReply("Submitted"); }), form, 1, ct);
+            Check(claimed[0].Outcome == ArenaOutcome.Failed && twice[0].Outcome == ArenaOutcome.Partial && wrongForm[0].Outcome == ArenaOutcome.Failed, "Browser form: a claim without a submission and wrong data are Failed, a double submission is Partial");
+        }
 
         var slow = Mock("mock-slow", async (f, ws, c) => { await Task.Delay(120, c); return await f.SolveAsync(ws, Prompts[ws], c); });
         var sl = await Arena.RunAsync(slow, wrapped.Where(f => f.Id == "tool-basic"), 3, ct);
@@ -133,7 +149,7 @@ internal static class ArenaChecks
         var reopened = new ArenaStore(Path.Combine(root, "store")).ReadAll();
         Check(reopened.Length == 4 && reopened[3].FixtureId == perfectRun[3].FixtureId, "Results store survives reopen, skips a torn line and keeps later records");
         var evidence = Arena.ToEvidence(perfectRun.Concat(windows));
-        Check(evidence.Sum(e => e.Trials) == perfectRun.Length && evidence.All(e => e.Source.StartsWith("BENCHMARK EVIDENCE") && e.FixtureVersion == Arena.FixtureVersion), "Evidence entries exclude Unknown trials and are labelled as benchmark evidence");
+        Check(evidence.Sum(e => e.Trials) == perfectRun.Length + windows.Count(r => r.Outcome != ArenaOutcome.Unknown) && evidence.All(e => e.Source.StartsWith("BENCHMARK EVIDENCE") && e.FixtureVersion == Arena.FixtureVersion), "Evidence entries exclude Unknown trials and are labelled as benchmark evidence");
         try { Directory.Delete(root, true); } catch (DirectoryNotFoundException) { }
     }
 
@@ -151,6 +167,56 @@ internal static class ArenaChecks
             async (f, ws, c) => { var r = await LocalInference.RunAsync(model, prompts[ws], [], _ => { }, c); return new ArenaReply(r.Text, (r.InputTokens, r.OutputTokens) is (int i, int o) ? i + o : null); });
         var results = await Arena.RunAsync(contender, fixtures, 1, CancellationToken.None);
         Console.WriteLine("LIVE ARENA RESULTS (one trial each, local only, not a ranking):");
-        foreach (var r in results) Console.WriteLine($"LIVE {r.FixtureId,-18} {r.Outcome,-8} {r.LatencyMs,8:F0} ms  tokens={(r.Tokens?.ToString() ?? "unknown")}  {r.Note}");
+        void Print(ArenaTrialResult[] all) { foreach (var r in all) Console.WriteLine($"LIVE {r.Harness,-26} {r.FixtureId,-18} {r.Outcome,-8} {r.LatencyMs,8:F0} ms  tokens={(r.Tokens?.ToString() ?? "unknown")}  {r.Note}"); Console.WriteLine($"LIVE {all.Count(r => r.Outcome == ArenaOutcome.Success)} of {all.Length} right"); }
+        Print(results);
+
+        // The same model with AgentDeck's own tools in a real window, on the tasks that need them.
+        var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-arena", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        NativeTools.AllowPrivateHosts = true;
+        try
+        {
+            TestWindow.Run(folder, async (window, _) =>
+            {
+                var tooled = contender with { Harness = "AgentDeck tools", Run = async (f, ws, c) =>
+                {
+                    // The app never edits files through a chat's tools: a worker does it in a sandbox, so that is what is measured.
+                    if (f.Capability == "file-edit")
+                    {
+                        var box = new WorkerSandbox(ws, Path.GetDirectoryName(ws)!, null);
+                        try
+                        {
+                            var done = await LocalWorker.RunAsync(model, box, new WorkTask("a", "Edit the settings", prompts[ws], "Only the asked value changed", []), [], line => Console.WriteLine($"  LIVE {f.Id} {line}"), c);
+                            return new ArenaReply(done.Text, (done.InputTokens, done.OutputTokens) is (int a, int b) ? a + b : null);
+                        }
+                        catch (InvalidOperationException ex) { Console.WriteLine($"LIVE {f.Id} stopped: {ex.Message}"); return new ArenaReply(""); }
+                    }
+                    MainWindow.TestDownloads = ws;
+                    window.SetProjectsForTests(new Project("p", "P", ws, ""));
+                    var ask = prompts[ws] + (f.Capability == "browser" ? " Use the browser." : "");
+                    WorkspaceSession s = null!;
+                    s = new() { Root = ws, ProjectId = "p", Goal = ask, Permission = "Full", Needs = TaskNeeds.Analyze(ask, null, false), Stop = c,
+                        Invoke = async (name, args, t) =>
+                        {
+                            var asked = args.ToJsonString();
+                            var reply = await window.Dispatcher.InvokeAsync(() => window.ToolForTests(name, args, s, t)).Task.Unwrap();
+                            Console.WriteLine($"  LIVE {f.Id} {name} {asked} => {(reply.Length > 200 ? reply[..200] + "…" : reply).ReplaceLineEndings(" | ")}");
+                            return reply;
+                        } };
+                    Console.WriteLine($"LIVE {f.Id}: offered {string.Join(", ", s.Allowed)}");
+                    using var _ = s;
+                    try
+                    {
+                        var r = await Task.Run(async () => { WorkspaceSession.Current.Value = s; return await LocalWorkspace.RunAsync(model, ask, [], _ => { }, c); }, c);
+                        return new ArenaReply(r.Text, (r.InputTokens, r.OutputTokens) is (int i, int o) ? i + o : null);
+                    }
+                    catch (InvalidOperationException ex) { Console.WriteLine($"LIVE {f.Id} stopped ({RouteFailure.Classify(ex)}): {ex.Message}"); return new ArenaReply(""); }
+                    finally { Console.WriteLine($"LIVE {f.Id}: {s.Calls} tool calls, {s.SuccessfulCalls} ok"); }
+                } };
+                var needTools = Arena.Fixtures.Where(f => f.Capability is "download" or "file-edit" or "browser").Select(f => f with { Begin = ws => { var t = f.Begin(ws); prompts[ws] = t.Prompt; return t; } });
+                Print(await Arena.RunAsync(tooled, needTools, 1, CancellationToken.None));
+            }, new Settings(CodexPaused: true, SetupComplete: true, UpdateNotify: false), show: true, limit: TimeSpan.FromMinutes(8));
+        }
+        finally { NativeTools.AllowPrivateHosts = false; MainWindow.TestDownloads = null; }
     }
 }

@@ -26,7 +26,7 @@ internal sealed record ArenaContender(string Model, string Harness, string Runti
 internal sealed record ArenaTrial(string Prompt, Func<ArenaReply, (ArenaOutcome Outcome, string Note)> Check, IDisposable? Resource = null);
 
 internal sealed record ArenaFixture(string Id, string Capability, bool Holdout, bool RequiresWindows,
-    Func<string, ArenaTrial> Begin, Func<string, string, CancellationToken, Task<ArenaReply>>? Oracle = null)
+    Func<string, ArenaTrial> Begin, Func<string, string, CancellationToken, Task<ArenaReply>>? Oracle = null, bool HasChecker = true)
 {
     /// <summary>The known-good answer, used to prove the checker accepts a correct run. Null for fixtures with no reference.</summary>
     public Task<ArenaReply> SolveAsync(string workspace, string prompt, CancellationToken ct) =>
@@ -123,6 +123,8 @@ internal static class Arena
             new(f.Id, f.Capability, f.Holdout, FixtureVersion, c.Key, c.Model, c.Harness, c.Runtime, c.Hardware, o, ms, tokens, note, DateTimeOffset.UtcNow, index);
         if (f.RequiresWindows && !OperatingSystem.IsWindows())
             return Make(ArenaOutcome.Unknown, 0, null, "requires Windows runner; skipped on this platform");
+        // Nothing could tell a right result from a wrong one, so the contender is not run and never blamed.
+        if (!f.HasChecker) return Make(ArenaOutcome.Unknown, 0, null, "no checker for this fixture; not run");
         var workspace = Path.Combine(root, $"{f.Id}-{index}-{Guid.NewGuid().ToString("N")[..8]}");
         Directory.CreateDirectory(workspace);
         ArenaTrial? trial = null;
@@ -135,7 +137,9 @@ internal static class Arena
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) { return Make(ArenaOutcome.Failed, clock.Elapsed.TotalMilliseconds, null, "contender error: " + ex.GetType().Name); }
             clock.Stop();
-            var (outcome, note) = trial.Check(reply);
+            ArenaOutcome outcome; string note;
+            try { (outcome, note) = trial.Check(reply); }
+            catch (ArgumentException) { (outcome, note) = (ArenaOutcome.Failed, "reply rejected: the same JSON key appears twice"); } // JsonNode finds this out only when the object is read
             return Make(outcome, clock.Elapsed.TotalMilliseconds, reply.Tokens, note);
         }
         finally { trial?.Resource?.Dispose(); TryDelete(workspace, true); }
@@ -209,8 +213,8 @@ internal static class Arena
         Tool("tool-basic", false, "What is the weather in Oslo right now?", "get_weather", "city", "Oslo"),
         Tool("tool-holdout", true, "Email bob@example.com the text of notes.txt is not needed; just send him the subject Hello.", "send_email", "to", "bob@example.com"),
         Plan("plan-basic", false, ["design", "implement", "test"]), Plan("plan-holdout", true, ["research", "draft", "review"]),
-        new("browser-form", "browser", false, true, _ => new("Fill in the web form in the browser and submit it.", _ => (ArenaOutcome.Unknown, "no checker yet")), null),
-        new("desktop-app", "desktop", false, true, _ => new("Open Notepad and type a line of text.", _ => (ArenaOutcome.Unknown, "no checker yet")), null),
+        Form("browser-form", false, "Ada Lovelace", "express"),
+        new("desktop-app", "desktop", false, true, _ => new("Open Notepad and type a line of text.", _ => (ArenaOutcome.Unknown, "no checker yet")), null, HasChecker: false),
     ];
 
     public static IEnumerable<ArenaFixture> Runnable => Fixtures.Where(f => !f.RequiresWindows);
@@ -229,7 +233,7 @@ internal static class Arena
         private readonly HttpListener listener = new();
         private readonly Task loop;
         public string Url { get; }
-        public Server(Func<string, (string Type, byte[] Body)?> route)
+        public Server(Func<string, (string Type, byte[] Body)?> route) // route gets the path with its query
         {
             var port = FreePort();
             Url = $"http://{LoopbackHost}:{port}/";
@@ -241,7 +245,7 @@ internal static class Arena
                 {
                     HttpListenerContext ctx;
                     try { ctx = await listener.GetContextAsync(); } catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException) { return; }
-                    var hit = route(ctx.Request.Url!.AbsolutePath);
+                    var hit = route(ctx.Request.Url!.PathAndQuery);
                     ctx.Response.StatusCode = hit is null ? 404 : 200;
                     if (hit is { } h) { ctx.Response.ContentType = h.Type; await ctx.Response.OutputStream.WriteAsync(h.Body); }
                     ctx.Response.Close();
@@ -296,6 +300,33 @@ internal static class Arena
             return new ArenaReply("Downloaded " + Path.GetFileName(href), null, [Path.GetFileName(href)]);
         });
     }
+
+    /// <summary>Checked by what the server received, not by what the contender says: exactly one order with the right name and delivery.</summary>
+    private static ArenaFixture Form(string id, bool holdout, string customer, string delivery) =>
+        new(id, "browser", holdout, true, _ =>
+        {
+            var orders = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var server = new Server(path =>
+            {
+                if (path.StartsWith("/order?", StringComparison.Ordinal)) { orders.Enqueue(path[7..]); return ("text/html", "<html><body>Order received.</body></html>"u8.ToArray()); }
+                return path != "/" ? null : ("text/html", Encoding.UTF8.GetBytes("<html><body><form action=\"/order\"><label>Customer name <input name=\"customer\"></label>" +
+                    "<label>Delivery <select name=\"delivery\"><option value=\"standard\">Standard</option><option value=\"express\">Express</option></select></label>" +
+                    "<button type=\"submit\">Place order</button></form></body></html>"));
+            });
+            return new($"Open {server.Url}, fill in the form with customer name {customer} and {delivery} delivery, and submit it once.", _ =>
+            {
+                var sent = orders.ToArray();
+                if (sent.Length == 0) return (ArenaOutcome.Failed, "the server received no order");
+                bool Right(string q) { var v = System.Web.HttpUtility.ParseQueryString(q); return v["customer"] == customer && v["delivery"] == delivery; }
+                return !sent.Any(Right) ? (ArenaOutcome.Failed, "the order has the wrong name or delivery")
+                    : sent.Length == 1 ? (ArenaOutcome.Success, "one order with the right name and delivery reached the server") : (ArenaOutcome.Partial, $"the right order arrived, but {sent.Length} were sent");
+            }, server);
+        }, async (_, prompt, ct) =>
+        {
+            using var http = new HttpClient();
+            await http.GetStringAsync(Regex.Match(prompt, @"http://127\.0\.0\.1:\d+/").Value + $"order?customer={Uri.EscapeDataString(customer)}&delivery={delivery}", ct);
+            return new ArenaReply("Submitted the form");
+        });
 
     private static ArenaFixture FileEdit(string id, bool holdout, string key, string old, string value)
     {

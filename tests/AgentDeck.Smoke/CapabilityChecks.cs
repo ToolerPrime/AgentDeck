@@ -13,6 +13,9 @@ internal static class CapabilityChecks
         var needs = TaskNeeds.Analyze("Scrape the top YouTube channels in real estate for this week", null, false);
         using var raw = System.Text.Json.JsonDocument.Parse("""{"capabilities":["completion","tools"],"template":"{{ .Prompt }}"}""");
         Check(!OllamaClient.Capabilities(raw.RootElement).Contains("tools"), "A raw custom prompt template cannot advertise working native function calls");
+        using (var builtIn = System.Text.Json.JsonDocument.Parse("""{"capabilities":["completion","tools"],"template":"{{ .Prompt }}","renderer":"qwen3.5","parser":"qwen3.5"}"""))
+        using (var half = System.Text.Json.JsonDocument.Parse("""{"capabilities":["completion","tools"],"template":"{{ .Prompt }}","renderer":"qwen3.5"}"""))
+            Check(OllamaClient.Capabilities(builtIn.RootElement).Contains("tools") && !OllamaClient.Capabilities(half.RootElement).Contains("tools"), "A model whose prompt and calls Ollama handles itself keeps its tools, though its template looks raw");
         Check(needs.Browser && !needs.Edits, "Current YouTube research requires a live browser and does not become a worktree edit");
         Check(TaskNeeds.Analyze("Try again", "Find current real estate YouTube videos", false).Browser, "A follow-up retains the goal's browser requirement");
         Check(!TaskNeeds.Analyze("Translate hello into Spanish", null, false).Browser, "Plain transformations do not acquire browser tools");

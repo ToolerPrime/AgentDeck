@@ -32,7 +32,9 @@ public partial class MainWindow : Window
             settings = settings with { UserName = char.ToUpper(account[0]) + account[1..] };
         BrowserTool.Enabled = settings.BrowserAccess;
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
-        BrowserDriver.Open = OpenBrowserForAgentAsync;
+        BrowserDriver.Open = () => OpenBrowserForAgentAsync();
+        BrowserDriver.Agent = async (name, args, ct) => Vault.Scrub(await AgentTool(name, args, ct), Vault.Secrets(store));
+        BrowserDriver.Hide = text => Vault.Scrub(text, Vault.Secrets(store));
         BrowserDriver.ListTabs = ListBrowserTabs;
         BrowserDriver.SwitchTab = SwitchBrowserTab;
         BrowserTool.VaultEntries = Vault.Load(store).Count;

@@ -1,7 +1,7 @@
 using System.IO;
 using AgentDeck;
 
-return await RunAsync(args);
+return await ProviderChecks.StandInAsync(args) ?? await RunAsync(args);
 
 static async Task<int> RunAsync(string[] args)
 {
@@ -59,6 +59,12 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
+        if (args.Contains("--browser-live")) { ReleaseBrowserChecks.Run(); return 0; }
+        if (Array.IndexOf(args, "--browser-model") is >= 0 and var live && live + 1 < args.Length) { await ReleaseBrowserChecks.LiveModelAsync(args[live + 1]); return 0; }
+        if (args.Contains("--recovery")) { await RecoveryChecks.RunAsync(); return 0; }
+        if (args.Contains("--providers")) { ProviderChecks.Run(); return 0; }
+        if (args.Contains("--assets")) { await AssetChecks.RunAsync(); return 0; }
+        if (args.Contains("--team")) { TeamRoutingChecks.Run(); return 0; }
         if (args.Contains("--build-info")) { BuildInfoChecks.Run(); return 0; }
         if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
         if (args.Contains("--memory")) { await MemoryChecks.RunAsync(); return 0; }
