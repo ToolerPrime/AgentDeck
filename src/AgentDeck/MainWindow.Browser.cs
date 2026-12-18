@@ -252,6 +252,7 @@ public partial class MainWindow
             await tab.Web.EnsureCoreWebView2Async(environment);
             if (!browserTabs.Contains(tab)) return false;
             var core = tab.Web.CoreWebView2!;
+            if (!KeepWindowOnPageClose(tab.Web, core)) Log("Browser: this WebView2 version may close AgentDeck when a page closes its window");
             core.SourceChanged += (_, _) => { if (tab == selectedBrowserTab) UpdateBrowserAddress(false); };
             core.DocumentTitleChanged += (_, _) =>
             {
@@ -283,6 +284,22 @@ public partial class MainWindow
             }
             return false;
         }
+    }
+
+    /// <summary>The WebView2 WPF control answers a page's window.close() by closing the whole WPF window it sits in (WebView2Base,
+    /// SDK 1.0.4370). In AgentDeck that is the main window: it closed the app, or with a task running cancelled every task.
+    /// Only the tab closes (WindowCloseRequested above), so the control's own handler is taken off. Returns false if the SDK no longer has it.</summary>
+    internal static bool KeepWindowOnPageClose(Microsoft.Web.WebView2.Wpf.WebView2 web, CoreWebView2 core)
+    {
+        const System.Reflection.BindingFlags Own = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+        // The handler lives on the control's inner WebView2Base (its field m_webview2Base in this SDK), not on the control itself.
+        foreach (var field in typeof(Microsoft.Web.WebView2.Wpf.WebView2).GetFields(Own))
+            if (field.FieldType.GetMethod("CoreWebView2_WindowCloseRequested", Own) is { } closes && field.GetValue(web) is { } inner)
+            {
+                core.WindowCloseRequested -= (EventHandler<object>)Delegate.CreateDelegate(typeof(EventHandler<object>), inner, closes);
+                return true;
+            }
+        return false;
     }
 
     private async void BrowserPopup(BrowserTab opener, CoreWebView2NewWindowRequestedEventArgs e)

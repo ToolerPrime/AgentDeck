@@ -231,6 +231,21 @@ internal static class ReleaseBrowserChecks
         }
         finally { MainWindow.DownloadStart = start; }
 
+        // Same click text, different file asked for: the first request's late file is stopped, never credited to the second.
+        MainWindow.DownloadStart = TimeSpan.FromSeconds(2);
+        try
+        {
+            using var session = Session(window);
+            var had = Directory.GetFiles(MainWindow.DownloadFolder, "*", SearchOption.AllDirectories).Length;
+            await session.CallAsync("browser_open", new() { ["url"] = site.Site + "/late" }, default);
+            await session.CallAsync("browser_download", new() { ["click"] = "Save it", ["file_name"] = "late.zip" }, default);
+            MainWindow.DownloadStart = TimeSpan.FromSeconds(8);
+            var other = await session.CallAsync("browser_download", new() { ["click"] = "Save it", ["file_name"] = "other.zip" }, default);
+            Check(!other.StartsWith("{") && other.Contains("late.zip") && session.Downloads.Length == 0 && Directory.GetFiles(MainWindow.DownloadFolder, "*", SearchOption.AllDirectories).Length == had,
+                "REAL WEBVIEW2: a different request with the same click text does not inherit the earlier request's late file, and nothing is saved: " + other);
+        }
+        finally { MainWindow.DownloadStart = start; }
+
         using (var stop = new CancellationTokenSource())
         using (var session = Session(window, stop: stop.Token))
         {
@@ -267,7 +282,7 @@ internal static class ReleaseBrowserChecks
             Check(body.Contains("\"sum\":3") && plain == "\"changed\"" && broken.StartsWith("Error: the script failed"), "REAL WEBVIEW2: a script with a return runs, and a script that fails says so instead of null: " + broken);
             await session.CallAsync("browser_open", new() { ["url"] = site.Site + "/closing" }, default);
             var closing = await session.CallAsync("browser_download", new() { ["click"] = "Save it" }, default);
-            Check(closing.StartsWith("{\"saved\"") && session.Downloads.Length == 1, "REAL WEBVIEW2: a window that closes itself right after its file starts still delivers the file: " + closing);
+            Check(closing.StartsWith("{\"saved\"") && session.Downloads.Length == 1 && window.IsVisible && window.BrowserTabCount > 0, "REAL WEBVIEW2: a window that closes itself right after its file starts still delivers the file, and AgentDeck stays open: " + closing);
         }
 
         using (var session = Session(window))

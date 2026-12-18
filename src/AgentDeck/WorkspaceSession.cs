@@ -70,14 +70,25 @@ internal sealed class WorkspaceSession : IDisposable
     /// <summary>The files this task itself saved and checked. Another task's download, or another kind of call, never shows up here.</summary>
     public VerifiedDownload[] Downloads { get { lock (downloads) return downloads.ToArray(); } }
     public void RecordDownload(VerifiedDownload file) { lock (downloads) downloads.Add(file); }
-    /// <summary>Records a browser_download reply when it reports a saved file; an error or "no file yet" records nothing.</summary>
+    /// <summary>Records a browser_download reply when it reports a saved file; an error or "no file yet" records nothing. A reply from a
+    /// paired PC carries its device, and its path stays a path on that PC.</summary>
     public void RecordDownload(string reply)
     {
         if (!reply.StartsWith("{\"saved\"", StringComparison.Ordinal) || JsonNode.Parse(reply) is not { } file || file["saved"] is null || file["bytes"] is null || file["sha256"] is null) return;
-        RecordDownload(new VerifiedDownload(file["saved"]!.GetValue<string>(), file["bytes"]!.GetValue<long>(), file["sha256"]!.GetValue<string>(), file["mime"]?.GetValue<string>() ?? "", 0));
+        string? Text(string key) => file[key]?.GetValue<string>();
+        RecordDownload(new VerifiedDownload(Text("saved")!, file["bytes"]!.GetValue<long>(), Text("sha256")!, Text("mime") ?? "", 0)
+            { Source = Text("source") ?? "", Operation = Text("operation") ?? "", Device = Text("device"), Identity = Text("identity") ?? VerifiedDownload.TransportOnly });
     }
-    /// <summary>The task asked for a file and this session has not saved one.</summary>
-    public bool DownloadMissing => Needs is { Download: true, ExecutionRequired: true } && Downloads.Length == 0;
+
+    private readonly List<ArtifactExpectation> expected = [];
+    /// <summary>The files this task must end up with, from a source that names them (a release or mod listing). Empty means any one file.</summary>
+    public ArtifactExpectation[] Expected { get { lock (expected) return expected.ToArray(); } }
+    public void Expect(ArtifactExpectation item) { lock (expected) if (!expected.Contains(item)) expected.Add(item); }
+    /// <summary>The expected files that have no receipt of their own whose file is still on disk, unchanged. Hashes each file again.</summary>
+    public ArtifactExpectation[] MissingArtifacts => ArtifactLedger.Unmet(Expected is { Length: > 0 } items ? items : [new ArtifactExpectation(AnyDevice: Needs.Target == ToolTarget.RemoteComputer)],
+        Downloads.Where(ArtifactLedger.StillValid).ToArray());
+    /// <summary>The task asked for a file and not every expected file has a matching, still valid receipt.</summary>
+    public bool DownloadMissing => Needs is { Download: true, ExecutionRequired: true } && MissingArtifacts.Length > 0;
     /// <summary>Successful calls to tools that are not read-only. Reading a file or a page does not prove that something was changed.</summary>
     public int SuccessfulActions { get; private set; }
     /// <summary>True while this task's agent is in read-only approval mode. Checked on every call, so a mode change applies at once.</summary>

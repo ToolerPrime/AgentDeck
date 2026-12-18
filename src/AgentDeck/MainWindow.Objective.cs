@@ -256,6 +256,7 @@ public partial class MainWindow
     internal sealed class StepState
     {
         public VerifiedDownload[] Files = [];
+        public ArtifactExpectation[] Expected = [];
         public string Handoff = "";
         public FailureKind Failure;
         public WorkspaceSession? Last; // whose browser tab the next attempt goes on in
@@ -282,7 +283,9 @@ public partial class MainWindow
             : $"{step.Task.Title}\n{step.Task.Objective}\nAcceptance criteria: {step.Task.Acceptance}", ct);
         if (tools is not null)
         {
-            foreach (var file in state.Files) tools.RecordDownload(file); // saved and checked by an earlier attempt at this same task
+            // Saved and checked by an earlier attempt at this same task, and still on disk unchanged; a file deleted or changed since is owed again.
+            foreach (var file in state.Files.Where(ArtifactLedger.StillValid)) tools.RecordDownload(file);
+            foreach (var item in state.Expected) tools.Expect(item);
             ask += state.Handoff;
             if (state.Last is { } last)
                 foreach (var tab in browserTabs.Where(t => ReferenceEquals(t.Owner, last)).OrderBy(t => t.Claimed).ToArray()) Claim(tab, tools);
@@ -296,7 +299,7 @@ public partial class MainWindow
             var result = await Coordinator.ExecuteAsync(provider.Agent, provider.Model, stage, ask, [], schema, Workspace, _ => { }, RecordAssignment, ct);
             // Each task proves its own download. A page that was read, or a file another task saved, is not this task's file.
             if (step is not null && OwesDownload(code, step) && tools?.DownloadMissing != false)
-                throw new DownloadVerificationException($"No file was downloaded and verified in this task, so it is not done. {provider.Name} answered: {result.Text[..Math.Min(300, result.Text.Length)]}");
+                throw new DownloadVerificationException($"No file was downloaded and verified in this task{(tools is { Downloads.Length: > 0 } ? " (missing: " + string.Join(", ", tools.MissingArtifacts.Select(m => m.ToString())) + ")" : "")}, so it is not done. {provider.Name} answered: {result.Text[..Math.Min(300, result.Text.Length)]}");
             return result;
         }
         catch (Exception ex)
@@ -307,7 +310,7 @@ public partial class MainWindow
         }
         finally
         {
-            if (tools is not null) { state.Files = tools.Downloads; stepSessions.TryRemove(tools.Id, out _); }
+            if (tools is not null) { state.Files = tools.Downloads; state.Expected = tools.Expected; stepSessions.TryRemove(tools.Id, out _); }
         }
     }
 

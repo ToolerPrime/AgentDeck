@@ -35,6 +35,7 @@ internal static class SuiteRunner
         new("--websearch", "unit", ["WebSearchChecks"]),
         new("--actions", "windows", ["ActionLedgerChecks"]),
         new("--scope", "windows", ["ScopeChecks"]),
+        new("--artifacts", "windows", ["ArtifactChecks"]),
     ];
 
     /// <summary>Classes that hold no checks of their own.</summary>

@@ -239,6 +239,7 @@ public sealed class PlaywrightBackend : IBrowserBackend
         {
             saved = path, bytes = (long)bytes.Length, sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), mime = "", // Playwright reports no response for a download, so its content type is unknown here, not guessed
             source = Uri.TryCreate(download.Url, UriKind.Absolute, out var from) ? from.GetLeftPart(UriPartial.Path) : "", // a signed link's key is in its query
+            operation = Guid.NewGuid().ToString("N"), identity = "transport-only", // same fields as the WebView2 receipt (VerifiedDownload.TransportOnly)
         });
         if (Saved is { } saved) await saved(receipt);
         return receipt;

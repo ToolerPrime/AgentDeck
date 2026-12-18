@@ -163,7 +163,7 @@ internal static class ActionLedgerChecks
             var receipt = await b.CallAsync("browser_download", new() { ["click"] = "Get report" }, default);
             var node = JsonNode.Parse(receipt)!.AsObject();
             var keys = string.Join(",", node.Select(p => p.Key).Order());
-            Check(keys == "bytes,mime,saved,sha256,source" && node["sha256"]!.GetValue<string>() == ActionFixture.ReportHash && File.Exists(node["saved"]!.GetValue<string>())
+            Check(keys == "bytes,identity,mime,operation,saved,sha256,source" && node["identity"]!.GetValue<string>() == "transport-only" && node["sha256"]!.GetValue<string>() == ActionFixture.ReportHash && File.Exists(node["saved"]!.GetValue<string>())
                 && node["mime"]!.GetValue<string>() == (mime ? "text/csv" : "") && !node["source"]!.GetValue<string>().Contains('?'),
                 $"{level}: a download returns the common receipt (path, bytes, sha256, mime, source without query): {receipt}");
         }

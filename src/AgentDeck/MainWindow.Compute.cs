@@ -146,10 +146,13 @@ public partial class MainWindow
             session.CapturedImage = path; AddCapturedImage(path);
             return JsonSerializer.Serialize(new { path });
         }
-        // The other computer hashed the file where it was saved; the reply says which computer that is.
+        // The other computer hashed the file where it was saved; the receipt keeps which computer that is, and the path stays a path there.
+        // It is not a file on this PC, so it never stands in for one a task needs here.
         if (name == "browser_download" && text.StartsWith("{\"saved\"", StringComparison.Ordinal) && JsonNode.Parse(text) is JsonObject saved)
         {
             saved["machine"] = node.Name;
+            saved["device"] = node.Id;
+            saved["note"] = $"Verified on device {node.Name}, not transferred to this PC.";
             text = saved.ToJsonString();
             session.RecordDownload(text);
         }
