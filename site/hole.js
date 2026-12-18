@@ -62,10 +62,13 @@ void main(){
   float front = step(p.y, 0.);
   col += d.rgb * (1. - front);
   float ang = atan(p.y, p.x);
-  float halo = exp(-pow((r - 1.3) / .17, 2.)) * (.62 + .38 * sin(ang * 6. + uT * 1.6) * sin(ang * 2. - uT * .5));
-  halo *= (.5 + .5 * smoothstep(-.7, .7, p.y / r)) * (1. - .35 * p.x / r);
-  col += vec3(.62, .95, .8) * halo * (.85 + uCharge);
-  col += vec3(.92, 1., .96) * exp(-pow((r - 1.04) / .028, 2.)) * .9;
+  // Lensed far side of the disk: its light bends over the top of the shadow (and, thinner, under it),
+  // so a ring just outside the shadow shows the same spiral arms as the disk instead of lumpy blobs.
+  vec4 ld = disk(vec2(cos(ang), sin(ang) * TILT) * (1.6 + (r - 1.05) * 6.));
+  float lens = smoothstep(1.02, 1.09, r) * smoothstep(1.62, 1.2, r) * mix(.35, 1., smoothstep(-.4, .6, p.y / r));
+  col += ld.rgb * lens * 1.25;
+  col += vec3(.62, .95, .8) * exp(-pow((r - 1.2) / .22, 2.)) * (.16 + .22 * uCharge);
+  col += vec3(.92, 1., .96) * exp(-pow((r - 1.035) / .022, 2.)) * .95;
   vec2 e = min(gl_FragCoord.xy, uRes - gl_FragCoord.xy);
   float edge = smoothstep(0., 90. * uPx, min(e.x, e.y)); // the burst fades out before the frame, so no hard cut
   float along = dot(p, uDir), perp = dot(p, vec2(-uDir.y, uDir.x));
@@ -104,7 +107,7 @@ void main(){
     W = box.width; H = box.height;
     dpr = Math.min(devicePixelRatio || 1, 2);
     for (const c of [glc, fxc]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
-    if (narrow.matches) { cx = W * .5; cy = H * .3; R = W * .08; dir = [0, 1]; }
+    if (narrow.matches) { cx = W * .5; cy = H * .3; R = W * .105; dir = [0, 1]; }
     else { cx = W * .36; cy = H * .5; R = Math.min(H * .125, W * .06); dir = [1, 0]; }
     // The deck flies out of the hole: tell the CSS animation where the hole is relative to the card.
     const out = card.parentElement;
@@ -133,27 +136,33 @@ void main(){
 
   function chip(name, i, far) {
     const u = frac(t / LIFE + i / MODELS.length);
-    const r0 = (cx + 90) / R;
+    const r0 = (cx - 24) / R; // names start inside the frame, never sliced by its edge
     const r = 1 + (r0 - 1) * (1 - u) ** 1.35;
     const a = Math.PI + (frac(i * 2.399) - .5) * .9 + TURNS * TAU * u ** 1.9;
     if ((Math.sin(a) < 0) !== far) return;
-    const fan = (frac(i * .618 + .31) - .5) * H * .8 * (1 - u) ** 1.6; // names arrive spread out, then settle into the disk
+    const fan = (frac(i * .618 + .31) - .5) * H * .62 * (1 - u) ** 1.6; // names arrive spread out, then settle into the disk
     const k = clamp((2.8 - r) / 1.8); // how far the hole has stretched it
     const s = (.5 + .5 * clamp((r - 1) / 3.5)) * (1 + .16 * Math.sin(a));
     let turn = Math.atan2(Math.cos(a) * TILT, -Math.sin(a));
     if (turn > Math.PI / 2) turn -= Math.PI; else if (turn < -Math.PI / 2) turn += Math.PI;
     const size = narrow.matches ? 13 : 17;
-    fx.save();
-    fx.translate(cx + R * r * Math.cos(a), cy + R * r * Math.sin(a) * TILT + fan);
-    fx.rotate(turn * k);
-    fx.scale(s * (1 + 1.7 * k), s * (1 - .5 * k));
-    fx.globalAlpha = clamp(u / .04) * clamp((r - 1.45) / .7);
+    const x = cx + R * r * Math.cos(a), y = cy + R * r * Math.sin(a) * TILT + fan;
     fx.font = `700 ${size}px "Space Grotesk",Arial,sans-serif`;
     const w = fx.measureText(name).width + size * 1.4, h = size * 1.9;
+    // Fade near the frame (no hard cut) and as the hole takes it.
+    const edge = clamp((Math.min(x, W - x) - w * s * .6) / 50) * clamp((Math.min(y, H - y) - h * s * .6) / 40);
+    const alpha = clamp(u / .05) * edge * clamp((r - 1.3) / .6);
+    if (alpha <= .01) return;
+    fx.save();
+    fx.translate(x, y);
+    fx.rotate(turn * k);
+    fx.scale(s * (1 + 1.4 * k), s * (1 - .7 * k)); // spaghettified along its orbit as it nears the horizon
+    fx.globalAlpha = alpha;
     fx.beginPath();
     fx.roundRect ? fx.roundRect(-w / 2, -h / 2, w, h, 4) : fx.rect(-w / 2, -h / 2, w, h);
-    fx.fillStyle = 'rgba(27,32,34,.92)'; fx.fill();
+    fx.fillStyle = `rgba(${27 + 118 * k | 0},${32 + 198 * k | 0},${34 + 154 * k | 0},${.92 - .5 * k})`; fx.fill(); // the label heats into a mint streak
     fx.strokeStyle = k > .02 ? `rgba(145,230,188,${.3 + .7 * k})` : '#4a565b'; fx.lineWidth = 1.2; fx.stroke();
+    fx.globalAlpha = alpha * clamp(1 - 1.6 * k);
     fx.fillStyle = '#e7efec'; fx.textAlign = 'center'; fx.textBaseline = 'middle';
     fx.fillText(name, 0, size * .06);
     fx.restore();
