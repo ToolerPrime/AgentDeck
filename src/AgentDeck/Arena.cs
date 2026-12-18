@@ -10,7 +10,8 @@ using System.Text.RegularExpressions;
 
 namespace AgentDeck;
 
-internal enum ArenaOutcome { Success, Partial, Failed, Unknown }
+/// <summary>Refused: a sandbox or permission policy stopped the action. Scored apart, never as weak reasoning.</summary>
+internal enum ArenaOutcome { Success, Partial, Failed, Unknown, Refused }
 
 /// <summary>What a contender says it did. Tokens stay null unless the runtime reported them; ChangedFiles is a claim, never evidence.</summary>
 internal sealed record ArenaReply(string Text, int? Tokens = null, string[]? ChangedFiles = null);
@@ -135,6 +136,7 @@ internal static class Arena
             ArenaReply reply;
             try { reply = await c.Run(f, workspace, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (UnauthorizedAccessException ex) { return Make(ArenaOutcome.Refused, clock.Elapsed.TotalMilliseconds, null, "refused by policy: " + TextSafety.Clean(ex.Message)); }
             catch (Exception ex) { return Make(ArenaOutcome.Failed, clock.Elapsed.TotalMilliseconds, null, "contender error: " + ex.GetType().Name); }
             clock.Stop();
             ArenaOutcome outcome; string note;
@@ -169,7 +171,7 @@ internal static class Arena
     public static ArenaRow[] Leaderboard(IEnumerable<ArenaTrialResult> results, bool holdoutOnly = false) =>
         [.. results.Where(r => !holdoutOnly || r.Holdout).GroupBy(r => (r.Capability, r.ContenderKey)).Select(g =>
         {
-            var known = g.Where(r => r.Outcome != ArenaOutcome.Unknown).ToArray();
+            var known = g.Where(r => r.Outcome is not (ArenaOutcome.Unknown or ArenaOutcome.Refused)).ToArray();
             var wins = known.Count(r => r.Outcome == ArenaOutcome.Success);
             var (lo, hi) = Wilson(wins, known.Length);
             return new ArenaRow(g.Key.Capability, g.Key.ContenderKey, wins, known.Length, g.Count() - known.Length, known.Length == 0 ? 0 : (double)wins / known.Length, lo, hi);
@@ -197,7 +199,7 @@ internal static class Arena
 
     /// <summary>Verified (non-Unknown) trials only, grouped per executor, capability and fixture version.</summary>
     public static ArenaEvidence[] ToEvidence(IEnumerable<ArenaTrialResult> results) =>
-        [.. results.Where(r => r.Outcome != ArenaOutcome.Unknown).GroupBy(r => (r.ContenderKey, r.Capability, r.FixtureVersion))
+        [.. results.Where(r => r.Outcome is not (ArenaOutcome.Unknown or ArenaOutcome.Refused)).GroupBy(r => (r.ContenderKey, r.Capability, r.FixtureVersion))
             .Select(g => new ArenaEvidence(g.Key.ContenderKey, g.Key.Capability, g.Count(r => r.Outcome == ArenaOutcome.Success), g.Count(), g.Key.FixtureVersion))];
 
     // ---- Fixtures ----

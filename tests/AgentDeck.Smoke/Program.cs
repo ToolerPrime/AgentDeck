@@ -65,6 +65,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--probe-checks")) { await ProbeChecks.RunAsync(); return 0; }
         if (Array.IndexOf(args, "--probe") is var pr and >= 0 && pr + 1 < args.Length) { await ProbeChecks.LiveAsync(args[pr + 1]); return 0; }
         if (Array.IndexOf(args, "--browser-model") is >= 0 and var live && live + 1 < args.Length) return await LiveBench.BrowserModelAsync(args, args[live + 1]);
+        if (args.Contains("--config")) { ConfigEditChecks.Run(); return 0; }
         if (args.Contains("--recovery")) { await RecoveryChecks.RunAsync(); return 0; }
         if (args.Contains("--providers")) { ProviderChecks.Run(); return 0; }
         if (args.Contains("--assets")) { await AssetChecks.RunAsync(); return 0; }

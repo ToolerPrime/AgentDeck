@@ -31,6 +31,7 @@ internal static class SuiteRunner
         new("--mission", "windows", []),
         new("--suites", "unit", ["SuiteRunnerChecks", "LiveBenchChecks"]),
         new("--probe-checks", "unit", ["ProbeChecks"]),
+        new("--config", "unit", ["ConfigEditChecks"]),
     ];
 
     /// <summary>Classes that hold no checks of their own.</summary>

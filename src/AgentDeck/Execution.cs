@@ -224,6 +224,10 @@ internal static class LocalWorker
         Tool("run_validation", "Run the project's approved validation command and return its exit code and output.", new { }),
     ];
 
+    // Offered only when the owner turned on settings-file editing for the project (WorkerSandbox.ConfigEditing).
+    private static readonly object EditSettingTool = Tool("edit_setting", "Change the value of one existing setting in a .cfg or .ini file. Leaves every other line, comment and the file's encoding as they are.",
+        new { path = new { type = "string" }, section = new { type = "string", description = "The [section] the key is in; omit when the file has none." }, key = new { type = "string" }, value = new { type = "string" } }, "path", "key", "value");
+
     public static bool Supports(LocalModel model) => model.Completion && model.Capabilities.Contains("tools");
 
     public static async Task<AgentResult> RunAsync(LocalModel model, WorkerSandbox box, WorkTask task, IEnumerable<WorkTask> finished,
@@ -250,7 +254,7 @@ internal static class LocalWorker
         int input = 0, output = 0, validations = 0, size = 0;
         for (var step = 0; step < MaxSteps; step++)
         {
-            var (message, inTokens, outTokens) = await chat(model, messages, Tools, ct);
+            var (message, inTokens, outTokens) = await chat(model, messages, box.ConfigEditing ? [.. Tools, EditSettingTool] : Tools, ct);
             input += inTokens ?? 0;
             output += outTokens ?? 0;
             var calls = message.Get("tool_calls").Items().ToArray();
@@ -278,6 +282,7 @@ internal static class LocalWorker
                         "list_files" => box.List(args.Str("path") ?? ""),
                         "read_file" => box.Read(args.Str("path") ?? ""),
                         "write_file" => box.Write(args.Str("path") ?? "", args.Str("content") ?? throw new InvalidOperationException("content is required.")),
+                        "edit_setting" when box.ConfigEditing => box.EditSetting(args.Str("path") ?? "", args.Str("section"), args.Str("key") ?? "", args.Str("value") ?? throw new InvalidOperationException("value is required.")),
                         "run_validation" => ++validations > MaxValidations
                             ? throw new InvalidOperationException($"Validation already ran {MaxValidations} times for this task.")
                             : await Validation(box, ct),
