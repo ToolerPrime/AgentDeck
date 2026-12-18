@@ -240,6 +240,9 @@ public partial class MainWindow
 
     internal static string ChatMode(string mode, string? root, bool edits = true) => mode == "Full" && (root is null || !edits) ? "Ask" : mode;
 
+    /// <summary>How long one run may take. Browsing and downloading on a local model takes a minute or more per step, so 8 minutes cut those tasks off half way.</summary>
+    internal static TimeSpan RunLimit(bool worktree, TaskNeeds tools) => TimeSpan.FromMinutes(worktree || tools.Browser || tools.Download ? 30 : 8);
+
     private async Task SubmitPromptAsync()
     {
         // Locals on purpose: the run keeps its own chat and message list even after you switch to another chat.
@@ -508,7 +511,7 @@ public partial class MainWindow
         catch (Exception ex) { ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex); return; }
 
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
+        using var cancellation = new CancellationTokenSource(RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : needs));
         WorkspaceSession? session = null;
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
             ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : null, DownloadsUnreviewed = needs.SkipDownloadReview,

@@ -32,6 +32,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         // Everyday requests (watch a movie, book a table, install an app) that need a tool without naming it.
         var intents = Intents.Match(text);
         if (intents.Any(i => i.Browser)) browser = true;
+        if (intents.Any(i => i.Download) && !edit) download = true;
         if (intents.Any(i => i.Terminal) && !edit) terminal = true;
         var scheduledRequest = Has(@"^\s*(schedule|remind me|(?:create|make|set up) (?:a |an |the )?routine(?: to | for | that |$))");
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;

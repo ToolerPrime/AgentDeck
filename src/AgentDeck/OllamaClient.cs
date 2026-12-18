@@ -259,7 +259,7 @@ internal static class OllamaClient
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
-            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = Math.Clamp(Math.Max(8192, EstimateTokens(content, tools) + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
+            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = ContextSize(EstimateTokens(content, tools), model.ContextTokens), num_predict = 4096 }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException("Ollama: " + TextSafety.Clean(MainWindow.Cap(await response.Content.ReadAsStringAsync(ct), 400)), null, response.StatusCode);
@@ -271,6 +271,10 @@ internal static class OllamaClient
             throw new InvalidOperationException("The local model reached its output limit before finishing this step. Ask for a smaller change, or split the task.");
         return (body.Get("message").Clone(), body.Int("prompt_eval_count"), body.Int("eval_count"));
     }
+
+    /// <summary>The context to ask Ollama for, in steps of 8K, 16K, 32K, 64K. Ollama reloads the whole model whenever num_ctx changes, so a size that follows the message length reloads it on every step of a tool task.</summary>
+    internal static int ContextSize(int tokens, int capacity) =>
+        Math.Min((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Max(8192, tokens + 2048)), capacity > 0 ? Math.Clamp(capacity, 2048, 65536) : 8192);
 
     internal static int EstimateTokens(IEnumerable<object> messages, object[] tools)
     {
@@ -295,7 +299,7 @@ internal static class OllamaClient
             Content = JsonContent.Create(new
             {
                 model = model.Name, stream = true, keep_alive = KeepAlive, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
-                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = Math.Clamp(Math.Max(8192, (prompt.Length + 3) / 4 + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
+                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = ContextSize((prompt.Length + 3) / 4, model.ContextTokens), num_predict = 4096 }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         using var remote = ComputeDevices.Client(model);

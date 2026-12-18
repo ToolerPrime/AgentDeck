@@ -20,6 +20,9 @@ internal static class CapabilityChecks
             "book a table for two tonight", "find the cheapest airpods", "what's the weather tomorrow", "pizza near me", "put on the Cowboys game highlights",
             "can you open up Facebook in your browser", "open facebook.com", "pull up YouTube" })
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
+        foreach (var prompt in new[] { "3 random mods", "try again, 3 random mods", "get me a red skyrim mod", "grab a mod for cyberpunk", "open nexus mods", "pick three different random mods for skyrim" })
+            Check(TaskNeeds.Analyze(prompt, null, false) is { Browser: true, Download: true } && Intents.Hints(prompt).Contains("nexus_download") && WorkspaceSession.Names(TaskNeeds.Analyze(prompt, null, false), null).Contains("nexus_download"), "A mod request pilots the browser with the headless nexus_download tool: " + prompt);
+        Check(TaskNeeds.Analyze("try again", "download three random mods for skyrim", false).Browser && !TaskNeeds.Analyze("how do i mod the save file by hand", null, false).Terminal, "A mod follow-up keeps the browser from the goal, and a how-to stays off the terminal");
         Check(TaskNeeds.Analyze("install VLC for me", null, false).Terminal && Intents.Hints("install VLC for me").Contains("winget"), "Installing an app runs winget in the terminal");
         Check(TaskNeeds.Analyze("find me a skill for making slide decks", null, false).SkillInstall, "Asking for a skill gets the skill installer");
         Check(TaskNeeds.Analyze("look online for a good MCP server for Postgres and install it for me", null, false) is { SkillInstall: true, Tools: true } && Intents.Hints("add the notion connector").Contains("connector_install"), "Asking for an MCP server or connector gets the connector installer");
@@ -46,7 +49,7 @@ internal static class CapabilityChecks
         foreach (var prompt in new[] { "Download the SMAPI installer", "download the latest release of ripgrep" })
         {
             var fetch = TaskNeeds.Analyze(prompt, null, false);
-            Check(fetch is { Browser: true, Download: true, Edits: false } && WorkspaceSession.Names(fetch, null) is var names && names.Contains("browser_download") && names.Contains("download_file")
+            Check(fetch is { Browser: true, Download: true, Edits: false } && WorkspaceSession.Names(fetch, null) is var names && names.Contains("browser_download") && names.Contains("download_file") && names.Contains("nexus_download")
                 && CapabilityRouter.Select(settings, roster, fetch, available, [], DateTimeOffset.Now).Model == tool, "A download without a link gets the browser, both download tools and a tool model: " + prompt);
         }
         var small = new LocalModel("small-tools", ["completion", "tools"], Bytes: 2_500_000_000, Parameters: 8);
@@ -82,6 +85,13 @@ internal static class CapabilityChecks
             && Unreviewed("approve all downloads from these links") && Unreviewed("download these 3 installers without asking me")
             && !Unreviewed("download the files from these links") && !Unreviewed("don't automatically approve downloads") && !Unreviewed("never download anything without asking me")
             && !Unreviewed("approve this pull request"), "Only the person's own words skip download review, and only for that task");
+        var sizes = Enumerable.Range(0, 60).Select(i => OllamaClient.ContextSize(i * 1000, 262144)).Distinct().ToArray();
+        Check(sizes.SequenceEqual([8192, 16384, 32768, 65536]) && OllamaClient.ContextSize(12000, 8192) == 8192 && OllamaClient.ContextSize(12000, 0) == 8192 && OllamaClient.ContextSize(500000, 262144) == 65536,
+            "A growing task asks Ollama for at most four context sizes, so the model is not reloaded on every step");
+        var plain = TaskNeeds.Analyze("Say hello", null, false);
+        Check(MainWindow.RunLimit(false, plain).TotalMinutes == 8 && MainWindow.RunLimit(false, UltronClient.Kit(plain)).TotalMinutes == 30
+            && MainWindow.RunLimit(false, TaskNeeds.Analyze("download three skyrim mods from nexusmods.com", null, false)).TotalMinutes == 30 && MainWindow.RunLimit(true, plain).TotalMinutes == 30,
+            "Browser and download runs get 30 minutes, plain answers keep 8");
         bool SettingsAsk(string prompt) => TaskNeeds.Analyze(prompt, null, false).Settings;
         Check(SettingsAsk("i want you to add nexusmods to the trusted list of sites to approve downloads") && SettingsAsk("trust nexusmods.com for downloads") && SettingsAsk("turn off jarvis")
             && SettingsAsk("change my settings so computer use always asks") && !SettingsAsk("what are good VS Code settings for python") && !SettingsAsk("download the SMAPI installer")

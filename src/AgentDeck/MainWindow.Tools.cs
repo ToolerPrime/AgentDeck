@@ -107,6 +107,7 @@ public partial class MainWindow
             "computer_action" => "Using an app",
             "browser_sign_in" or "browser_ask_login" => "Signing in",
             "browser_download" or "download_file" => host is null ? "Downloading the file" : "Downloading from " + host,
+            "nexus_download" => "Downloading a mod from Nexus",
             "terminal_run" => "Running a command",
             "terminal_read" => "Checking the terminal",
             "files_list" => "Looking through the files",
@@ -218,6 +219,36 @@ public partial class MainWindow
                     catch (Exception ex) when (ex is DownloadVerificationException or System.Net.Http.HttpRequestException or IOException or InvalidOperationException)
                     {
                         routeTrace?.Fail("Download not accepted: " + ex.Message);
+                        return "Error: " + TextSafety.Clean(ex.Message);
+                    }
+                }
+                case "nexus_download":
+                {
+                    var mod = args["mod"]?.GetValue<string>();
+                    if (string.IsNullOrWhiteSpace(mod)) return "Error: give mod, a Nexus mod id or mod page URL.";
+                    var key = Vault.Key("NEXUS_API_KEY");
+                    if (string.IsNullOrWhiteSpace(key)) return "Error: no NEXUS_API_KEY saved. Add the user's Nexus API key in Settings, Devices and tools, API keys (name it NEXUS_API_KEY); get it at nexusmods.com/users/myaccount?tab=api.";
+                    NexusApi.NexusFile resolved;
+                    try { resolved = await NexusApi.ResolveAsync(mod, args["game"]?.GetValue<string>(), args["file"]?.GetValue<string>(), key, ct); }
+                    catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or InvalidOperationException or TaskCanceledException)
+                    {
+                        routeTrace?.Fail("Nexus lookup failed: " + ex.Message);
+                        return "Error: " + TextSafety.Clean(ex.Message);
+                    }
+                    var folder = NativeTools.DownloadFolder(session.Root);
+                    var site = DownloadSite(resolved.Uri.AbsoluteUri);
+                    if (!session.DownloadsUnreviewed && !TrustedSite(site, settings.TrustedDownloadSites) && await ApproveAsync($"Download {resolved.FileName} from {resolved.Uri.Host}?", $"{resolved.FileName}{(resolved.Version.Length > 0 ? " (" + resolved.Version + ")" : "")} to {folder}. It is saved only, never opened or run.", session.Permission != "Full", also: site.Length == 0 ? null : ("Always allow from " + site, () => TrustDownloads(site))) is { Ok: false } no) return no.Why;
+                    AgentActivity.Report(ActivityKind.File, "Nexus download · " + resolved.FileName);
+                    try
+                    {
+                        var saved = await NativeTools.DownloadAsync(resolved.Uri, folder, line => Dispatcher.InvokeAsync(() => ExecutionStatus.Text = line), ct, resolved.FileName, null);
+                        downloadVerified = true;
+                        routeTrace?.Ok("Nexus file downloaded and verified by AgentDeck: " + Path.GetFileName(saved.Path));
+                        return saved.Describe();
+                    }
+                    catch (Exception ex) when (ex is DownloadVerificationException or System.Net.Http.HttpRequestException or IOException or InvalidOperationException)
+                    {
+                        routeTrace?.Fail("Nexus download not accepted: " + ex.Message);
                         return "Error: " + TextSafety.Clean(ex.Message);
                     }
                 }
