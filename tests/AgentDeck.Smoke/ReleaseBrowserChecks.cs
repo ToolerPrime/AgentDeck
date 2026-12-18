@@ -267,7 +267,7 @@ internal static class ReleaseBrowserChecks
             Check(body.Contains("\"sum\":3") && plain == "\"changed\"" && broken.StartsWith("Error: the script failed"), "REAL WEBVIEW2: a script with a return runs, and a script that fails says so instead of null: " + broken);
             await session.CallAsync("browser_open", new() { ["url"] = site.Site + "/closing" }, default);
             var closing = await session.CallAsync("browser_download", new() { ["click"] = "Save it" }, default);
-            Check(closing.StartsWith("{\"saved\"") && session.Downloads.Length == 1, "REAL WEBVIEW2: a window that closes itself right after its file starts still delivers the file: " + closing);
+            Check(closing.StartsWith("{\"saved\"") && session.Downloads.Length == 1 && window.IsVisible && window.BrowserTabCount > 0, "REAL WEBVIEW2: a window that closes itself right after its file starts still delivers the file, and AgentDeck stays open: " + closing);
         }
 
         using (var session = Session(window))
