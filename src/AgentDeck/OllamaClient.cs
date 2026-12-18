@@ -12,6 +12,8 @@ internal sealed record LocalModel(string Name, string[] Capabilities, string? Fa
     public string Id => Source == "local" ? Name : Source + "::" + Name;
     /// <summary>Set for a .gguf file run by AgentDeck's own llama.cpp runtime, with no Ollama involved.</summary>
     public string? GgufPath { get; init; }
+    /// <summary>Ollama's content digest for this tag; a new digest means a different build of the model.</summary>
+    public string? Digest { get; init; }
     /// <summary>Set for a model served by an OpenAI-compatible server on this PC (LocalServers).</summary>
     public OpenAiServer? Server { get; init; }
     /// <summary>False for the plain GGUF runtime and local servers, which have no Ollama tool calling or model management.</summary>
@@ -105,25 +107,38 @@ internal static class OllamaClient
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
     }
 
-    /// <summary>Frees the GPU from both chat runtimes before another program (ComfyUI) needs it; the next chat call loads its model again.</summary>
-    internal static async Task ReleaseGpuAsync(CancellationToken ct = default)
+    /// <summary>Frees the GPU from both chat runtimes before another program (ComfyUI) needs it; the next chat call loads its model again.
+    /// Ollama is a shared service: by default only models AgentDeck itself asked it to load are dropped. shared also drops models other apps
+    /// loaded; the caller must say so to the person. A model another app also uses is dropped for it too, so this is never isolation.</summary>
+    internal static async Task<string[]> ReleaseGpuAsync(CancellationToken ct = default, bool shared = false)
     {
         await LocalInference.StopWhenFreeAsync(force: false, ct); // refuses while Ultron holds the managed server
-        await Task.WhenAll(UnloadAllAsync(), LocalServers.UnloadAsync());
+        var dropped = await UnloadAllAsync(shared);
+        await LocalServers.UnloadAsync();
         residentRuntime = null;
+        return dropped;
     }
 
-    /// <summary>Asks Ollama to drop every loaded model now (keep_alive 0). Ollama not running means nothing to free.</summary>
-    internal static async Task UnloadAllAsync()
+    /// <summary>Models AgentDeck sent a chat to through this PC's Ollama since it started. Another app may use the same model.</summary>
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Owned = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Which loaded models an unload may touch: all of them only when shared was asked for.</summary>
+    internal static string[] Unloadable(IEnumerable<string> loaded, bool shared, ICollection<string> owned) => loaded.Where(n => shared || owned.Contains(n)).ToArray();
+
+    /// <summary>Asks Ollama to drop loaded models now (keep_alive 0): AgentDeck's own, or every one when shared. Returns the names dropped.
+    /// Ollama not running means nothing to free.</summary>
+    internal static async Task<string[]> UnloadAllAsync(bool shared = false)
     {
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var loaded = await Http.GetFromJsonAsync<JsonElement>("api/ps", timeout.Token);
-            foreach (var name in loaded.Get("models").Items().Select(m => m.Str("name")).OfType<string>())
+            var names = Unloadable(loaded.Get("models").Items().Select(m => m.Str("name")).OfType<string>(), shared, Owned.Keys);
+            foreach (var name in names)
                 (await Http.PostAsJsonAsync("api/generate", new { model = name, keep_alive = 0 }, timeout.Token)).Dispose();
+            return names;
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException) { }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException) { return []; }
     }
 
     /// <summary>Names of the models Ollama holds in memory now; empty when Ollama is not answering within 1.5 s.</summary>
@@ -215,7 +230,7 @@ internal static class OllamaClient
             var context = info.ValueKind == JsonValueKind.Object ? info.EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.TryGetInt32(out var size) ? size : 0).DefaultIfEmpty(0).Max() : 0;
             var number = System.Text.RegularExpressions.Regex.Match(metadata.Get("details").Str("parameter_size") ?? "", @"([\d.]+)\s*([BM])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             var parameters = number.Success && double.TryParse(number.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var count) ? count / (number.Groups[2].Value.Equals("M", StringComparison.OrdinalIgnoreCase) ? 1000 : 1) : 0;
-            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.Contains(name)));
+            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.Contains(name)) { Digest = model.Str("digest") });
         }
         return result.ToArray();
     }
@@ -258,6 +273,7 @@ internal static class OllamaClient
         var content = messages.ToArray();
         using var remote = ComputeDevices.Client(model);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
+        if (remote is null) Owned.TryAdd(model.Name, 0);
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
@@ -306,6 +322,7 @@ internal static class OllamaClient
         };
         using var remote = ComputeDevices.Client(model);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
+        if (remote is null) Owned.TryAdd(model.Name, 0);
         using var response = await (remote ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         // Ollama says why in the body (a full GPU, a missing model); the router needs that to pick the next route.
         if (!response.IsSuccessStatusCode)

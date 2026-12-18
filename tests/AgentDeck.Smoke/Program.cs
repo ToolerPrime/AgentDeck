@@ -60,7 +60,11 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
         if (args.Contains("--browser-live")) { ReleaseBrowserChecks.Run(); return 0; }
-        if (Array.IndexOf(args, "--browser-model") is >= 0 and var live && live + 1 < args.Length) { await ReleaseBrowserChecks.LiveModelAsync(args[live + 1]); return 0; }
+        if (args.Contains("--all")) return await SuiteRunner.RunAsync(args);
+        if (args.Contains("--suites")) { SuiteRunnerChecks.Run(); LiveBenchChecks.Run(); return 0; }
+        if (args.Contains("--probe-checks")) { await ProbeChecks.RunAsync(); return 0; }
+        if (Array.IndexOf(args, "--probe") is var pr and >= 0 && pr + 1 < args.Length) { await ProbeChecks.LiveAsync(args[pr + 1]); return 0; }
+        if (Array.IndexOf(args, "--browser-model") is >= 0 and var live && live + 1 < args.Length) return await LiveBench.BrowserModelAsync(args, args[live + 1]);
         if (args.Contains("--recovery")) { await RecoveryChecks.RunAsync(); return 0; }
         if (args.Contains("--providers")) { ProviderChecks.Run(); return 0; }
         if (args.Contains("--assets")) { await AssetChecks.RunAsync(); return 0; }
@@ -72,7 +76,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
         if (args.Contains("--attest")) { AttestationChecks.Run(); return 0; }
         if (args.Contains("--arena")) { await ArenaChecks.RunAsync(); return 0; }
-        if (Array.IndexOf(args, "--arena-live") is var al and >= 0) { await ArenaChecks.LiveAsync(args[al + 1]); return 0; }
+        if (Array.IndexOf(args, "--arena-live") is var al and >= 0) { var arenaOk = await ArenaChecks.LiveAsync(args[al + 1]); return args.Contains("--strict") && !arenaOk ? 1 : 0; }
         if (args.Contains("--swarm")) { using var swarmLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await SchedulerChecks.RunAsync(swarmLimit.Token); await OrchestrationChecks.RunAsync(swarmLimit.Token); return 0; }
         if (args.Contains("--lifecycle")) { LifecycleChecks.Run(); return 0; }
         if (args.Contains("--swarm-live"))

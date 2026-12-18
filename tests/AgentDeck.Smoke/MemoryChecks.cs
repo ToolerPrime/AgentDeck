@@ -22,10 +22,14 @@ internal static class MemoryChecks
 
         var released = false;
         var free = new Queue<double>([5.0, 8.2]);
-        var summary = await MemoryOptimizer.FreeAsync(() => Task.FromResult(new[] { "qwen4" }), () => { released = true; return Task.CompletedTask; }, () => 3, () => free.Dequeue());
+        var summary = await MemoryOptimizer.FreeAsync(() => Task.FromResult(new[] { "qwen4" }), () => { released = true; return Task.FromResult<string[]?>(null); }, () => 3, () => free.Dequeue());
         Require(released && summary.StartsWith("Freed 3.2 GB: unloaded 1 model, trimmed 3 processes. 8.2 GB free now."), "Freeing unloads models, trims, and reports what it freed");
-        summary = await MemoryOptimizer.FreeAsync(() => Task.FromResult(Array.Empty<string>()), () => Task.CompletedTask, () => 1, () => 6);
+        summary = await MemoryOptimizer.FreeAsync(() => Task.FromResult(Array.Empty<string>()), () => Task.FromResult<string[]?>([]), () => 1, () => 6);
         Require(summary.StartsWith("Freed 0.0 GB: no model was loaded, trimmed 1 process."), "Nothing loaded is reported plainly and never as negative");
+        summary = await MemoryOptimizer.FreeAsync(() => Task.FromResult(new[] { "qwen4", "other-app-model" }), () => Task.FromResult<string[]?>(["qwen4"]), () => 1, () => 6);
+        Require(summary.Contains("unloaded 1 model, left 1 model other apps loaded in Ollama"), "A click unloads only AgentDeck's own Ollama models and says what it left for other apps: " + summary);
+        Require(OllamaClient.Unloadable(["mine", "theirs"], shared: false, ["mine"]).SequenceEqual(["mine"]) && OllamaClient.Unloadable(["mine", "theirs"], shared: true, ["mine"]).Length == 2,
+            "Shared Ollama unload touches other apps' models only when asked for explicitly");
 
         var (trim, purge) = MemoryOptimizer.Scope(wholePc: false);
         Require(trim.Method.Name == nameof(MemoryOptimizer.TrimOwnTree) && purge is null && MemoryOptimizer.Tip(8, 32, []).Contains("AgentDeck's own processes"),

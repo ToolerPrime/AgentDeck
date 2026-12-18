@@ -23,29 +23,32 @@ internal static class MemoryOptimizer
         (loaded.Count > 0 ? $"\nLoaded: {string.Join(", ", loaded)}" : "\nNo local model loaded") +
         "\nClick to free memory: unloads local models and trims AgentDeck's own processes. Right-click for the whole PC.";
 
-    internal static string Summary(double beforeGb, double afterGb, int models, int trimmed, bool? standby = null) =>
+    internal static string Summary(double beforeGb, double afterGb, int models, int trimmed, bool? standby = null, int othersKept = 0) =>
         $"Freed {Math.Max(0, afterGb - beforeGb):0.0} GB: {(models == 0 ? "no model was loaded" : models == 1 ? "unloaded 1 model" : $"unloaded {models} models")}, " +
+        (othersKept > 0 ? $"left {othersKept} model{(othersKept == 1 ? "" : "s")} other apps loaded in Ollama, " : "") +
         $"trimmed {trimmed} process{(trimmed == 1 ? "" : "es")}" +
         standby switch { true => ", purged the standby cache", false => " (run AgentDeck as administrator to also purge the standby cache)", _ => "" } +
         $". {afterGb:0.0} GB free now. The next local reply loads its model again.";
 
-    /// <summary>Unloads local models, trims, and returns the summary line. Every part is replaceable for tests.</summary>
-    internal static async Task<string> FreeAsync(Func<Task<string[]>> loaded, Func<Task> release, Func<int> trim, Func<double> freeGb, Func<bool>? purge = null)
+    /// <summary>Unloads local models, trims, and returns the summary line. Every part is replaceable for tests. release returns what it
+    /// really unloaded; when it does not say (null), every loaded model is counted as before.</summary>
+    internal static async Task<string> FreeAsync(Func<Task<string[]>> loaded, Func<Task<string[]?>> release, Func<int> trim, Func<double> freeGb, Func<bool>? purge = null)
     {
         var before = freeGb();
-        var models = (await loaded()).Length;
-        await release();
+        var all = await loaded();
+        var dropped = await release() ?? all;
         var trimmed = trim();
         var standby = purge?.Invoke();
         await Task.Delay(500); // Windows moves trimmed, unloaded and purged pages to the free list shortly after
-        return Summary(before, freeGb(), models, trimmed, standby);
+        return Summary(before, freeGb(), dropped.Length, trimmed, standby, all.Except(dropped, StringComparer.OrdinalIgnoreCase).Count());
     }
 
     /// <summary>The header button. wholePc also trims other apps and, when elevated, purges the standby cache.</summary>
     internal static Task<string> FreeAsync(bool wholePc = false)
     {
         var (trim, purge) = Scope(wholePc);
-        return FreeAsync(() => OllamaClient.LoadedModelsAsync(default), () => OllamaClient.ReleaseGpuAsync(), trim, () => ComputeHost.Memory().Available, purge);
+        // Ollama is shared: a click drops the models AgentDeck loaded; the whole-PC choice also drops other apps' models, and the summary says so.
+        return FreeAsync(() => OllamaClient.LoadedModelsAsync(default), async () => await OllamaClient.ReleaseGpuAsync(shared: wholePc), trim, () => ComputeHost.Memory().Available, purge);
     }
 
     /// <summary>What one press may touch: AgentDeck's own process tree, or every process plus the standby cache.</summary>

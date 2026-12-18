@@ -156,18 +156,20 @@ internal static class ArenaChecks
     private static readonly Dictionary<string, string> Prompts = [];
 
     /// <summary>For Tyler's Windows PC: runs the non-Windows fixtures once against a discovered local model. Text-only harness, so tool fixtures fail by design.</summary>
-    public static async Task LiveAsync(string modelName)
+    /// <summary>Exploratory by default; true only when every live trial succeeded (Program exits 1 on false with --strict).</summary>
+    public static async Task<bool> LiveAsync(string modelName)
     {
+        var allRight = true;
         var models = await LocalInference.DiscoverAsync(CancellationToken.None);
         var model = models.FirstOrDefault(m => m.Name.Contains(modelName, StringComparison.OrdinalIgnoreCase));
-        if (model is null) { Console.WriteLine($"LIVE: no local model matching '{modelName}'. Found: {string.Join(", ", models.Select(m => m.Name))}"); return; }
+        if (model is null) { Console.WriteLine($"LIVE: no local model matching '{modelName}'. Found: {string.Join(", ", models.Select(m => m.Name))}"); return false; }
         var prompts = new Dictionary<string, string>();
         var fixtures = Arena.Runnable.Select(f => f with { Begin = ws => { var t = f.Begin(ws); prompts[ws] = t.Prompt; return t; } }).ToArray();
         var contender = new ArenaContender(model.Name, "text-only chat (no tools)", model.GgufPath is null ? "Ollama/local server" : "llama.cpp", Environment.MachineName,
             async (f, ws, c) => { var r = await LocalInference.RunAsync(model, prompts[ws], [], _ => { }, c); return new ArenaReply(r.Text, (r.InputTokens, r.OutputTokens) is (int i, int o) ? i + o : null); });
         var results = await Arena.RunAsync(contender, fixtures, 1, CancellationToken.None);
         Console.WriteLine("LIVE ARENA RESULTS (one trial each, local only, not a ranking):");
-        void Print(ArenaTrialResult[] all) { foreach (var r in all) Console.WriteLine($"LIVE {r.Harness,-26} {r.FixtureId,-18} {r.Outcome,-8} {r.LatencyMs,8:F0} ms  tokens={(r.Tokens?.ToString() ?? "unknown")}  {r.Note}"); Console.WriteLine($"LIVE {all.Count(r => r.Outcome == ArenaOutcome.Success)} of {all.Length} right"); }
+        void Print(ArenaTrialResult[] all) { allRight &= all.Length > 0 && all.All(r => r.Outcome == ArenaOutcome.Success); foreach (var r in all) Console.WriteLine($"LIVE {r.Harness,-26} {r.FixtureId,-18} {r.Outcome,-8} {r.LatencyMs,8:F0} ms  tokens={(r.Tokens?.ToString() ?? "unknown")}  {r.Note}"); Console.WriteLine($"LIVE {all.Count(r => r.Outcome == ArenaOutcome.Success)} of {all.Length} right"); }
         Print(results);
 
         // The same model with AgentDeck's own tools in a real window, on the tasks that need them.
@@ -218,5 +220,6 @@ internal static class ArenaChecks
             }, new Settings(CodexPaused: true, SetupComplete: true, UpdateNotify: false), show: true, limit: TimeSpan.FromMinutes(8));
         }
         finally { NativeTools.AllowPrivateHosts = false; MainWindow.TestDownloads = null; }
+        return allRight;
     }
 }

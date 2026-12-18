@@ -58,7 +58,7 @@ internal static class ImageGeneration
     internal static async Task<string> ComfyAsync(Uri server, string model, ImagePrompts prompts, string folder, CancellationToken ct, HttpMessageHandler? handler = null)
     {
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
-        if (handler is null) await OllamaClient.ReleaseGpuAsync(ct);
+        if (handler is null) await OllamaClient.ReleaseGpuAsync(ct); // AgentDeck's own models only; another app's model keeps its VRAM
         var graph = JsonSerializer.SerializeToNode(ComfyGraph(model, prompts));
         HttpResponseMessage queued;
         try { queued = await client.PostAsJsonAsync("prompt", new { prompt = graph }, ct); }

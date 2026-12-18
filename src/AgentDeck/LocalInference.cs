@@ -39,12 +39,12 @@ internal static class LocalInference
         // No shorter limit here than the caller's: starting Ollama from cold takes up to 10 seconds, and a 3 second cap hid every Ollama model.
         try
         {
-            return [.. gguf, .. await servers, .. await OllamaClient.DiscoverAsync(ct)];
+            return CapabilityProbe.Apply([.. gguf, .. await servers, .. await OllamaClient.DiscoverAsync(ct)]);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException ||
             ex is OperationCanceledException)
         {
-            return [.. gguf, .. servers.IsCompletedSuccessfully ? servers.Result : []];
+            return CapabilityProbe.Apply([.. gguf, .. servers.IsCompletedSuccessfully ? servers.Result : []]);
         }
     }
 

@@ -38,9 +38,32 @@ internal static class RecoveryChecks
         catch (InvalidOperationException ex) { return (ran, RouteFailure.Classify(ex) + ": " + ex.Message, session); }
     }
 
+    /// <summary>Local-first recovery: which local model, if any, gets the next try after one acted wrongly while a paid route is on.</summary>
+    private static void LocalFirst()
+    {
+        var failed = new LocalModel("qwen3.5:9b", ["completion", "tools"]);
+        var proven = new LocalModel("gemma4:12b", ["completion", "tools"]) { Bytes = 8 };
+        var provenSmall = new LocalModel("qwen3:4b", ["completion", "tools"]) { Bytes = 3 };
+        var untried = new LocalModel("mistral:7b", ["completion", "tools"]);
+        var noTools = new LocalModel("chat:3b", ["completion"]);
+        var remote = new LocalModel("big:70b", ["completion", "tools"], Source: "pc-2");
+        var record = new Dictionary<string, (int, int)> { ["gemma4:12b"] = (4, 1), ["qwen3:4b"] = (4, 1), ["chat:3b"] = (9, 0), ["pc-2::big:70b"] = (9, 0), ["mistral:7b"] = (0, 0) };
+        LocalModel[] Keep(FailureKind kind, int used = 0, bool on = true, double minutes = 10, params LocalModel[] left) =>
+            LocalFirstRecovery.Keep(kind, left.Length > 0 ? left : [proven, provenSmall, untried, noTools, remote], failed, used, on, TimeSpan.FromMinutes(minutes), m => record.GetValueOrDefault(m.Id));
+        Check(Keep(FailureKind.FalseClaim) is [{ Name: "qwen3:4b" }], "SCRIPTED: after a false claim, one other local tool model with verified runs gets the next try (best record, then smallest)");
+        Check(Keep(FailureKind.Stalled, used: 1).Length == 0, "SCRIPTED: local-first switches at most once; the next failure goes to the paid route");
+        Check(Keep(FailureKind.MissingTool, on: false).Length == 0, "SCRIPTED: with LocalFirstRecovery off, the paid route takes it at once (the old behaviour)");
+        Check(Keep(FailureKind.FalseClaim, minutes: 1).Length == 0, "SCRIPTED: no local retry when under two minutes of the run are left");
+        Check(Keep(FailureKind.FalseClaim, left: [untried, noTools, remote]).Length == 0, "SCRIPTED: an untried, tool-less or other-PC model is never guessed at");
+        Check(Keep(FailureKind.PermissionDenied).Length == 0 && Keep(FailureKind.Network).Length == 0 && Keep(FailureKind.UsageLimit).Length == 0,
+            "SCRIPTED: permission, network and plan-limit failures never trigger a local model swap");
+        Check(new Settings().LocalFirstRecovery, "Local-first recovery is on by default and can be turned off in settings");
+    }
+
     public static async Task RunAsync()
     {
-        var same = await Play(["A", "A", "A", "A", "A", "A", "A", "A"], (_, _) => "Clicked. Page: same");
+        LocalFirst();
+        var same =await Play(["A", "A", "A", "A", "A", "A", "A", "A"], (_, _) => "Clicked. Page: same");
         Check(same.Ran.Count == 2 && same.End.StartsWith("Stalled"), $"SCRIPTED: two identical clicks without progress are the limit; the third does not run and the run ends as stalled, not completed ({same.End})");
         var turns = await Play(["A", "B", "A", "B", "A", "B", "A", "B", "A", "B", "A", "B"], (key, _) => "Clicked " + key);
         Check(string.Concat(turns.Ran) == "ABAB" && turns.End.StartsWith("Stalled"), "SCRIPTED: A-B-A-B without progress is caught before another A runs: " + string.Concat(turns.Ran) + " / " + turns.End);

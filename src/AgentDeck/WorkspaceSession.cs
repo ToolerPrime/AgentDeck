@@ -214,6 +214,7 @@ internal static class LocalWorkspace
     {
         var session = WorkspaceSession.Current.Value ?? throw new InvalidOperationException("No active workspace tool session.");
         chat ??= LocalInference.ChatFor(model);
+        await CapabilityProbe.EnsureToolsAsync(model, chat, ct); // opt-in: a build that cannot really call tools stops before any side effect
         var tools = DeckTools.Definitions(session.Allowed).OfType<JsonObject>().Select(tool => (object)new JsonObject
         {
             ["type"] = "function", ["function"] = new JsonObject { ["name"] = tool["name"]?.DeepClone(), ["description"] = tool["description"]?.DeepClone(), ["parameters"] = tool["inputSchema"]?.DeepClone() }

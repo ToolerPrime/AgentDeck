@@ -714,6 +714,7 @@ public partial class MainWindow
                     var error = ex;
                     var retried = 0;
                     var tries = 1; // the first try already failed
+                    var localSwitches = 0; // LocalFirstRecovery: one other verified local model at most
                     bool Retryable(Exception again) => session.Calls == 0 && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop;
                     for (var attempt = 0; ; attempt++)
                     {
@@ -734,7 +735,16 @@ public partial class MainWindow
                         // A full GPU or a dead local service fails every model on it: go straight to Codex or Claude instead of spending the tries.
                         var localDown = kind is FailureKind.OutOfMemory or FailureKind.Network && failed?.Source == "local";
                         if (kind == FailureKind.OutOfMemory) remaining = remaining with { Models = remaining.Models.Where(m => failed is null || m.Source != failed.Source || m.Bytes < failed.Bytes).ToArray() };
-                        if ((localDown || kind is FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled) && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
+                        var paidOn = remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused;
+                        if (localDown && paidOn) remaining = remaining with { Models = [] };
+                        else if (kind is FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled && paidOn)
+                        {
+                            // Local first: one other local model with verified successes for this kind of task, then the paid route.
+                            var keep = LocalFirstRecovery.Keep(kind, remaining.Models, failed, localSwitches, settings.LocalFirstRecovery, RunLimit(false, needs) - runClock.Elapsed,
+                                m => RouteStats.Current.Count(RouteStats.Key(Agent.Ollama, m), needs.Primary, DateTimeOffset.Now));
+                            remaining = keep.Length > 0 ? remaining with { Models = keep, Codex = false, Claude = false, Gemini = false, Grok = false } : remaining with { Models = [] };
+                            if (keep.Length > 0) { localSwitches++; routeTrace.Ok($"Local first: {keep[0].Label} has verified {needs.Primary} runs on this PC, so it tries before a paid route"); }
+                        }
                         CapabilityRoute? fallback;
                         try { fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now); }
                         catch (InvalidOperationException) when (attempt > 0 || remaining.Models.Length == 0) { fallback = null; }

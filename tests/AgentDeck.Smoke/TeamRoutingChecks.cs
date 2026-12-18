@@ -41,7 +41,7 @@ internal static class TeamRoutingChecks
                 await CodePersonaAsync(window, folder, sent);
                 Drops(window);
                 LocalText(window);
-            }, new Settings(CodexPaused: false, ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true, UpdateNotify: false));
+            }, new Settings(CodexPaused: false, ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true, UpdateNotify: false, AutoSkills: false)); // skills installed on this PC must not change what the checks measure
         }
         finally { Coordinator.Transport = null; }
     }

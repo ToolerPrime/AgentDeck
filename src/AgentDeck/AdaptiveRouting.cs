@@ -69,6 +69,28 @@ internal static class RouteFailure
     };
 }
 
+/// <summary>
+/// Which local models may still take a task after a local model acted wrongly (answered without acting, lacked a tool, went in circles)
+/// while a paid route is on. Losing one local model is no proof another cannot do it, but guessing is costly, so the rule is narrow:
+/// at most one switch, only to a different tool-capable local model that has verified successes for this kind of task on this PC,
+/// only with time left, and only when the setting is on. Anything else leaves no local model, so the paid route takes the task next.
+/// Failures a model cannot fix (permission, cancellation, unknown) never get here: RouteFailure.Next stops them.
+/// </summary>
+internal static class LocalFirstRecovery
+{
+    public static readonly TimeSpan MinimumLeft = TimeSpan.FromMinutes(2);
+
+    public static LocalModel[] Keep(FailureKind kind, IEnumerable<LocalModel> remaining, LocalModel? failed, int localSwitchesUsed, bool enabled, TimeSpan left,
+        Func<LocalModel, (int Completed, int Failed)> record)
+    {
+        if (!enabled || localSwitchesUsed > 0 || left < MinimumLeft || kind is not (FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled)) return [];
+        return remaining.Where(m => m.Source == "local" && m.Id != failed?.Id && m.Capabilities.Contains("tools"))
+            .Select(m => (Model: m, Record: record(m))).Where(c => c.Record.Completed > 0 && c.Record.Completed >= c.Record.Failed)
+            .OrderByDescending(c => RouteStats.Score(c.Record.Completed, c.Record.Failed, 2)).ThenBy(c => c.Model.Bytes)
+            .Take(1).Select(c => c.Model).ToArray();
+    }
+}
+
 /// <summary>One finished attempt. Verified means tools really ran or AgentDeck checked the result itself; a plain text answer is unverified.</summary>
 internal sealed record RouteOutcome(DateTimeOffset At, string Executor, string Capability, bool Completed, bool Verified, FailureKind Failure, double Seconds, int? Tokens);
 

@@ -339,11 +339,12 @@ internal static class ReleaseBrowserChecks
     }
 
     /// <summary>One real local model on the release page, through the app's own loop. Reports what happened; a model's mistake is a result, not a test failure.</summary>
-    public static async Task LiveModelAsync(string name, bool assertNothing = true)
+    public static async Task<LiveBench.Case?> LiveModelAsync(string name, bool assertNothing = true)
     {
+        LiveBench.Case? outcome = null;
         var models = await LocalInference.DiscoverAsync(CancellationToken.None);
         var found = models.FirstOrDefault(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ?? models.FirstOrDefault(m => m.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
-        if (found is null) { Console.WriteLine($"SKIP: no local model matches {name}."); return; }
+        if (found is null) { Console.WriteLine($"SKIP: no local model matches {name}."); return null; }
         var folder = Fresh();
         var downloads = Path.Combine(folder, "downloads");
         using var site = new ReleaseFixture();
@@ -369,8 +370,13 @@ internal static class ReleaseBrowserChecks
                 Console.WriteLine($"LIVE RESULT: {(right ? "RIGHT FILE, VERIFIED" : session.Downloads.Length > 0 ? "WRONG FILE" : "NO FILE")} · {clock.Elapsed.TotalSeconds:0} s · {session.Calls} tool calls, {session.SuccessfulCalls} ok · tokens in {result?.InputTokens} out {result?.OutputTokens} · file requests {site.Count("/blob/7f3a")} right, {site.Count("/blob/dead") + site.Count("/blob/arm")} wrong");
                 Console.WriteLine("LIVE FIRST FAILURE: " + (log.FirstOrDefault(l => l.Contains("=> Error") || l.Contains("=> No file yet")) ?? "none"));
                 Console.WriteLine("LIVE END: " + end);
+                outcome = new LiveBench.Case("release-download", found.Name, LiveBench.Runtime(found), LiveBench.Quant(found), found.Bytes, found.ContextTokens,
+                    right ? "right" : session.Downloads.Length > 0 ? "wrong" : "none", clock.Elapsed.TotalSeconds, session.Calls, session.SuccessfulCalls,
+                    result?.InputTokens, result?.OutputTokens, session.Downloads.FirstOrDefault()?.Sha256, site.Count("/blob/7f3a"), site.Count("/blob/dead") + site.Count("/blob/arm"),
+                    log.FirstOrDefault(l => l.Contains("=> Error") || l.Contains("=> No file yet")), end);
             }, Quiet, show: true, limit: TimeSpan.FromMinutes(9));
         }
         finally { MainWindow.TestDownloads = null; }
+        return outcome;
     }
 }
