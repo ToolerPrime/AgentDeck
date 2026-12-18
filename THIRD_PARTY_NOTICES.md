@@ -22,6 +22,14 @@ Licenses read from each package's nuspec in the local NuGet cache on 2026-12-11;
 | Whisper.net | 1.9.1 | MIT |
 | Whisper.net.Runtime | 1.9.1 | MIT |
 
+Test-only, not shipped with the app: `src/AgentDeck.Playwright` is referenced only by `tests/AgentDeck.Smoke` and runs only with `AGENTDECK_PLAYWRIGHT=1`.
+
+| Package | Version | License |
+|---|---|---|
+| Microsoft.Playwright | 1.66.1 | MIT (uses the installed Edge channel; `playwright install` is never run, so no browser is downloaded) |
+| System.ComponentModel.Annotations (transitive, via Playwright) | 5.0.0 | MIT |
+| Microsoft.Bcl.AsyncInterfaces (transitive, via Playwright) | 6.0.0 | MIT |
+
 ## Bundled files
 
 | File | Origin | License |
@@ -64,7 +72,7 @@ License files read through the GitHub API on 2026-12-18 at the default-branch co
 
 | Project | Commit checked | License file | Status |
 |---|---|---|---|
-| microsoft/playwright-dotnet | `55e00c0c7745` | MIT | Optional executor (see Playwright row above when merged); browsers not downloaded, uses installed Edge |
+| microsoft/playwright-dotnet | `55e00c0c7745` | MIT | Test-only executor (package row above); browsers not downloaded, uses installed Edge |
 | microsoft/playwright-mcp | `8725bb0ab679` | Apache-2.0 | Reference only, not used |
 | FlaUI/FlaUI | `fd7cc64ab019` | MIT (`LICENSE.txt`) | Patterns only, re-implemented on existing UIA code; no package |
 | microsoft/UFO | `eae3c0a8d168` | MIT | Reference only |
