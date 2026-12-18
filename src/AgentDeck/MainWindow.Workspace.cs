@@ -470,6 +470,20 @@ public partial class MainWindow
                 task?.RecordDownload(saved); // completed in WebView2, hashed on disk
                 return saved;
             }
+            case "web_search":
+            {
+                if (WebSearch.Instance(settings.SearxngUrl) is not { } instance) return "Error: no SearXNG instance is set up. Use browser_open to search instead.";
+                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+                try { return await JevScreenAsync(name, WebSearch.Describe(await WebSearch.SearchAsync(http, instance, Arg("query"), args["language"]?.ToString(), args["time_range"]?.ToString(), Num("max_results", 8, 20), ct)), ct); }
+                catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+                { return "Error: search failed: " + TextSafety.Clean(ex.Message); }
+            }
+            case "web_read":
+            {
+                try { return await JevScreenAsync(name, WebSearch.Describe(await WebSearch.ReadAsync(Arg("url"), ct)), ct); }
+                catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or InvalidOperationException or TaskCanceledException && !ct.IsCancellationRequested)
+                { return "Error: " + TextSafety.Clean(ex.Message) + " Use browser_open for pages that need scripts or a sign-in."; }
+            }
             case "browser_read":
             {
                 var web = await AgentBrowser();

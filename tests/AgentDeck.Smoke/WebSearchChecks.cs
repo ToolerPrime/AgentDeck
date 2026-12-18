@@ -20,6 +20,21 @@ internal static class WebSearchChecks
             new[] { "8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "172.32.0.1", "100.128.0.1" }.All(a => !WebSearch.NotPublic(IPAddress.Parse(a))),
             "loopback, LAN, link-local, Tailscale (CGNAT) and multicast addresses count as not public; public ones do");
 
+        var browse = TaskNeeds.Analyze("find the latest 7zip release notes on the web", null, false);
+        var before = WebSearch.Configured;
+        try
+        {
+            WebSearch.Configured = () => null;
+            var off = WorkspaceSession.Names(browse, null);
+            WebSearch.Configured = () => "http://127.0.0.1:8888";
+            var on = WorkspaceSession.Names(browse, null);
+            Check(browse.Browser && off.Contains("web_read") && !off.Contains("web_search") && on.Contains("web_search"),
+                "web_read is offered with the browser tools; web_search only once the user set an instance");
+            Check(DeckTools.IsReadOnly("web_search") && DeckTools.IsReadOnly("web_read") && DeckTools.Definitions(["web_search", "web_read"]).Count == 2,
+                "both tools are in the catalog and marked read-only");
+        }
+        finally { WebSearch.Configured = before; }
+
         var port = FreePort();
         var root = $"http://127.0.0.1:{port}/";
         using var server = new HttpListener();

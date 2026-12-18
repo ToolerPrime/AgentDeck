@@ -20,6 +20,9 @@ internal sealed record PageText(string Url, string Title, string Text, string[] 
 /// </summary>
 internal static class WebSearch
 {
+    /// <summary>The user's SearXNG setting, read when tools are offered. Set by the window; null in tests and headless use.</summary>
+    internal static Func<string?> Configured { get; set; } = () => null;
+
     private const int MaxBytes = 2_000_000, MaxText = 20000, MaxLinks = 50, MaxRedirects = 5;
 
     /// <summary>The configured instance, or null when unset or not a plain http(s) address.</summary>

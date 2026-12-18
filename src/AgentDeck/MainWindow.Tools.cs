@@ -96,6 +96,8 @@ public partial class MainWindow
         {
             "browser_open" => host is null ? "Searching the web" : host.EndsWith("google.com") || host.EndsWith("bing.com") ? "Searching the web" : "Opening " + host,
             "browser_read" => "Reading the page",
+            "web_search" => "Searching the web",
+            "web_read" => host is null ? "Reading a page" : "Reading " + host,
             "browser_run_js" => "Working on the page",
             "browser_elements" => "Looking at the page's buttons",
             "browser_click" => "Clicking on the page",
