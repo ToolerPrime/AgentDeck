@@ -106,7 +106,9 @@ internal static class JarvisChecks
         Require(QuickReplies.Answer("Hey Jarvis, how are you?", noon) is { } fine && fine.Length > 0 && QuickReplies.Answer("what time is it", noon) == "It's 12:05 PM, sir."
             && QuickReplies.Answer("search my gmail for the Patel contract", noon) is null && QuickReplies.Answer("how are you handling the deploy", noon) is null,
             "Small talk is answered instantly; real tasks still go to a model");
-        Require(QuickReplies.Ack("search my gmail for invoices").Contains("mail", StringComparison.OrdinalIgnoreCase) || QuickReplies.Ack("search my gmail for invoices").Contains("inbox", StringComparison.OrdinalIgnoreCase),
+        // Every line Ack can pick for a mail request talks about mail; two random picks with different words flaked 2 runs in 3.
+        Require(Enumerable.Range(0, 200).Select(_ => QuickReplies.Ack("search my gmail for invoices"))
+                .All(line => new[] { "mail", "inbox", "messages" }.Any(w => line.Contains(w, StringComparison.OrdinalIgnoreCase))),
             "The quick line matches what you asked for");
         Require(MainWindow.ConnectGitPhrase().IsMatch("connect to git") && MainWindow.ConnectGitPhrase().IsMatch("Connect this chat to GitHub.") && MainWindow.ConnectGitPhrase().IsMatch("link my repo to github")
             && !MainWindow.ConnectGitPhrase().IsMatch("connect to git and push the fix"), "\"connect to git\" in chat connects without a model; longer tasks still run");
