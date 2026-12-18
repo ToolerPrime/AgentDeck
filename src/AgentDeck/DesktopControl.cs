@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Interop;
@@ -18,8 +19,19 @@ namespace AgentDeck;
 internal static class DesktopControl
 {
     internal sealed record WindowInfo(long Handle, string Title, string App, int Pid, Int32Rect Bounds);
-    /// <summary>Where the last screenshot came from: its screen origin and how much it was shrunk, so its pixels map back to the screen.</summary>
-    internal sealed record Frame(int Left, int Top, double Scale, long Window);
+    /// <summary>
+    /// Who a window is: its handle, the process that owns it and when that process started, its bounds and DPI. A window that moved, was resized,
+    /// changed DPI, closed, or whose handle now belongs to another process is a different target, and input meant for the old one is refused.
+    /// </summary>
+    internal sealed record Target(long Handle, int Pid, DateTime Started, Int32Rect Bounds, uint Dpi);
+    /// <summary>A control listed by computer_elements, by its UI Automation RuntimeId. Valid only in the window and frame that listed it.</summary>
+    internal sealed record ElementRef(int Number, int[] RuntimeId, string Name, string Type, bool Password);
+    /// <summary>
+    /// Where the last screenshot came from: its screen origin and how much it was shrunk, so its pixels map back to the screen. Id is the frame's
+    /// generation (each capture gets a new one), Width and Height its size in pixels, Target the window it showed (null for the whole screen).
+    /// </summary>
+    internal sealed record Frame(int Left, int Top, double Scale, long Window, int Width = 0, int Height = 0, long Id = 0, Target? Target = null, ElementRef[]? Elements = null);
+    private static long frames;
 
     internal const int MaxSide = 1568; // vision models read up to about this many pixels on the long side
 
@@ -95,7 +107,7 @@ internal static class DesktopControl
             var path = System.IO.Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(source));
             using (var file = File.Create(path)) encoder.Save(file);
-            return (path, new Frame(left, top, scale, window), source.PixelWidth, source.PixelHeight);
+            return (path, new Frame(left, top, scale, window, source.PixelWidth, source.PixelHeight, Interlocked.Increment(ref frames), window == 0 ? null : Identify(window)), source.PixelWidth, source.PixelHeight);
         }
         finally { DeleteObject(bitmap); DeleteDC(memory); ReleaseDC(0, screen); }
     }
@@ -103,10 +115,35 @@ internal static class DesktopControl
     /// <summary>A screenshot pixel back to a real screen point.</summary>
     internal static (int X, int Y) ToScreen(Frame frame, double x, double y) => (frame.Left + (int)Math.Round(x / frame.Scale), frame.Top + (int)Math.Round(y / frame.Scale));
     internal static (int X, int Y) ToShot(Frame frame, int x, int y) => ((int)Math.Round((x - frame.Left) * frame.Scale), (int)Math.Round((y - frame.Top) * frame.Scale));
+    /// <summary>True when a screenshot pixel is inside the frame. A point off the picture was never seen, so it is never clicked.</summary>
+    internal static bool InFrame(Frame frame, double x, double y) => x >= 0 && y >= 0 && x < frame.Width && y < frame.Height;
+
+    /// <summary>Who this window is now, or null when it is gone or belongs to AgentDeck itself.</summary>
+    internal static Target? Identify(long handle)
+    {
+        var h = (nint)handle;
+        if (h == 0 || !IsWindow(h)) return null;
+        GetWindowThreadProcessId(h, out var pid);
+        if (pid == 0 || pid == Environment.ProcessId || !GetWindowRect(h, out var r)) return null;
+        DateTime started;
+        try { using var p = Process.GetProcessById((int)pid); started = p.StartTime.ToUniversalTime(); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { started = DateTime.MinValue; }
+        return new(handle, (int)pid, started, new Int32Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top), GetDpiForWindow(h));
+    }
+
+    /// <summary>The foreground window. Replaceable so tests can switch "the window in front" without taking the person's focus.</summary>
+    internal static Func<nint> ForegroundWindow { get; set; } = GetForegroundWindow;
+    private static long Root(nint h) => h == 0 ? 0 : GetAncestor(h, 2 /* GA_ROOT */);
+    private static long RootAt((int X, int Y) p) => Root(WindowFromPoint(new POINT { X = p.X, Y = p.Y }));
+    private static bool Own(long h) { if (h == 0) return false; GetWindowThreadProcessId((nint)h, out var pid); return pid == Environment.ProcessId; }
 
     /// <summary>Named controls a window exposes through UI Automation, with their centers in the frame's pixels. Read off the UI thread.</summary>
-    internal static string Elements(long window, Frame frame, int max = 150)
+    internal static string Elements(long window, Frame frame, int max = 150) => ElementList(window, frame, max).Text;
+
+    /// <summary>The same list with a number per control, so an action can name the control (its RuntimeId) instead of a pixel.</summary>
+    internal static (string Text, ElementRef[] Refs) ElementList(long window, Frame frame, int max = 150)
     {
+        var refs = new List<ElementRef>();
         var root = AutomationElement.FromHandle((nint)window);
         var interesting = new OrCondition(
             new PropertyCondition(AutomationElement.IsInvokePatternAvailableProperty, true),
@@ -127,12 +164,182 @@ internal static class DesktopControl
                 var name = (c.Name ?? "").Replace('\n', ' ').Trim();
                 if (name.Length > 80) name = name[..80] + "…";
                 var type = c.ControlType.ProgrammaticName.Replace("ControlType.", "");
+                var number = refs.Count + 1;
+                refs.Add(new(number, e.GetRuntimeId(), name, type, c.IsPassword));
                 // A password box's value is never read.
-                lines.Add($"{type} \"{name}\" at ({x}, {y}){(c.IsPassword ? " [password field]" : "")}{(c.IsEnabled ? "" : " [disabled]")}");
+                lines.Add($"[{number}] {type} \"{name}\" at ({x}, {y}){(c.IsPassword ? " [password field]" : "")}{(c.IsEnabled ? "" : " [disabled]")}");
             }
             catch (ElementNotAvailableException) { }
         }
-        return lines.Count == 0 ? "This window exposes no named controls; use the screenshot to find where to click." : string.Join("\n", lines);
+        return (lines.Count == 0 ? "This window exposes no named controls; use the screenshot to find where to click." : string.Join("\n", lines), [.. refs]);
+    }
+
+    private const string OwnText = "Error: that point or the focused window is AgentDeck itself, which agents cannot control. Focus another app first.";
+    private const string ChangedText = "Error: the window changed since the screenshot (it moved, was resized, closed or replaced). Nothing was sent. Take a new screenshot.";
+
+    /// <summary>
+    /// computer_action. The target is identified (handle, process and start time, bounds, DPI) when the action is prepared, before the app
+    /// approval card, and checked again right before any input: the same window, the same frame, still in front for keys, not covered at a
+    /// click point, never AgentDeck. A control named by its computer_elements number is driven through UI Automation (Invoke, Toggle,
+    /// SelectionItem, Value) when it supports that, which needs no mouse, no keyboard and no focus; anything else falls back to real input.
+    /// One task at a time holds the desktop (DesktopLease). approveApp returns null to go ahead or the refusal to report.
+    /// </summary>
+    internal static async Task<string> ActAsync(WorkspaceSession scope, JsonObject args, Func<string, Task<string?>> approveApp)
+    {
+        var action = args["action"]?.GetValue<string>() ?? "";
+        double Num(string key) => args[key]?.GetValue<double>() ?? throw new ArgumentException($"{key} is required for this action.");
+        if (action is not ("focus" or "click" or "double_click" or "right_click" or "move" or "drag" or "scroll" or "type" or "key" or "set_value")) return $"Error: unknown action {action}.";
+        if (Stopped(scope)) return StoppedText;
+        if (DesktopLease.Enter(scope) is { } busy) return busy;
+        var keyboard = action is "type" or "key";
+        var frame = scope.Frame;
+        if (args["frame"] is JsonValue asked && asked.GetValue<long>() != frame?.Id) return "Error: that frame is not the latest one. Use the frame from your last computer_screenshot or computer_elements.";
+        var before = ForegroundWindow();
+        Target? target;
+        ElementRef? element = null;
+        (int X, int Y) point = default, end = default;
+        if (action == "focus")
+        {
+            target = Identify(args["window"]?.GetValue<long>() ?? 0);
+            if (target is null || Windows().All(w => w.Handle != target.Handle)) return "Error: no such window, or it is AgentDeck itself. Call computer_windows again.";
+        }
+        else if (keyboard) target = Identify(Root(before));
+        else
+        {
+            if (frame is null) return "Error: take a computer_screenshot first; x,y are in its pixels.";
+            if (frame.Target is { } shown && Identify(shown.Handle) != shown) return ChangedText;
+            if (args["element"] is JsonValue number)
+            {
+                var n = number.GetValue<int>();
+                element = frame.Elements?.FirstOrDefault(e => e.Number == n);
+                if (element is null) return $"Error: no control {n} in the latest computer_elements list. Call computer_elements again.";
+                if (action is not ("click" or "set_value")) return "Error: a control number works with click and set_value; use x,y for other actions.";
+                target = frame.Target;
+            }
+            else
+            {
+                if (action == "set_value") return "Error: set_value needs a control number from computer_elements.";
+                var (x, y) = (Num("x"), Num("y"));
+                if (!InFrame(frame, x, y)) return $"Error: ({x}, {y}) is outside the latest screenshot ({frame.Width}x{frame.Height}). Use pixels from that picture.";
+                point = ToScreen(frame, x, y);
+                target = Identify(RootAt(point));
+                if (target is not null && frame.Target is { } window && window.Handle != target.Handle) return "Error: another window covers that point now, not the window in the screenshot. Nothing was sent. Take a new screenshot.";
+                if (action == "drag")
+                {
+                    var (x2, y2) = (Num("x2"), Num("y2"));
+                    if (!InFrame(frame, x2, y2)) return $"Error: ({x2}, {y2}) is outside the latest screenshot ({frame.Width}x{frame.Height}).";
+                    end = ToScreen(frame, x2, y2);
+                    if (Identify(RootAt(end)) is not { } drop) return "Error: cannot drag onto AgentDeck.";
+                    if (drop.Handle != target?.Handle && await approveApp(AppName(drop.Pid)) is { } no) return no;
+                }
+            }
+        }
+        if (target is null) return OwnText;
+        if (await approveApp(AppName(target.Pid)) is { } refused) return refused;
+
+        // Immediately before input: nothing about the target may have changed while the approval card waited.
+        if (Stopped(scope)) return StoppedText;
+        if (!ReferenceEquals(scope.Frame, frame) && action != "focus" && !keyboard) return "Error: a newer screenshot replaced the one this action was planned on. Nothing was sent.";
+        if (Identify(target.Handle) != target) return ChangedText;
+        var app = AppName(target.Pid);
+        if (element is not null)
+        {
+            var (done, how, center) = await Task.Run(() => UsePattern(target, element, action, args["text"]?.GetValue<string>()));
+            if (!done) return how;
+            if (how.Length > 0) return how;
+            point = center; // no pattern for this control: click its current center with the mouse, under the same checks as any click
+        }
+        if (action != "focus")
+        {
+            var now = ForegroundWindow();
+            if (Own(Root(now)))
+            {
+                // The person clicked AgentDeck's approval card, so AgentDeck is in front. Put the approved app back; never act on AgentDeck.
+                Focus(target.Handle);
+                for (var i = 0; i < 20 && Root(now = ForegroundWindow()) != target.Handle; i++) await Task.Delay(50);
+            }
+            else if (Root(now) != Root(before) && Root(now) != target.Handle)
+                return "Error: the person switched to another window while this action waited, so nothing was sent. Ask before continuing.";
+            if (Identify(target.Handle) != target) return ChangedText;
+            if (keyboard && Root(ForegroundWindow()) != target.Handle) return $"Error: {app} is no longer in front, so keys would go to another window. Nothing was sent.";
+            if (!keyboard && RootAt(point) != target.Handle) return "Error: another window covers that point now. Nothing was clicked.";
+            if (action == "drag" && Identify(RootAt(end)) is null) return "Error: cannot drag onto AgentDeck.";
+            if (keyboard && await Task.Run(() => KeyboardRefusal(target, action, args["keys"]?.GetValue<string>())) is { } field) return field;
+        }
+        switch (action)
+        {
+            case "focus": Focus(target.Handle); break;
+            case "click": Click(point.X, point.Y); break;
+            case "double_click": Click(point.X, point.Y, count: 2); break;
+            case "right_click": Click(point.X, point.Y, "right"); break;
+            case "move": Move(point.X, point.Y); break;
+            case "scroll": Scroll(point.X, point.Y, args["clicks"]?.GetValue<int>() ?? 3); break;
+            case "drag": Drag(point.X, point.Y, end.X, end.Y); break;
+            case "type":
+                var text = args["text"]?.GetValue<string>() ?? "";
+                if (text.Length > 5000) return "Error: type at most 5000 characters at a time.";
+                Type(text);
+                break;
+            case "key": Key(args["keys"]?.GetValue<string>() ?? throw new ArgumentException("keys is required.")); break;
+            default: return "Error: set_value needs a control that takes text.";
+        }
+        return $"Done: {action} in {app}.";
+    }
+
+    private const string StoppedText = "Error: this task was stopped, so nothing was sent.";
+    private static bool Stopped(WorkspaceSession scope) => !scope.Active || scope.Stop.IsCancellationRequested;
+
+    /// <summary>Why keys must not go to the focused control, or null. Keyboard focus must be inside the target, and never in a password field.</summary>
+    private static string? KeyboardRefusal(Target target, string action, string? keys)
+    {
+        try
+        {
+            var focused = AutomationElement.FocusedElement;
+            if (focused is null || focused.Current.ProcessId != target.Pid) return "Error: the keyboard focus is not inside the approved app, so nothing was typed.";
+            if (focused.Current.IsPassword && (action == "type" || keys?.ToLowerInvariant() is not ("tab" or "shift+tab" or "esc" or "escape")))
+                return "Error: the focused field is a password field. Agents never type passwords or codes; ask the person to type it (browser_ask_login for websites).";
+            return null;
+        }
+        catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException) { return "Error: could not tell which control has the keyboard focus, so nothing was typed."; }
+    }
+
+    /// <summary>
+    /// Runs a numbered control's own UI Automation pattern. Done=false refuses with How; Done=true with a message means the pattern did it;
+    /// an empty message means the control has no pattern for this action, and Center is where to click it instead.
+    /// </summary>
+    private static (bool Done, string How, (int X, int Y) Center) UsePattern(Target target, ElementRef element, string action, string? text)
+    {
+        try
+        {
+            var e = AutomationElement.FromHandle((nint)target.Handle).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.RuntimeIdProperty, element.RuntimeId));
+            if (e is null) return (false, $"Error: control {element.Number} is gone from the window. Call computer_elements again.", default);
+            var c = e.Current;
+            if (c.ProcessId != target.Pid) return (false, ChangedText, default);
+            if (!c.IsEnabled) return (false, $"Error: control {element.Number} ({c.Name}) is disabled.", default);
+            if (action == "set_value")
+            {
+                if (c.IsPassword) return (false, "Error: that is a password field. Agents never type passwords or codes; ask the person to type it.", default);
+                if (text is null) return (false, "Error: set_value needs text.", default);
+                if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out var v) || ((ValuePattern)v).Current.IsReadOnly) return (false, $"Error: control {element.Number} does not take text.", default);
+                ((ValuePattern)v).SetValue(text);
+                return (true, $"Done: set the text of {element.Type} \"{element.Name}\" (UI Automation).", default);
+            }
+            string? Run(Action act, string verb) { if (!Task.Run(act).Wait(TimeSpan.FromSeconds(5))) return $"Done: {verb} {element.Type} \"{element.Name}\"; the app is still busy (a dialog may have opened). Take a screenshot."; return $"Done: {verb} {element.Type} \"{element.Name}\" (UI Automation)."; }
+            if (e.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) return (true, Run(((InvokePattern)invoke).Invoke, "pressed")!, default);
+            if (e.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle)) return (true, Run(((TogglePattern)toggle).Toggle, "toggled")!, default);
+            if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var select)) return (true, Run(((SelectionItemPattern)select).Select, "selected")!, default);
+            if (e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand))
+            {
+                var ec = (ExpandCollapsePattern)expand;
+                return (true, Run(ec.Current.ExpandCollapseState == ExpandCollapseState.Collapsed ? ec.Expand : ec.Collapse, "expanded or collapsed")!, default);
+            }
+            var r = c.BoundingRectangle;
+            return (true, "", ((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2)));
+        }
+        catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or ElementNotEnabledException)
+        {
+            return (false, $"Error: control {element.Number} could not be used ({ex.GetType().Name}). Call computer_elements again.", default);
+        }
     }
 
     internal static void Focus(long window)
@@ -231,5 +438,31 @@ internal static class DesktopControl
     [DllImport("gdi32.dll")] private static extern bool BitBlt(nint dest, int x, int y, int w, int h, nint src, int sx, int sy, uint op);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+    [DllImport("user32.dll")] private static extern bool IsWindow(nint h);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint h);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint h, int attribute, out int value, int size);
+}
+
+/// <summary>
+/// One task at a time drives the live desktop: the mouse and keyboard reach whatever is in front, so two tasks would type into each other's
+/// windows. The lease follows the task that last acted and frees itself when that task ends or is stopped. Others get a clear busy error.
+/// </summary>
+internal static class DesktopLease
+{
+    private static readonly object Gate = new();
+    private static WorkspaceSession? holder;
+
+    // ponytail: held until the holding task ends or is stopped; add an idle timeout if a long-running task blocks others for too long.
+    internal static string? Enter(WorkspaceSession session)
+    {
+        lock (Gate)
+        {
+            if (holder is { } other && other != session && other.Active && !other.Stop.IsCancellationRequested)
+                return "Error: another AgentDeck task is using the mouse and keyboard on this PC right now. Wait for it to finish, or tell the person.";
+            holder = session;
+            return null;
+        }
+    }
+
+    internal static bool HeldBy(WorkspaceSession session) { lock (Gate) return holder == session; }
 }
