@@ -61,6 +61,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
         if (args.Contains("--browser-live")) { ReleaseBrowserChecks.Run(); return 0; }
         if (Array.IndexOf(args, "--browser-model") is >= 0 and var live && live + 1 < args.Length) { await ReleaseBrowserChecks.LiveModelAsync(args[live + 1]); return 0; }
+        if (args.Contains("--actions")) { await ActionLedgerChecks.RunAsync(); return 0; }
         if (args.Contains("--recovery")) { await RecoveryChecks.RunAsync(); return 0; }
         if (args.Contains("--providers")) { ProviderChecks.Run(); return 0; }
         if (args.Contains("--assets")) { await AssetChecks.RunAsync(); return 0; }
