@@ -284,6 +284,10 @@ internal static class FeatureChecks
             && StoreCatalog.TagsFor("Remove background from product photos").Contains("Image editing"), "Store items are tagged by what they make");
         Check(StoreCatalog.Packs.Length >= 10 && StoreCatalog.Packs.All(p => p.SkillSearches.Length > 0 && p.Connectors.All(c => StoreCatalog.Create.Any(x => x.Id == c) || Connectors.All.Any(x => x.Id == c))),
             "Every industry pack has skills to find and only connectors AgentDeck knows");
+        var listed = StoreCatalog.Create.Concat(StoreCatalog.Popular).ToArray();
+        Check(StoreCatalog.Popular.Length >= 30 && StoreCatalog.Popular.All(c => c.Official) && listed.All(c => Uri.TryCreate(c.McpUrl, UriKind.Absolute, out var u) && u.Scheme == "https")
+            && listed.Select(c => StoreCatalog.ConnectorId(c)).Distinct().Count() == listed.Length,
+            "The Connectors tab lists official servers with their own https MCP addresses and no Smithery lookup");
 
         var roots = new[] { Path.Combine(folder, "skills-a"), Path.Combine(folder, "skills-b") };
         var skill = new StoreItem("skill", "someone/good-skill", "Good skill", "someone", "", 10, "other", []);

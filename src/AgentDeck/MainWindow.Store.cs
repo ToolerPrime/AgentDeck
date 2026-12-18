@@ -199,7 +199,9 @@ public partial class MainWindow
                 var q = search.Text.Trim();
                 status.Text = items.Length == 0 ? $"Nothing matched \"{q}\". Try a shorter word, like video or slack." : q.Length >= 2 ? $"{items.Length} {tab} match \"{q}\"." : tab == "skills"
                     ? $"Skills are written instructions your agents follow for a kind of job. Top {items.Length} from ClawHub; music, video, 3D, image editing and transcription always get a spot."
-                    : $"Connectors are hosted apps that give your agents new tools; Connect signs you in in your browser. Official creative servers first, then the {items.Length - StoreCatalog.Create.Length} most used on Smithery.";
+                    : period.SelectedItem as string == "Newest"
+                        ? $"Connectors are hosted apps that give your agents new tools; Connect signs you in in your browser. The {items.Length} newest in the official MCP registry; check who publishes one before you connect it."
+                        : $"Connectors are hosted apps that give your agents new tools; Connect signs you in in your browser. Official creative servers first, then {items.Length - StoreCatalog.Create.Length} popular official app servers.";
                 if (tab == "connectors") list.Children.Add(AppsBanner(q));
                 foreach (var item in items) list.Children.Add(Row(item));
             }
@@ -273,7 +275,7 @@ public partial class MainWindow
     /// <summary>One plain line on what adding this does, so people know what they are installing.</summary>
     internal static string Explain(StoreItem item) => item.Kind == "skill"
         ? "Skill: written instructions (and sometimes scripts) your agents follow for this kind of job. Works in Codex, Claude and Hermes chats once installed."
-        : item.McpUrl is not null || item.Id.StartsWith("smithery:")
+        : item.McpUrl is not null
             ? "Connector: a hosted MCP server that gives your agents new tools. Connect signs you in in your browser; nothing runs on this PC."
             : "Connector: gives your agents new tools.";
 

@@ -13,8 +13,8 @@ internal sealed record StoreItem(string Kind, string Id, string Name, string Pub
 /// <summary>An industry or job kit: skills found by search, connectors from the Store, and the role an agent built from it starts with.</summary>
 internal sealed record StorePack(string Name, string Industry, string Blurb, string[] SkillSearches, string[] Connectors, string Role);
 
-// Skills come from ClawHub (public catalog with download counts; Hermes installs from it too), connectors from Smithery
-// (use counts) plus official media servers from the MCP registry, pinned so creative work is always one click away.
+// Skills come from ClawHub (public catalog with download counts; Hermes installs from it too). Connectors are the official
+// media servers pinned first, then popular official app servers, plus the official MCP registry for search and Newest.
 internal static partial class StoreCatalog
 {
     private static readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(25), DefaultRequestHeaders = { { "User-Agent", "AgentDeck" } } };
@@ -121,35 +121,58 @@ internal static partial class StoreCatalog
         return [.. top];
     }
 
-    /// <summary>The most-used connectors (Smithery), with the official creative servers pinned first.</summary>
-    private static (DateTime At, StoreItem[] Rows)? smithery;
+    // Popular official hosted MCP servers, most used first. Smithery's API, the old source, shut down on 2026-10-31.
+    // Each address answered an MCP initialize on 2026-12-17: an OAuth sign-in challenge, or open (Context7, Exa, Hugging Face, DeepWiki, Cloudflare docs).
+    internal static readonly StoreItem[] Popular = Official(
+        ("Notion", "Search, read and write pages and databases.", "https://mcp.notion.com/mcp", "https://www.notion.com"),
+        ("Linear", "Find, create and update issues and projects.", "https://mcp.linear.app/mcp", "https://linear.app"),
+        ("Slack", "Search and send messages in your workspace.", "https://mcp.slack.com/mcp", "https://slack.com"),
+        ("Atlassian", "Jira issues and Confluence pages.", "https://mcp.atlassian.com/v1/mcp", "https://www.atlassian.com"),
+        ("Figma", "Read designs, components and variables.", "https://mcp.figma.com/mcp", "https://www.figma.com"),
+        ("Canva", "Create and edit designs.", "https://mcp.canva.com/mcp", "https://www.canva.com"),
+        ("HubSpot", "Contacts, companies and deals in your CRM.", "https://mcp.hubspot.com/", "https://www.hubspot.com"),
+        ("Stripe", "Customers, payments, invoices and docs.", "https://mcp.stripe.com", "https://stripe.com"),
+        ("Supabase", "Databases, SQL, edge functions and logs.", "https://mcp.supabase.com/mcp", "https://supabase.com"),
+        ("Asana", "Tasks, projects and goals.", "https://mcp.asana.com/v2/mcp", "https://asana.com"),
+        ("monday.com", "Boards, items and updates.", "https://mcp.monday.com/mcp", "https://monday.com"),
+        ("Sentry", "Errors, issues and releases.", "https://mcp.sentry.dev/mcp", "https://sentry.io"),
+        ("Vercel", "Projects, deployments and logs.", "https://mcp.vercel.com", "https://vercel.com"),
+        ("Airtable", "Read and write bases and records.", "https://mcp.airtable.com/mcp", "https://airtable.com"),
+        ("Context7", "Current docs for libraries and frameworks.", "https://mcp.context7.com/mcp", "https://context7.com"),
+        ("Hugging Face", "Search models, datasets and Spaces.", "https://huggingface.co/mcp", "https://huggingface.co"),
+        ("Exa", "Web search built for agents.", "https://mcp.exa.ai/mcp", "https://exa.ai"),
+        ("DeepWiki", "Ask questions about any public GitHub repository.", "https://mcp.deepwiki.com/mcp", "https://deepwiki.com"),
+        ("Cloudflare Docs", "Search Cloudflare's documentation.", "https://docs.mcp.cloudflare.com/mcp", "https://developers.cloudflare.com"),
+        ("PayPal", "Invoices, orders and payments.", "https://mcp.paypal.com/mcp", "https://www.paypal.com"),
+        ("Square", "Payments, catalog, orders and customers.", "https://mcp.squareup.com/mcp", "https://squareup.com"),
+        ("Intercom", "Conversations and contacts.", "https://mcp.intercom.com/mcp", "https://www.intercom.com"),
+        ("Webflow", "Sites, pages and CMS content.", "https://mcp.webflow.com/mcp", "https://webflow.com"),
+        ("Wix", "Sites, stores and bookings.", "https://mcp.wix.com/mcp", "https://www.wix.com"),
+        ("Neon", "Serverless Postgres projects and queries.", "https://mcp.neon.tech/mcp", "https://neon.com"),
+        ("Prisma", "Postgres databases and migrations.", "https://mcp.prisma.io/mcp", "https://www.prisma.io"),
+        ("Netlify", "Sites, deploys and settings.", "https://netlify-mcp.netlify.app/mcp", "https://www.netlify.com"),
+        ("ClickUp", "Tasks, docs and time tracking.", "https://mcp.clickup.com/mcp", "https://clickup.com"),
+        ("Calendly", "Event types, bookings and availability.", "https://mcp.calendly.com", "https://calendly.com"),
+        ("Miro", "Read and add to boards.", "https://mcp.miro.com/", "https://miro.com"),
+        ("Dropbox", "Find, read and share files.", "https://mcp.dropbox.com/mcp", "https://www.dropbox.com"),
+        ("Todoist", "Tasks and projects.", "https://ai.todoist.net/mcp", "https://www.todoist.com"),
+        ("Attio", "CRM records, lists and notes.", "https://mcp.attio.com/mcp", "https://attio.com"),
+        ("Close", "Leads, calls, emails and pipeline.", "https://mcp.close.com/mcp", "https://www.close.com"),
+        ("Granola", "Meeting notes and transcripts.", "https://mcp.granola.ai/mcp", "https://www.granola.ai"),
+        ("Fireflies", "Meeting transcripts and summaries.", "https://api.fireflies.ai/mcp", "https://fireflies.ai"),
+        ("Jam", "Bug reports with logs and replays.", "https://mcp.jam.dev/mcp", "https://jam.dev"),
+        ("Semgrep", "Scan code for security issues.", "https://mcp.semgrep.ai/mcp", "https://semgrep.dev"));
 
-    private static async Task<StoreItem[]> SmitheryTop(CancellationToken ct)
-    {
-        if (smithery is { } cached && DateTime.UtcNow - cached.At < TimeSpan.FromMinutes(15)) return cached.Rows;
-        var rows = new List<StoreItem>();
-        for (var page = 1; page <= 3; page++)
-            rows.AddRange((await Get($"https://registry.smithery.ai/servers?pageSize=100&page={page}", ct)).Get("servers").Items()
-                .Where(s => s.Get("remote").ValueKind == JsonValueKind.True)
-                .Select(s =>
-                {
-                    var name = s.Str("displayName") ?? s.Str("qualifiedName") ?? "";
-                    var about = s.Str("description") ?? "";
-                    return new StoreItem("connector", "smithery:" + s.Str("qualifiedName"), name, s.Get("verified").ValueKind == JsonValueKind.True ? "Verified on Smithery" : "Smithery",
-                        about.Length > 220 ? about[..220] + "…" : about, s.Get("useCount").Long(), "connector", TagsFor(name + " " + about), s.Str("iconUrl"),
-                        Created: DateTimeOffset.TryParse(s.Str("createdAt"), out var at) ? at : default,
-                        Page: "https://smithery.ai/server/" + s.Str("qualifiedName"), Details: about.Length > 220 ? about : null);
-                }));
-        var result = rows.DistinctBy(r => r.Id).ToArray();
-        smithery = (DateTime.UtcNow, result);
-        return result;
-    }
+    // No use counts here (0 shows none); the list order is the ranking.
+    private static StoreItem[] Official(params (string Name, string About, string Url, string Page)[] rows) =>
+        [.. rows.Select(r => new StoreItem("connector", "official:" + r.Name.ToLowerInvariant(), r.Name, r.Name + " (official)", r.About, 0, "connector",
+            TagsFor(r.Name + " " + r.About), null, r.Url, true, Page: r.Page))];
 
-    /// <summary>Hosted servers from the official MCP registry whose name matches; only ones with an https address AgentDeck can connect to.</summary>
-    private static async Task<StoreItem[]> RegistrySearch(string query, CancellationToken ct) =>
-        (await Get($"https://registry.modelcontextprotocol.io/v0.1/servers?search={Uri.EscapeDataString(query)}&limit=40&version=latest", ct)).Get("servers").Items()
-            .Select(e => e.Get("server"))
-            .Select(s => (Server: s, Url: s.Get("remotes").Items().Where(r => r.Str("type") == "streamable-http" && r.Get("headers").ValueKind != JsonValueKind.Array)
+    /// <summary>Hosted servers from the official MCP registry that AgentDeck can connect to: https, streamable HTTP, no required headers.</summary>
+    private static IEnumerable<StoreItem> RegistryRows(JsonElement doc) =>
+        doc.Get("servers").Items()
+            .Select(e => (Server: e.Get("server"), Meta: e.Get("_meta").Get("io.modelcontextprotocol.registry/official")))
+            .Select(x => (x.Server, x.Meta, Url: x.Server.Get("remotes").Items().Where(r => r.Str("type") == "streamable-http" && r.Get("headers").ValueKind != JsonValueKind.Array)
                 .Select(r => r.Str("url")).FirstOrDefault(u => u?.StartsWith("https://") == true && !u.Contains('{'))))
             .Where(x => x.Url is not null)
             .Select(x =>
@@ -158,31 +181,56 @@ internal static partial class StoreCatalog
                 var name = s.Str("title") ?? s.Str("name")!.Split('/')[^1];
                 var about = s.Str("description") ?? "";
                 return new StoreItem("connector", "registry:" + s.Str("name"), name, "MCP registry · " + s.Str("name")!.Split('/')[0], about, 0, "connector", TagsFor(name + " " + about),
-                    s.Get("icons").Items().Select(i => i.Str("src")).FirstOrDefault(u => u?.StartsWith("https://") == true), x.Url, Page: s.Str("websiteUrl"));
-            }).ToArray();
+                    s.Get("icons").Items().Select(i => i.Str("src")).FirstOrDefault(u => u?.StartsWith("https://") == true), x.Url,
+                    Created: DateTimeOffset.TryParse(x.Meta.Str("publishedAt"), out var at) ? at : default, Page: s.Str("websiteUrl"));
+            });
 
-    /// <summary>The most-used connectors (Smithery), with the official creative servers pinned first. A search also looks in the official MCP registry.</summary>
+    private static (DateTime At, StoreItem[] Rows)? newest;
+
+    /// <summary>Connectable servers published to the official MCP registry in the last two weeks, newest first.</summary>
+    private static async Task<StoreItem[]> RegistryNewest(CancellationToken ct)
+    {
+        if (newest is { } cached && DateTime.UtcNow - cached.At < TimeSpan.FromMinutes(15)) return cached.Rows;
+        var since = Uri.EscapeDataString(DateTime.UtcNow.AddDays(-14).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"));
+        var rows = new List<StoreItem>();
+        string? cursor = null;
+        for (var page = 0; page < 3; page++) // the registry pages alphabetically, so read a few pages and sort by date
+        {
+            var doc = await Get($"https://registry.modelcontextprotocol.io/v0.1/servers?limit=100&version=latest&updated_since={since}" + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor)), ct);
+            rows.AddRange(RegistryRows(doc));
+            cursor = doc.Get("metadata").Str("nextCursor");
+            if (cursor is null) break;
+        }
+        var result = rows.DistinctBy(r => r.Id).OrderByDescending(r => r.Created).ToArray();
+        newest = (DateTime.UtcNow, result);
+        return result;
+    }
+
+    /// <summary>Hosted servers from the official MCP registry whose name matches; only ones with an https address AgentDeck can connect to.</summary>
+    private static async Task<StoreItem[]> RegistrySearch(string query, CancellationToken ct) =>
+        [.. RegistryRows(await Get($"https://registry.modelcontextprotocol.io/v0.1/servers?search={Uri.EscapeDataString(query)}&limit=40&version=latest", ct))];
+
+    /// <summary>The official creative servers pinned first, then popular official servers (or the registry's newest). A search also looks in the official MCP registry.</summary>
     internal static async Task<StoreItem[]> ConnectorsAsync(string period, string query, CancellationToken ct, int count = 50)
     {
         var q = query.Trim();
-        IEnumerable<StoreItem> list = await SmitheryTop(ct);
+        IEnumerable<StoreItem> list = Popular;
         if (q.Length >= 2)
         {
             bool Hit(StoreItem r) => (r.Name + " " + r.Summary + " " + r.Id).Contains(q, StringComparison.OrdinalIgnoreCase) || r.Tags.Any(t => t.Equals(q, StringComparison.OrdinalIgnoreCase));
             StoreItem[] more;
             try { more = await RegistrySearch(q, ct); }
-            catch (InvalidOperationException) { more = []; } // registry down: the Smithery matches still show
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException or JsonException) { more = []; } // registry down: the built-in matches still show
             var local = Create.Concat(list.OrderByDescending(r => r.Count)).Where(Hit).ToList();
             return [.. local.Concat(more.Where(m => !local.Any(l => l.Name.Equals(m.Name, StringComparison.OrdinalIgnoreCase)))).Take(count)];
         }
-        list = period == "Newest" ? list.OrderByDescending(r => r.Created) : list.OrderByDescending(r => r.Count);
+        if (period == "Newest") return [.. (await RegistryNewest(ct)).Take(count)];
         return [.. Create.Concat(list.Take(count - Create.Length))];
     }
 
-    /// <summary>The MCP URL for a Smithery connector, read from its registry entry.</summary>
-    internal static async Task<string> McpUrlAsync(StoreItem item, CancellationToken ct) =>
-        item.McpUrl ?? (await Get("https://registry.smithery.ai/servers/" + item.Id["smithery:".Length..], ct)).Str("deploymentUrl")
-        ?? throw new InvalidOperationException($"{item.Name} has no hosted MCP address.");
+    /// <summary>The MCP URL for a Store connector. Every listed connector carries its address.</summary>
+    internal static Task<string> McpUrlAsync(StoreItem item, CancellationToken ct) =>
+        Task.FromResult(item.McpUrl ?? throw new InvalidOperationException($"{item.Name} has no hosted MCP address."));
 
     internal static string ConnectorId(StoreItem item) => new(item.Name.ToLowerInvariant().Where(char.IsAsciiLetterOrDigit).ToArray());
 
