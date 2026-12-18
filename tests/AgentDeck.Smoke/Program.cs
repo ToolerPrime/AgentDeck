@@ -67,6 +67,7 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--browser-model") is >= 0 and var live && live + 1 < args.Length) return await LiveBench.BrowserModelAsync(args, args[live + 1]);
         if (args.Contains("--config")) { ConfigEditChecks.Run(); return 0; }
         if (args.Contains("--websearch")) { await WebSearchChecks.RunAsync(); return 0; }
+        if (args.Contains("--actions")) { await ActionLedgerChecks.RunAsync(); return 0; }
         if (args.Contains("--recovery")) { await RecoveryChecks.RunAsync(); return 0; }
         if (args.Contains("--providers")) { ProviderChecks.Run(); return 0; }
         if (args.Contains("--assets")) { await AssetChecks.RunAsync(); return 0; }

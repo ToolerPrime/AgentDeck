@@ -7,6 +7,8 @@
     <AssemblyName>AgentDeck.Smoke</AssemblyName>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/AgentDeck/AgentDeck.csproj"/></ItemGroup>
+  <!-- Optional Playwright browser backend (test-only; see docs/integration/tooling-browser-actions.md). -->
+  <ItemGroup><ProjectReference Include="../../src/AgentDeck.Playwright/AgentDeck.Playwright.csproj"/></ItemGroup>
   <!-- Built alongside so DelegationChecks can drive the real stdio MCP server. -->
   <ItemGroup><ProjectReference Include="../../src/AgentDeck.Mcp/AgentDeck.Mcp.csproj" ReferenceOutputAssembly="false"/></ItemGroup>
 </Project>

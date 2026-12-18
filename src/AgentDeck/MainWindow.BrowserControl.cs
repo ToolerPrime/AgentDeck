@@ -151,7 +151,7 @@ public partial class MainWindow
 
     // Finds the target (a ref from the last list, a CSS selector, or visible text: exact, then starts with, then whole words, menus last), scrolls it
     // into view, and returns where a real click lands and whether something else (a banner, a dialog) covers that spot.
-    private const string TargetScript = "((ref, q) => {" + DomHelpers + """
+    private static readonly string TargetScript = "((ref, q) => { const submitWords = new RegExp(" + JsonSerializer.Serialize(ActionLedger.SubmitWords) + ", 'i');" + DomHelpers + """
           let el = null;
           // Small models put the ref number in the text field. Refs start at 1000, so a page-number link is not mistaken for one.
           const loose = ref === null && /^\[?(\d{4,9})\]?$/.exec(q.trim());
@@ -187,7 +187,11 @@ public partial class MainWindow
           const inside = (a, b) => { for (let p = a; p; p = ad.up(p)) if (p === b) return true; return false; };
           const covered = hit && !inside(hit, el) && !inside(el, hit) ? (ad.label(hit) || hit.tagName.toLowerCase()).slice(0, 60) : null;
           window.__agentdeckTarget = el;
-          return { x, y, label: ad.kind(el) + ' "' + ad.label(el).slice(0, 60) + '"', covered, password: el.type === 'password' };
+          // A submit: a form's own button, or a button named for an action that changes something. Repeating one could send it twice.
+          const k = ad.kind(el), type = (el.getAttribute('type') || '').toLowerCase();
+          const submit = el.tagName === 'INPUT' ? ['submit', 'image'].includes(el.type) : el.tagName === 'BUTTON' && el.form && !['button', 'reset'].includes(type)
+            || ['button', 'clickable', 'menuitem'].includes(k) && submitWords.test(ad.label(el));
+          return { x, y, label: k + ' "' + ad.label(el).slice(0, 60) + '"', covered, password: el.type === 'password', disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true'), submit: !!submit, print: ad.print(el) };
         })
         """;
 
@@ -197,7 +201,7 @@ public partial class MainWindow
         : v.TryGetValue<double>(out var d) && d == Math.Floor(d) && d is >= 0 and < int.MaxValue ? (int)d
         : v.TryGetValue<string>(out var s) && int.TryParse(s.Trim().Trim('[', ']'), out var p) ? p : null;
 
-    private sealed record Target(double X, double Y, string Label, string? Covered, bool Password);
+    private sealed record Target(double X, double Y, string Label, string? Covered, bool Password, bool Disabled, bool Submit, string Print);
 
     private static async Task<(Target? Target, string? Error)> FindTargetAsync(CoreWebView2 core, int? reference, string? text)
     {
@@ -208,14 +212,19 @@ public partial class MainWindow
         if (root.ValueKind != JsonValueKind.Object) return (null, "Error: the page did not answer. It may still be loading; try again.");
         if (root.TryGetProperty("error", out var error)) return (null, "Error: " + error.GetString());
         return (new Target(root.GetProperty("x").GetDouble(), root.GetProperty("y").GetDouble(), root.GetProperty("label").GetString() ?? "",
-            root.TryGetProperty("covered", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null, root.GetProperty("password").GetBoolean()), null);
+            root.TryGetProperty("covered", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null, root.GetProperty("password").GetBoolean(),
+            root.GetProperty("disabled").GetBoolean(), root.GetProperty("submit").GetBoolean(), root.GetProperty("print").GetString() ?? ""), null);
     }
 
     /// <summary>Clicks like a person: real mouse events at the element's center. If something covers it, the element's own click() runs instead and the reply says what covers it.</summary>
     internal static async Task<(string? Label, string? Error)> TrustedClickAsync(CoreWebView2 core, int? reference, string? text)
     {
         var (target, error) = await FindTargetAsync(core, reference, text);
-        if (target is null) return (null, error);
+        return target is null ? (null, error) : await ClickTargetAsync(core, target, reference);
+    }
+
+    private static async Task<(string? Label, string? Error)> ClickTargetAsync(CoreWebView2 core, Target target, int? reference)
+    {
         if (target.Covered is { } cover)
         {
             await core.ExecuteScriptAsync("window.__agentdeckTarget && window.__agentdeckTarget.click()");
@@ -303,7 +312,7 @@ public partial class MainWindow
     internal async Task<string> BrowserClickAsync(int? reference, string? text, (double X, double Y)? at = null) =>
         await ClickAndSettleAsync(await AgentTabAsync(), reference, text, at);
 
-    /// <summary>Whether an action made the tab load something, and when that finished.</summary>
+    /// <summary>Whether an action made the tab load something, and when that finished. Action is the ledger entry of the click or Enter it watches.</summary>
     private sealed class NavigationWatch : IDisposable
     {
         private readonly CoreWebView2 core;
@@ -311,6 +320,7 @@ public partial class MainWindow
         public bool Started { get; private set; }
         public Task Done => done.Task;
         public bool Pending => Started && !done.Task.IsCompleted;
+        public BrowserAction? Action { get; init; }
         public NavigationWatch(CoreWebView2 core) { this.core = core; core.NavigationStarting += Starting; core.NavigationCompleted += Completed; }
         private void Starting(object? s, CoreWebView2NavigationStartingEventArgs e) => Started = true;
         private void Completed(object? s, CoreWebView2NavigationCompletedEventArgs e) => done.TrySetResult();
@@ -321,6 +331,85 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>What one tab's pages send, through that tab's own DevTools session (no debugging port, no other tab). Each request that can change
+    /// something on a server goes to the action that was given last in this tab, so a click's reply says what the site answered, not only that it was clicked.
+    /// A form or fetch that sends without loading a new page is seen the same as one that does.</summary>
+    private sealed class TabNetwork
+    {
+        private readonly Dictionary<string, BrowserAction> byRequest = [];
+        public BrowserAction? Current { get; set; }
+
+        public static async Task<TabNetwork?> StartAsync(CoreWebView2 core)
+        {
+            var net = new TabNetwork();
+            try
+            {
+                foreach (var (name, handle) in new (string, Action<JsonElement>)[] { ("Network.requestWillBeSent", net.Sending), ("Network.responseReceived", net.Answered), ("Network.loadingFailed", net.Failed) })
+                    core.GetDevToolsProtocolEventReceiver(name).DevToolsProtocolEventReceived += (_, e) =>
+                    {
+                        try { using var doc = JsonDocument.Parse(e.ParameterObjectAsJson); handle(doc.RootElement); } catch (JsonException) { }
+                    };
+                // Small buffers: only methods, addresses and status codes are read, never bodies.
+                await core.CallDevToolsProtocolMethodAsync("Network.enable", """{"maxTotalBufferSize":1048576,"maxResourceBufferSize":65536}""");
+                return net;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { return null; } // the tab was closed
+        }
+
+        private static string Id(JsonElement p) => p.GetProperty("requestId").GetString() ?? "";
+
+        private void Sending(JsonElement p)
+        {
+            if (p.TryGetProperty("redirectResponse", out var moved)) Answer(Id(p), moved.GetProperty("status").GetInt32()); // a POST answered with a redirect was answered
+            if (Current is not { } action || p.TryGetProperty("type", out var type) && type.GetString() is "Ping" or "CSPViolationReport") return; // beacons and reports are not the action
+            var request = p.GetProperty("request");
+            if (action.Sent(Id(p), request.GetProperty("method").GetString() ?? "", request.GetProperty("url").GetString() ?? "")) byRequest.TryAdd(Id(p), action);
+        }
+
+        private void Answered(JsonElement p) => Answer(Id(p), p.GetProperty("response").GetProperty("status").GetInt32());
+        private void Answer(string id, int status) { if (byRequest.TryGetValue(id, out var a)) a.Answered(id, status); }
+
+        private void Failed(JsonElement p)
+        {
+            if (!byRequest.TryGetValue(Id(p), out var a)) return;
+            a.Broke(Id(p), p.TryGetProperty("canceled", out var c) && c.GetBoolean() ? "cancelled by the page" : p.TryGetProperty("errorText", out var t) ? t.GetString() ?? "" : "");
+        }
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BrowserTab, Task<TabNetwork?>> tabNetworks = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, ActionLedger> ledgers = new();
+    private static Task<TabNetwork?> NetworkAsync(BrowserTab tab) => tabNetworks.GetValue(tab, t => TabNetwork.StartAsync(t.Web.CoreWebView2));
+    /// <summary>The page actions of one task (its tool session or browser run), or of the person's own tab when no task asks.</summary>
+    internal static ActionLedger LedgerOf(object owner) => ledgers.GetValue(owner, _ => new ActionLedger());
+
+    /// <summary>Records a click or Enter in the task's ledger, or says why an identical earlier one blocks it. No await between the check and the record,
+    /// so two calls at once cannot both pass.</summary>
+    private static BrowserAction? BeginAction(BrowserTab tab, TabNetwork? net, string key, string what, bool consequential, out string refused)
+    {
+        var ledger = LedgerOf(BrowserUser ?? tab);
+        refused = ledger.Blocking(key) is { } earlier ? ActionLedger.Refusal(earlier) : "";
+        if (refused.Length > 0) return null;
+        var action = ledger.Begin(key, what, consequential);
+        if (net is not null) net.Current = action;
+        return action;
+    }
+
+    /// <summary>Waits for the page to react: a load it started, or requests it sent, up to the settle limit.</summary>
+    private static async Task SettleAsync(NavigationWatch page)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool Busy() => (page.Pending || page.Action?.Open == true) && clock.Elapsed < SettleLimit;
+        await Task.Delay(800);
+        while (Busy()) await Task.Delay(100);
+        await Task.Delay(page.Started ? 0 : 400); // a request a script sends a moment later still belongs to this action
+        while (Busy()) await Task.Delay(100);
+    }
+
+    /// <summary>What the site was sent, for the reply. Empty for a plain click that sent nothing.</summary>
+    private static string Outcome(BrowserAction? action) => action is null ? ""
+        : action.Requests.Length > 0 ? $"; {action.Describe()} (operation {action.Id})"
+        : action.Consequential ? "; no request to the site was seen, so nothing appears to have been sent" : "";
+
     internal static TimeSpan SettleLimit = TimeSpan.FromSeconds(15);
 
     /// <summary>Settles an earlier click or Enter whose page was still loading. Returns what happened to it instead of acting again, or null when there is none.</summary>
@@ -328,36 +417,49 @@ public partial class MainWindow
     {
         if (tab.Unsettled is not { } earlier) return null;
         if (earlier.Page.Pending) await Task.WhenAny(earlier.Page.Done, Task.Delay(SettleLimit));
-        if (earlier.Page.Pending) return $"Error: nothing was done, because the page is still working on {earlier.What}. Doing it again could send it twice. Check with browser_read in a moment.";
+        if (earlier.Page.Pending) return $"Error: nothing was done, because the page is still working on {earlier.What}{Outcome(earlier.Page.Action)}. Doing it again could send it twice. Check with browser_read in a moment.";
         earlier.Page.Dispose();
         tab.Unsettled = null;
-        return $"Nothing new was done: {earlier.What} only finished now.\nPage: {tab.Web.CoreWebView2.DocumentTitle}\n{tab.Web.CoreWebView2.Source}\nLook at the page with browser_read before you act again.";
+        return $"Nothing new was done: {earlier.What} only finished now{Outcome(earlier.Page.Action)}.\nPage: {tab.Web.CoreWebView2.DocumentTitle}\n{tab.Web.CoreWebView2.Source}\nLook at the page with browser_read before you act again.";
     }
 
     private async Task<string> ClickAndSettleAsync(BrowserTab tab, int? reference, string? text, (double X, double Y)? at)
     {
         if (await SettleEarlierAsync(tab) is { } earlier) return earlier;
         var core = tab.Web.CoreWebView2;
+        var spot = at is { } xy && reference is null && string.IsNullOrWhiteSpace(text) ? xy : ((double X, double Y)?)null;
+        Target? target = null;
+        if (spot is null)
+        {
+            (target, var missing) = await FindTargetAsync(core, reference, text);
+            if (target is null) return missing!;
+            if (target.Disabled) return $"Error: {target.Label} is disabled, so it was not clicked. The page may still be working on an earlier action, or something else must be done first. Look with browser_read or browser_elements.";
+        }
+        var net = await NetworkAsync(tab);
+        var what = "the click on " + (target?.Label ?? $"the page at {spot!.Value.X:0},{spot.Value.Y:0}");
+        if (BeginAction(tab, net, ActionLedger.Key(core.Source, target?.Print ?? what), what, target?.Submit == true, out var refused) is not { } action) return refused;
         // A file this click starts would skip the download approval and its checks, so it is stopped. A download still awaited keeps its claim.
         var guard = tab.Watch is null ? tab.Watch = new DownloadWatch { Refuse = true } : null;
-        var page = new NavigationWatch(core);
+        var page = new NavigationWatch(core) { Action = action };
         try
         {
-            var (label, error) = at is { } spot && reference is null && string.IsNullOrWhiteSpace(text) ? await ClickAtAsync(core, spot.X, spot.Y) : await TrustedClickAsync(core, reference, text);
+            string? label, error;
+            try { (label, error) = target is null ? await ClickAtAsync(core, spot!.Value.X, spot.Value.Y) : await ClickTargetAsync(core, target, reference); }
+            finally { action.Acting = false; }
             if (error is not null) return error;
             Log("Agent clicked in the Browser");
-            await Task.Delay(800); // let the page react; a click that navigates gets up to 15 seconds to load
-            if (page.Started) await Task.WhenAny(page.Done, Task.Delay(SettleLimit));
-            else await Task.Delay(400);
+            await SettleAsync(page);
+            Log($"Browser action {action.Id}: {action.Status}"); // never the page or what was sent
             if (guard?.Stopped is { Count: > 0 } files)
                 return $"Error: clicking {label} saves a file ({string.Join(", ", files)}), so it was stopped and nothing was saved. Call browser_download with {(reference is { } r ? "ref " + r : "the same button")} to save and verify it.";
             if (page.Pending)
             {
                 tab.Unsettled = ("the click on " + label, page);
-                return $"Clicked {label}, and the page has not answered yet. It may still go through, so do not click it again. Check with browser_read in a moment.";
+                return $"Clicked {label}, and the page has not answered yet{Outcome(action)}. It may still go through, so do not click it again. Check with browser_read in a moment.";
             }
             core = (OwnTab() ?? tab).Web.CoreWebView2 ?? core; // a click that opened a new tab moved the task there
-            return $"Clicked {label}.\nPage: {core.DocumentTitle}\n{core.Source}\nCall browser_elements to see the page now. If a button should save a file, use browser_download with its ref instead of browser_click.";
+            if (action.Open) return $"Clicked {label}{Outcome(action)}. It may still go through, so do not click it again. Check with browser_read or browser_elements in a moment.\nPage: {core.DocumentTitle}\n{core.Source}";
+            return $"Clicked {label}{Outcome(action)}.\nPage: {core.DocumentTitle}\n{core.Source}\nCall browser_elements to see the page now. If a button should save a file, use browser_download with its ref instead of browser_click.";
         }
         finally
         {
@@ -370,15 +472,33 @@ public partial class MainWindow
     {
         var tab = await AgentTabAsync();
         if (await SettleEarlierAsync(tab) is { } earlier) return earlier;
-        var page = new NavigationWatch(tab.Web.CoreWebView2);
+        var core = tab.Web.CoreWebView2;
+        BrowserAction? action = null;
+        if (submit)
+        {
+            // Enter sends the form. The same text sent again in the same field is the same action; the text itself is only hashed.
+            var (target, missing) = await FindTargetAsync(core, reference, field);
+            if (target is null) return missing!;
+            var net = await NetworkAsync(tab);
+            action = BeginAction(tab, net, ActionLedger.Key(core.Source, target.Print, text), "pressing Enter in " + target.Label, true, out var refused);
+            if (action is null) return refused;
+        }
+        var page = new NavigationWatch(core) { Action = action };
         try
         {
-            var result = await TypeAsync(tab.Web.CoreWebView2, reference, field, text, submit);
-            if (!submit || !page.Started) return result;
-            await Task.WhenAny(page.Done, Task.Delay(SettleLimit));
-            if (!page.Pending) return result.Split('\n')[0] + $"\nPage: {tab.Web.CoreWebView2.DocumentTitle}\n{tab.Web.CoreWebView2.Source}";
-            tab.Unsettled = ("the Enter key", page);
-            return result.Split('\n')[0] + " The page has not answered yet. It may still go through, so do not send it again. Check with browser_read in a moment.";
+            string result;
+            try { result = await TypeAsync(core, reference, field, text, submit); }
+            finally { if (action is not null) action.Acting = false; }
+            if (action is null || result.StartsWith("Error:", StringComparison.Ordinal)) return result;
+            await SettleAsync(page);
+            Log($"Browser action {action.Id}: {action.Status}");
+            var typed = result.Split('\n')[0].TrimEnd('.') + Outcome(action) + ".";
+            if (page.Pending)
+            {
+                tab.Unsettled = ("the Enter key", page);
+                return typed + " The page has not answered yet. It may still go through, so do not send it again. Check with browser_read in a moment.";
+            }
+            return typed + (action.Open ? " It may still go through, so do not send it again. Check with browser_read in a moment." : "") + $"\nPage: {core.DocumentTitle}\n{core.Source}";
         }
         finally { if (tab.Unsettled?.Page != page) page.Dispose(); }
     }
@@ -417,7 +537,7 @@ public partial class MainWindow
             foreach (var type in new[] { "keyDown", "keyUp" })
                 await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", JsonSerializer.Serialize(new { type, key = "Enter", code = "Enter", windowsVirtualKeyCode = 13, nativeVirtualKeyCode = 13, text = type == "keyDown" ? "\r" : "" }));
         Log("Agent typed in the Browser"); // never the text itself
-        await Task.Delay(submit ? 1500 : 200);
+        await Task.Delay(200); // after Enter, BrowserTypeAsync waits for the page and what it sent
         return $"{picked ?? "Typed into "}{target.Label}{(submit ? " and pressed Enter" : "")}.\nPage: {core.DocumentTitle}\n{core.Source}";
     }
 }

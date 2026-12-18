@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Optional browser executor, off by default and not part of the installed app (scripts/install.ps1 publishes src/AgentDeck only).
+       Only the smoke tests reference it. Drives the installed Microsoft Edge (Channel msedge); never runs `playwright install`. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AgentDeck/AgentDeck.csproj" />
+    <PackageReference Include="Microsoft.Playwright" Version="1.66.1" />
+  </ItemGroup>
+</Project>
