@@ -383,7 +383,12 @@ public partial class MainWindow
                 throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
             if (swarm && (SwarmMembers().Length < 2 || images.Length > 0))
                 throw new InvalidOperationException("Swarm needs at least two saved agents (use + under the chat) and text only.");
-            if (autoSwarm && context.Length > 20000) orchestrate = false; // too long to plan: the normal single-agent path takes it
+            if (autoSwarm && context.Length > 20000)
+            {
+                orchestrate = false; // too long to plan: the normal single-agent path takes it
+                if (project.Agents is { Length: > 0 })
+                    routeTrace.Ok("Message over 20,000 characters: too long to split across the team, so one agent takes it. Shorten it to orchestrate with the team.");
+            }
             if (orchestrate)
             {
                 if (images.Length > 0 || context.Length > 20000)

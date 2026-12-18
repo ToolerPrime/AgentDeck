@@ -334,12 +334,12 @@ public partial class MainWindow
     private void ProjectDrop(object sender, DragEventArgs e)
     {
         if (!e.Data.GetDataPresent("agent-id") || e.Data.GetData("agent-id") is not string agentId || ProjectUnder(e) is not { } target) return;
+        if (agentProfiles.FirstOrDefault(a => a.Id == agentId) is not { } who) return; // ignore a drop that does not resolve to a real agent
         var next = (target.Agents ?? []).ToList();
         if (next.Contains(agentId)) return;
         next.Add(agentId);
         SetProjectAgents(target.Id, next.ToArray());
-        if (agentProfiles.FirstOrDefault(a => a.Id == agentId) is { } who)
-            ComposerStatus.Text = $"{who.Name} joined {target.Name}. Talk to the chat and it delegates to its team.";
+        ComposerStatus.Text = $"{who.Name} joined {target.Name}. Talk to the chat and it delegates to its team.";
     }
 
     private static Project? ProjectUnder(DragEventArgs e)
