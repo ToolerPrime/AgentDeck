@@ -19,7 +19,7 @@ internal static class SuiteRunner
     [
         new("", "windows", ["WorkspaceUiChecks", "FeatureChecks", "ChatCopyChecks", "DraftCardChecks", "JarvisChecks", "UltronChecks", "GitHubChecks",
             "CommunicationChecks", "ModelInstallChecks", "ComfyChecks", "ConnectorChecks", "LocalSkillChecks", "SmartChecks", "JevChecks", "GovernorChecks",
-            "MemoryChecks", "CapabilityChecks", "RoutingIntentChecks", "DelegationChecks", "AdaptiveRoutingChecks", "LocalServerChecks", "GeneralWorkspaceChecks",
+            "MemoryChecks", "DocumentChecks", "CapabilityChecks", "RoutingIntentChecks", "DelegationChecks", "AdaptiveRoutingChecks", "LocalServerChecks", "GeneralWorkspaceChecks",
             "HermesChecks", "ComputeChecks", "VaultChecks", "KeyChecks", "BrowserControlChecks", "ObjectiveChecks", "SchedulerChecks", "OrchestrationChecks",
             "LeadershipChecks", "OrchestrationIntentChecks", "RuntimePlanChecks", "AttestationChecks", "LifecycleChecks", "BuildInfoChecks", "ArenaChecks"]),
         new("--routing", "unit", ["GgufRuntimeChecks"]),

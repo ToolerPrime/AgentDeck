@@ -22,11 +22,14 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var document = Has(@"\b(create|make|build|generate|export|convert|give|send|save|turn|put|write|draft|produce|prepare|compile|format)\b.{0,60}\b(spreadsheets?|excel|xlsx|csv|word doc(ument)?s?|word files?|docx|pdfs?|documents?)\b")
             || Has(@"\b(as|into|in|to) an? (pdf|word doc(ument)?|word file|docx|spreadsheet|excel (file|sheet|workbook)|xlsx|csv)\b");
         if (document && !Has(@"\b(code|app|component|repo|script|function|website|frontend|backend|class|module)\b")) edit = false;
-        var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b");
+        var generate = !edit && (Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b")
+            || Has(@"^\s*(please )?(draw|paint|sketch) (me )?(a|an|the|my)\b(?! (conclusion|comparison|distinction|line between|blank))"));
         var browser = Has(@"\b(scrape|browse|look up|look online|search online|find online|google|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
             || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |your |agentdeck'?s? )*(browser|br(?:ow|wo|o)s?w?e?r|site|website)\b")
             // A site named by its address or a well-known name: "open facebook.com", "pull up YouTube".
             || Has(@"\b(open|go to|pull up|bring up|load|visit|navigate to)\b (?:up )?(?:the )?([\w-]+\.(com|org|net|io|ai|dev|gov|edu|co|tv|app|us)\b|(facebook|youtube|reddit|instagram|amazon|netflix|wikipedia|linkedin|tiktok|ebay|twitch|google maps)\b)")
+            // A verb plus a well-known site: "search on ebay for a ps5", "find a drill on amazon".
+            || Has(@"\b(search|shop|buy|order|find|look)\b.{0,40}\bon\b\W{0,3}(www\.)?(amazon|ebay|walmart|target|best ?buy|etsy|youtube|reddit|zillow|redfin|craigslist|google|wikipedia|linkedin|indeed|costco|home depot|lowe'?s|newegg|aliexpress)\b")
             || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
         var explains = Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b");
         // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.
@@ -44,7 +47,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
         var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => text.Contains(c.Name, StringComparison.OrdinalIgnoreCase))
             || Has(@"\b(connect|link|hook up|sign in to|log ?in to)\b.{0,20}\b(my|an?|the|our)\b") || Connectors.ConnectedNames.Any(n => n.Length > 2 && Regex.IsMatch(text, @"\b" + Regex.Escape(n) + @"\b", RegexOptions.IgnoreCase));
-        var desktop = Has(@"\b(remote into|control my (computer|desktop|pc|screen)|use my (computer|desktop|pc)|computer use|on my (screen|desktop|pc)|click.{0,35}desktop|open.{0,35}desktop app|(in|using|open) (the )?(excel|word|powerpoint|outlook|notepad|file explorer|quickbooks|photoshop|paint|teams desktop|calculator|settings app)\b)");
+        var desktop = Has(@"\b(remote into|control my (computer|desktop|pc|screen|mouse)|use my (computer|desktop|pc)|take over my (screen|computer|desktop|pc|mouse)|computer use|on my (screen|desktop|pc)|click.{0,35}desktop|open.{0,35}desktop app|(in|using|open) (the )?(excel|word|powerpoint|outlook|notepad|file explorer|quickbooks|photoshop|paint|teams desktop|calculator|settings app)\b)");
         // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
         if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; download = false; }
         var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
