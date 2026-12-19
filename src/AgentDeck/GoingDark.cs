@@ -97,5 +97,40 @@ internal static partial class GoingDark
         return Process.Start(start);
     }
 
+    // Tor Expert Bundle 16.0.4, Windows x86_64, from dist.torproject.org; SHA-256 from sha256sums-signed-build.txt (2026-12-19).
+    internal static readonly Uri TorBundle = new("https://dist.torproject.org/torbrowser/16.0.4/tor-expert-bundle-windows-x86_64-16.0.4.tar.gz");
+    internal const string TorBundleSha256 = "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9";
+    internal const long TorBundleBytes = 23_887_396;
+
+    /// <summary>Puts tor.exe in dir from the pinned Tor Expert Bundle when it is not there yet. The download is checked against the
+    /// pinned SHA-256 before anything is unpacked. Returns false when it was already there.</summary>
+    internal static async Task<bool> InstallTorAsync(string dir, Action<string>? progress, CancellationToken ct)
+    {
+        if (File.Exists(Path.Combine(dir, "tor", "tor.exe")) || File.Exists(Path.Combine(dir, "tor.exe"))) return false;
+        var download = await NativeTools.DownloadAsync(TorBundle, Path.Combine(dir, "download"), progress, ct, "tor-expert-bundle.tar.gz", TorBundleSha256, expectedBytes: TorBundleBytes, owner: "going-dark");
+        await using (var file = File.OpenRead(download.Path))
+            Unpack(new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress), dir);
+        File.Delete(download.Path);
+        return true;
+    }
+
+    /// <summary>Extracts a tar stream into dir: plain files and folders only, and nothing that would land outside dir.</summary>
+    internal static void Unpack(Stream tar, string dir)
+    {
+        var root = Path.GetFullPath(dir) + Path.DirectorySeparatorChar;
+        using var reader = new System.Formats.Tar.TarReader(tar);
+        while (reader.GetNextEntry() is { } entry)
+        {
+            var target = Path.GetFullPath(Path.Combine(root, entry.Name));
+            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The Tor bundle has a path outside its folder: " + entry.Name);
+            if (entry.EntryType == System.Formats.Tar.TarEntryType.Directory) Directory.CreateDirectory(target);
+            else if (entry.EntryType is System.Formats.Tar.TarEntryType.RegularFile or System.Formats.Tar.TarEntryType.V7RegularFile)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                entry.ExtractToFile(target, overwrite: true);
+            }
+        }
+    }
+
     internal static string DefaultTorDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "tor");
 }

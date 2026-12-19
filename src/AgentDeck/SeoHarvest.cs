@@ -25,6 +25,8 @@ internal static class SeoHarvest
 {
     internal const string Agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
     private const int MaxBytes = 3_000_000, MaxQueries = 25;
+    /// <summary>engine "dataforseo": the paid API instead of a page fetch. A test swaps it.</summary>
+    internal static Func<string, int, CancellationToken, Task<Serp>> Paid { get; set; } = (query, count, ct) => DataForSeo.SerpAsync(query, count, ct);
 
     public static async Task<string> RunAsync(JsonObject args, string[] proxies, CancellationToken ct, Func<Uri, CancellationToken, Task<string>>? fetch = null)
     {
@@ -32,7 +34,7 @@ internal static class SeoHarvest
         fetch ??= (url, token) => SeoFetch.ReadAsync(url, rotation, token);
         string Arg(string name) => args[name]?.ToString().Trim() ?? "";
         var action = Arg("action").ToLowerInvariant();
-        var engine = Arg("engine").ToLowerInvariant() is "bing" ? "bing" : "google";
+        var engine = Arg("engine").ToLowerInvariant() switch { "bing" => "bing", "dataforseo" => "dataforseo", _ => "google" };
         var count = int.TryParse(Arg("results"), out var n) ? Math.Clamp(n, 10, 100) : 20;
         object report = action switch
         {
@@ -80,6 +82,7 @@ internal static class SeoHarvest
     // ---------- serp and rank ----------
     internal static async Task<Serp> SerpAsync(string query, string engine, int count, Func<Uri, CancellationToken, Task<string>> fetch, CancellationToken ct)
     {
+        if (engine == "dataforseo") return await Paid(query, count, ct);
         var url = engine == "bing"
             ? new Uri($"https://www.bing.com/search?q={Uri.EscapeDataString(query)}&count={Math.Min(count, 50)}&setlang=en")
             : new Uri($"https://www.google.com/search?q={Uri.EscapeDataString(query)}&num={count}&hl=en&gl=us&pws=0");

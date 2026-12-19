@@ -27,6 +27,24 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Daemon mode: installs the pinned Tor Expert Bundle into AgentDeck's own tor folder the first time, then starts tor.exe.
+    /// A custom TorDir is the user's: nothing is downloaded into it.</summary>
+    private async Task StartTorDaemonAsync()
+    {
+        var dir = settings.TorDir.Length > 0 ? settings.TorDir : GoingDark.DefaultTorDir;
+        try
+        {
+            if (settings.TorDir.Length == 0 && await GoingDark.InstallTorAsync(dir, text => Dispatcher.Invoke(() => ComposerStatus.Text = "Going Dark: " + text), CancellationToken.None))
+                Log("Going Dark: installed the Tor Expert Bundle 16.0.4 (SHA-256 checked) in " + dir);
+            torProcess = GoingDark.StartTor(dir);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or System.Net.Http.HttpRequestException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+        { Log("Going Dark: Tor did not start: " + ex.Message); }
+        finally { ComposerStatus.Text = ""; }
+        if (torProcess is null) Log($"Going Dark: no tor.exe in {dir}. Put the Tor Expert Bundle there, or switch Tor to browser and run Tor Browser.");
+        await CheckTorAsync();
+    }
+
     // The browser profile cannot switch proxies in place: close every tab, and new tabs open in the matching profile.
     private void SwitchBrowserTor(bool on)
     {
@@ -34,13 +52,7 @@ public partial class MainWindow
         torVerified = null;
         if (on)
         {
-            if (settings.TorMode == "daemon" && torProcess is not { HasExited: false })
-            {
-                var dir = settings.TorDir.Length > 0 ? settings.TorDir : GoingDark.DefaultTorDir;
-                try { torProcess = GoingDark.StartTor(dir); }
-                catch (System.ComponentModel.Win32Exception ex) { Log("Going Dark: tor.exe did not start: " + ex.Message); }
-                if (torProcess is null) Log($"Going Dark: no tor.exe in {dir}. Put the Tor Expert Bundle there, or switch Tor to browser and run Tor Browser.");
-            }
+            if (settings.TorMode == "daemon" && torProcess is not { HasExited: false }) { _ = StartTorDaemonAsync(); return; }
             _ = CheckTorAsync();
             return;
         }

@@ -11,10 +11,13 @@ internal sealed record VideoPrompts(string Positive, string Negative = "", int S
     public (int Width, int Height) Size => Aspect switch { "9:16" => (544, 960), "1:1" => (704, 704), _ => (960, 544) };
     // 24 fps; the latent takes 4n+1 frames.
     public int Frames => Math.Clamp(Seconds, 2, 10) * 24 / 4 * 4 + 1;
+    // LTX 2.5: sides in steps of 32 and 8n+1 frames at 24 fps.
+    public (int Width, int Height) LtxSize => Aspect switch { "9:16" => (480, 832), "1:1" => (640, 640), _ => (832, 480) };
+    public int LtxFrames => Math.Clamp(Seconds, 2, 10) * 24 / 8 * 8 + 1;
 }
 
-/// <summary>video_generate: local video on ComfyUI (Wan 2.2 TI2V-5B GGUF), the same way image_generate makes pictures. Cloud video
-/// (Runway, fal.ai) stays a Store connector that Codex and Claude call; this tool never sends a prompt off the PC.</summary>
+/// <summary>video_generate: local video on ComfyUI (Wan 2.2 TI2V-5B or LTX 2.5 GGUF), the same way image_generate makes pictures.
+/// The only cloud route is Higgsfield, and only when the call names it (Higgsfield.cs); local runs never send a prompt off the PC.</summary>
 internal static class VideoGeneration
 {
     /// <summary>ComfyUI is on this PC, so a video request can be made here (the model file is checked when it renders). Asked only for a
@@ -36,6 +39,53 @@ internal static class VideoGeneration
     {
         var wan = unets.Where(u => u.Contains("wan", StringComparison.OrdinalIgnoreCase) && u.Contains("ti2v", StringComparison.OrdinalIgnoreCase) && u.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)).ToArray();
         return (ImageGeneration.AnimeRx.IsMatch(goal) ? wan.FirstOrDefault(u => ImageGeneration.AnimeRx.IsMatch(u)) : null) ?? wan.FirstOrDefault();
+    }
+
+    /// <summary>The LTX 2.5 set this ComfyUI has: a GGUF unet, the Gemma text encoder WITH the LTX projection, and both LTX VAEs.
+    /// Null names the first missing piece, so the error can say what to add.</summary>
+    internal static (string? Unet, string? Encoder, string? VideoVae, string? AudioVae) Ltx(IEnumerable<string> unets, IEnumerable<string> encoders, IEnumerable<string> vaes)
+    {
+        static bool Has(string name, params string[] parts) => parts.All(p => name.Contains(p, StringComparison.OrdinalIgnoreCase));
+        return (unets.FirstOrDefault(u => Has(u, "ltx") && u.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)),
+            // The plain Gemma file has no text_embedding_projection, and ComfyUI then loads it as the wrong model; only "with-proj" works.
+            encoders.FirstOrDefault(e => Has(e, "with-proj", "ltx")),
+            vaes.FirstOrDefault(v => Has(v, "ltx", "video")), vaes.FirstOrDefault(v => Has(v, "ltx", "audio")));
+    }
+
+    /// <summary>LTX first when the call asks for it, or for sound (LTX renders synchronized audio); Wan otherwise.</summary>
+    internal static bool PrefersLtx(string model, string goal) => model == "ltx"
+        || model != "wan" && Regex.IsMatch(goal, @"\b(ltx|with (sound|audio)|sound effects?|dialogue|talking|speaks?|sings?)\b", RegexOptions.IgnoreCase);
+
+    // Stage one of ComfyUI's own LTX 2.5 text-to-video template (video_ltx2_5_t2v): distilled sigmas, dual CFG 1, audio and video latents
+    // sampled together, tiled decode. The template's x2 latent upscale is left out, so this renders at the final size directly.
+    // Checked live on JARVIS 2026-12-19: ComfyUI accepts the graph; the render itself needs the gated with-proj encoder, not yet on JARVIS.
+    internal static Dictionary<string, object> LtxGraph(string unet, string encoder, string videoVae, string audioVae, VideoPrompts p)
+    {
+        static object[] At(string node, int slot = 0) => [node, slot];
+        var (width, height) = p.LtxSize;
+        return new()
+        {
+            ["1"] = new { class_type = "UnetLoaderGGUF", inputs = new { unet_name = unet } },
+            ["2"] = new { class_type = "CLIPLoader", inputs = new { clip_name = encoder, type = "ltxv", device = "default" } },
+            ["3"] = new { class_type = "VAELoader", inputs = new { vae_name = videoVae } },
+            ["4"] = new { class_type = "VAELoader", inputs = new { vae_name = audioVae } },
+            ["5"] = new { class_type = "CLIPTextEncode", inputs = new { text = p.Positive, clip = At("2") } },
+            ["6"] = new { class_type = "CLIPTextEncode", inputs = new { text = p.Negative.Length > 0 ? p.Negative : "pc game, console game, video game, cartoon, childish, ugly", clip = At("2") } },
+            ["7"] = new { class_type = "LTXVConditioning", inputs = new { positive = At("5"), negative = At("6"), frame_rate = 24.0 } },
+            ["8"] = new { class_type = "EmptyLTXVLatentVideo", inputs = new { width, height, length = p.LtxFrames, batch_size = 1 } },
+            ["9"] = new { class_type = "LTXVEmptyLatentAudio", inputs = new { frames_number = p.LtxFrames, frame_rate = 24, batch_size = 1, audio_vae = At("4") } },
+            ["10"] = new { class_type = "LTXVConcatAVLatent", inputs = new { video_latent = At("8"), audio_latent = At("9") } },
+            ["11"] = new { class_type = "LTXVDualCFGGuider", inputs = new { model = At("1"), positive = At("7"), negative = At("7", 1), video_cfg = 1.0, audio_cfg = 1.0 } },
+            ["12"] = new { class_type = "RandomNoise", inputs = new { noise_seed = p.Seed } },
+            ["13"] = new { class_type = "KSamplerSelect", inputs = new { sampler_name = "euler_ancestral" } },
+            ["14"] = new { class_type = "ManualSigmas", inputs = new { sigmas = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0" } },
+            ["15"] = new { class_type = "SamplerCustomAdvanced", inputs = new { noise = At("12"), guider = At("11"), sampler = At("13"), sigmas = At("14"), latent_image = At("10") } },
+            ["16"] = new { class_type = "LTXVSeparateAVLatent", inputs = new { av_latent = At("15") } },
+            ["17"] = new { class_type = "VAEDecodeTiled", inputs = new { samples = At("16"), vae = At("3"), tile_size = 512, overlap = 64, temporal_size = 64, temporal_overlap = 16 } },
+            ["18"] = new { class_type = "LTXVAudioVAEDecode", inputs = new { samples = At("16", 1), audio_vae = At("4") } },
+            ["19"] = new { class_type = "CreateVideo", inputs = new { images = At("17"), fps = 24.0, audio = At("18") } },
+            ["20"] = new { class_type = "SaveVideo", inputs = new { video = At("19"), filename_prefix = "agentdeck/video", format = "auto", codec = "auto" } },
+        };
     }
 
     // ComfyUI's own Wan 2.2 TI2V-5B workflow: GGUF unet (ComfyUI-GGUF), umt5 text encoder, Wan 2.2 VAE, shift 8, 20 uni_pc steps at cfg 5.
@@ -62,21 +112,27 @@ internal static class VideoGeneration
     }
 
     /// <summary>Renders on ComfyUI and saves the mp4 in folder. Local chat models leave the GPU first, as for images.</summary>
-    internal static async Task<string> ComfyAsync(Uri server, string unet, VideoPrompts prompts, string folder, CancellationToken ct, HttpMessageHandler? handler = null)
+    internal static Task<string> ComfyAsync(Uri server, string unet, VideoPrompts prompts, string folder, CancellationToken ct, HttpMessageHandler? handler = null) =>
+        ComfyAsync(server, Graph(unet, prompts), folder, ct, handler);
+
+    internal static async Task<string> ComfyAsync(Uri server, Dictionary<string, object> graph, string folder, CancellationToken ct, HttpMessageHandler? handler = null)
     {
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(60) };
         if (handler is null) await OllamaClient.ReleaseGpuAsync(ct);
-        var mp4 = await ImageGeneration.ComfyRunAsync(client, server, Graph(unet, prompts), "video", 3600, handler is null ? 1000 : 1, ct);
+        var mp4 = await ImageGeneration.ComfyRunAsync(client, server, graph, "video", 3600, handler is null ? 1000 : 1, ct);
         if (mp4.Length < 12 || !mp4.AsSpan(4, 4).SequenceEqual("ftyp"u8)) throw new InvalidOperationException("ComfyUI did not return an mp4 video.");
         Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".mp4");
         await File.WriteAllBytesAsync(path, mp4, ct); return path;
     }
 
-    internal static async Task<string[]> UnetsAsync(Uri server, CancellationToken ct)
+    internal static Task<string[]> UnetsAsync(Uri server, CancellationToken ct) => ChoicesAsync(server, "UnetLoaderGGUF", "unet_name", ct);
+
+    /// <summary>The files a ComfyUI loader node offers, e.g. ("CLIPLoader", "clip_name"). A node that is missing gives none.</summary>
+    internal static async Task<string[]> ChoicesAsync(Uri server, string node, string input, CancellationToken ct)
     {
         using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
-        var info = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync("object_info/UnetLoaderGGUF", ct));
-        // ["UnetLoaderGGUF"].input.required.unet_name[0] lists the GGUF files; a missing ComfyUI-GGUF node gives none.
-        return info.RootElement.Get("UnetLoaderGGUF").Get("input").Get("required").Get("unet_name").Items().FirstOrDefault().Items().Select(e => e.GetString()).OfType<string>().ToArray();
+        var info = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync("object_info/" + node, ct));
+        // [node].input.required.<input>[0] lists the files.
+        return info.RootElement.Get(node).Get("input").Get("required").Get(input).Items().FirstOrDefault().Items().Select(e => e.GetString()).OfType<string>().ToArray();
     }
 }

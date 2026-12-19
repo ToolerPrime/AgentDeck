@@ -75,6 +75,25 @@ internal static class GoingDarkChecks
         Require(GoingDark.NetworkRefusal(dark, "image_generate", () => false) is null && GoingDark.NetworkRefusal(dark, "file_read", () => false) is null
             && GoingDark.NetworkRefusal(off with { VpnClient = "proton" }, "web_search", () => false) is null, "Local tools and Going Dark off are not blocked");
 
+        // Tor download: pinned to dist.torproject.org with a SHA-256, and unpacking never writes outside the tor folder.
+        Require(GoingDark.TorBundle is { Scheme: "https", Host: "dist.torproject.org" } && System.Text.RegularExpressions.Regex.IsMatch(GoingDark.TorBundleSha256, "^[0-9a-f]{64}$") && GoingDark.TorBundleBytes > 1_000_000,
+            "The Tor Expert Bundle download is pinned: https from dist.torproject.org with its SHA-256 and length");
+        var torDir = Path.Combine(Path.GetTempPath(), "agentdeck-tor-" + Guid.NewGuid().ToString("N"));
+        static MemoryStream Tar(string name)
+        {
+            var tar = new MemoryStream();
+            using (var writer = new System.Formats.Tar.TarWriter(tar, leaveOpen: true))
+                writer.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, name) { DataStream = new MemoryStream("MZ"u8.ToArray()) });
+            tar.Position = 0; return tar;
+        }
+        GoingDark.Unpack(Tar("tor/tor.exe"), torDir);
+        Require(File.Exists(Path.Combine(torDir, "tor", "tor.exe")), "The bundle's tor/tor.exe is unpacked where StartTor looks for it");
+        var escaped = false;
+        try { GoingDark.Unpack(Tar("../escape.exe"), torDir); } catch (InvalidDataException) { escaped = !File.Exists(Path.Combine(Path.GetDirectoryName(torDir)!, "escape.exe")); }
+        Require(escaped, "An archive path that climbs out of the tor folder is refused and nothing is written outside it");
+        Require(!await GoingDark.InstallTorAsync(torDir, null, CancellationToken.None), "With tor.exe already there, nothing is downloaded");
+        Directory.Delete(torDir, true);
+
         foreach (var name in new[] { "GoingDark", "VpnClient", "WireguardConf", "TelemetryOff" })
             Require(MainWindow.ChangeSetting(off, name, "true", null).Error is not null && !MainWindow.SettingsList(off).Contains(name), $"Agents cannot see or change {name}; only the person flips Going Dark");
     }

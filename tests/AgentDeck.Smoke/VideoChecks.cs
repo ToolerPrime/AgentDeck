@@ -60,12 +60,53 @@ internal static class VideoChecks
         await Require2(async () => await VideoGeneration.ComfyAsync(new Uri("http://127.0.0.1:8188/"), "w.gguf", new("x"), folder, CancellationToken.None, new FakeComfy(new byte[64])), "A file that is not an mp4 is refused");
         Directory.Delete(folder, true);
 
+        // LTX 2.5: only a complete set (GGUF, with-proj encoder, both VAEs) is used; the plain Gemma file found on JARVIS is not enough.
+        string[] ltxUnets = ["Wan2.2-TI2V-5B-Q8_0.gguf", "ltx-2.5-22b-distilled-Q4_K_M.gguf"], vaes = ["Wan2.2_VAE.safetensors", "ltx-2.5-video-vae-conv-bf16.safetensors", "ltx-2.5-audio-vae-bf16.safetensors"];
+        Require(VideoGeneration.Ltx(ltxUnets, ["LTX-2.5-text_encoder-INT8-ConvRot.safetensors"], vaes) is { Unet: not null, Encoder: null }, "LTX without the with-proj text encoder is reported as missing it, not run with the wrong encoder");
+        var ltx = VideoGeneration.Ltx(ltxUnets, ["gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"], vaes);
+        Require(ltx is ("ltx-2.5-22b-distilled-Q4_K_M.gguf", not null, "ltx-2.5-video-vae-conv-bf16.safetensors", "ltx-2.5-audio-vae-bf16.safetensors"), "A complete LTX set is found by name");
+        Require(VideoGeneration.PrefersLtx("auto", "a video of a man talking to the camera") && VideoGeneration.PrefersLtx("ltx", "a cat") && !VideoGeneration.PrefersLtx("auto", "a cat walking") && !VideoGeneration.PrefersLtx("wan", "with sound"),
+            "LTX is chosen when named or when the request wants sound; Wan stays the default");
+        Require(new VideoPrompts("x", Seconds: 5).LtxFrames == 121 && new VideoPrompts("x", Seconds: 3).LtxFrames % 8 == 1 && new VideoPrompts("x", Aspect: "9:16").LtxSize is (480, 832), "LTX frames are 8n+1 at 24 fps and sides are multiples of 32");
+        var ltxFake = new FakeComfy(mp4);
+        var ltxSaved = await VideoGeneration.ComfyAsync(new Uri("http://127.0.0.1:8188/"), VideoGeneration.LtxGraph(ltx.Unet!, ltx.Encoder!, ltx.VideoVae!, ltx.AudioVae!, new("a man says hello", Seconds: 2, Seed: 3)), folder, CancellationToken.None, ltxFake);
+        Require(File.Exists(ltxSaved) && ltxFake.Queued.Contains("LTXVDualCFGGuider") && ltxFake.Queued.Contains("LTXVAudioVAEDecode") && ltxFake.Queued.Contains("\"type\":\"ltxv\"") && ltxFake.Queued.Contains("\"length\":49"),
+            "The LTX graph samples sound and picture together and the mp4 is saved");
+        Directory.Delete(folder, true);
+
+        // Higgsfield: submitted with the key, polled on its own status link, and the video fetched without the key.
+        var hf = new FakeHiggsfield(mp4);
+        var said = new List<string>();
+        var clip = await Higgsfield.GenerateAsync("id", "secret", new("a red kayak", Seconds: 2, Aspect: "9:16"), folder, said.Add, CancellationToken.None, hf, TimeSpan.Zero);
+        Require(File.ReadAllBytes(clip).SequenceEqual(mp4) && hf.Body.Contains("\"duration\":3") && hf.Body.Contains("\"aspect_ratio\":\"9:16\"") && hf.ApiAuth == "Key id:secret" && hf.CdnAuth is null && said.Count > 0,
+            "Higgsfield: Kling 4.5 at 3 s minimum, the key sent only to api.higgsfield.ai, the mp4 saved");
+        Directory.Delete(folder, true);
+        await Require2(async () => await Task.FromResult(Higgsfield.Own("https://evil.example/requests/1/status")), "A Higgsfield status link on another host is refused, so the key never leaves");
+        await Require2(async () => await Higgsfield.GenerateAsync("id", "secret", new("x"), folder, _ => { }, CancellationToken.None, new FakeHiggsfield(mp4) { Final = "nsfw" }, TimeSpan.Zero), "A moderated Higgsfield request is an error, not an empty result");
+        Require(DeckTools.IsOpenWorld("video_generate") && GoingDark.LocalOnly(new Settings { GoingDark = true }, false), "Going Dark makes every chat local-only, which refuses the Higgsfield route");
+
         if (Environment.GetEnvironmentVariable("AGENTDECK_VIDEO_LIVE") == "1")
         {
             var started = DateTime.Now;
             var path = await VideoGeneration.ComfyAsync(ComfyUi.Local, "Wan2.2-TI2V-5B-Q8_0.gguf", new("a red fox running through snow, cinematic", Seconds: 2, Aspect: "1:1", Seed: 7), Path.GetTempPath(), CancellationToken.None);
             Require(new FileInfo(path).Length > 20_000, $"LIVE: ComfyUI rendered a 2 second Wan 2.2 video in {(DateTime.Now - started).TotalSeconds:0} s: {path}");
         }
+    }
+
+    private sealed class FakeHiggsfield(byte[] video) : HttpMessageHandler
+    {
+        public string Body = "", ApiAuth = "", Final = "completed";
+        public string? CdnAuth = "unset";
+        private int polls;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var url = request.RequestUri!;
+            if (url.Host == "cdn.higgsfield.ai") { CdnAuth = request.Headers.Authorization?.ToString(); return new(HttpStatusCode.OK) { Content = new ByteArrayContent(video) }; }
+            ApiAuth = request.Headers.Authorization?.ToString() ?? "";
+            if (request.Method == HttpMethod.Post) { Body = await request.Content!.ReadAsStringAsync(ct); return Json("{\"status\":\"queued\",\"request_id\":\"r1\",\"status_url\":\"https://api.higgsfield.ai/requests/r1/status\"}"); }
+            return Json(polls++ == 0 ? "{\"status\":\"in_progress\"}" : $"{{\"status\":\"{Final}\",\"video\":{{\"url\":\"https://cdn.higgsfield.ai/v.mp4\"}}}}");
+        }
+        private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 
     private static async Task Require2(Func<Task> act, string message)

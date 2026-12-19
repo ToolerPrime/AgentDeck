@@ -71,8 +71,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             : makeMedia && Has(@"\b(generate|make|create)\b.{0,40}\b(3d model|3d asset|mesh)\b") ? "3D generation" : null;
         // A creative app added from the Store makes the job possible: route it to the agents that carry connectors.
         if (noExecutor is not null && StoreCatalog.Connected(noExecutor)) { connector = true; noExecutor = null; }
-        // No cloud video app, but ComfyUI is on this PC: video_generate renders it here (Wan 2.2), free and private.
-        var video = makeMedia && (noExecutor == "video generation" || noExecutor is null && !connector && AgentDeck.VideoGeneration.Asks(text)) && AgentDeck.VideoGeneration.LocalReady();
+        // No cloud video app, but ComfyUI is on this PC (or Higgsfield keys are saved): video_generate renders it.
+        var video = makeMedia && (noExecutor == "video generation" || noExecutor is null && !connector && AgentDeck.VideoGeneration.Asks(text)) && (AgentDeck.VideoGeneration.LocalReady() || AgentDeck.Higgsfield.Ready);
         if (video) { noExecutor = null; tier = (Tier)Math.Max((int)tier, (int)Tier.Standard); }
         var mesh = Has(@"\b(which|what|best)\b.{0,30}\b(agent|model|device|computer|executor)s?\b.{0,60}\b(for|should|could|would|can|handle)\b")
             || Has(@"\b(compute mesh|peer compute|paired devices?|my (other )?(computers|devices)|mesh (nodes|status|jobs)|routing (for|of) (this|that))\b");

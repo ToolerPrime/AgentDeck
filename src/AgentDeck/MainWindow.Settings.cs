@@ -360,8 +360,17 @@ public partial class MainWindow
         {
             keyList.Children.Clear();
             var saved = Vault.LoadKeys(store).Select(k => k.Name).ToList();
-            // Keys AgentDeck reads by name are listed even before they are set: Jev, and Venice (its models join the model list once saved).
-            string[] named = ["TYPESAFE_API_KEY", Venice.KeyName];
+            // Keys AgentDeck reads by name are listed even before they are set: Jev, Venice (its models join the model list once saved),
+            // Higgsfield (video_generate model higgsfield) and DataForSEO (seo_harvest engine dataforseo).
+            string[] named = ["TYPESAFE_API_KEY", Venice.KeyName, Higgsfield.KeyIdName, Higgsfield.SecretName, DataForSeo.LoginName, DataForSeo.PasswordName];
+            string Purpose(string name) => name.ToUpperInvariant() switch
+            {
+                "TYPESAFE_API_KEY" => "Jev task difficulty routing",
+                Venice.KeyName => "Venice models (venice.ai API)",
+                Higgsfield.KeyIdName or Higgsfield.SecretName => "Higgsfield cloud video (paid)",
+                DataForSeo.LoginName or DataForSeo.PasswordName => "DataForSEO search data (paid)",
+                _ => "Custom key",
+            };
             foreach (var name in named.Where(k => !saved.Contains(k, StringComparer.OrdinalIgnoreCase)).Concat(saved))
             {
                 var stored = saved.Contains(name, StringComparer.OrdinalIgnoreCase);
@@ -375,7 +384,7 @@ public partial class MainWindow
                 };
                 var remove = new Button { Content = "Remove", Style = quiet, Visibility = stored ? Visibility.Visible : Visibility.Collapsed };
                 remove.Click += (_, _) => { Vault.RemoveKey(store, name); keyNote.Text = name + " removed."; RefreshKeys(); };
-                keyList.Children.Add(Fold(name, name.Equals(named[0], StringComparison.OrdinalIgnoreCase) ? "Jev task difficulty routing" : name.Equals(Venice.KeyName, StringComparison.OrdinalIgnoreCase) ? "Venice models (venice.ai API)" : "Custom key", Vault.Key(name) is null ? "Not set" : "Set",
+                keyList.Children.Add(Fold(name, Purpose(name), Vault.Key(name) is null ? "Not set" : "Set",
                     Note(stored ? "Enter a new value to replace the stored one." : Vault.Key(name) is null ? "Paste the key value." : "Set by an environment variable. Save a value here to use that instead."),
                     value, new StackPanel { Orientation = Orientation.Horizontal, Children = { set, remove } }));
             }

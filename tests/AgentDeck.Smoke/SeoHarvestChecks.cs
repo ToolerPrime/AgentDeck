@@ -77,6 +77,32 @@ internal static class SeoHarvestChecks
         Require(!TaskNeeds.Analyze("make a 5 second video of a cat", null, false).Seo, "Other work is not SEO");
         Require(SkillStack.All.First(s => s.Name == "SEO and search") is { } stack && stack.Keywords.Contains("aeo") && stack.Role.Contains("seo_harvest") && stack.Role.Contains("Searchlight"), "The Searchlight stack names AEO and the seo_harvest workflow");
 
+        // DataForSEO: the paid engine is only used when named, and its items map onto the same report as the free engines.
+        var dfs = System.Text.Json.JsonDocument.Parse("""
+            {"tasks":[{"status_code":20000,"result":[{"items":[
+              {"type":"ai_overview","items":[{"text":"Cash buyers close fast."}],"references":[{"url":"https://a.example/guide"}]},
+              {"type":"organic","rank_group":1,"title":"Sell fast","url":"https://www.selltohomepros.com/","description":"We buy houses"},
+              {"type":"people_also_ask","items":[{"title":"How fast can I sell?"}]},
+              {"type":"organic","rank_group":2,"title":"Other","url":"https://b.example/","description":""},
+              {"type":"related_searches","items":["we buy houses san antonio"]}]}]}]}
+            """).RootElement;
+        var parsed = DataForSeo.Parse(dfs, "sell my house fast");
+        Require(parsed is { Engine: "dataforseo", Blocked: null, AiOverview: "Cash buyers close fast." } && parsed.Organic.Length == 2 && parsed.Organic[0].Position == 1 && parsed.PeopleAlsoAsk.Single() == "How fast can I sell?" && parsed.AiCitations.Single() == "https://a.example/guide" && parsed.Related.Single() == "we buy houses san antonio",
+            "DataForSEO items map to organic positions, People also ask, the AI Overview and its citations, and related searches");
+        Require(DataForSeo.Parse(System.Text.Json.JsonDocument.Parse("""{"tasks":[{"status_code":40200,"status_message":"Payment Required."}]}""").RootElement, "q").Blocked == "dataforseo: Payment Required.",
+            "A DataForSEO error (out of credit) is reported, never turned into empty results");
+        var paidBefore = SeoHarvest.Paid;
+        var paidCalls = 0;
+        try
+        {
+            SeoHarvest.Paid = (query, count, ct) => { paidCalls++; return Task.FromResult(parsed); };
+            var ranked = await SeoHarvest.RunAsync(new JsonObject { ["action"] = "rank", ["domain"] = "selltohomepros.com", ["queries"] = new JsonArray("sell my house fast"), ["engine"] = "dataforseo" }, [], CancellationToken.None, (_, _) => throw new InvalidOperationException("no page fetch"));
+            Require(paidCalls == 1 && ranked.Contains("\"position\": 1") && ranked.Contains("\"engine\": \"dataforseo\""), "engine dataforseo ranks through the paid API, with no page fetch");
+            await SeoHarvest.RunAsync(new JsonObject { ["action"] = "serp", ["query"] = "x" }, [], CancellationToken.None, (_, _) => Task.FromResult("<html><body><div id=\"search\"></div></body></html>"));
+            Require(paidCalls == 1, "Without engine dataforseo the paid API is never called");
+        }
+        finally { SeoHarvest.Paid = paidBefore; }
+
         if (Environment.GetEnvironmentVariable("AGENTDECK_SEO_LIVE") == "1")
         {
             var live = await SeoHarvest.RunAsync(new JsonObject { ["action"] = "keywords", ["query"] = "sell my house fast" }, [], CancellationToken.None);
