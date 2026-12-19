@@ -369,9 +369,11 @@ public partial class MainWindow : Window
         entry = Stamp(entry);
         entries.Add(entry);
         SaveEntries();
+        // Someone reading earlier messages stays there: only their own message, or already being at the end, follows the new entry.
+        var follow = entry.Author == "You" || AtEnd;
         RenderEntry(entry);
         Motion.Enter(Conversation.Children[^1]);
-        ConversationScroll.ScrollToEnd();
+        if (follow) ConversationScroll.ScrollToEnd();
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\[([^\]\r\n]{1,200})\]\((https?://[^\s)]+)\)|(?<![(\[])\bhttps?://[^\s<>()\]]+")]
@@ -512,7 +514,9 @@ public partial class MainWindow : Window
         content.Visibility = Visibility.Collapsed; // the TextBox keeps the plain text; the rich view below shows it formatted
         if (content.Tag is RichTextBox rich)
         {
-            rich.Document = Markdown.Render(content.Text, (Brush)FindResource("Control"), reveal is null ? null : FadeFor(reveal, content.Text, rich));
+            // Inline code sits on a faint tint of the text colour, so it stays readable on any bubble (the fixed dark chip hid dark text on the blue one).
+            var codeChip = rich.Foreground is SolidColorBrush ink ? new SolidColorBrush(Color.FromArgb(0x26, ink.Color.R, ink.Color.G, ink.Color.B)) : (Brush)FindResource("Control");
+            rich.Document = Markdown.Render(content.Text, codeChip, reveal is null ? null : FadeFor(reveal, content.Text, rich));
             rich.Document.SubstituteGlyphs(); // color emoji from the system Segoe UI Emoji font, like Grok
             rich.Visibility = content.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             // A fenced block on its own line shows where it was written, as a box with a Copy button, like Claude and ChatGPT.

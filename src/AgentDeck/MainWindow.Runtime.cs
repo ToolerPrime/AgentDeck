@@ -939,7 +939,7 @@ public partial class MainWindow
                 ShowAnswer(streaming, item.Output);
                 ShowWhenText(streaming);
             }
-            else Type(streaming, item.Output);
+            else Type(streaming, HideOpenThinking(label, item.Output, item.Final));
             if (!item.Final) return;
             // A reply that is nothing but a lesson block is an answer the model mis-wrapped, not a lesson: show it as the answer and learn nothing.
             var lessonOnly = LessonBlocks().Replace(item.Output, "").Trim().Length == 0 && LessonBlocks().IsMatch(item.Output);

@@ -735,9 +735,22 @@ public partial class MainWindow
     }
 
     // Keep following new output only while the reader is already at the bottom.
+    private bool AtEnd => !Motion.Gliding(ConversationScroll) && ConversationScroll.ScrollableHeight - ConversationScroll.VerticalOffset < 160;
     private void FollowEnd()
     {
-        if (ConversationScroll.ScrollableHeight - ConversationScroll.VerticalOffset < 160)
-            ConversationScroll.ScrollToEnd();
+        if (AtEnd) ConversationScroll.ScrollToEnd();
+    }
+
+    // Reasoning models whose template opens <think> for them stream their thinking with only the closing tag, so it showed as the answer and then vanished.
+    // Learned per model: its next replies keep open thinking out of the answer until it closes.
+    // shortcut: a learned model that answers without thinking shows its text only when the reply finishes; track think on/off per run if that bites.
+    private HashSet<string>? bareThinkers;
+    private string HideOpenThinking(string model, string text, bool final)
+    {
+        bareThinkers ??= store.Load<HashSet<string>>("bare-thinkers", []);
+        var closes = text.Contains("</think>", StringComparison.OrdinalIgnoreCase);
+        if (text.Contains("<think>", StringComparison.OrdinalIgnoreCase)) return text;
+        if (closes) { if (bareThinkers.Add(model)) store.Save("bare-thinkers", bareThinkers); return text; }
+        return !final && bareThinkers.Contains(model) ? "<think>" + text : text;
     }
 }
