@@ -184,6 +184,7 @@ public partial class MainWindow
         try
         {
             await ClaudeClient.VerifyAsync(Workspace, timeout.Token);
+            await RefreshClaudeLimitsAsync(force: true);
             return (true, "Claude Code · Subscription CLI ready");
         }
         catch (Exception ex) { return (false, $"Claude Code · {ShortError(ex)}"); }
@@ -1309,6 +1310,7 @@ public partial class MainWindow
             return $"{agent} · {recent.Count(x => x.Succeeded)}/{recent.Length} complete · {tokens}";
         })) + McpUsage(cutoff);
         RenderUsage();
+        _ = RefreshClaudeLimitsAsync();
     }
 
     private string McpUsage(DateTimeOffset cutoff)
