@@ -124,7 +124,9 @@ public partial class MainWindow
         if (!File.Exists(path))
         {
             if (await LoadVoiceAsync(null) is not { } model) return null;
-            var pcm = await model.SynthesizeAsync(text, KokoroVoiceManager.GetVoice(voice));
+            byte[] pcm;
+            try { pcm = await model.SynthesizeAsync(text, KokoroVoiceManager.GetVoice(voice)); }
+            catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException) { return null; } // the voice files are not downloaded yet
             Directory.CreateDirectory(VoiceRoot);
             using var file = new WaveFileWriter(path, new WaveFormat(24000, 16, 1));
             file.Write(pcm, 0, pcm.Length);

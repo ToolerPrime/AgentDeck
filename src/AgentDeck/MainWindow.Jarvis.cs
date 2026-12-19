@@ -19,8 +19,9 @@ public partial class MainWindow
     internal static string KokoroModel => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "kokoro-fp16.onnx");
     private const string KokoroUrl = "https://github.com/Lyrcaxis/KokoroSharpBinaries/releases/download/v2.0.0/kokoro-fp16.onnx";
 
-    // ponytail: confidence and loudness are fixed knobs; raise WakeConfidence if Jarvis wakes on TV talk, lower SpeechFloor for a quiet mic.
-    private const float WakeConfidence = 0.72f;
+    // ponytail: confidence and loudness are fixed knobs; raise NameConfidence if Jarvis wakes on TV talk, lower SpeechFloor for a quiet mic.
+    private const float WakeConfidence = 0.72f; // the whole phrase, request words included
+    private const float NameConfidence = 0.85f; // the name itself: at 0.72 TV talk ("James...") woke him
     private const double SpeechFloor = 0.015;
 
     private SpeechRecognitionEngine? wake;
@@ -82,7 +83,11 @@ public partial class MainWindow
         return engine;
     }
 
-    internal static bool IsWake(RecognitionResult result) => result.Grammar.Name == "wake" && result.Confidence >= WakeConfidence;
+    internal static bool IsWake(RecognitionResult result) => result.Grammar.Name == "wake" && result.Confidence >= WakeConfidence
+        && result.Words.Any(w => w.Confidence >= NameConfidence && w.Text.ToLowerInvariant() is "jarvis" or "ultron");
+
+    /// <summary>A request has at least two real words: a name and a mumble ("James...", "um, okay") from background talk is not run.</summary>
+    internal static bool IsRequest(string command) => Regex.Matches(command, @"[\p{L}\p{N}']+").Count(m => !Filler().IsMatch(m.Value)) >= 2;
 
     // The words after "Jarvis" in the same breath, as 16 kHz mono PCM for Whisper. Null when only the name was said.
     internal static byte[]? WakeAudio(RecognizedAudio? audio)
@@ -193,6 +198,7 @@ public partial class MainWindow
             return;
         }
         if (VoiceControl.Parse(command) is { } voice) { await VoiceControlAsync(voice, ui); return; }
+        if (!IsRequest(command)) { ui.State("Standing by"); ui.HideSoon(); return; } // after stop and voice control, so "stop" still works
         await RunJarvisCommandAsync(command, ui);
     }
 
@@ -452,6 +458,7 @@ public partial class MainWindow
     private JarvisPanel ShowJarvis(string? who = null)
     {
         who ??= speaker;
+        if (jarvisUi is { Gone: true } dead) dead.Close(); // its browser crashed: Closed clears jarvisUi, so a fresh HUD is built below
         if (jarvisUi is { IsLoaded: true }) { jarvisUi.Persona(who); jarvisUi.Reveal(); return jarvisUi; }
         jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null, speaker), () => JarvisSleep(!jarvisAsleep), JarvisMenu,
             () => { Activate(); ShowSettings(this, new RoutedEventArgs()); }, () => { StopVoice(); jarvisUi = null; },
@@ -464,6 +471,7 @@ public partial class MainWindow
 
     [GeneratedRegex(@"^\s*(hey|okay|ok)?[\s,]*(?:jarvis|ultron|altron|all ?tron)\b[\s,.!?]*", RegexOptions.IgnoreCase)] private static partial Regex WakeName(); // Whisper does not always know "Ultron"
     [GeneratedRegex(@"^(stop|cancel|never ?mind|that'?s all|be quiet|shut up)\b", RegexOptions.IgnoreCase)] private static partial Regex JarvisStopWords();
+    [GeneratedRegex(@"^(um+|uh+|e[hr]m?|ah+|hm+|mm+|oh|hey|ok(ay)?|so|yeah|well)$", RegexOptions.IgnoreCase)] private static partial Regex Filler();
     // Anywhere in the sentence: "do you hear me all the time? stop listening" means close the mic.
     [GeneratedRegex(@"\b(stop|quit|no more) listening\b|\bgo to sleep\b|\bmute (yourself|the mic|jarvis|ultron)\b|\bdon'?t listen\b|\bturn (your|the) mic off\b", RegexOptions.IgnoreCase)] internal static partial Regex JarvisSleepWords();
 }

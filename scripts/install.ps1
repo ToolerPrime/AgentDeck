@@ -73,7 +73,12 @@ function Copy-Backup([string]$From, [string]$To, [bool]$Filter) {
   New-Item -ItemType Directory -Force $To | Out-Null
   $prefix = (Resolve-Path -LiteralPath $From).Path.TrimEnd('\') + '\'
   $count = 0
-  foreach ($file in Get-ChildItem -LiteralPath $From -Recurse -File -Force -ErrorAction SilentlyContinue) {
+  # Skipped folders are listed once, not walked: walking backups/ and worktrees/ wrote a 23 MB SKIPPED.txt on every install.
+  $files = foreach ($item in Get-ChildItem -LiteralPath $From -Force -ErrorAction SilentlyContinue) {
+    if ($item.PSIsContainer -and $Filter -and $skipDirs -contains $item.Name.ToLowerInvariant()) { $skipped.Add($item.Name + '\ (folder)'); continue }
+    if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue } else { $item }
+  }
+  foreach ($file in $files) {
     $relative = $file.FullName.Substring($prefix.Length)
     if ($Filter) {
       $top = $relative.Split('\')[0]

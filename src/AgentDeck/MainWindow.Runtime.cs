@@ -39,6 +39,7 @@ public partial class MainWindow
         var chat = live[owner.Id] = new LiveChat(stop, chatEntries, locked);
         RunChat.Value = owner.Id;
         DelegationChain.LocalOnlyRun.Value = IsLocalOnly(owner.Id); // child agents and their MCP calls stay local
+        DelegationChain.RentalsAllowed.Value = DarkRental; // Going Dark with rentals allowed: rented GPUs and Venice pass the dispatch check
         SetBusy(true);
         return chat;
     }
@@ -283,9 +284,12 @@ public partial class MainWindow
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         // Going Dark routes every chat to the uncensored local model; the minors stop above and below is never relaxed.
-        if (GoingDark.Uncensored(settings with { GoingDark = settings.GoingDark && !darkCloudPick }, uncensoredChats.Contains(project.Id), prompt)) needs = needs with { Explicit = true }; // a cloud pick in Going Dark is the person's choice of a regular model
+        // Tool and screen work in Going Dark may use any local model (vision, tools): Effective() and EffectiveRoster() already keep it on this PC,
+        // and a filtered model that refuses hands off to an uncensored one. A cloud pick in Going Dark is the person's choice of a regular model.
+        if (GoingDark.Uncensored(settings with { GoingDark = settings.GoingDark && !darkCloudPick }, uncensoredChats.Contains(project.Id), prompt)
+            && (!needs.Tools || uncensoredChats.Contains(project.Id) || ModelCatalog.Explicit().IsMatch(prompt))) needs = needs with { Explicit = true };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
-        if (!routineRunning && answerPrompt is null && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
+        if (!routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
         if (needs.Routines && !needs.Edits) mode = "Ask"; // One scheduler operation, including when a multi-agent mode was selected.
         var orchestrate = mode == "Orchestrate";

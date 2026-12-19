@@ -289,7 +289,7 @@ public partial class MainWindow
             ApplyJarvis();
             ApplyGoingDark();
             if (GoingDark.Effective(settings).BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
-            BrowserTool.Enabled = settings.BrowserAccess;
+            BrowserTool.Enabled = settings.BrowserAccess && !settings.GoingDark;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             CliAgent.GrokTools = settings.GrokTools;
             ApplyAppearance();

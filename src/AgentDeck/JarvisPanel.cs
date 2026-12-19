@@ -55,6 +55,13 @@ internal sealed class JarvisPanel : Window
                 // The HUD embeds outside pages (map, World Monitor). Only the HUD itself may send commands, and the window never leaves it.
                 core.NavigationStarting += (_, e) => { if (!FromHud(e.Uri)) e.Cancel = true; };
                 core.NewWindowRequested += (_, e) => e.Handled = true;
+                // A crashed browser makes every later call throw: stop sending at once, then close so the next wake builds a fresh HUD.
+                core.ProcessFailed += (_, e) =>
+                {
+                    if (e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)) return;
+                    gone = true;
+                    Dispatcher.BeginInvoke(() => Close());
+                };
                 core.WebMessageReceived += (_, e) =>
                 {
                     if (!FromHud(e.Source)) return;
@@ -156,6 +163,7 @@ internal sealed class JarvisPanel : Window
     public void HideSoon() { hide.Stop(); if (!full) hide.Start(); }
 
     private bool gone; // a late voice or run update must not Show() a closed window
+    internal bool Gone => gone; // closed, or its browser process died
     public void Reveal() { if (!gone && !IsVisible) Show(); }
 
     // Latest value per key; sent as one message once the page is up.

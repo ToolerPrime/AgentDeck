@@ -283,6 +283,8 @@ internal static class AdaptiveRoutingChecks
         Check(RouteFailure.Classify(new HttpRequestException("bad", null, HttpStatusCode.BadRequest)) == FailureKind.MissingTool && Enumerable.Range(0, 5).All(n => RouteFailure.Next(FailureKind.MissingTool, n) == NextStep.SwitchRoute), "A missing capability can never trigger an identical retry");
         Check(RouteFailure.Next(RouteFailure.Classify(new UnauthorizedAccessException("no")), 0) == NextStep.Stop && RouteFailure.Next(FailureKind.Cancelled, 0) == NextStep.Stop, "Permission refusals and cancellations stop; they are never worked around");
         Check(RouteFailure.Classify(new InvalidOperationException("You have hit your usage limit")) == FailureKind.UsageLimit && RouteFailure.Classify(new InvalidOperationException("The local model reached its output limit before finishing this step.")) == FailureKind.ContextLimit, "Usage and context limits are told apart from other errors");
+        Check(RouteFailure.Classify(new InvalidOperationException("This task reached the selected model's context budget. Review its tool progress and continue with a larger-context model.")) == FailureKind.ContextLimit,
+            "A screen task that fills a small model's context is learned as a context limit, not an unknown failure");
 
         // The track record.
         var stats = new RouteStats([]);

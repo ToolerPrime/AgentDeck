@@ -227,7 +227,8 @@ internal static class CapabilityRouter
         if (capable.Length == 0 && !((needs.Tools || needs.Browser) && cloud)) capable = qualified;
         if (needs.Explicit)
             return able.OrderByDescending(QualityFirst).FirstOrDefault() is { } open ? new(Agent.Ollama, open, needs.Describe() + "; uncensored model, quality first then cost and speed")
-                : throw new InvalidOperationException("No uncensored model can take this. Install one in Ollama, for example: ollama pull huihui_ai/qwen3-abliterated:8b (it also handles browser tools).");
+                : throw new InvalidOperationException("No uncensored model can take this" + (roster.Models.Where(m => ModelCatalog.Uncensored(m.Name)).Select(m => Exclusion(m, settings, needs)).FirstOrDefault(r => r is not null) is { } why
+                    ? $" (the uncensored ones here: {why})." : ". Install one in Ollama, for example: ollama pull huihui_ai/qwen3-abliterated:8b (it also handles browser tools)."));
         if (needs.Pdf)
             return roster.Codex && !settings.CodexPaused ? new(Agent.Codex, null, needs.Describe() + "; Codex opens the extracted PDF text")
                 : throw new InvalidOperationException("Long PDFs need Codex, which opens the extracted text file. Turn Codex on in Settings, or attach a shorter PDF.");

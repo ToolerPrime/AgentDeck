@@ -56,7 +56,8 @@ public partial class MainWindow
         void Choice(string label, Action picked)
         {
             var button = new Button { Content = label, Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
-            button.Click += (_, _) => { picked(); dialog.Close(); };
+            // A choice can be refused (a task is running in this chat): say why instead of crashing the dialog.
+            button.Click += (_, _) => { try { picked(); } catch (InvalidOperationException ex) { ComposerStatus.Text = ex.Message; } dialog.Close(); };
             body.Children.Add(button);
         }
         foreach (var link in links) Choice(link.Repo, () => LinkChatRepository(link));

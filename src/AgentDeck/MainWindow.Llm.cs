@@ -8,8 +8,10 @@ namespace AgentDeck;
 // LLM switches: turn any model off, and take Codex or Claude out of routing once its plan usage passes a threshold.
 public partial class MainWindow
 {
-    internal double? CodexUsedPercent => codexUsage?.Windows.Max(x => x.UsedPercent);
-    internal double? ClaudeUsedPercent => ClaudeClient.Limits.Values.Max(x => x.UsedPercent);
+    // A window whose reset time has passed no longer counts: a saved 95% from last week kept Claude out of every route until it was called again.
+    internal double? CodexUsedPercent => codexUsage?.Windows.Where(Current).Max(x => x.UsedPercent);
+    internal double? ClaudeUsedPercent => ClaudeClient.Limits.Values.Where(Current).Max(x => x.UsedPercent);
+    private static bool Current(LimitWindow w) => w.ResetsAt is not { } at || at > DateTimeOffset.Now;
 
     // Settings as routing should see them: switched-off and over-threshold providers count as paused.
     internal Settings Effective()

@@ -12,6 +12,8 @@ internal static class JarvisChecks
         Require(MainWindow.SpokenCommand(" Hey Jarvis, what's on my calendar today?") == "what's on my calendar today", "Jarvis drops his wake name from the command");
         Require(MainWindow.SpokenCommand("[BLANK_AUDIO]") == "" && MainWindow.SpokenCommand("Jarvis.") == "", "Silence or just his name is not a command");
         Require(MainWindow.SpokenCommand("Open the Jarvis settings") == "Open the Jarvis settings", "His name in the middle of a request stays in it");
+        Require(!MainWindow.IsRequest("James...") && !MainWindow.IsRequest("um, okay") && !MainWindow.IsRequest("") && MainWindow.IsRequest("open Spotify") && MainWindow.IsRequest("what's on my calendar today"),
+            "A name and a mumble from background talk is not run as a request");
         var spoken = MainWindow.Spoken("## Done\n- **Pushed** to `main`\n- See [the PR](https://github.com/x/y/pull/1)\n```cs\nvar x = 1;\n```");
         Require(!spoken.Contains('#') && !spoken.Contains('*') && !spoken.Contains('`') && !spoken.Contains("https") && spoken.Contains("Pushed to main") && spoken.Contains("the PR") && spoken.Contains("code on screen"),
             "Replies are read without markdown, links or code");

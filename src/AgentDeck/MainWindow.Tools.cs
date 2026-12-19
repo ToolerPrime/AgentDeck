@@ -141,6 +141,7 @@ public partial class MainWindow
             if (session.Needs.Target == ToolTarget.RemoteComputer && name.StartsWith("browser_", StringComparison.Ordinal))
                 return await RemoteWorkspaceTool(name, args, session, ct);
             if (GoingDark.NetworkRefusal(settings, name, GoingDark.VpnUp) is { } refused) return "Error: " + refused;
+            if (GoingDark.TorBypass(settings, name) is { } bypass) return "Error: " + bypass;
             switch (name)
             {
                 case "communications": return await CommunicationTool(args, session, ct);

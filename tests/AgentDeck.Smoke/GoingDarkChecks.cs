@@ -61,6 +61,9 @@ internal static class GoingDarkChecks
             && GoingDark.Address("best vpn", true).Host.EndsWith(".onion") && GoingDark.Address("best vpn", false).Host == "www.google.com"
             && GoingDark.Onion("http://abc.onion/x") && !GoingDark.Onion("onion.example.com") && new Settings().GoingDarkTor && new Settings().TorMode == "auto",
             "Going Dark opens .onion names over http, searches DuckDuckGo's onion, still loads normal sites, and uses Tor by default (Tor Browser or AgentDeck's own tor.exe)");
+        Require(GoingDark.TorBypass(on with { GoingDarkTor = true }, "web_search") is { } bypass && bypass.Contains("browser_open") && GoingDark.TorBypass(on with { GoingDarkTor = true }, "browser_open") is null
+            && GoingDark.TorBypass(off with { GoingDarkTor = true }, "web_read") is null && GoingDark.TorBypass(on with { GoingDarkTor = false }, "download_file") is null,
+            "With the browser on Tor, web_search, web_read and download_file point to the Tor browser instead of leaking the real address");
         Require(GoingDark.BrowserTor(on with { GoingDarkTor = true }) && !GoingDark.BrowserTor(off with { GoingDarkTor = true }), "The Tor browser is used only inside Going Dark");
         Require(await GoingDark.VerifyTorAsync(9150, CancellationToken.None, new Answer("""{"IsTor":true,"IP":"1.2.3.4"}""")) == true
             && await GoingDark.VerifyTorAsync(9150, CancellationToken.None, new Answer("""{"IsTor":false}""")) == false

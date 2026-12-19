@@ -20,6 +20,7 @@ internal sealed record DelegationChain(int Depth, string[] Visited, bool LocalOn
 
     /// <summary>Set for the async flow of a run in a local-only chat, so agents it starts inherit local-only without a process-wide variable.</summary>
     public static readonly AsyncLocal<bool> LocalOnlyRun = new();
+    public static readonly AsyncLocal<bool> RentalsAllowed = new();
 
     public static DelegationChain Current => From(Environment.GetEnvironmentVariable) is var chain && LocalOnlyRun.Value && !chain.LocalOnly ? chain with { LocalOnly = true } : chain;
 
