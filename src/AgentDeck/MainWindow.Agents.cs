@@ -220,8 +220,8 @@ public partial class MainWindow
         var local = roster.Models.Where(m => m.Completion).Select(m => m.Label).ToArray();
         var thinkers = Thinkers.Concat(ExtraThinkers).Concat(local.Select(m => m.StartsWith("GGUF · ", StringComparison.Ordinal) ? m : "Ollama · " + m)).Append(draftAgent.Thinker).Distinct().ToArray();
         var workers = local.Prepend(AgentKit.Auto).Prepend("None").Append(draftAgent.Worker ?? "None").Distinct().ToArray();
-        var thinker = Pick(thinkers, draftAgent.Thinker);
-        var worker = Pick(workers, draftAgent.Worker ?? "None");
+        var thinker = ModelPicker(thinkers, draftAgent.Thinker);
+        var worker = ModelPicker(workers, draftAgent.Worker ?? "None");
         var soul = Field(Read("SOUL.md", $"# {draftAgent.Name}\n\n## Who you are\nA senior engineer who ships small, working changes.\n\n## How you work\n- Say what you will do in one line, then do it.\n- Prefer the simplest change that works.\n- Ask when a decision is really the user's.\n\n## Never\n- Invent facts. Say when you are unsure.\n"), true);
         var memory = Field(Read("MEMORY.md", "# Memory\n"), true);
         StackPanel Checks(IEnumerable<(string Label, string Key)> items, string[]? chosen, string empty)
@@ -309,9 +309,9 @@ public partial class MainWindow
                 error.Text = "Give the agent a unique name.";
                 return false;
             }
-            var saved = draftAgent with { Name = title, Role = role.Text.Trim(), Thinker = (string)thinker.SelectedItem,
+            var saved = draftAgent with { Name = title, Role = role.Text.Trim(), Thinker = (string)thinker.Tag,
                 Onboarding = (existing?.Onboarding ?? true) && (role.Text.Trim().Length == 0 || title.StartsWith("New agent", StringComparison.OrdinalIgnoreCase)),
-                Worker = worker.SelectedItem as string is "None" or null ? null : (string)worker.SelectedItem,
+                Worker = worker.Tag as string is "None" or null ? null : (string)worker.Tag,
                 Skills = Chosen(skills).Concat(importedSkills).ToArray(), Files = Chosen(files), Connections = Chosen(connections), Repository = (repository.SelectedItem as GitHubLink)?.Id,
                 Approvals = Approvals.Modes[Math.Max(0, approvals.SelectedIndex)].Key,
                 AllowRules = Approvals.Rules(allowRules.Text), BlockRules = Approvals.Rules(blockRules.Text) };

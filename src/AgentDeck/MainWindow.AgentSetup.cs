@@ -52,8 +52,15 @@ public partial class MainWindow
         var nameOnly = name is not null && System.Text.RegularExpressions.Regex.IsMatch(prompt.Trim().Trim('.', '!'), @"^(?:(?:call (?:you|yourself)|your name is|name you|you are|be)\s+)?" + System.Text.RegularExpressions.Regex.Escape(name) + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (!nameOnly) agent = agent with { Role = prompt.Trim() };
         var ready = !agent.Name.StartsWith("New agent", StringComparison.OrdinalIgnoreCase) && agent.Role.Length > 0;
+        var why = "";
+        if (ready && agent.Thinker == AgentKit.Auto) // pick a concrete stack from the role, unless the person already set one
+        {
+            var (think, work, add, reason) = RecommendAgentStack(agent.Role);
+            agent = agent with { Thinker = think, Worker = work, Connections = (agent.Connections ?? AgentKit.Connections).Concat(add).Distinct().ToArray() };
+            why = $"\n\nModels: {think}{(work is null or AgentKit.Auto ? "" : " → " + work)}. {reason}\nSay \u201cmake it uncensored\u201d or open Edit agent to change the models, skills or connections.";
+        }
         agent = PrepareAgent(agent with { Onboarding = !ready }); SaveAgent(agent);
-        AddEntry(new Entry(agent.Name + " · Setup", ready ? $"I'm {agent.Name}. I've matched skills to your role and kept the baseline research, task, memory and routine skills.\n\n" + AgentConnectionStatus(agent) + "\n\nWhat would you like me to work on first?"
+        AddEntry(new Entry(agent.Name + " · Setup", ready ? $"I'm {agent.Name}. I've matched skills to your role and kept the baseline research, task, memory and routine skills." + why + "\n\n" + AgentConnectionStatus(agent) + "\n\nWhat would you like me to work on first?"
             : agent.Role.Length == 0 ? $"I'm {agent.Name}. What is my role and your goal for me?" : "I've noted the role. What would you like to call me?", []));
         return true;
     }

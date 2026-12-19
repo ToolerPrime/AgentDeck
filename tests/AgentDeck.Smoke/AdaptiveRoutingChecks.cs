@@ -13,7 +13,7 @@ internal static class AdaptiveRoutingChecks
     public static async Task RunAsync()
     {
         var before = RouteStats.Current;
-        try { Routing(); Verification(); LearningGate(); ModelAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
+        try { Routing(); Verification(); LearningGate(); ModelAdvice(); AgentStackAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
     }
 
@@ -123,6 +123,26 @@ internal static class AdaptiveRoutingChecks
         }
         var judge = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Routing.cs"));
         Check(judge.Contains("if (!verdict.Promote) return;", StringComparison.Ordinal), "The app writes a new policy only after the gate says promote");
+    }
+
+    private static void AgentStackAdvice()
+    {
+        var coder = new LocalModel("qwen3-coder-30b", ["completion", "tools"], Bytes: 18_000_000_000, Parameters: 30);
+        var unc = new LocalModel("huihui-qwen3.8-27b-abliterated", ["completion"], Bytes: 16_000_000_000, Parameters: 27);
+        LocalModel[] models = [coder, unc];
+        var tools = AgentStack.Recommend("SEO agent that browses the web, uses connectors and pushes to GitHub", models, hasCodex: true, hasClaude: true);
+        Check(tools is { Thinker: "Claude", Worker: "Codex" }, "A tool-and-GitHub agent gets a cloud worker that can actually run those tools");
+        var toolsLocalOnly = AgentStack.Recommend("agent that browses and pushes to github", models, hasCodex: false, hasClaude: false);
+        Check(toolsLocalOnly.Worker == AgentKit.Auto, "With no cloud agent installed the worker falls back to Auto, not a local model that cannot use connectors");
+        var restricted = AgentStack.Recommend("uncensored agent that browses online and uses apps", models, hasCodex: true, hasClaude: true);
+        Check(restricted.Thinker.Contains("abliterated") && restricted.Worker == "Codex" && restricted.Connections.Contains("composio"),
+            "An uncensored tool agent thinks on the abliterated model, works through Codex, and gets the apps connector");
+        var writing = AgentStack.Recommend("uncensored SEO and AEO copywriter", models, hasCodex: true, hasClaude: true);
+        Check(writing.Thinker.Contains("abliterated") && writing.Worker is null, "Uncensored writing with no tools uses the local abliterated model and no worker");
+        var coding = AgentStack.Recommend("refactor my python backend", models, hasCodex: false, hasClaude: true);
+        Check(coding.Thinker == "Claude" && coding.Worker is { } w && w.Contains("coder"), "A coding agent plans on the cloud and writes with the local coder");
+        var comms = AgentStack.Recommend("assistant that emails and texts leads", models, hasCodex: true, hasClaude: true);
+        Check(comms.Connections.Contains("agentmail") && comms.Connections.Contains("agentphone"), "Email and text roles add the AgentMail and AgentPhone connectors");
     }
 
     private static void ModelAdvice()
