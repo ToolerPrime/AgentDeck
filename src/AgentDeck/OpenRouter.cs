@@ -1,4 +1,9 @@
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace AgentDeck;
@@ -35,6 +40,48 @@ internal static class OpenRouter
                 // Vision is left off, as for Venice: the hosted text route sends no images.
                 m.M.Get("supported_parameters").Items().Any(p => p.GetString() == "tools") ? ["completion", "tools"] : ["completion"],
                 Source: Source, Device: "OpenRouter API (cloud)", ContextTokens: m.M.Int("context_length") ?? 0) { Server = new("OpenRouter", Base, m.Id, key) })];
+
+    // One click instead of a pasted key: OpenRouter's PKCE sign-in mints a key on the person's own account. A localhost callback on any port is allowed.
+    internal static async Task<string> SignInAsync(Action<Uri> openBrowser, CancellationToken ct, HttpMessageHandler? handler = null)
+    {
+        static string B64(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var verifier = B64(RandomNumberGenerator.GetBytes(32));
+        var challenge = B64(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+        var state = B64(RandomNumberGenerator.GetBytes(16));
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://localhost:{port}/");
+        listener.Start();
+        var callback = $"http://localhost:{port}/callback";
+        openBrowser(new Uri($"https://openrouter.ai/auth?callback_url={Uri.EscapeDataString(callback)}&code_challenge={challenge}&code_challenge_method=S256&key_label=AgentDeck&state={state}"));
+        string? code = null;
+        using (ct.Register(listener.Stop))
+            while (code is null)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync(); }
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException) { ct.ThrowIfCancellationRequested(); throw; }
+                var q = ctx.Request.QueryString;
+                var denied = q["error"] is { Length: > 0 };
+                if (ctx.Request.Url?.AbsolutePath == "/callback" && q["state"] == state && q["code"] is { Length: > 0 } got) code = got;
+                var page = Encoding.UTF8.GetBytes("<p style='font-family:Segoe UI,sans-serif'>" + (code is not null ? "AgentDeck is connected to OpenRouter. You can close this tab."
+                    : denied ? "OpenRouter sign-in was cancelled." : "Waiting for OpenRouter sign-in.") + "</p>");
+                ctx.Response.ContentType = "text/html; charset=utf-8";
+                await ctx.Response.OutputStream.WriteAsync(page, ct);
+                ctx.Response.Close();
+                if (denied) throw new InvalidOperationException("OpenRouter sign-in was cancelled.");
+            }
+        using var http = handler is null ? new HttpClient() : new HttpClient(handler);
+        http.Timeout = TimeSpan.FromSeconds(20);
+        using var response = await http.PostAsync("https://openrouter.ai/api/v1/auth/keys",
+            JsonContent.Create(new { code, code_verifier = verifier, code_challenge_method = "S256" }), ct);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"OpenRouter refused the sign-in ({(int)response.StatusCode}). Try again.");
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return json.RootElement.Str("key") ?? throw new InvalidOperationException("OpenRouter sent no key. Try again.");
+    }
 
     internal static bool Hosted(OpenAiServer server) => server.Key is not null && server.Base.Host == Base.Host;
 

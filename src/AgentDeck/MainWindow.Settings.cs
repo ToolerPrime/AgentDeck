@@ -367,7 +367,7 @@ public partial class MainWindow
             {
                 "TYPESAFE_API_KEY" => "Jev task difficulty routing",
                 Venice.KeyName => "Venice models (venice.ai API)",
-                OpenRouter.KeyName => "Amazon Ergo, Kimi, DeepSeek, GLM, MiniMax, Qwen Max (openrouter.ai API)",
+                OpenRouter.KeyName => "Amazon Ergo, Kimi, DeepSeek, GLM, MiniMax, Qwen Max (openrouter.ai). Sign in, no copying",
                 Higgsfield.KeyIdName or Higgsfield.SecretName => "Higgsfield cloud video (paid)",
                 DataForSeo.LoginName or DataForSeo.PasswordName => "DataForSEO search data (paid)",
                 _ => "Custom key",
@@ -385,9 +385,26 @@ public partial class MainWindow
                 };
                 var remove = new Button { Content = "Remove", Style = quiet, Visibility = stored ? Visibility.Visible : Visibility.Collapsed };
                 remove.Click += (_, _) => { Vault.RemoveKey(store, name); keyNote.Text = name + " removed."; RefreshKeys(); };
+                var openRouterSignIn = new Button { Content = "Sign in with OpenRouter", Margin = new Thickness(0, 0, 8, 0),
+                    Visibility = name.Equals(OpenRouter.KeyName, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed };
+                openRouterSignIn.Click += async (_, _) =>
+                {
+                    keyNote.Text = "Finish signing in to OpenRouter in your browser.";
+                    try
+                    {
+                        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+                        var key = await OpenRouter.SignInAsync(u => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }), limit.Token);
+                        Vault.SaveKey(store, OpenRouter.KeyName, key);
+                        keyNote.Text = "OpenRouter connected. Its models join the model list now.";
+                        RefreshKeys();
+                        UpdateHealth();
+                    }
+                    catch (OperationCanceledException) { keyNote.Text = "OpenRouter sign-in timed out. Try again."; }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or System.Net.HttpListenerException) { keyNote.Text = ex.Message; }
+                };
                 keyList.Children.Add(Fold(name, Purpose(name), Vault.Key(name) is null ? "Not set" : "Set",
                     Note(stored ? "Enter a new value to replace the stored one." : Vault.Key(name) is null ? "Paste the key value." : "Set by an environment variable. Save a value here to use that instead."),
-                    value, new StackPanel { Orientation = Orientation.Horizontal, Children = { set, remove } }));
+                    value, new StackPanel { Orientation = Orientation.Horizontal, Children = { openRouterSignIn, set, remove } }));
             }
         }
         var keyName = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "For example OPENAI_API_KEY" };
@@ -421,6 +438,47 @@ public partial class MainWindow
         body.Children.Add(list);
         var summaries = new List<Action>();
         Button? opened = null;
+
+        // Search: matches every label, choice, tooltip and page name; a result opens its page, unfolds the row it sits in and focuses it.
+        var pages = new List<(string Title, StackPanel Page, Button Row)>();
+        var search = new TextBox { Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(10, 7, 10, 7), FontSize = 14,
+            ToolTip = "Search settings (Ctrl+F)" };
+        AutomationProperties.SetName(search, "Search settings");
+        var hint = new TextBlock { Text = "Search settings", Foreground = muted, FontSize = 14, Margin = new Thickness(14, 8, 0, 0), IsHitTestVisible = false };
+        var results = new StackPanel { Visibility = Visibility.Collapsed };
+        list.Children.Add(new Grid { Children = { search, hint } });
+        list.Children.Add(results);
+        settingsSearch = search;
+        search.TextChanged += (_, _) =>
+        {
+            var words = search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            hint.Visibility = words.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (FrameworkElement child in list.Children.OfType<FrameworkElement>().Skip(2)) child.Visibility = words.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            results.Visibility = words.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            results.Children.Clear();
+            if (words.Length == 0) return;
+            var hits = SettingsSearch.Find(pages.Select(p => (p.Title, (FrameworkElement)p.Page)), words).Take(40).ToArray();
+            if (hits.Length == 0) results.Children.Add(new TextBlock { Text = "No setting matches.", Foreground = muted, Margin = new Thickness(4, 4, 0, 8) });
+            foreach (var hit in hits)
+            {
+                var (title, page, row) = pages.First(p => p.Title == hit.Page);
+                var button = RowButton("", hit.Text, new TextBlock { Text = title, Foreground = muted, FontSize = 12 }, "\uE76C");
+                AutomationProperties.SetName(button, $"{hit.Text}, in {title}");
+                button.Click += (_, _) =>
+                {
+                    opened = row;
+                    Show(page);
+                    SettingsSearch.Reveal(hit.Element);
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        hit.Element.BringIntoView();
+                        SettingsSearch.Target(hit.Element)?.Focus();
+                    }, System.Windows.Threading.DispatcherPriority.Loaded);
+                };
+                results.Children.Add(button);
+            }
+        };
+        search.KeyDown += (_, e) => { if (e.Key == Key.Escape && search.Text.Length > 0) { search.Clear(); e.Handled = true; } };
         void Show(StackPanel? page)
         {
             foreach (FrameworkElement child in body.Children) child.Visibility = child == (page ?? list) ? Visibility.Visible : Visibility.Collapsed;
@@ -445,6 +503,7 @@ public partial class MainWindow
             var row = RowButton(icon, title, state, "");
             AutomationProperties.SetName(row, title);
             row.Click += (_, _) => { opened = row; Show(page); };
+            pages.Add((title, page, row));
             summaries.Add(() => { state.Text = summary(); AutomationProperties.SetHelpText(row, state.Text); });
             list.Children.Add(row);
             return page;
@@ -537,7 +596,7 @@ public partial class MainWindow
             ((DockPanel)head.Content).Children.Insert(1, badge);
         }
         AutomationProperties.SetName(head, state.Length > 0 ? $"{title}, {state}" : title);
-        var inside = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(14, 4, 14, 10) };
+        var inside = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(14, 4, 14, 10), Tag = SettingsSearch.FoldTag };
         foreach (var item in editor) inside.Children.Add(item);
         head.Click += (_, _) =>
         {
@@ -570,8 +629,19 @@ public partial class MainWindow
         ApplyAppearance(); // drops an unsaved theme preview
     }
 
+    private TextBox? settingsSearch;
+
     private void SettingsKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control && settingsSearch is not null)
+        {
+            // Ctrl+F from any page goes back to the list and its search box.
+            if (!settingsSearch.IsVisible) (LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(settingsSearch)) as FrameworkElement)?.SetCurrentValue(VisibilityProperty, Visibility.Visible);
+            settingsSearch.Focus();
+            settingsSearch.SelectAll();
+            e.Handled = true;
+            return;
+        }
         if (e.Key != Key.Escape)
             return;
         CloseSettings(sender, e);

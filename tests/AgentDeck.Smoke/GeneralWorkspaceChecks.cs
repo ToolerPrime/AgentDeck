@@ -123,6 +123,30 @@ internal static class GeneralWorkspaceChecks
                 && ClaudeClient.Limits["seven_day"] is { UsedPercent: 32, ResetsAt: { } r } && r.Year == 2026,
                 "Live Claude usage replaces a stale stored reading, drops windows that are not running and reads percent as percent");
         ClaudeClient.Limits.Clear();
+
+        var searchOk = false;
+        var sta = new Thread(() =>
+        {
+            var page = new System.Windows.Controls.StackPanel();
+            page.Children.Add(new System.Windows.Controls.Button { Content = "Back" });
+            var fold = new System.Windows.Controls.StackPanel { Tag = SettingsSearch.FoldTag, Visibility = System.Windows.Visibility.Collapsed };
+            var box = new System.Windows.Controls.CheckBox { Content = "Send the browser through Tor" };
+            fold.Children.Add(box);
+            page.Children.Add(fold);
+            var combo = new System.Windows.Controls.ComboBox();
+            combo.Items.Add("auto");
+            combo.Items.Add("daemon");
+            page.Children.Add(combo);
+            var hits = SettingsSearch.Find([("Going Dark", page)], ["tor", "BROWSER"]).ToArray();
+            SettingsSearch.Reveal(hits[0].Element);
+            searchOk = hits.Length == 1 && hits[0].Element == box && fold.Visibility == System.Windows.Visibility.Visible && SettingsSearch.Target(hits[0].Element) == box
+                && SettingsSearch.Find([("Going Dark", page)], ["going"]).Count() == 1
+                && SettingsSearch.Find([("Going Dark", page)], ["daemon"]).Single().Element == combo;
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        sta.Join();
+        Check(searchOk, "Settings search finds a folded setting by any of its words, opens the fold to focus it, and matches page names and choices");
         Check(CodexClient.PlanHasRoom([Used(40), Used(89)]) && !CodexClient.PlanHasRoom([Used(5), Used(90)]) && !CodexClient.PlanHasRoom([]), "Codex images stop before the plan runs out, so purchased credits are not spent");
         try { await ImageGeneration.SaveAsync("not a picture"u8.ToArray(), folder, CancellationToken.None); Check(false, "bad image"); } catch (InvalidOperationException) { Check(true, "Anything that is not a PNG is refused"); }
         foreach (var ask in new[] { "make an image of a red boat", "use codex's image gen skill to make a mascot", "draw me a cat", "design a poster for my yard sale" })

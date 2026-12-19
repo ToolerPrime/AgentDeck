@@ -23,6 +23,16 @@ internal static class VeniceChecks
         }
     }
 
+    sealed class Exchange : HttpMessageHandler
+    {
+        public string? Body;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Body = await request.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"key":"sk-or-test"}""") };
+        }
+    }
+
     const string List = """
         {"data":[
           {"id":"venice-uncensored-1-2","type":"text","model_spec":{"availableContextTokens":128000,"capabilities":{"supportsFunctionCalling":true}}},
@@ -48,6 +58,22 @@ internal static class VeniceChecks
             Require(routed.Length == 2 && routed[0] is { Name: "OpenRouter · amazon/ergo-1.0", Source: "openrouter", ContextTokens: 1048576 } && routed[1].Name == "OpenRouter · moonshotai/kimi-pro-latest"
                 && routed.All(m => m.Capabilities.Contains("tools") && m.Server is { } s && OpenRouter.Hosted(s) && LocalServers.HostedApi(s) && s.Model.Length > 0),
                 "OpenRouter brings in only the picked flagship models (Amazon Ergo, Kimi, ...) as keyed cloud models with tools");
+
+        // Sign in with OpenRouter: a fake browser follows the auth link to the localhost callback; the exchange must carry the verifier for the challenge.
+        var exchange = new Exchange();
+        string? challenge = null;
+        using var signInLimit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var minted = await OpenRouter.SignInAsync(u =>
+        {
+            var q = System.Web.HttpUtility.ParseQueryString(u.Query);
+            challenge = q["code_challenge"];
+            _ = Task.Run(async () => { using var browser = new HttpClient(); await browser.GetStringAsync($"{q["callback_url"]}?code=abc123&state={q["state"]}"); });
+        }, signInLimit.Token, exchange);
+        using var sent = JsonDocument.Parse(exchange.Body!);
+        var verifier = sent.RootElement.GetProperty("code_verifier").GetString()!;
+        var expected = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(verifier))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        Require(minted == "sk-or-test" && sent.RootElement.GetProperty("code").GetString() == "abc123" && expected == challenge,
+            "Sign in with OpenRouter catches the localhost callback and trades the code with the matching PKCE verifier for a key");
         }
         Require(await RuntimeAttestation.LocalDispatchBlockerAsync(models[0], new Uri("http://127.0.0.1:11434/"), CancellationToken.None) is { } why && why.Contains("local only"),
             "A local-only chat (and Going Dark) never sends anything to Venice");

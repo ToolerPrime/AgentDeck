@@ -35,6 +35,8 @@ internal static class Connectors
             "", SecondBrainServices.SearchUrl, null, null, "https://github.com/tobi/qmd", "Free, runs on this PC"),
         new("agentphone", "AgentPhone", "Phone numbers, SMS and voice calls for agents (US and Canada). Every call and text asks you to confirm first.",
             "AgentPhone API key", "https://mcp.agentphone.ai/mcp", "Authorization", "Bearer ", "https://agentphone.ai", "Paid after $5 credit: $3/mo a number, 13c/min, 2c/SMS", "https://mcp.agentphone.ai/mcp"),
+        new("orgo", "Orgo", "Cloud computers for agents: start a desktop in the cloud, then click, type, run shell commands and read the screen.",
+            "Orgo API key", "https://www.orgo.ai/mcp", "Authorization", "Bearer ", "https://www.orgo.ai", "Paid per cloud computer (see orgo.ai pricing)", "https://www.orgo.ai/mcp"),
     ];
 
     public const string PhoneHarness = "phone-harness";
