@@ -21,12 +21,62 @@ internal static class ScopeChecks
     public static async Task RunAsync(string[] args)
     {
         if (Array.IndexOf(args, "--scope-window") is var w and >= 0) { ChildWindow(args[w + 1], int.Parse(args[w + 2]), int.Parse(args[w + 3]), args[w + 4] == "1"); return; }
+        if (Array.IndexOf(args, "--scope-calculator") is var calc and >= 0) { Calculator(long.Parse(args[calc + 1])); return; }
         // Before anything touches OllamaClient: its address is read once from OLLAMA_HOST, so the dispatch checks below reach the fixture, not this PC's Ollama.
         using var gateway = new FakeOllama();
         Environment.SetEnvironmentVariable("OLLAMA_HOST", "127.0.0.1:" + gateway.Port);
         Catalogs();
         await LocalOnlyAsync(gateway);
         await DesktopAsync();
+    }
+
+    // Opt-in: use the handle of a fresh Windows Calculator window, with its display at zero.
+    private static void Calculator(long handle)
+    {
+        var target = DesktopControl.Identify(handle) ?? throw new InvalidOperationException("Calculator window is missing.");
+        var folder = Path.Combine(Path.GetTempPath(), "agentdeck-calculator-" + Guid.NewGuid().ToString("N"));
+        AutomationElement Control(string id) => AutomationElement.FromHandle((nint)handle).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.AutomationIdProperty, id)) ?? throw new InvalidOperationException("Calculator control is missing: " + id);
+        string Result() => Control("CalculatorResults").Current.Name;
+        var seven = Control("num7Button");
+        var runtimeId = seven.GetRuntimeId();
+        var pid = seven.Current.ProcessId;
+        Check(pid != target.Pid && Result().TrimEnd().EndsWith("0", StringComparison.Ordinal), "REAL CALCULATOR: a fresh Calculator has a keypad in a separate process and a zero display");
+        try
+        {
+            TestWindow.Run(folder, async (window, _) =>
+            {
+                window.Field("voiceTarget", handle);
+                async Task<string> Say(string words) => await (Task<string>)window.Invoke("VoiceReplyAsync", VoiceControl.Parse(words), null)!;
+                async Task<DesktopControl.ElementRef> Number()
+                {
+                    var reply = await Say("show numbers");
+                    var scope = window.Field<WorkspaceSession>("voiceScope");
+                    var key = scope.Frame?.Elements?.SingleOrDefault(e => e.RuntimeId.SequenceEqual(runtimeId));
+                    Check(reply.StartsWith("I've numbered", StringComparison.Ordinal) && key?.Host?.Pid == pid, "REAL CALCULATOR: voice numbering records the 7 key and verifies its hosted process");
+                    return key!;
+                }
+                var key = await Number();
+                var clicked = await Say($"click control {key.Number}");
+                for (var i = 0; i < 20 && !Result().TrimEnd().EndsWith("7", StringComparison.Ordinal); i++) await Task.Delay(100);
+                Check(clicked == "Done." && Result().TrimEnd().EndsWith("7", StringComparison.Ordinal),
+                    $"REAL CALCULATOR: Ultron's numbered voice handler presses 7 and the display shows 7 ({clicked})");
+
+                key = await Number();
+                var before = Result();
+                var bounds = target.Bounds;
+                Check(MoveWindow((nint)handle, bounds.X + 40, bounds.Y + 30, bounds.Width, bounds.Height, true) &&
+                    DesktopControl.Identify(handle)?.Bounds != bounds, "REAL CALCULATOR: the test moved the window after numbering");
+                var refused = await Say($"click control {key.Number}");
+                Check(refused.Contains("window changed", StringComparison.Ordinal) && Result() == before,
+                    $"REAL CALCULATOR: the same numbered click is refused after movement and leaves the display untouched ({refused})");
+            }, new Settings(SetupComplete: true, UpdateNotify: false, ComputerUse: "always"), limit: TimeSpan.FromSeconds(25));
+        }
+        finally
+        {
+            var bounds = target.Bounds;
+            MoveWindow((nint)handle, bounds.X, bounds.Y, bounds.Width, bounds.Height, true);
+        }
     }
 
     // ---- browser: no raw DevTools for task-scoped or read-only agents ----
