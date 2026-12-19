@@ -256,6 +256,14 @@ internal static class AdaptiveRoutingChecks
             && CapabilityRouter.Select(on, new Roster(true, false, [tiny, worker]), needs, access, [], now).Model == worker
             && CapabilityRouter.Select(on with { Mode = "Local-first" }, new Roster(true, false, [tiny]), needs, access, [], now).Model == tiny,
             "With Codex on, tool work skips a small local model for a 14B+ one or Codex; Local-first still keeps it local");
+        // The reported failure: "Open Notepad and type Hello" went to LM Studio's Qwen4 35B, whose context filled with screenshots halfway.
+        var screen = TaskNeeds.Analyze("Open Notepad and type Hello", null, false);
+        var eyes = new LocalModel("LM Studio · qwen4-35b-a3b", ["completion", "tools", "vision"], Parameters: 35, ContextTokens: 32768);
+        var desk = access with { Desktop = true };
+        Check(screen.Desktop && CapabilityRouter.Select(on, new Roster(true, false, [eyes]), screen, desk, [], now).Agent == Agent.Codex
+            && CapabilityRouter.Select(on with { Mode = "Local-first" }, new Roster(true, false, [eyes]), screen, desk, [], now).Model == eyes
+            && CapabilityRouter.Select(settings, new Roster(false, false, [eyes]), screen, desk, [], now).Model == eyes,
+            "Screen work goes to Codex or Claude when one is on, not a local model; Local-first, or no cloud agent, still runs it locally");
         try { CapabilityRouter.Select(settings, new Roster(false, false, [qwen]), needs, access, [], now); Check(false, "no eligible route"); }
         catch (InvalidOperationException) { Check(true, "With no capable route the blocker is reported instead of sending the task to an incapable model"); }
         Check(WorkspaceSession.Names(needs, null).Contains("download_file"), "Download tasks are given the verified download tool");

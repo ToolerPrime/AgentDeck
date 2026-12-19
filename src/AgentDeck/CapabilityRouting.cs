@@ -246,7 +246,10 @@ internal static class CapabilityRouter
         }
         // A category with a clear leader goes to it, ahead of the cheapest local model. Saving modes keep their own rules.
         if (!strict && settings.Mode is not ("Local-first" or "Subscription-saving") && Lead(settings, roster, needs) is { } led) return led;
-        if (!strict && settings.Mode != "Quality-first" && candidate is not null && (needs.Tier != Tier.Heavy || !roster.Codex && !roster.Claude || settings.Mode is "Local-first" or "Subscription-saving"))
+        // Using this PC's apps means a screenshot every step: a local model's context fills in a few turns and it stops halfway, so with Codex
+        // or Claude on, screen work goes to them. Local-first and Subscription-saving keep local models.
+        var screenToCloud = needs.Desktop && cloud;
+        if (!strict && settings.Mode != "Quality-first" && candidate is not null && !screenToCloud && (needs.Tier != Tier.Heavy || !roster.Codex && !roster.Claude || settings.Mode is "Local-first" or "Subscription-saving"))
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; smallest eligible available model");
         try
         {
