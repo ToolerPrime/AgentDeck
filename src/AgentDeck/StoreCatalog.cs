@@ -29,6 +29,11 @@ internal static partial class StoreCatalog
             "https://avatars.githubusercontent.com/u/74778219?s=400&v=4", "https://mcp.fal.ai/mcp-relay", true, Page: "https://fal.ai/mcp"),
         new("connector", "elevenlabs", "ElevenLabs", "ElevenLabs (official)", "Speech, music, sound effects and voice agents.", 0, "creative", ["Music", "Voice", "Transcription"], null, "https://api.us.elevenlabs.io/v1/mcp", true, Page: "https://elevenlabs.io/mcp"),
         new("connector", "assemblyai", "AssemblyAI", "AssemblyAI (official)", "Transcribe, summarize and analyze audio and video.", 0, "creative", ["Transcription"], null, "https://mcp.assemblyai.com/mcp", true, Page: "https://www.assemblyai.com/docs/mcp-server"),
+        // Checked 2026-12-19: both answer MCP with 401 and publish OAuth protected-resource metadata, so they sign in in the browser.
+        new("connector", "higgsfield", "Higgsfield", "Higgsfield (official)", "Video and images from Kling, Seedance, Veo, Wan and more, plus ads, motion presets and the editing room.", 0, "creative", ["Video", "Image editing"],
+            null, "https://mcp.higgsfield.ai/mcp", true, Page: "https://higgsfield.ai/mcp"),
+        new("connector", "dataforseo", "DataForSEO", "DataForSEO (official)", "Live Google and Bing results, keyword volumes, backlinks and on-page audits. Billed per request on your DataForSEO account.", 0, "research", ["SEO"],
+            null, "https://mcp.dataforseo.com/mcp", true, Page: "https://dataforseo.com/model-context-protocol"),
         new("connector", "photoroom", "Photoroom", "usefulapi (third party)", "Remove backgrounds and edit product photos.", 0, "creative", ["Image editing"], null, "https://photoroom.usefulapi.io/mcp", Page: "https://usefulapi.io/photoroom/"),
     ];
 
@@ -36,9 +41,9 @@ internal static partial class StoreCatalog
     [
         new("Real estate investor", "Real estate", "Comps, deal analysis, seller outreach, contracts and follow-ups.", ["real estate", "property", "contract", "crm", "lead"], ["composio"],
             "Acquisitions assistant. Pulls comps, runs the numbers, drafts seller messages and keeps every lead followed up."),
-        new("Marketing agency", "Marketing", "Campaigns, ads, social posts, SEO and reporting.", ["marketing", "seo", "social media", "copywriting", "ads"], ["runway", "elevenlabs", "composio"],
+        new("Marketing agency", "Marketing", "Campaigns, ads, social posts, SEO and reporting.", ["marketing", "seo", "social media", "copywriting", "ads"], ["runway", "elevenlabs", "dataforseo", "higgsfield", "composio"],
             "Marketing lead. Plans campaigns, writes in the brand voice and ships posts, ads and reports."),
-        new("Content creator", "Media", "Video, voiceover, thumbnails, captions and posting.", ["video", "youtube", "thumbnail", "captions", "music"], ["runway", "fal", "elevenlabs", "assemblyai"],
+        new("Content creator", "Media", "Video, voiceover, thumbnails, captions and posting.", ["video", "youtube", "thumbnail", "captions", "music"], ["runway", "higgsfield", "fal", "elevenlabs", "assemblyai"],
             "Creator's producer. Scripts, records voiceovers, cuts video, makes thumbnails and captions, and schedules posts."),
         new("E-commerce store", "Retail", "Product photos, listings, support replies and inventory.", ["shopify", "ecommerce", "product", "customer support", "inventory"], ["photoroom", "fal", "composio"],
             "Store manager. Writes listings, cleans product photos, answers customers and watches stock."),
@@ -61,7 +66,7 @@ internal static partial class StoreCatalog
     ];
 
     [GeneratedRegex(@"\b(music|song|beat|jingle|soundtrack|suno)\b", RegexOptions.IgnoreCase)] private static partial Regex MusicWords();
-    [GeneratedRegex(@"\b(video|reel|clip|animation|youtube|tiktok|runway|veo|sora)\b", RegexOptions.IgnoreCase)] private static partial Regex VideoWords();
+    [GeneratedRegex(@"\b(video|reel|clip|animation|youtube|tiktok|runway|veo|sora|higgsfield|kling)\b", RegexOptions.IgnoreCase)] private static partial Regex VideoWords();
     [GeneratedRegex(@"\b(3d|mesh|blender|gltf|glb|meshy|tripo)\b", RegexOptions.IgnoreCase)] private static partial Regex ThreeDWords();
     [GeneratedRegex(@"\b(image edit\w*|photo edit\w*|background removal|remove background|inpaint\w*|upscal\w*|retouch\w*|photoshop)\b", RegexOptions.IgnoreCase)] private static partial Regex EditWords();
     [GeneratedRegex(@"\b(transcri\w*|speech.to.text|whisper|subtitles?|captions?)\b", RegexOptions.IgnoreCase)] private static partial Regex TranscribeWords();
