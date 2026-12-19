@@ -200,8 +200,29 @@ public partial class MainWindow
     internal static string SpokenCommand(string transcript) =>
         WakeName().Replace(Regex.Replace(transcript, @"\[[^\]]*\]|\([^)]*\)", " "), "").Trim(' ', ',', '.', '!', '?', '-').Trim();
 
+    /// <summary>"this project", "this repo", "in here": the command is about the chat or project already open, so Jarvis works there.</summary>
+    internal static bool MeansOpenChat(string command) => System.Text.RegularExpressions.Regex.IsMatch(command,
+        @"\b(this|the current|current|my open|the open) (project|repo|repository|folder|codebase|chat|conversation|file|code|page)\b|\bin here\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>Spoken commands go to the speaker's own chat for today (no project folder), not into whatever project happens to be open.</summary>
+    private void OpenJarvisChat(string command)
+    {
+        if (preparing || activeRun is not null || project is not null && MeansOpenChat(command)) return; // a busy chat queues the command where it is
+        var id = $"{speaker.ToLowerInvariant()}-{DateTime.Now:yyyyMMdd}";
+        if (project?.Id == id) return;
+        if (projects.FirstOrDefault(p => p.Id == id) is not { } chat)
+        {
+            chat = new Project(id, $"{speaker} · {DateTime.Now:MMM d}", null, "General");
+            projects.Insert(0, chat);
+            store.Save("projects", projects);
+            RefreshSidebar();
+        }
+        ProjectsList.SelectedItem = chat;
+    }
+
     private async Task RunJarvisCommandAsync(string command, JarvisPanel ui)
     {
+        OpenJarvisChat(command);
         if (project is null) { await SayAsync("Open a chat first, and I'll take it from there."); return; }
         if (preparing || activeRun is not null)
         {

@@ -419,9 +419,7 @@ public partial class MainWindow
             case "browser_open":
             {
                 var text = Arg("url").Trim();
-                var url = Uri.TryCreate(text, UriKind.Absolute, out var full) && full.Scheme is "http" or "https" ? full
-                    : !text.Contains(' ') && text.Contains('.') ? new Uri("https://" + text)
-                    : new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
+                var url = BrowserAddress(text);
                 var tab = await AgentTabAsync();
                 var web = tab.Web;
                 var core = web.CoreWebView2;

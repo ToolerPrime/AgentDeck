@@ -42,6 +42,13 @@ internal static class VeniceChecks
             "No key or a bad answer means no Venice models, never an error");
         Require(!Venice.Hosted(new OpenAiServer("LM Studio", new Uri("http://127.0.0.1:1234/v1/"), "m")) && !Venice.Hosted(new OpenAiServer("x", new Uri("https://evil.example/v1/"), "m", "k")),
             "Only api.venice.ai with a key is treated as hosted; local servers keep their loopback rule");
+        using (var or = System.Text.Json.JsonDocument.Parse("""{"data":[{"id":"amazon/ergo-1.0","context_length":1048576,"supported_parameters":["tools"]},{"id":"amazon/ergo-1.0:batch","supported_parameters":["tools"]},{"id":"~moonshotai/kimi-pro-latest","context_length":1048576,"supported_parameters":["tools","temperature"]},{"id":"some/random-model","supported_parameters":["tools"]}]}"""))
+        {
+            var routed = OpenRouter.Models(or.RootElement, "k");
+            Require(routed.Length == 2 && routed[0] is { Name: "OpenRouter · amazon/ergo-1.0", Source: "openrouter", ContextTokens: 1048576 } && routed[1].Name == "OpenRouter · moonshotai/kimi-pro-latest"
+                && routed.All(m => m.Capabilities.Contains("tools") && m.Server is { } s && OpenRouter.Hosted(s) && LocalServers.HostedApi(s) && s.Model.Length > 0),
+                "OpenRouter brings in only the picked flagship models (Amazon Ergo, Kimi, ...) as keyed cloud models with tools");
+        }
         Require(await RuntimeAttestation.LocalDispatchBlockerAsync(models[0], new Uri("http://127.0.0.1:11434/"), CancellationToken.None) is { } why && why.Contains("local only"),
             "A local-only chat (and Going Dark) never sends anything to Venice");
 

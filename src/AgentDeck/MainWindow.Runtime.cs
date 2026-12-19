@@ -283,7 +283,7 @@ public partial class MainWindow
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         // Going Dark routes every chat to the uncensored local model; the minors stop above and below is never relaxed.
-        if (GoingDark.Uncensored(settings, uncensoredChats.Contains(project.Id), prompt)) needs = needs with { Explicit = true };
+        if (GoingDark.Uncensored(settings with { GoingDark = settings.GoingDark && !darkCloudPick }, uncensoredChats.Contains(project.Id), prompt)) needs = needs with { Explicit = true }; // a cloud pick in Going Dark is the person's choice of a regular model
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!routineRunning && answerPrompt is null && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
@@ -369,6 +369,7 @@ public partial class MainWindow
                 }
                 context += "\n\n" + (speaker == "Ultron" ? UltronBrief : JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null));
             }
+            if (GoingDark.BrowserTor(settings)) context += "\n\n" + GoingDark.OnionBrief;
             if (settings.AutoSkills && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
             {
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.

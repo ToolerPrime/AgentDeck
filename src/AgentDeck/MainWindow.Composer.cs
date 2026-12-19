@@ -21,7 +21,7 @@ public partial class MainWindow
     // Chips in the composer replace the old row of big dropdowns: the hidden ComboBoxes still hold the selection, the chips just show and change it.
     private void InitComposer()
     {
-        AgentPick.SelectionChanged += (_, _) => RefreshChips();
+        AgentPick.SelectionChanged += (_, _) => { UpdateDarkCloudPick(); RefreshChips(); };
         RunMode.SelectionChanged += (_, _) => RefreshChips();
         UsagePopup.PlacementTarget = UsageRing;
         UsagePopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;

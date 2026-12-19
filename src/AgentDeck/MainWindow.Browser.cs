@@ -361,13 +361,7 @@ public partial class MainWindow
         return reply;
     }
 
-    private static Uri BrowserAddress(string text)
-    {
-        if (Uri.TryCreate(text, UriKind.Absolute, out var url) && url.Scheme is "http" or "https") return url;
-        if (!text.Any(char.IsWhiteSpace) && text.Contains('.') &&
-            Uri.TryCreate("https://" + text, UriKind.Absolute, out url)) return url;
-        return new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
-    }
+    private Uri BrowserAddress(string text) => GoingDark.Address(text, GoingDark.BrowserTor(settings));
 
     private Window? browserWindow;
 

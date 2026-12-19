@@ -37,15 +37,16 @@ internal static class LocalInference
 
         var servers = LocalServers.Urls.Length == 0 ? Task.FromResult<LocalModel[]>([]) : LocalServers.DiscoverAsync(LocalServers.Urls, ct);
         var venice = Venice.DiscoverAsync(Vault.Key(Venice.KeyName), ct);
+        var openRouter = OpenRouter.DiscoverAsync(Vault.Key(OpenRouter.KeyName), ct);
         // No shorter limit here than the caller's: starting Ollama from cold takes up to 10 seconds, and a 3 second cap hid every Ollama model.
         try
         {
-            return CapabilityProbe.Apply([.. gguf, .. await servers, .. await venice, .. await OllamaClient.DiscoverAsync(ct)]);
+            return CapabilityProbe.Apply([.. gguf, .. await servers, .. await venice, .. await openRouter, .. await OllamaClient.DiscoverAsync(ct)]);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException ||
             ex is OperationCanceledException)
         {
-            return CapabilityProbe.Apply([.. gguf, .. servers.IsCompletedSuccessfully ? servers.Result : [], .. venice.IsCompletedSuccessfully ? venice.Result : []]);
+            return CapabilityProbe.Apply([.. gguf, .. servers.IsCompletedSuccessfully ? servers.Result : [], .. venice.IsCompletedSuccessfully ? venice.Result : [], .. openRouter.IsCompletedSuccessfully ? openRouter.Result : []]);
         }
     }
 

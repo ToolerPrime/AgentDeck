@@ -91,10 +91,10 @@ internal static class LocalServers
     public static async Task<(JsonElement, int?, int?)> ToolChatAsync(LocalModel model, IEnumerable<object> messages, object[] tools, CancellationToken ct)
     {
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
-        if (!Venice.Hosted(server) && Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
+        if (!HostedApi(server) && Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
         var history = OpenAiHistory(messages);
-        using var slot = Venice.Hosted(server) ? null : await OllamaClient.AcquireInferenceSlotAsync(ct, "server");
-        using var http = Venice.Hosted(server) ? Venice.Client(server.Key!, Timeout.InfiniteTimeSpan) : Client(server.Base, Timeout.InfiniteTimeSpan);
+        using var slot = HostedApi(server) ? null : await OllamaClient.AcquireInferenceSlotAsync(ct, "server");
+        using var http = HostedApi(server) ? Venice.Client(server.Key!, Timeout.InfiniteTimeSpan, baseUri: server.Base) : Client(server.Base, Timeout.InfiniteTimeSpan);
         await EnsureContextAsync(server, http, ct);
         using var response = await http.PostAsJsonAsync("chat/completions", new { model = server.Model, messages = history, tools, temperature = 0.2, stream = false }, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
@@ -138,6 +138,9 @@ internal static class LocalServers
 
     /// <summary>LM Studio loads a model on first use at its saved context (often 4K to 32K), which cuts long chats off. This loads it at the
     /// length the router was promised instead. Without the lms tool the saved length stays and an overflow surfaces as its own error.</summary>
+    /// <summary>Venice or OpenRouter: a keyed cloud API, so no loopback rule and no local GPU slot.</summary>
+    internal static bool HostedApi(OpenAiServer server) => Venice.Hosted(server) || OpenRouter.Hosted(server);
+
     private static async Task EnsureContextAsync(OpenAiServer server, HttpClient http, CancellationToken ct)
     {
         if (server.Profile != "LM Studio" || ToolPath.Find("lms") is not { } lms) return;
@@ -184,9 +187,9 @@ internal static class LocalServers
     {
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
         if (images.Length != 0) throw new InvalidOperationException("This local server route supports text input.");
-        if (!Venice.Hosted(server) && Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
-        using var slot = Venice.Hosted(server) ? null : await OllamaClient.AcquireInferenceSlotAsync(ct, "server"); // one GPU: never two local generations or resident models at once
-        using var http = Venice.Hosted(server) ? Venice.Client(server.Key!, Timeout.InfiniteTimeSpan) : Client(server.Base, Timeout.InfiniteTimeSpan);
+        if (!HostedApi(server) && Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
+        using var slot = HostedApi(server) ? null : await OllamaClient.AcquireInferenceSlotAsync(ct, "server"); // one GPU: never two local generations or resident models at once
+        using var http = HostedApi(server) ? Venice.Client(server.Key!, Timeout.InfiniteTimeSpan, baseUri: server.Base) : Client(server.Base, Timeout.InfiniteTimeSpan);
         await EnsureContextAsync(server, http, ct);
         using var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
         {

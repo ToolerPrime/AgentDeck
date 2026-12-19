@@ -89,6 +89,9 @@ internal static class RoutingIntentChecks
             && MainWindow.JarvisBrief(new FeedSample(new WeatherNow(71, 0, 5, 80, 60, "San Antonio"), [new Quote("AAPL", 200, 1.5, [])], ["Headline"], "9:00 AM"), true) is var brief
             && brief.Contains("read aloud") && brief.Contains("San Antonio 71F") && brief.Contains("AAPL 200 (+1.5%)") && brief.Contains("show_in_gods_eye_view"),
             "Globe requests carry the Gods Eye tools, and a spoken command tells the agent to answer for the ear with the HUD's readings");
+        Check(MainWindow.MeansOpenChat("fix the bug in this project") && MainWindow.MeansOpenChat("summarize this chat") && MainWindow.MeansOpenChat("what's in here")
+            && !MainWindow.MeansOpenChat("open notepad and type hello") && !MainWindow.MeansOpenChat("start a new project for the deck"),
+            "A spoken command goes to Jarvis's own chat unless it names the open project or chat");
         var before = Connectors.ComposioKey;
         Connectors.Apply([new ConnectorState("composio", true, Connectors.Protect("ck_smoke"), SignedIn: true)]);
         var keyKept = Connectors.ComposioKey == "ck_smoke";

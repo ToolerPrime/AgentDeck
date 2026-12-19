@@ -56,7 +56,7 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // Grok Build runs AgentDeck's own tools (browser, files, terminal, documents) under the same approval cards as Claude and Codex.
     bool GrokTools = false,
     // seo_harvest's proxies, used in turn: host:port or http://user:pass@host:port. Unset = a direct connection. web_read never uses them.
-    string[]? SeoProxies = null, bool GoingDark = false, bool GoingDarkTor = false, string TorMode = "browser", string TorDir = "", string VpnClient = "",
+    string[]? SeoProxies = null, bool GoingDark = false, bool GoingDarkTor = true, string TorMode = "auto", string TorDir = "", string VpnClient = "",
     string WireguardConf = "", bool GoingDarkAllowRental = false, bool TelemetryOff = false);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {

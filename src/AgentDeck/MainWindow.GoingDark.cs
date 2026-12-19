@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Windows;
+using System.Windows.Automation;
 
 namespace AgentDeck;
 
@@ -10,8 +12,42 @@ public partial class MainWindow
     private Process? torProcess;
     private bool? torVerified;
 
+    // The top-bar moon: one click turns Going Dark on or off; the theme follows in ApplyGoingDark.
+    private void ToggleGoingDark(object sender, RoutedEventArgs e)
+    {
+        settings = settings with { GoingDark = !settings.GoingDark };
+        store.Save("settings", settings);
+        ApplyGoingDark();
+        RefreshChips();
+        ComposerStatus.Text = settings.GoingDark ? GoingDark.Summary + " Pick Claude, Codex or Grok in the agent menu to send one chat to the cloud." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
+    }
+
+    private void ShowDarkButton()
+    {
+        var on = settings.GoingDark;
+        DarkGlyph.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, on ? "Mint" : "Text");
+        DarkButton.ToolTip = on ? "Going Dark is on: local uncensored models, Tor and the dark theme. Click to turn it off." : "Going Dark is off. Click for local uncensored models, Tor and the dark theme.";
+        AutomationProperties.SetItemStatus(DarkButton, on ? "On" : "Off");
+    }
+
+    /// <summary>
+    /// Going Dark with Claude, Codex, Grok or another cloud engine picked in the agent menu: that pick runs in the cloud, with connectors and
+    /// cloud tools, and is not forced uncensored. Smart routing and local models stay local and uncensored. Kept in a field so background calls
+    /// (MCP, delegation) never read the WPF dropdown off its thread.
+    /// </summary>
+    private bool darkCloudPick;
+
+    private void UpdateDarkCloudPick()
+    {
+        var was = darkCloudPick;
+        darkCloudPick = settings.GoingDark && ActiveAgent is { } a && Thinker.Parse(a.Thinker) is { Cloud: true };
+        if (darkCloudPick && !was) ComposerStatus.Text = $"Going Dark: {AgentPick.SelectedItem} runs in the cloud, so this chat's messages leave this PC. Pick Smart routing to stay local.";
+    }
+
     internal void ApplyGoingDark()
     {
+        ShowDarkButton();
+        UpdateDarkCloudPick();
         FlightRecorder.Off = settings.TelemetryOff;
         BrowserTool.Enabled = settings.BrowserAccess && !settings.GoingDark; // the person's own Chrome stays out of Going Dark
         (bool On, bool Tor, string Vpn) now = (settings.GoingDark, GoingDark.BrowserTor(settings), settings.GoingDark ? settings.VpnClient : "");
@@ -52,7 +88,7 @@ public partial class MainWindow
         torVerified = null;
         if (on)
         {
-            if (settings.TorMode == "daemon" && torProcess is not { HasExited: false }) { _ = StartTorDaemonAsync(); return; }
+            if (GoingDark.TorPort(settings) == GoingDark.TorDaemonPort && torProcess is not { HasExited: false }) { _ = StartTorDaemonAsync(); return; }
             _ = CheckTorAsync();
             return;
         }
@@ -67,7 +103,7 @@ public partial class MainWindow
     private async Task CheckTorAsync()
     {
         var port = GoingDark.TorPort(settings);
-        if (settings.TorMode == "daemon") await Task.Delay(TimeSpan.FromSeconds(8)); // tor.exe needs a moment to build its first circuit
+        if (port == GoingDark.TorDaemonPort) await Task.Delay(TimeSpan.FromSeconds(8)); // tor.exe needs a moment to build its first circuit
         torVerified = await GoingDark.VerifyTorAsync(port, CancellationToken.None);
         var line = torVerified switch
         {

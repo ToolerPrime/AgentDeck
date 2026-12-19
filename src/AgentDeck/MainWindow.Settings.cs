@@ -156,13 +156,13 @@ public partial class MainWindow
         };
 
         var dark = new CheckBox { Content = Wrapped(GoingDark.Summary), IsChecked = settings.GoingDark };
-        var darkTor = new CheckBox { Content = Wrapped("Send the AgentDeck browser through Tor (Tor Browser running on this PC, or tor.exe in the folder below)"), IsChecked = settings.GoingDarkTor };
-        var torMode = new ComboBox { ItemsSource = new[] { "browser", "daemon" }, SelectedItem = settings.TorMode == "daemon" ? "daemon" : "browser", Margin = new Thickness(0, 4, 0, 6),
+        var darkTor = new CheckBox { Content = Wrapped("Send the AgentDeck browser through Tor: .onion sites open, normal sites load through Tor too (auto uses Tor Browser if it is running, otherwise AgentDeck installs and runs tor.exe)"), IsChecked = settings.GoingDarkTor };
+        var torMode = new ComboBox { ItemsSource = new[] { "auto", "browser", "daemon" }, SelectedItem = settings.TorMode is "daemon" or "browser" ? settings.TorMode : "auto", Margin = new Thickness(0, 4, 0, 6),
             ToolTip = "browser: Tor Browser's port 9150. daemon: AgentDeck starts tor.exe from the folder below on port 9050." };
         var torDir = new TextBox { Text = settings.TorDir, Margin = new Thickness(0, 4, 0, 6), ToolTip = "Folder holding tor.exe from the Tor Expert Bundle (daemon mode). Blank uses " + GoingDark.DefaultTorDir };
         var vpn = new ComboBox { ItemsSource = GoingDark.VpnClients.Prepend("none").ToArray(), SelectedItem = GoingDark.VpnClients.Contains(settings.VpnClient) ? settings.VpnClient : "none", Margin = new Thickness(0, 4, 0, 6) };
         var wgConf = new TextBox { Text = settings.WireguardConf, Margin = new Thickness(0, 4, 0, 6), ToolTip = "WireGuard tunnel .conf path (wireguard only). AgentDeck passes the path to WireGuard and never reads the file." };
-        var darkRental = new CheckBox { Content = Wrapped("Allow rented and borrowed GPUs in Going Dark. Warning: your prompts then leave this PC for the rental provider."), IsChecked = settings.GoingDarkAllowRental };
+        var darkRental = new CheckBox { Content = Wrapped("Allow rented and borrowed GPUs (Vast.ai, RunPod) and Venice in Going Dark. Warning: your prompts then leave this PC for that provider."), IsChecked = settings.GoingDarkAllowRental };
         var telemetryOff = new CheckBox { Content = Wrapped("Stop AgentDeck's run recorder from writing flight logs"), IsChecked = settings.TelemetryOff };
         var captureChats = new CheckBox { Content = Wrapped("Save chats to the second brain's raw/ folder (agents turn them into wiki notes when asked)"), IsChecked = settings.CaptureChats };
         var brainSearch = new CheckBox { Content = Wrapped("Second brain search: run qmd on this PC so agents can search the wiki (free, no key)"), IsChecked = settings.BrainSearch };
@@ -362,11 +362,12 @@ public partial class MainWindow
             var saved = Vault.LoadKeys(store).Select(k => k.Name).ToList();
             // Keys AgentDeck reads by name are listed even before they are set: Jev, Venice (its models join the model list once saved),
             // Higgsfield (video_generate model higgsfield) and DataForSEO (seo_harvest engine dataforseo).
-            string[] named = ["TYPESAFE_API_KEY", Venice.KeyName, Higgsfield.KeyIdName, Higgsfield.SecretName, DataForSeo.LoginName, DataForSeo.PasswordName];
+            string[] named = ["TYPESAFE_API_KEY", Venice.KeyName, OpenRouter.KeyName, Higgsfield.KeyIdName, Higgsfield.SecretName, DataForSeo.LoginName, DataForSeo.PasswordName];
             string Purpose(string name) => name.ToUpperInvariant() switch
             {
                 "TYPESAFE_API_KEY" => "Jev task difficulty routing",
                 Venice.KeyName => "Venice models (venice.ai API)",
+                OpenRouter.KeyName => "Amazon Ergo, Kimi, DeepSeek, GLM, MiniMax, Qwen Max (openrouter.ai API)",
                 Higgsfield.KeyIdName or Higgsfield.SecretName => "Higgsfield cloud video (paid)",
                 DataForSeo.LoginName or DataForSeo.PasswordName => "DataForSEO search data (paid)",
                 _ => "Custom key",

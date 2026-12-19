@@ -35,9 +35,9 @@ internal static class Venice
 
     internal static bool Hosted(OpenAiServer server) => server.Key is not null && server.Base.Host == Base.Host;
 
-    internal static HttpClient Client(string key, TimeSpan timeout, HttpMessageHandler? handler = null)
+    internal static HttpClient Client(string key, TimeSpan timeout, HttpMessageHandler? handler = null, Uri? baseUri = null)
     {
-        var http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false }) { BaseAddress = Base, Timeout = timeout };
+        var http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false }) { BaseAddress = baseUri ?? Base, Timeout = timeout };
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
         return http;
     }

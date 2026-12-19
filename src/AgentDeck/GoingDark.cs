@@ -33,11 +33,42 @@ internal static partial class GoingDark
 
     internal static bool LocalOnly(Settings s, bool chatLocalOnly) => s.GoingDark || chatLocalOnly;
 
-    internal static int TorPort(Settings s) => s.TorMode == "daemon" ? TorDaemonPort : TorBrowserPort;
+    /// <summary>"auto" (the default): Tor Browser's port when it is running, otherwise AgentDeck's own tor.exe (installed on first use).</summary>
+    internal static int TorPort(Settings s, Func<bool>? torBrowserUp = null) => s.TorMode switch
+    {
+        "daemon" => TorDaemonPort,
+        "browser" => TorBrowserPort,
+        _ => (torBrowserUp ?? TorBrowserUp)() ? TorBrowserPort : TorDaemonPort,
+    };
+
+    private static bool TorBrowserUp() => IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == TorBrowserPort && IPAddress.IsLoopback(e.Address));
+
+    // The onion search engine and the http default for .onion names: onion services are end-to-end encrypted, and most have no https certificate.
+    internal const string OnionSearch = "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/?q=";
+
+    /// <summary>What the address bar and browser_open load: a URL, a bare name (.onion over http), or a search (DuckDuckGo's onion in Tor).</summary>
+    internal static Uri Address(string text, bool tor)
+    {
+        text = text.Trim();
+        if (Uri.TryCreate(text, UriKind.Absolute, out var url) && url.Scheme is "http" or "https") return url;
+        if (!text.Any(char.IsWhiteSpace) && text.Contains('.') && Uri.TryCreate((Onion(text) ? "http://" : "https://") + text, UriKind.Absolute, out url)) return url;
+        return new Uri((tor ? OnionSearch : "https://www.google.com/search?q=") + Uri.EscapeDataString(text));
+    }
+
+    /// <summary>Told to the model in Going Dark with Tor on: how to use the Tor browser and stay safe on onion sites.</summary>
+    internal const string OnionBrief = "Going Dark is on: AgentDeck's browser (browser_open and the other browser tools) goes through Tor. .onion addresses open " +
+        "directly (use http:// for them) and normal sites load too, through Tor. Search with DuckDuckGo's onion (the default for plain-text searches). Stay safe: " +
+        "take onion addresses only from the person or a well-known directory and say where an address came from, since scam clones of popular onion sites are common; " +
+        "never download or run files from onion sites unless the person asks for that exact file; never type the person's name, email, phone, address, passwords or " +
+        "payment details into an onion site; do not log in to the person's normal accounts in this browser; stop and tell the person if a site offers illegal goods or " +
+        "content (drugs, weapons, stolen data, abuse material) instead of reading on; expect slow loads and CAPTCHAs, and report a site that will not load rather than " +
+        "retrying in a loop.";
+
+    internal static bool Onion(string text) => (Uri.TryCreate(text.Contains("://") ? text : "http://" + text, UriKind.Absolute, out var u) ? u.Host : text).EndsWith(".onion", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>WebView2 arguments for a Tor browser: SOCKS through loopback, and every DNS lookup refused locally so names resolve inside Tor.</summary>
     internal static string TorArguments(int port) =>
-        $"--proxy-server=\"socks5://127.0.0.1:{port}\" --host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE 127.0.0.1\"";
+        $"--proxy-server=\"socks5://127.0.0.1:{port}\" --host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE 127.0.0.1\" --force-webrtc-ip-handling-policy=disable_non_proxied_udp"; // WebRTC would otherwise reveal the real IP over UDP
 
     internal static bool BrowserTor(Settings s) => s.GoingDark && s.GoingDarkTor;
 

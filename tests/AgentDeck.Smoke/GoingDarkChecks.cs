@@ -54,8 +54,13 @@ internal static class GoingDarkChecks
         finally { foreach (var f in new[] { file, file + "-wal", file + "-shm" }) try { File.Delete(f); } catch (IOException) { } }
 
         var tor = GoingDark.TorArguments(9150);
-        Require(tor.Contains("socks5://127.0.0.1:9150") && tor.Contains("MAP * ~NOTFOUND") && GoingDark.TorPort(off) == 9150 && GoingDark.TorPort(off with { TorMode = "daemon" }) == 9050,
+        Require(tor.Contains("socks5://127.0.0.1:9150") && tor.Contains("MAP * ~NOTFOUND") && GoingDark.TorPort(off with { TorMode = "browser" }) == 9150 && GoingDark.TorPort(off with { TorMode = "daemon" }) == 9050 && GoingDark.TorPort(off, () => true) == 9150 && GoingDark.TorPort(off, () => false) == 9050 && tor.Contains("disable_non_proxied_udp"),
             "Tor browser goes through loopback SOCKS and refuses local DNS (no DNS leak)");
+        Require(GoingDark.Address("duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion", true).AbsoluteUri.StartsWith("http://duckduckgogg42")
+            && GoingDark.Address("https://example.com/a", true).AbsoluteUri == "https://example.com/a" && GoingDark.Address("example.com", true).Scheme == "https"
+            && GoingDark.Address("best vpn", true).Host.EndsWith(".onion") && GoingDark.Address("best vpn", false).Host == "www.google.com"
+            && GoingDark.Onion("http://abc.onion/x") && !GoingDark.Onion("onion.example.com") && new Settings().GoingDarkTor && new Settings().TorMode == "auto",
+            "Going Dark opens .onion names over http, searches DuckDuckGo's onion, still loads normal sites, and uses Tor by default (Tor Browser or AgentDeck's own tor.exe)");
         Require(GoingDark.BrowserTor(on with { GoingDarkTor = true }) && !GoingDark.BrowserTor(off with { GoingDarkTor = true }), "The Tor browser is used only inside Going Dark");
         Require(await GoingDark.VerifyTorAsync(9150, CancellationToken.None, new Answer("""{"IsTor":true,"IP":"1.2.3.4"}""")) == true
             && await GoingDark.VerifyTorAsync(9150, CancellationToken.None, new Answer("""{"IsTor":false}""")) == false
