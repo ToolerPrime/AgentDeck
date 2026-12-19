@@ -254,6 +254,8 @@ public partial class MainWindow
             var core = tab.Web.CoreWebView2!;
             // Brave-like privacy: Strict tracking prevention blocks trackers and the ad networks that ride on them. Persists in the profile.
             if (core.Profile is { } profile) profile.PreferredTrackingPreventionLevel = Microsoft.Web.WebView2.Core.CoreWebView2TrackingPreventionLevel.Strict;
+            // Real ad blocking (cosmetic ads, YouTube): load uBlock Origin into the profile. First run downloads it; failures leave browsing intact.
+            _ = AdBlock.EnsureAsync(core).ContinueWith(t => Log("Ad blocker: " + ShortError(t.Exception!.InnerException ?? t.Exception!)), TaskContinuationOptions.OnlyOnFaulted);
             if (!KeepWindowOnPageClose(tab.Web, core)) Log("Browser: this WebView2 version may close AgentDeck when a page closes its window");
             core.SourceChanged += (_, _) => { if (tab == selectedBrowserTab) UpdateBrowserAddress(false); };
             core.DocumentTitleChanged += (_, _) =>

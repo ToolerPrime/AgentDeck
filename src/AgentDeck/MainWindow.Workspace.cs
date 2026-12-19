@@ -377,7 +377,7 @@ public partial class MainWindow
     // task's tab and any local process, so agents drive tabs only through AgentDeck's managed browser tools (CoreWebView2 calls, per-task tabs).
     private Task<CoreWebView2Environment>? webEnvironment;
     private Task<CoreWebView2Environment> WebEnvironment() => webEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"),
-        new CoreWebView2EnvironmentOptions(BrowserDriver.EnvironmentArguments));
+        new CoreWebView2EnvironmentOptions(BrowserDriver.EnvironmentArguments) { AreBrowserExtensionsEnabled = true });
     // Going Dark's Tor browser tabs: their own profile folder, so no cookie or cache from the normal profile rides along.
     private Task<CoreWebView2Environment>? torEnvironment;
     private Task<CoreWebView2Environment> BrowserEnvironment() => GoingDark.BrowserTor(settings)
