@@ -9,7 +9,7 @@ namespace AgentDeck;
 
 public partial class MainWindow
 {
-    internal sealed record LocalModelRow(string Label, ImageSource Icon);
+    internal sealed record LocalModelRow(string Label, ImageSource Icon, string GoodAt);
 
     private Roster roster = new(false, false, []);
     private List<Assignment> usage = [];
@@ -137,7 +137,7 @@ public partial class MainWindow
         LocalModelsList.ItemsSource = models.OrderByDescending(model => model.Loaded)
             .ThenBy(model => model.Label, StringComparer.OrdinalIgnoreCase)
             .Select(model => new LocalModelRow(model.Loaded ? $"{model.Label} · Loaded" : model.Label,
-                LocalModelArtwork.IconFor(model.Name))).ToArray();
+                LocalModelArtwork.IconFor(model.Name), ModelCatalog.GoodAt(model.Name, model))).ToArray();
     }
 
     private async Task<(bool Ready, string Label)> CheckCodex(Settings snapshot)

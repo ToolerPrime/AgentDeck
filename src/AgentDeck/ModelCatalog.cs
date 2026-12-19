@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace AgentDeck;
 
 /// <summary>One pickable model: its provider, the routing choice it maps to, what it can do, and why it is greyed out (null when usable).</summary>
-internal sealed record ModelOption(string Provider, string Choice, string Label, string[] Tags, int Score, string? Unavailable);
+internal sealed record ModelOption(string Provider, string Choice, string Label, string[] Tags, int Score, string? Unavailable, string? GoodAt = null);
 
 // The composer's LLM and model pickers, and the capability facts smart routing uses (Venice-style tags).
 // ponytail: scores are a hand-kept rough index (cloud table, local by parameter count), not live benchmark data.
@@ -63,6 +63,44 @@ internal static partial class ModelCatalog
         m.Capabilities.Contains("thinking") ? "Reasoning" : null, Uncensored(m.Name) ? "Uncensored" : null,
         m.ContextTokens >= 1000 ? $"{m.ContextTokens / 1000}K" : null,
     }.OfType<string>().ToArray();
+
+    /// <summary>What a model is good at, in a few plain words, from its name, size, abilities and this PC's test run. Shown under each model.</summary>
+    // shortcut: name patterns and size, not per-task benchmarks; RouteStats on this PC is the real record once it builds up.
+    internal static string GoodAt(string name, LocalModel? m = null)
+    {
+        var n = name.ToLowerInvariant();
+        bool Has(string pattern) => Regex.IsMatch(n, pattern);
+        // Cloud models first: one line each.
+        if (Has("fable")) return "Hardest coding, design and long agent tasks";
+        if (Has("opus")) return "Hard coding, design and careful writing";
+        if (Has("sonnet")) return "Fast everyday coding and writing";
+        if (Has("haiku")) return "Quick, cheap answers and small edits";
+        if (m is null && Has(@"\bgpt|codex|astra|\bo\d")) return Has("mini|nano") ? "Quick, cheap tasks" : Has("codex") ? "Coding in your project" : "Math, coding and images";
+        if (m is null && Has("grok")) return "Live X and news, current events";
+        if (m is null && Has("gemini")) return "Facts, research and long documents";
+        var good = new List<string>();
+        if (Has("embed")) return "Search indexing only, not chat";
+        if (Has(@"coder|devstral|codestral|starcoder|codellama|codegemma")) good.Add("Coding");
+        if (m?.Vision == true || Has(@"[-_.]vl\b|[-_.]vl[-_.]|vision|llava|moondream|minicpm-v")) good.Add("Reading images and screenshots");
+        if (Has(@"\br1\b|-r1|qwq|reason|magistral|thinking")) good.Add("Step-by-step reasoning and math");
+        if (Has("hermes")) good.Add("Tool calls and agent tasks");
+        if (Has("gpt-oss")) good.Add("Reasoning and tool use");
+        if (Has("kimi")) good.Add("Long agent tasks and coding");
+        if (Has("glm")) good.Add("Coding and agents");
+        if (Has("minimax")) good.Add("Long documents and agents");
+        if (m is null && Has("deepseek") && good.Count == 0) good.Add("Coding and general chat, low cost");
+        if (Uncensored(name)) good.Add("Uncensored answers, no refusals");
+        var size = m?.Parameters ?? 0;
+        if (size == 0 && Regex.Match(n, @"(\d+(?:\.\d+)?)b\b") is { Success: true } b) size = double.Parse(b.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        if (Measured.TryGetValue(name, out var run) && run.Passed == run.Of) good.Insert(0, $"Best local all-rounder (passed all {run.Of} checks here)");
+        else if (good.Count < 2 && size >= 27) good.Add("Strongest local all-rounder" + (Has(@"a\db") ? ", fast for its size" : ""));
+        else if (good.Count == 0 && size is > 0 and <= 4) good.Add("Fast short answers and simple tasks");
+        else if (good.Count == 0 && Has("gemma")) good.Add("Writing and summaries");
+        else if (good.Count == 0 && Has("mistral|mixtral|llama|dolphin")) good.Add("General chat and writing");
+        else if (good.Count == 0) good.Add("Everyday chat and writing");
+        if (m is not null && good.Count < 3 && m.Capabilities.Contains("tools") && m.ContextTokens >= 32000 && !good.Any(g => g.Contains("agent") || g.Contains("all-rounder"))) good.Add("can run tools");
+        return string.Join(", ", good.Take(3).Select((g, i) => (i == 0 ? char.ToUpperInvariant(g[0]) : char.ToLowerInvariant(g[0])) + g[1..]));
+    }
 
     [GeneratedRegex("uncensored|abliterat|huihui|dolphin|venice|nsfw|lexi|tiger-gemma|wizard-vicuna", RegexOptions.IgnoreCase)]
     private static partial Regex UncensoredName();

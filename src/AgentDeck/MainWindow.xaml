@@ -122,7 +122,8 @@
                 <ItemsControl.ItemTemplate><DataTemplate>
                   <DockPanel Margin="0,3,0,3">
                     <Image DockPanel.Dock="Left" Source="{Binding Icon}" Width="20" Height="20" Margin="0,0,6,0" VerticalAlignment="Top" Focusable="False"/>
-                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center"/>
+                    <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Label}" TextWrapping="Wrap" FontSize="12"/>
+                      <TextBlock Text="{Binding GoodAt}" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Muted}"/></StackPanel>
                   </DockPanel>
                 </DataTemplate></ItemsControl.ItemTemplate>
               </ItemsControl>
