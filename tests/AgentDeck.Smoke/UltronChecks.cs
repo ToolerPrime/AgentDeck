@@ -37,6 +37,10 @@ internal static class UltronChecks
 
         Check(!Leads("hi", o with { On = false }) && !Leads("hi", o with { Primary = false }) && !Leads("hi", o with { Python = "missing" }), "Turning Ultron or its primary role off brings the old routing back");
         Check(!Leads("hi", settings: s with { LocalPaused = true }) && !Leads("hi", settings: s with { OffModels = [o.Model] }), "Paused local models and models turned off in Settings also stop Ultron");
+        var patch = new AgentProfile("a1", "Patch Smith", "Claude Sonnet");
+        Check(MainWindow.VoiceChoice("Ultron", patch) == "Ultron" && MainWindow.VoiceChoice("Jarvis", patch) is null && MainWindow.VoiceChoice("Ultron", patch with { Id = "model" }) is null
+            && MainWindow.VoiceChoice("Ultron", null) == MainWindow.SmartRouting, "What is said to Ultron goes to Ultron and his model, not to the saved agent picked under the chat");
+        Check(UltronClient.Supports(Needs("years ago. But. Has the weather today"), o), "Ultron can take a spoken weather question himself");
         Check(Leads("hi", localOnly: true) && !Leads("hi", o with { BaseUrl = "http://127.0.0.1:20128/v1" }, localOnly: true) && !Leads("hi", o with { Model = "glm:cloud" }, localOnly: true) && !Leads("hi", o with { BaseUrl = "https://api.example.com/v1" }, localOnly: true),
             "A local-only chat refuses a gateway on this PC, an Ollama cloud model and a remote endpoint");
         foreach (var bad in new[] { "http://example.com/v1", "https://user:pass@example.com/v1", "https://example.com/v1?key=x", "file:///c:/x", "" })

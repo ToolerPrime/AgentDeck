@@ -437,7 +437,7 @@ public partial class MainWindow
                 var inventory = EffectiveRoster();
                 // Other apps can hold the GPU: a model that cannot fit in the memory free right now is skipped up front instead of failing to load.
                 if (inventory.Models.Any(m => m is { Device: "This computer", Loaded: false, Bytes: > 0 }))
-                    inventory = CapabilityRouter.FitsGpu(inventory, (await Task.Run(DetectHardware)).AvailableVram, inventory.Codex && !Effective().CodexPaused || inventory.Claude && !Effective().ClaudePaused);
+                    inventory = CapabilityRouter.FitsGpu(inventory, (await Task.Run(DetectHardware)).UsableVram, inventory.Codex && !Effective().CodexPaused || inventory.Claude && !Effective().ClaudePaused);
                 if (needs.Connector) inventory = inventory with { Codex = inventory.Codex && Connectors.AvailableTo("Codex", agent?.Connections), Claude = inventory.Claude && Connectors.AvailableTo("Claude", agent?.Connections) };
                 capabilityRoster = inventory;
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
@@ -598,7 +598,7 @@ public partial class MainWindow
                 {
                     var workerRoute = route;
                     var researchNeeds = needs with { Files = false, Terminal = false, ImageGeneration = false, Routines = false, Edits = false, Connector = false };
-                    var researcher = CapabilityRouter.Select(Effective(), EffectiveRoster(), researchNeeds, WorkspaceAccessFor(project.Root), usage, DateTimeOffset.Now);
+                    var researcher = CapabilityRouter.Select(Effective(), FittingRoster(), researchNeeds, WorkspaceAccessFor(project.Root), usage, DateTimeOffset.Now);
                     route = researcher.Choice;
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
                     WorkspaceSession? research = null;
@@ -641,7 +641,7 @@ public partial class MainWindow
                     {
                         (Agent Agent, LocalModel? Model)? unc = null;
                         if (route.Agent is Agent.Codex or Agent.Claude or Agent.Gemini or Agent.Grok && !ModelCatalog.Minor().IsMatch(prompt))
-                            try { unc = CapabilityRouter.Select(Effective(), EffectiveRoster(), needs with { Explicit = true }, access, usage, DateTimeOffset.Now).Choice; }
+                            try { unc = CapabilityRouter.Select(Effective(), FittingRoster(), needs with { Explicit = true }, access, usage, DateTimeOffset.Now).Choice; }
                             catch (InvalidOperationException) { }
                         if (unc is { Model: not null } u)
                         {

@@ -198,6 +198,11 @@ public partial class MainWindow
     internal static string SpokenCommand(string transcript) =>
         WakeName().Replace(Regex.Replace(transcript, @"\[[^\]]*\]|\([^)]*\)", " "), "").Trim(' ', ',', '.', '!', '?', '-').Trim();
 
+    /// <summary>The composer choice for a spoken command, or null to keep the current one. Ultron answers for himself, on his own model, whatever saved agent the chat
+    /// is on; with Jarvis that agent stays in charge. A single model picked under the chat is kept. With nothing picked, smart routing decides (Ultron leads what is said to him).</summary>
+    internal static string? VoiceChoice(string speaker, AgentProfile? active) =>
+        active is null ? SmartRouting : speaker == "Ultron" && active.Id != "model" && active.Thinker != "Ultron" ? "Ultron" : null;
+
     private async Task RunJarvisCommandAsync(string command, JarvisPanel ui)
     {
         if (project is null) { await SayAsync("Open a chat first, and I'll take it from there."); return; }
@@ -213,7 +218,7 @@ public partial class MainWindow
         var before = log.Count;
         var typed = Prompt.Text;
         var pick = AgentPick.SelectedItem;
-        if (ActiveAgent is null) AgentPick.SelectedItem = SmartRouting; // a saved agent you picked stays in charge; otherwise smart routing decides (Ultron leads what is said to Ultron)
+        if (VoiceChoice(speaker, ActiveAgent) is { } choice) AgentPick.SelectedItem = choice;
         jarvisWorking = true;
         ui.State("Thinking", "Working on it…");
         _ = SayAsync(Acknowledge(command)); // speak right away; the real answer follows when the run finishes

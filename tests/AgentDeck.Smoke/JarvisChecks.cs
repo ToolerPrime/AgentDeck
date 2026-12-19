@@ -69,7 +69,7 @@ internal static class JarvisChecks
 
         string Source(string file) => File.ReadAllText(RoutingIntentChecks.SourceFile(file));
         var jarvis = Source("MainWindow.Jarvis.cs");
-        Require(jarvis.Contains("AgentPick.SelectedItem = SmartRouting") && jarvis.Contains("await SubmitAsync();"), "Spoken requests go through smart routing like a typed message");
+        Require(MainWindow.VoiceChoice("Jarvis", null) == MainWindow.SmartRouting && jarvis.Contains("VoiceChoice(speaker, ActiveAgent)") && jarvis.Contains("await SubmitAsync();"), "Spoken requests go through smart routing like a typed message");
         Require(Source("MainWindow.xaml").Contains("x:Name=\"JarvisButton\" Visibility=\"Collapsed\"") && Source("MainWindow.Composer.cs").Contains("ApplyJarvis();")
             && Source("MainWindow.Settings.cs").Contains("Page(\"Jarvis\""), "Jarvis button, startup and Settings page are wired");
         Require(Source("AgentDeck.csproj").Contains(@"voices\bm_*.npy"), "Only Jarvis's British voices ship in the installer");

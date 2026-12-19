@@ -396,7 +396,7 @@ public partial class MainWindow
 
     private ObjectiveProvider[] RunPool(Settings snapshot, bool localOnly)
     {
-        var pool = SelectObjectiveProviders(snapshot, EffectiveRoster(), !localOnly && ToolPath.Find("gemini") is not null, !localOnly && ToolPath.Find("grok") is not null,
+        var pool = SelectObjectiveProviders(snapshot, FittingRoster(), !localOnly && ToolPath.Find("gemini") is not null, !localOnly && ToolPath.Find("grok") is not null,
             UltronSettings.On && UltronClient.Blocker(UltronSettings, snapshot, localOnly) is null).Providers;
         return localOnly ? pool.Where(p => LocalBlocker(p) is null).ToArray() : pool;
     }

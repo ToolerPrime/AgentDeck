@@ -177,7 +177,7 @@ internal static class CapabilityRouter
     /// <summary>Drops this PC's unloaded models that will not fit in the GPU memory free right now, when anything else can take the task.</summary>
     internal static Roster FitsGpu(Roster roster, double freeVramGb, bool cloud)
     {
-        if (freeVramGb < 0) return roster; // no reading (CPU-only or non-NVIDIA): leave the choice alone
+        if (freeVramGb < 0) return roster; // no reading (CPU-only): leave the choice alone
         var fits = roster.Models.Where(m => m.Device != "This computer" || m.Loaded || m.Bytes == 0 || m.Bytes / 1073741824d + 1 <= freeVramGb).ToArray();
         return cloud || fits.Any(m => m.Completion) ? roster with { Models = fits } : roster;
     }
