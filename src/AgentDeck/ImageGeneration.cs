@@ -95,14 +95,31 @@ internal static class ImageGeneration
     private static string? RenderError(JsonElement job) => job.Get("status").Get("messages").Items().Where(m => m.ValueKind == JsonValueKind.Array && m.GetArrayLength() > 1 && m[0].ToString() == "execution_error")
         .Select(m => m[1].Str("exception_message")).OfType<string>().Select(e => TextSafety.Clean(MainWindow.Cap(e.Trim().TrimEnd('.'), 300))).FirstOrDefault();
 
-    /// <summary>The model to render with: the wanted one when it is installed, else the best one that is. Names are the files ComfyUI lists.</summary>
-    internal static string ComfyPick(string? wanted, ComfyModels have)
+    // Anime/illustration lives in SDXL-family checkpoints (NoobAI, Illustrious, Pony, Animagine). These names also let the user name one.
+    internal static readonly System.Text.RegularExpressions.Regex AnimeRx = new(@"anime|manga|waifu|chibi|cel.?shad|illustration|booru|noob(ai)?|illustrious|pony|animagine|aam", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>The image family a request wants by its content, or null to keep the default order. anime/illustration -> an SDXL checkpoint,
+    /// words-in-image -> Ideogram, photoreal -> Z-Image. The user naming a model still wins (ComfyPick's wanted).</summary>
+    internal static string? ContentFamily(string goal) =>
+        AnimeRx.IsMatch(goal) ? "sdxl"
+        : System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(logo|poster|sign|banner|typograph|text that says|label|flyer|billboard|infographic|album cover|book cover)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? "ideogram"
+        : System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(photo|photoreal|realistic|portrait|headshot|product shot|dslr|cinematic|hyperrealistic)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? "z-image"
+        : null;
+
+    /// <summary>The model to render with: the wanted one when it is installed, else the content-type family (anime, text, photo), else the
+    /// best one that is. Names are the files ComfyUI lists.</summary>
+    internal static string ComfyPick(string? wanted, string? content, ComfyModels have)
     {
         if (have.Checkpoints.Concat(have.Diffusion).FirstOrDefault(f => f.Equals(wanted, StringComparison.OrdinalIgnoreCase) || ComfyLabel(f) == wanted) is { } exact) return exact;
-        string? File(string family) => family == "sdxl" ? have.Checkpoints.FirstOrDefault(c => !c.Contains("flux", StringComparison.OrdinalIgnoreCase) && !c.Contains("wan", StringComparison.OrdinalIgnoreCase))
+        // A named anime checkpoint ("render with pony") matches the file that carries that name.
+        if (wanted is { Length: > 2 } w && AnimeRx.IsMatch(w) && have.Checkpoints.FirstOrDefault(c => c.Contains(w, StringComparison.OrdinalIgnoreCase)) is { } named) return named;
+        var anime = content == "sdxl"; // ContentFamily only returns "sdxl" for anime/illustration, which prefers an anime checkpoint
+        string? File(string family) => family == "sdxl"
+            ? (anime ? have.Checkpoints.FirstOrDefault(c => AnimeRx.IsMatch(c)) : null) ?? have.Checkpoints.FirstOrDefault(c => !c.Contains("flux", StringComparison.OrdinalIgnoreCase) && !c.Contains("wan", StringComparison.OrdinalIgnoreCase))
             : have.Diffusion.FirstOrDefault(d => ComfyFamily(d) == family && !d.Contains("9b", StringComparison.OrdinalIgnoreCase)); // 9B Klein needs another text encoder
-        string[] order = wanted switch { "z-image" or "ideogram" or "flux-schnell" or "sdxl" => [wanted], _ => [] };
-        return order.Concat(["klein", "flux2-klein", "z-image", "flux-schnell", "sdxl", "ideogram"]).Select(File).FirstOrDefault(f => f is not null)
+        string[] wantedOrder = wanted switch { "z-image" or "ideogram" or "flux-schnell" or "sdxl" => [wanted], _ => [] };
+        string[] contentOrder = content is { } c ? [c] : [];
+        return wantedOrder.Concat(contentOrder).Concat(["klein", "flux2-klein", "z-image", "flux-schnell", "sdxl", "ideogram"]).Select(File).FirstOrDefault(f => f is not null)
             ?? throw new InvalidOperationException("ComfyUI is running but has no image model AgentDeck can use. Add FLUX Klein, Z-Image Turbo, FLUX.1 schnell, Ideogram or an SDXL checkpoint to its models folders.");
     }
 

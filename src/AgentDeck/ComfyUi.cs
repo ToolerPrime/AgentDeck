@@ -66,7 +66,7 @@ internal static partial class ComfyUi
         chat.LastOrDefault(e => e.Author == "AgentDeck" && e.Text.StartsWith("Generated image", StringComparison.Ordinal)) is { } last && Read(last) is not null;
 
     /// <summary>The image model named in the request, if any.</summary>
-    internal static string? ModelNamed(string text) => Regex.Match(text, @"\b(z[- ]?image|klein|ideogram|schnell|sdxl)\b", RegexOptions.IgnoreCase).Value.ToLowerInvariant() switch
+    internal static string? ModelNamed(string text) => Regex.Match(text, @"\b(z[- ]?image|klein|ideogram|schnell|sdxl|noob(ai)?|illustrious|pony|animagine)\b", RegexOptions.IgnoreCase).Value.ToLowerInvariant() switch
         { "" => null, "schnell" => "flux-schnell", var m when m.StartsWith('z') => "z-image", var m => m };
 
     internal static bool WantsAnother(string text) => Again().IsMatch(text);

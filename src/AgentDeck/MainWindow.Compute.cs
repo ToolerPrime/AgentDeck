@@ -204,7 +204,7 @@ public partial class MainWindow
         var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
         await ComfyUi.EnsureAsync(server, ComfyFolder, Say, ct);
         var wanted = ComfyUi.ModelNamed(session.Goal) ?? (model is null or "auto" or "comfyui" or "codex" ? previous?.Model is { Length: > 0 } same ? same : provider.Model : model);
-        var file = ImageGeneration.ComfyPick(wanted, await ComfyUi.ModelsAsync(server, ct));
+        var file = ImageGeneration.ComfyPick(wanted, ImageGeneration.ContentFamily(session.Goal), await ComfyUi.ModelsAsync(server, ct));
         var typed = ComfyUi.Manual(session.Goal);
         ImagePrompts prompts; string? note = null;
         if (typed is { Positive.Length: > 0 }) prompts = typed;
