@@ -21,6 +21,7 @@ internal static class CapabilityChecks
         Check(!TaskNeeds.Analyze("Translate hello into Spanish", null, false).Browser, "Plain transformations do not acquire browser tools");
         foreach (var prompt in new[] { "can you open up a good highlight football video in the broswer for me", "I want to watch Remember the Titans", "play some lofi music",
             "book a table for two tonight", "find the cheapest airpods", "what's the weather tomorrow", "pizza near me", "put on the Cowboys game highlights",
+            "put on a justin bieber song", "use our agentdeck browser to put on a justin bieber song", "throw on some lofi",
             "can you open up Facebook in your browser", "open facebook.com", "pull up YouTube" })
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
         foreach (var prompt in new[] { "3 random mods", "try again, 3 random mods", "get me a red skyrim mod", "grab a mod for cyberpunk", "open nexus mods and get me SkyUI", "pick three different random mods for skyrim" })
