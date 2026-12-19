@@ -19,6 +19,9 @@ public partial class MainWindow
         store.Save("settings", settings);
         ApplyGoingDark();
         RefreshChips();
+        // Swapping to or from the Tor profile closes the browser tabs; a closing WebView takes focus with it and Windows hands it to another app.
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Dispatcher.BeginInvoke(() => Activate(), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         ComposerStatus.Text = settings.GoingDark ? GoingDark.Summary + " Pick Claude, Codex or Grok in the agent menu to send one chat to the cloud." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
     }
 

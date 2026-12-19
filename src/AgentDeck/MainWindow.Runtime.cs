@@ -284,10 +284,10 @@ public partial class MainWindow
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         // Going Dark routes every chat to the uncensored local model; the minors stop above and below is never relaxed.
-        // Tool and screen work in Going Dark may use any local model (vision, tools): Effective() and EffectiveRoster() already keep it on this PC,
-        // and a filtered model that refuses hands off to an uncensored one. A cloud pick in Going Dark is the person's choice of a regular model.
-        if (GoingDark.Uncensored(settings with { GoingDark = settings.GoingDark && !darkCloudPick }, uncensoredChats.Contains(project.Id), prompt)
-            && (!needs.Tools || uncensoredChats.Contains(project.Id) || ModelCatalog.Explicit().IsMatch(prompt))) needs = needs with { Explicit = true };
+        // Going Dark: uncensored local models first for everything; another local model only when no uncensored one can do the task (an explicit
+        // prompt or an uncensored chat never falls back). Effective() and EffectiveRoster() keep it on this PC. A cloud pick is the person's choice.
+        if (GoingDark.Uncensored(settings with { GoingDark = settings.GoingDark && !darkCloudPick }, uncensoredChats.Contains(project.Id), prompt))
+            needs = needs with { Explicit = true, PreferUncensored = !uncensoredChats.Contains(project.Id) && !ModelCatalog.Explicit().IsMatch(prompt) };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);

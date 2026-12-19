@@ -264,6 +264,16 @@ internal static class AdaptiveRoutingChecks
             && CapabilityRouter.Select(on with { Mode = "Local-first" }, new Roster(true, false, [eyes]), screen, desk, [], now).Model == eyes
             && CapabilityRouter.Select(settings, new Roster(false, false, [eyes]), screen, desk, [], now).Model == eyes,
             "Screen work goes to Codex or Claude when one is on, not a local model; Local-first, or no cloud agent, still runs it locally");
+        // Going Dark: uncensored first, another local model only when no uncensored one can do the task.
+        var darkScreen = screen with { Explicit = true, PreferUncensored = true };
+        var blindFree = new LocalModel("huihui-qwen3-14b-abliterated", ["completion", "tools"], Parameters: 14, ContextTokens: 32768);
+        var seeingFree = new LocalModel("gemma-4-26b-a4b-it-abliterated", ["completion", "tools", "vision"], Parameters: 26, ContextTokens: 32768);
+        Check(CapabilityRouter.Select(settings, new Roster(false, false, [blindFree, eyes, seeingFree]), darkScreen, desk, [], now).Model == seeingFree
+            && CapabilityRouter.Select(settings, new Roster(false, false, [blindFree, eyes]), darkScreen, desk, [], now).Model == eyes
+,
+            "Going Dark picks an uncensored model that can do the task, and falls back to another local model only when none can");
+        try { CapabilityRouter.Select(settings, new Roster(false, false, [blindFree, eyes]), screen with { Explicit = true }, desk, [], now); Check(false, "explicit never falls back"); }
+        catch (InvalidOperationException ex) { Check(ex.Message.Contains("cannot read images"), "An explicit request never falls back to a filtered model, and the error names the real reason"); }
         try { CapabilityRouter.Select(settings, new Roster(false, false, [qwen]), needs, access, [], now); Check(false, "no eligible route"); }
         catch (InvalidOperationException) { Check(true, "With no capable route the blocker is reported instead of sending the task to an incapable model"); }
         Check(WorkspaceSession.Names(needs, null).Contains("download_file"), "Download tasks are given the verified download tool");

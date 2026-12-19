@@ -5,7 +5,7 @@ namespace AgentDeck;
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
 internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false,
     bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null, bool Globe = false, bool AppOnly = false,
-    bool Settings = false, bool SkipDownloadReview = false, bool VideoGeneration = false, bool Seo = false)
+    bool Settings = false, bool SkipDownloadReview = false, bool VideoGeneration = false, bool Seo = false, bool PreferUncensored = false)
 {
     public bool Tools => Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
@@ -227,6 +227,8 @@ internal static class CapabilityRouter
         if (capable.Length == 0 && !((needs.Tools || needs.Browser) && cloud)) capable = qualified;
         if (needs.Explicit)
             return able.OrderByDescending(QualityFirst).FirstOrDefault() is { } open ? new(Agent.Ollama, open, needs.Describe() + "; uncensored model, quality first then cost and speed")
+                // Going Dark prefers uncensored models; when none can do this task (vision, tools, context), another local model takes it rather than nothing.
+                : needs.PreferUncensored ? SelectEligible(settings, roster, needs with { Explicit = false, PreferUncensored = false }, history, now)
                 : throw new InvalidOperationException("No uncensored model can take this" + (roster.Models.Where(m => ModelCatalog.Uncensored(m.Name)).Select(m => Exclusion(m, settings, needs)).FirstOrDefault(r => r is not null) is { } why
                     ? $" (the uncensored ones here: {why})." : ". Install one in Ollama, for example: ollama pull huihui_ai/qwen3-abliterated:8b (it also handles browser tools)."));
         if (needs.Pdf)
