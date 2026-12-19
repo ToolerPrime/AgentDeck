@@ -216,6 +216,18 @@ internal static class ScopeChecks
             Check((await DesktopControl.ActAsync(one, Args("set_value", Number(frame, "Secret"), text: "hunter2"), Approve())).Contains("password field"),
                 "REAL UIA: set_value into a password field is refused");
 
+            // Opensky-style approvals: only actions that send, buy, delete, move or record ask, in any app.
+            DesktopControl.ElementRef Named(string n) => new(1, [1], n, "button", false);
+            string? Risk(string action, string? name = null, string? keys = null) => DesktopControl.RiskOf(action, keys is null ? [] : new JsonObject { ["keys"] = keys }, name is null ? null : Named(name), default);
+            Check(Risk("click", "Send") is { } send && send.Contains("Send") && Risk("click", "Place order") is not null && Risk("click", "Delete") is not null && Risk("drag") is not null && Risk("key", keys: "shift+delete") is not null,
+                "Risky approvals: Send, Place order, Delete, a drag and Shift+Delete each ask first");
+            Check(Risk("click", "Agree") is null && Risk("click", "Sign in") is null && Risk("click", "Search") is null && Risk("key", keys: "ctrl+s") is null && Risk("right_click", "Delete") is null,
+                "Risky approvals: Agree, Sign in, Search, Ctrl+S and opening a context menu do not ask");
+            var risks = 0;
+            before = Agree(a);
+            var quiet = await DesktopControl.ActAsync(one, Args("click", Number(frame, "Agree")), Approve(), (_, _) => { risks++; return Task.FromResult<string?>(null); });
+            Check(quiet.StartsWith("Done: toggled") && risks == 0 && Agree(a) != before, $"REAL UIA: a harmless control is used with no risk card ({quiet})");
+
             // The window moves after the frame was taken, and while the approval card waits.
             MoveWindow((nint)a, 180, 160, 420, 320, true);
             before = Agree(a); approvals = 0;

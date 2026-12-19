@@ -39,8 +39,8 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool GodsEye = false, string GodsEyeDir = "",
     // World Monitor: run its dashboard as a loopback sidecar for the HUD's World panel. WorldMonitorDir blank = the default install folder.
     bool WorldMonitor = false, string WorldMonitorDir = "",
-    // Computer use on this PC, like Grok Bot's local tool permission: ask (per app, the default), always, or never.
-    string ComputerUse = "ask",
+    // Computer use on this PC: risky (the default, ask only before sending, buying, deleting, moving or recording, like Opensky), ask (per app), always, or never.
+    string ComputerUse = "risky",
     bool JevPrivacy = false, bool JevScreen = false, bool CodeMode = false,
     // Effort: Auto sizes the model to the task; Low, Medium, High and Max fix model size, reasoning effort and how many agents work at once.
     // BypassPermissions: every tool, command, download and connector action runs without an approval card.

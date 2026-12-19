@@ -70,7 +70,7 @@ public partial class MainWindow
             ToolTip = "Runs a short check the first time a model build is used. A model that only claims tool calling is then not given tool tasks." };
         var localFirst = new CheckBox { Content = Wrapped("When a local model fails a task, try one other proven local model before a cloud agent"), IsChecked = settings.LocalFirstRecovery };
         // Like Grok Bot's local tool permission: ask per app (default), always, or never.
-        var computerChoices = new[] { ("ask", "Computer use: ask before each new app"), ("always", "Computer use: let agents use any app without asking"), ("never", "Computer use: off") };
+        var computerChoices = new[] { ("risky", "Computer use: ask only before sending, buying, deleting, moving or recording"), ("ask", "Computer use: ask before each new app"), ("always", "Computer use: let agents use any app without asking"), ("never", "Computer use: off") };
         var computer = new ComboBox { ItemsSource = computerChoices.Select(c => c.Item2).ToArray(), SelectedIndex = Math.Max(0, Array.FindIndex(computerChoices, c => c.Item1 == settings.ComputerUse)), Margin = new Thickness(0, 8, 0, 4),
             ToolTip = "Agents see the screen and use the mouse and keyboard in other apps on this PC. They can never control AgentDeck itself." };
         var devices = new Button { Content = "Manage devices and image generation…", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 4) };

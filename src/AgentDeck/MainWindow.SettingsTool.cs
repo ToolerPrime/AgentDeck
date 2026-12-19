@@ -14,7 +14,7 @@ public partial class MainWindow
 
     internal static Dictionary<string, string[]> SettingChoices() => new()
     {
-        ["ComputerUse"] = ["ask", "always", "never"],
+        ["ComputerUse"] = ["risky", "ask", "always", "never"],
         ["PermissionMode"] = RunModes,
         ["Mode"] = Coordinator.Modes,
         ["OutputStyle"] = Smart.OutputStyles,
