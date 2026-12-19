@@ -40,6 +40,9 @@ public partial class MainWindow
     /// </summary>
     private bool darkCloudPick;
 
+    /// <summary>Chats whose current message needs a connected app in Going Dark: that one run goes to Claude or Codex (cleared when it ends).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> connectorCloud = new(); // read off the UI thread by tool calls
+
     private void UpdateDarkCloudPick()
     {
         var was = darkCloudPick;

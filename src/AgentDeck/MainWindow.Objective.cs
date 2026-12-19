@@ -35,7 +35,7 @@ public partial class MainWindow
     }
 
     // The chat's own local-only switch, or a project set to run on local models only.
-    internal bool IsLocalOnly(string id) => GoingDark.LocalOnly(settings with { GoingDark = settings.GoingDark && !darkCloudPick }, ChatLocalOnly(id));
+    internal bool IsLocalOnly(string id) => GoingDark.LocalOnly(settings with { GoingDark = settings.GoingDark && !darkCloudPick && !connectorCloud.ContainsKey(id) }, ChatLocalOnly(id));
     internal bool ChatLocalOnly(string id) => localOnlyChats.Contains(id) || RunSettingsFor(id).Execution == "Local only";
 
     private async void ResumeObjective(object sender, RoutedEventArgs e)

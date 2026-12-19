@@ -47,6 +47,7 @@ public partial class MainWindow
     private void EndRun(string id)
     {
         live.Remove(id);
+        connectorCloud.TryRemove(id, out _);
         if (project?.Id == id) SetBusy(false);
         else SetBusy(activeRun is not null);
     }
@@ -286,7 +287,15 @@ public partial class MainWindow
         // Going Dark routes every chat to the uncensored local model; the minors stop above and below is never relaxed.
         // Going Dark: uncensored local models first for everything; another local model only when no uncensored one can do the task (an explicit
         // prompt or an uncensored chat never falls back). Effective() and EffectiveRoster() keep it on this PC. A cloud pick is the person's choice.
-        if (GoingDark.Uncensored(settings with { GoingDark = settings.GoingDark && !darkCloudPick }, uncensoredChats.Contains(project.Id), prompt))
+        // Going Dark: connected apps (Gmail, Slack, ...) and Gods Eye run only in Claude or Codex, so this one message goes to them; the chat stays local.
+        connectorCloud.TryRemove(project.Id, out _);
+        if (settings.GoingDark && !darkCloudPick && (needs.Connector || needs.Globe) && !ChatLocalOnly(project.Id))
+        {
+            connectorCloud[project.Id] = true;
+            routeTrace.Ok("Going Dark: connected apps need Claude or Codex, so this one message goes to the cloud");
+            ComposerStatus.Text = "Going Dark: connected apps need Claude or Codex, so this one message goes to the cloud. Everything else stays local.";
+        }
+        if (GoingDark.Uncensored(settings with { GoingDark = settings.GoingDark && !darkCloudPick && !connectorCloud.ContainsKey(project.Id) }, uncensoredChats.Contains(project.Id), prompt))
             needs = needs with { Explicit = true, PreferUncensored = !uncensoredChats.Contains(project.Id) && !ModelCatalog.Explicit().IsMatch(prompt) };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
