@@ -186,8 +186,39 @@ public partial class MainWindow
         return AddGenerated(path, codex ? "Generated image · Codex" : "Generated image");
     }
 
+    /// <summary>video_generate: a short clip on this PC's ComfyUI (Wan 2.2). Nothing leaves the PC, so it also works in a local-only chat.</summary>
+    private async Task<string> GenerateVideoForTask(JsonObject args, WorkspaceSession session, CancellationToken ct)
+    {
+        var prompt = (args["prompt"]?.GetValue<string>() ?? "").Trim();
+        if (prompt.Length is < 1 or > 6000) throw new InvalidOperationException("Video prompts must contain 1 to 6,000 characters.");
+        var all = session.Goal + "\n" + prompt;
+        if (ModelCatalog.Minor().IsMatch(all) && ModelCatalog.Explicit().IsMatch(all)) throw new InvalidOperationException("AgentDeck does not make sexual content involving minors.");
+        void Say(string text) => ComposerStatus.Text = text;
+        var provider = store.Load("image-provider", new ImageProvider());
+        var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
+        try
+        {
+            await ComfyUi.EnsureAsync(server, ComfyFolder, Say, ct);
+            var unet = VideoGeneration.Pick(await VideoGeneration.UnetsAsync(server, ct), session.Goal)
+                ?? throw new InvalidOperationException("ComfyUI has no local video model. Add Wan2.2-TI2V-5B-Q8_0.gguf to its unet folder (with umt5_xxl_fp8_e4m3fn_scaled and Wan2.2_VAE) and the ComfyUI-GGUF node, then ask again. Nothing was sent to a cloud service.");
+            var seconds = args["seconds"]?.GetValue<int>() is int s ? Math.Clamp(s, 2, 10) : VideoGeneration.Seconds(session.Goal);
+            var aspect = args["aspect"]?.GetValue<string>() is "16:9" or "9:16" or "1:1" ? args["aspect"]!.GetValue<string>() : VideoGeneration.AspectOf(session.Goal);
+            var prompts = new VideoPrompts(prompt, args["negative_prompt"]?.GetValue<string>()?.Trim() ?? "", seconds, aspect, Random.Shared.NextInt64(1, 1L << 48));
+            Say($"Rendering a {seconds} second video with Wan 2.2…");
+            var path = await VideoGeneration.ComfyAsync(server, unet, prompts, System.IO.Path.Combine(data, "generated"), ct);
+            return AddGenerated(path, $"Generated video · ComfyUI · Wan 2.2\n\nPrompt: {prompt}\n\nLength: {seconds} s · {aspect} · Seed: {prompts.Seed}");
+        }
+        finally { ComposerStatus.Text = ""; }
+    }
+
     private string AddGenerated(string path, string text)
     {
+        if (Media.VideoType(System.IO.Path.GetExtension(path)))
+        {
+            AddEntry(new Entry("AgentDeck", text, [new Attachment(System.IO.Path.GetFileName(path), path, new System.IO.FileInfo(path).Length, 0, 0)]));
+            AgentActivity.Report(ActivityKind.File, path);
+            return JsonSerializer.Serialize(new { path, bytes = new System.IO.FileInfo(path).Length }) + "\nSaved: " + path;
+        }
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
         var attachment = new Attachment(System.IO.Path.GetFileName(path), path, new System.IO.FileInfo(path).Length, image.PixelWidth, image.PixelHeight);
         AddEntry(new Entry("AgentDeck", text, [attachment]));

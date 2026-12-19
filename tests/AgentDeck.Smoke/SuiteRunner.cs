@@ -38,6 +38,7 @@ internal static class SuiteRunner
         new("--artifacts", "windows", ["ArtifactChecks"]),
         new("--voicecontrol", "windows", ["VoiceControlChecks"]),
         new("--grok", "unit", ["GrokToolChecks"]),
+        new("--video", "unit", ["VideoChecks"]),
     ];
 
     /// <summary>Classes that hold no checks of their own.</summary>

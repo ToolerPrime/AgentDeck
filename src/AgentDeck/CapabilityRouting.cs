@@ -5,9 +5,9 @@ namespace AgentDeck;
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
 internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false,
     bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null, bool Globe = false, bool AppOnly = false,
-    bool Settings = false, bool SkipDownloadReview = false)
+    bool Settings = false, bool SkipDownloadReview = false, bool VideoGeneration = false)
 {
-    public bool Tools => Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    public bool Tools => VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
@@ -68,6 +68,9 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             : makeMedia && Has(@"\b(generate|make|create)\b.{0,40}\b(3d model|3d asset|mesh)\b") ? "3D generation" : null;
         // A creative app added from the Store makes the job possible: route it to the agents that carry connectors.
         if (noExecutor is not null && StoreCatalog.Connected(noExecutor)) { connector = true; noExecutor = null; }
+        // No cloud video app, but ComfyUI is on this PC: video_generate renders it here (Wan 2.2), free and private.
+        var video = makeMedia && (noExecutor == "video generation" || noExecutor is null && !connector && AgentDeck.VideoGeneration.Asks(text)) && AgentDeck.VideoGeneration.LocalReady();
+        if (video) { noExecutor = null; tier = (Tier)Math.Max((int)tier, (int)Tier.Standard); }
         var mesh = Has(@"\b(which|what|best)\b.{0,30}\b(agent|model|device|computer|executor)s?\b.{0,60}\b(for|should|could|would|can|handle)\b")
             || Has(@"\b(compute mesh|peer compute|paired devices?|my (other )?(computers|devices)|mesh (nodes|status|jobs)|routing (for|of) (this|that))\b");
         if (research) browser = true;
@@ -90,7 +93,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
             personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null, lead)
             // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
-            { // Only starting or closing one app: no screen or mouse needed.
+            { VideoGeneration = video,
+              // Only starting or closing one app: no screen or mouse needed.
               AppOnly = Regex.IsMatch(prompt, @"^\s*(please |can you |could you )?(open|launch|start|close|quit) (the |up |my )?[\w+.-]+( [\w+.-]+){0,2}[.!?]*\s*$", RegexOptions.IgnoreCase) && !Regex.IsMatch(prompt, @"\b(and|then|in|on|my (screen|desktop|computer|pc))\b", RegexOptions.IgnoreCase),
               // AgentDeck's own settings, named or implied: "add nexusmods to the trusted list", "turn off Jarvis", "trust nexusmods for downloads".
               Settings = Has(@"\b(agentdeck'?s?|your|my|the app'?s?)\s+(settings?|preferences)\b|\b(trusted (download )?sites?|trusted list|trust list|allow ?list)\b")
@@ -103,7 +107,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
                       || Has(@"\bdownload\w*\b.{0,200}\bwithout (asking|(my )?review(ing)?|(my )?approval|confirm\w*|prompting|checking with me)\b")),
               Globe = Has(@"\bgod'?s?.?eye\b|\bon the globe\b|\b(aircraft|flights?|planes?|ships?|vessels?|satellites?|wildfires?|earthquakes?|live traffic)\b.{0,80}\b(near|over|overhead|around|above|my area|right now|passing|flying)\b") };
     }
-    public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null, Globe ? "Gods Eye" : null,
+    public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, VideoGeneration ? "video generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null, Globe ? "Gods Eye" : null,
         Research ? "deep research" : null, Settings ? "AgentDeck settings" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
 }
 internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false, bool Desktop = false);

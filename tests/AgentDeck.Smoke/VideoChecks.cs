@@ -1,0 +1,77 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using AgentDeck;
+
+/// <summary>video_generate: a video request is never a silent no-op, the tool is offered when it fires, and the ComfyUI round trip saves an mp4.
+/// AGENTDECK_VIDEO_LIVE=1 also renders a real 2 second clip on this PC's ComfyUI.</summary>
+internal static class VideoChecks
+{
+    static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+        Console.WriteLine("PASS: " + message);
+    }
+
+    private sealed class FakeComfy(byte[] video) : HttpMessageHandler
+    {
+        public string Queued = "";
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/prompt") { Queued = await request.Content!.ReadAsStringAsync(ct); return Json("{\"prompt_id\":\"p1\"}"); }
+            if (path == "/history/p1") return Json("{\"p1\":{\"status\":{\"status_str\":\"success\"},\"outputs\":{\"9\":{\"images\":[{\"filename\":\"video_00001_.mp4\",\"subfolder\":\"agentdeck\",\"type\":\"output\"}],\"animated\":[true]}}}}");
+            if (path == "/view") return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(video) };
+            return Json("{}");
+        }
+        private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+
+    public static async Task RunAsync()
+    {
+        var before = VideoGeneration.LocalReady;
+        try
+        {
+            VideoGeneration.LocalReady = () => true;
+            foreach (var ask in new[] { "make a 5 second video of a cat", "generate a video of waves on a beach", "render a clip of a rocket launch", "animate a dragon flying over mountains" })
+                Require(TaskNeeds.Analyze(ask, null, false) is { VideoGeneration: true, NoExecutor: null } n && WorkspaceSession.Names(n, null).Contains("video_generate") && n.Tools,
+                    "Video request with ComfyUI on this PC gets video_generate: " + ask);
+            Require(!TaskNeeds.Analyze("what is a good video editor?", null, false).VideoGeneration && !TaskNeeds.Analyze("make me a photo of a red car", null, false).VideoGeneration, "Questions and pictures are not video jobs");
+            VideoGeneration.LocalReady = () => false;
+            var none = TaskNeeds.Analyze("make a 5 second video of a cat", null, false);
+            Require(none.VideoGeneration || none.Connector || none.NoExecutor == "video generation", "Without ComfyUI a video request is never a silent no-op: it routes to a connector or says what to connect");
+        }
+        finally { VideoGeneration.LocalReady = before; }
+
+        Require(VideoGeneration.Seconds("a 7 second clip") == 7 && VideoGeneration.Seconds("a 30 second clip") == 10 && VideoGeneration.Seconds("a clip") == 5, "Length is read from the request and kept to 2 to 10 seconds");
+        Require(VideoGeneration.AspectOf("a tiktok of a dog") == "9:16" && VideoGeneration.AspectOf("square video") == "1:1" && VideoGeneration.AspectOf("a video") == "16:9", "Shape follows the request: vertical, square or wide");
+        Require(new VideoPrompts("x", Seconds: 5).Frames == 121 && new VideoPrompts("x", Seconds: 2).Frames % 4 == 1 && new VideoPrompts("x", Aspect: "9:16").Size == (544, 960), "Frames are 24 fps in 4n+1 steps; sizes are multiples of 32");
+        string[] unets = ["Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf", "Wan2.2-TI2V-5B-Q8_0.gguf", "ltx-2.5-22b-distilled-Q4_K_M.gguf"];
+        Require(VideoGeneration.Pick(unets, "a cat") == "Wan2.2-TI2V-5B-Q8_0.gguf" && VideoGeneration.Pick(["flux.gguf"], "a cat") is null, "The Wan 2.2 TI2V model is picked; with none, no model is guessed");
+        Require(VideoGeneration.Pick([.. unets, "Wan2.2-TI2V-5B-anime-Q8_0.gguf"], "an anime girl dancing") == "Wan2.2-TI2V-5B-anime-Q8_0.gguf", "An anime request prefers an anime Wan finetune when one is installed");
+
+        var mp4 = new byte[64]; "ftypisom"u8.CopyTo(mp4.AsSpan(4));
+        var fake = new FakeComfy(mp4);
+        var folder = Path.Combine(Path.GetTempPath(), "agentdeck-video-" + Guid.NewGuid().ToString("N"));
+        var saved = await VideoGeneration.ComfyAsync(new Uri("http://127.0.0.1:8188/"), "Wan2.2-TI2V-5B-Q8_0.gguf", new("a cat walking", Seconds: 3, Seed: 9), folder, CancellationToken.None, fake);
+        Require(saved.EndsWith(".mp4") && File.ReadAllBytes(saved).SequenceEqual(mp4) && fake.Queued.Contains("UnetLoaderGGUF") && fake.Queued.Contains("SaveVideo") && fake.Queued.Contains("\"length\":73"),
+            "The Wan graph is queued on ComfyUI and the mp4 it returns is saved");
+        await Require2(async () => await VideoGeneration.ComfyAsync(new Uri("http://127.0.0.1:8188/"), "w.gguf", new("x"), folder, CancellationToken.None, new FakeComfy(new byte[64])), "A file that is not an mp4 is refused");
+        Directory.Delete(folder, true);
+
+        if (Environment.GetEnvironmentVariable("AGENTDECK_VIDEO_LIVE") == "1")
+        {
+            var started = DateTime.Now;
+            var path = await VideoGeneration.ComfyAsync(ComfyUi.Local, "Wan2.2-TI2V-5B-Q8_0.gguf", new("a red fox running through snow, cinematic", Seconds: 2, Aspect: "1:1", Seed: 7), Path.GetTempPath(), CancellationToken.None);
+            Require(new FileInfo(path).Length > 20_000, $"LIVE: ComfyUI rendered a 2 second Wan 2.2 video in {(DateTime.Now - started).TotalSeconds:0} s: {path}");
+        }
+    }
+
+    private static async Task Require2(Func<Task> act, string message)
+    {
+        try { await act(); }
+        catch (InvalidOperationException) { Require(true, message); return; }
+        Require(false, message);
+    }
+}

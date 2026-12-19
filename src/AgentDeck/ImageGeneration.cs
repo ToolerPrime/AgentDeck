@@ -59,14 +59,23 @@ internal static class ImageGeneration
     {
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
         if (handler is null) await OllamaClient.ReleaseGpuAsync(ct); // AgentDeck's own models only; another app's model keeps its VRAM
-        var graph = JsonSerializer.SerializeToNode(ComfyGraph(model, prompts));
+        var png = await ComfyRunAsync(client, server, ComfyGraph(model, prompts), "image", 1800, handler is null ? 1000 : 1, ct);
+        Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
+        await File.WriteAllBytesAsync(path, png, ct); return path;
+    }
+
+    /// <summary>Queues a graph on ComfyUI, waits for its output node "9" (SaveImage or SaveVideo), downloads the file and frees the GPU.
+    /// Stop ends the render too. Shared by images and video.</summary>
+    internal static async Task<byte[]> ComfyRunAsync(HttpClient client, Uri server, object graphObject, string kind, int maxPolls, int pollMs, CancellationToken ct)
+    {
+        var graph = JsonSerializer.SerializeToNode(graphObject);
         HttpResponseMessage queued;
         try { queued = await client.PostAsJsonAsync("prompt", new { prompt = graph }, ct); }
         catch (HttpRequestException) { throw new InvalidOperationException("ComfyUI stopped answering on port 8188. Ask again to start it."); }
         using (queued)
         {
             var body = await queued.Content.ReadAsStringAsync(ct);
-            if (!queued.IsSuccessStatusCode) throw new InvalidOperationException($"ComfyUI refused the image job ({(int)queued.StatusCode}). Check that the model's files are in ComfyUI's models folders: " + TextSafety.Clean(body.Length > 300 ? body[..300] : body));
+            if (!queued.IsSuccessStatusCode) throw new InvalidOperationException($"ComfyUI refused the {kind} job ({(int)queued.StatusCode}). Check that the model's files are in ComfyUI's models folders: " + TextSafety.Clean(body.Length > 300 ? body[..300] : body));
             var id = JsonDocument.Parse(body).RootElement.Str("prompt_id") ?? throw new InvalidOperationException("ComfyUI did not return a job id.");
             // Stop ends the render too, not only the wait for it.
             using var stopped = ct.Register(() => _ = Task.Run(async () =>
@@ -75,20 +84,19 @@ internal static class ImageGeneration
                 try { (await stop.PostAsJsonAsync("queue", new { delete = new[] { id } })).Dispose(); (await stop.PostAsJsonAsync("interrupt", new { prompt_id = id })).Dispose(); }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { }
             }));
-            for (var wait = 0; wait < 1800; wait++) // the first image after a start loads the model from disk
+            for (var wait = 0; wait < maxPolls; wait++) // the first render after a start loads the model from disk
             {
-                await Task.Delay(handler is null ? 1000 : 1, ct);
+                await Task.Delay(pollMs, ct);
                 using var history = JsonDocument.Parse(await client.GetStringAsync("history/" + id, ct));
                 if (history.RootElement.Get(id) is not { ValueKind: JsonValueKind.Object } job) continue;
-                if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException("ComfyUI failed to render the image: " + (RenderError(job) ?? "its log (ComfyUI\\user\\comfyui.log) shows why") + ".");
-                var image = job.Get("outputs").Get("9").Get("images").Items().FirstOrDefault();
-                if (image.Str("filename") is not { } name) continue;
-                var png = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(image.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(image.Str("type") ?? "output")}", ct);
+                if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException($"ComfyUI failed to render the {kind}: " + (RenderError(job) ?? "its log (ComfyUI\\user\\comfyui.log) shows why") + ".");
+                var output = job.Get("outputs").Get("9").Get("images").Items().FirstOrDefault(); // SaveVideo reports its file under "images" too
+                if (output.Str("filename") is not { } name) continue;
+                var bytes = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(output.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(output.Str("type") ?? "output")}", ct);
                 try { (await client.PostAsJsonAsync("free", new { unload_models = true, free_memory = true }, ct)).Dispose(); } catch (HttpRequestException) { }
-                Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
-                await File.WriteAllBytesAsync(path, png, ct); return path;
+                return bytes;
             }
-            throw new InvalidOperationException("ComfyUI did not finish the image within 30 minutes.");
+            throw new InvalidOperationException($"ComfyUI did not finish the {kind} within {maxPolls * Math.Max(pollMs, 1) / 60000} minutes.");
         }
     }
 

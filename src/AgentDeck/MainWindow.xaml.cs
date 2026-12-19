@@ -36,6 +36,7 @@ public partial class MainWindow : Window
         BrowserTool.Enabled = settings.BrowserAccess;
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
         CliAgent.GrokTools = settings.GrokTools;
+        VideoGeneration.LocalReady = () => ComfyFolder is not null;
         BrowserDriver.Open = () => OpenBrowserForAgentAsync();
         BrowserDriver.Agent = async (name, args, ct) => Vault.Scrub(await AgentTool(name, args, ct), Vault.Secrets(store));
         BrowserDriver.Hide = text => Vault.Scrub(text, Vault.Secrets(store));
