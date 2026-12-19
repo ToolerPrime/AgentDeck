@@ -21,9 +21,12 @@ internal static class CapabilityChecks
         Check(!TaskNeeds.Analyze("Translate hello into Spanish", null, false).Browser, "Plain transformations do not acquire browser tools");
         foreach (var prompt in new[] { "can you open up a good highlight football video in the broswer for me", "I want to watch Remember the Titans", "play some lofi music",
             "book a table for two tonight", "find the cheapest airpods", "what's the weather tomorrow", "pizza near me", "put on the Cowboys game highlights",
-            "put on a justin bieber song", "use our agentdeck browser to put on a justin bieber song", "throw on some lofi",
+            "put on a justin bieber song", "use our agentdeck browser to put on a justin bieber song", "throw on some lofi music",
             "can you open up Facebook in your browser", "open facebook.com", "pull up YouTube" })
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
+        Check(TaskNeeds.Analyze("try to show me a justin bieber song on my browser", null, false) is { Target: ToolTarget.PersonalBrowser } mine
+            && WorkspaceSession.Names(mine, null) is var tools && tools.Contains("browser_open") && tools.Contains("browser_click") && !tools.Contains("browser_sign_in"),
+            "\"On my browser\" keeps AgentDeck's Browser tab as the fallback when the person's Chrome is unreachable (Brave, no debugging port)");
         foreach (var prompt in new[] { "3 random mods", "try again, 3 random mods", "get me a red skyrim mod", "grab a mod for cyberpunk", "open nexus mods and get me SkyUI", "pick three different random mods for skyrim" })
             Check(TaskNeeds.Analyze(prompt, null, false) is { Browser: true, Download: true } && Intents.Hints(prompt).Contains("nexus_download") && WorkspaceSession.Names(TaskNeeds.Analyze(prompt, null, false), null).Contains("nexus_download"), "A mod request pilots the browser with the headless nexus_download tool: " + prompt);
         foreach (var prompt in new[] { "open nexus mods", "Open Nexus Mods.com", "can you pull up nexusmods.com in your browser", "open https://www.nexusmods.com/skyrimspecialedition" })
