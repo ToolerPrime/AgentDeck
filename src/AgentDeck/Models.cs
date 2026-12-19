@@ -54,7 +54,9 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // Optional SearXNG instance for web_search (an AGPL service the user runs; never bundled). Unset = no search tool.
     string? SearxngUrl = null,
     // Grok Build runs AgentDeck's own tools (browser, files, terminal, documents) under the same approval cards as Claude and Codex.
-    bool GrokTools = false);
+    bool GrokTools = false,
+    // seo_harvest's proxies, used in turn: host:port or http://user:pass@host:port. Unset = a direct connection. web_read never uses them.
+    string[]? SeoProxies = null);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

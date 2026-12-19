@@ -81,6 +81,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--documents")) { await DocumentChecks.RunAsync(); return 0; }
         if (args.Contains("--grok")) { GrokToolChecks.Run(); return 0; }
         if (args.Contains("--video")) { await VideoChecks.RunAsync(); return 0; }
+        if (args.Contains("--seo")) { await SeoHarvestChecks.RunAsync(); return 0; }
         if (args.Contains("--runtime")) { RuntimePlanChecks.Run(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
         if (args.Contains("--attest")) { AttestationChecks.Run(); return 0; }

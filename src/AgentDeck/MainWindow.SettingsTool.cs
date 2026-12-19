@@ -69,6 +69,7 @@ public partial class MainWindow
             {
                 nameof(Settings.TrustedDownloadSites) => DownloadSite(item.Contains("://") ? item : "https://" + item),
                 nameof(Settings.LocalServers) => LocalServers.Parse(item) is null ? "" : item,
+                nameof(Settings.SeoProxies) => ProxyRotation.Proxy(item) is null ? "" : item,
                 _ => item,
             };
             var items = text.Split([',', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(i => (Raw: i, Clean: Clean(i))).ToArray();

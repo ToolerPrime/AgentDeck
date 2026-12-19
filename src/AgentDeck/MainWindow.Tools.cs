@@ -117,6 +117,7 @@ public partial class MainWindow
             "file_read" => Arg("path") is { } path ? "Reading " + System.IO.Path.GetFileName(path) : "Reading a file",
             "image_generate" => "Making the image",
             "video_generate" => "Rendering video",
+            "seo_harvest" => "Harvesting search data",
             "document_create" => "Writing the document",
             "speech_generate" => "Recording the voice",
             "routine_create" or "routine_update" or "routine_list" => "Setting up the routine",
@@ -283,6 +284,11 @@ public partial class MainWindow
                 }
                 case "image_generate": return await GenerateImageForTask(args, session, ct);
                 case "video_generate": return await GenerateVideoForTask(args, session, ct);
+                case "seo_harvest":
+                    AgentActivity.Report(ActivityKind.Browser, "SEO " + (args["action"]?.ToString() ?? "harvest"));
+                    try { return await SeoHarvest.RunAsync(args, settings.SeoProxies ?? [], ct); }
+                    catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or InvalidOperationException or System.Net.Sockets.SocketException or TaskCanceledException && !ct.IsCancellationRequested)
+                    { return "Error: " + TextSafety.Clean(ex.Message) + " Use browser_open for pages that need scripts."; }
                 case "document_create": return await CreateDocumentAsync(args, ct);
                 case "speech_generate": return await Task.Run(() => SpeakToFile(args["text"]?.GetValue<string>() ?? ""), ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);

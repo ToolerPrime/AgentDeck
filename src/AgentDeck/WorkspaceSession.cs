@@ -116,6 +116,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Terminal && !needs.Edits) names.AddRange(["terminal_run", "terminal_read"]);
         if (needs.ImageGeneration) names.Add("image_generate");
         if (needs.VideoGeneration) names.Add("video_generate");
+        if (needs.Seo) names.Add("seo_harvest");
         if (needs.CodeRun) names.Add("document_create");
         if (needs.Speech) names.Add("speech_generate");
         if (needs.Mesh) names.AddRange(["mesh_list_nodes", "mesh_find_best_agent"]);
