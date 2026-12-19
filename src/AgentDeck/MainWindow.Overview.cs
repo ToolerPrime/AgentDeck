@@ -194,9 +194,10 @@ public partial class MainWindow
             {
                 connectorList.Children.Add(Line("brand:" + def.Name, def.Name, CommunicationStatus(def.Id == "agentmail" ? "email" : "phone", ActiveAgent), () => ShowCommunications(this, new RoutedEventArgs()))); continue;
             }
-            var on = Connectors.Active.Any(a => a.Id == def.Id);
-            var state = new TextBlock { Text = on ? used.Contains(def.Id) ? "Used" : "On" : "Connect", FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)FindResource(on ? "Mint" : "Blue") };
+            // The same state as the connector's own row: connected, off, needs a key, failed with why, or still checking.
+            var state = StatusPill.Make(ConnState.Checking, StatusPill.Checking, def.Name);
+            ((TextBlock)state.Child).MaxWidth = 150;
+            StatusPill.Watch(state, def.Name, ConnectorCheck(def), now => { if (now.State == ConnState.Connected && used.Contains(def.Id)) StatusPill.Set(state, ConnState.Connected, "Used", def.Name); });
             connectorList.Children.Add(Line("brand:" + def.Name, def.Name, null, () => ShowConnectors(this, new RoutedEventArgs()), state));
         }
         body.Children.Add(Card(connectorList));

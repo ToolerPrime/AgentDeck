@@ -83,7 +83,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--video")) { await VideoChecks.RunAsync(); return 0; }
         if (args.Contains("--seo")) { await SeoHarvestChecks.RunAsync(); return 0; }
         if (args.Contains("--dark")) { await GoingDarkChecks.RunAsync(); return 0; }
-        if (args.Contains("--venice")) { await VeniceChecks.RunAsync(); return 0; }
+        if (args.Contains("--venice")) { await VeniceChecks.RunAsync(); await StatusChecks.RunAsync(); return 0; }
         if (args.Contains("--runtime")) { RuntimePlanChecks.Run(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
         if (args.Contains("--attest")) { AttestationChecks.Run(); return 0; }
@@ -131,6 +131,7 @@ static async Task<int> RunAsync(string[] args)
         await ModelInstallChecks.RunAsync();
         await ComfyChecks.RunAsync();
         ConnectorChecks.Run();
+        await StatusChecks.RunAsync();
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO_KEY") is { Length: > 0 } composioKey) await ConnectorChecks.LiveComposioKeyAsync(composioKey);
         LocalSkillChecks.Run();

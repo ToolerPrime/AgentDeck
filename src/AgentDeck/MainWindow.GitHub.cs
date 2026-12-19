@@ -95,7 +95,17 @@ public partial class MainWindow
         }
         WrapPanel Row(params UIElement[] elements) { var row = new WrapPanel(); foreach (var element in elements) row.Children.Add(element); return row; }
         var account = Pick("GitHub account");
-        void Accounts(string? login = null) { account.ItemsSource = GitAccounts; account.SelectedItem = GitAccounts.FirstOrDefault(a => a.Login == login) ?? GitAccounts.FirstOrDefault(); }
+        var accountsPill = StatusPill.Make(ConnState.NotConnected, "Not connected", "GitHub");
+        accountsPill.Margin = new Thickness(0, 0, 0, 6);
+        Action paintButtons = () => { };
+        void Accounts(string? login = null)
+        {
+            var saved = GitAccounts;
+            account.ItemsSource = saved; account.SelectedItem = saved.FirstOrDefault(a => a.Login == login) ?? saved.FirstOrDefault();
+            StatusPill.Set(accountsPill, saved.Count == 0 ? new ConnStatus(ConnState.NotConnected, "Not connected")
+                : new(ConnState.Connected, saved.Count == 1 ? "Connected as " + saved[0].Login : $"{saved.Count} accounts connected"), "GitHub");
+            paintButtons();
+        }
         Accounts();
         var token = new PasswordBox { MinHeight = 34, Margin = new Thickness(0, 4, 0, 8) }; System.Windows.Automation.AutomationProperties.SetName(token, "GitHub access token");
         var import = Action("Use saved GitHub logins", async ct =>
@@ -178,7 +188,13 @@ public partial class MainWindow
             store.Save("github-accounts", GitAccounts.Where(a => a.Login != owner.Login).ToList()); Accounts();
             status.Text = "Disconnected from AgentDeck. Repository links and local files are preserved. GitHub CLI's own login is unchanged."; return Task.CompletedTask;
         });
-        Section(body, "Accounts", Words("Connect personal and work accounts. Each repository keeps its selected account."), account, Row(import, signIn, disconnect),
+        paintButtons = () =>
+        {
+            signIn.Content = GitAccounts.Count == 0 ? "Sign in with browser" : "Add another account";
+            disconnect.Visibility = GitAccounts.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        };
+        paintButtons();
+        Section(body, "Accounts", accountsPill, Words("Connect personal and work accounts. Each repository keeps its selected account."), account, Row(import, signIn, disconnect),
             new Expander { Header = "Or use an access token", Foreground = (Brush)FindResource("Text"), Content = new StackPanel { Children = { Words("Choose the repositories you need. Contents read permission supports fetch; Contents write is needed to push. Organization SSO may need separate approval."), token, Row(add, help) } } });
         var repo = Pick("GitHub repository");
         var search = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "Filter repositories", Margin = new Thickness(0, 4, 0, 8), ToolTip = "Filter loaded repositories" }; System.Windows.Automation.AutomationProperties.SetName(search, "Filter GitHub repositories");

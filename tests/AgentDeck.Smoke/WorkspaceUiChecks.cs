@@ -931,6 +931,21 @@ internal static class WorkspaceUiChecks
         string Shown() => ((TextBlock)((StackPanel)((Button)settingsBody.Children.OfType<StackPanel>().Single(p => p.Visibility == Visibility.Visible).Children[0]).Content).Children[1]).Text;
         var linked = new[] { "Going Dark", "Providers", "Routing", "Jarvis", "Devices and sharing", "Keys and logins" }.Select(page => { edit.Invoke(window, [page]); return Shown() == page; }).ToArray();
         Require(linked.All(ok => ok), "Settings opens straight to a page by its title");
+        {
+            // With no OpenRouter key, Providers says so on a pill and offers Sign in; Disconnect only shows once a key is saved.
+            var envKey = Environment.GetEnvironmentVariable(OpenRouter.KeyName);
+            Environment.SetEnvironmentVariable(OpenRouter.KeyName, null);
+            try
+            {
+                edit.Invoke(window, ["Providers"]);
+                var pill = Logical(settingsBody).OfType<Border>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("OpenRouter:", StringComparison.Ordinal));
+                var buttons = ((WrapPanel)((StackPanel)((StackPanel)pill.Parent).Parent).Children[1]).Children.OfType<Button>().ToList();
+                Require(Vault.Key(OpenRouter.KeyName) is null && System.Windows.Automation.AutomationProperties.GetName(pill) == "OpenRouter: not connected" && ((TextBlock)pill.Child).Text == "Not connected"
+                    && Equals(buttons[0].Content, "Sign in") && buttons[1] is { Content: "Disconnect", Visibility: Visibility.Collapsed },
+                    $"Providers shows OpenRouter: not connected with a Sign in button when no key is saved (key {(Vault.Key(OpenRouter.KeyName) is null ? "none" : "set")}, pill {System.Windows.Automation.AutomationProperties.GetName(pill)}, buttons {string.Join("/", buttons.Select(b => $"{b.Content}:{b.Visibility}"))})");
+            }
+            finally { Environment.SetEnvironmentVariable(OpenRouter.KeyName, envKey); }
+        }
         // Going Dark is one switch: its page button flips it at once and Save never writes it back (it used to undo a moon click).
         var settingsField = typeof(MainWindow).GetField("settings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         var beforeDark = (Settings)settingsField.GetValue(window)!;

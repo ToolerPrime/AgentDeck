@@ -522,10 +522,12 @@ public partial class MainWindow
     {
         var who = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
         var sign = Quiet("");
-        void Paint() { who.Text = Cloud.Session is { } s ? $"Signed in as {s.Login} with GitHub." : "Not signed in. Sign in to share chats and agents, list this computer, and borrow friends' computers."; sign.Content = Cloud.Session is null ? "Sign in with GitHub" : "Sign out"; }
+        var accountPill = StatusPill.Make(ConnState.NotConnected, "Not signed in", "AgentDeck account");
+        accountPill.Margin = new Thickness(0, 0, 0, 6);
+        void Paint() { StatusPill.Set(accountPill, Cloud.Session is { } signedIn ? new(ConnState.Connected, "Signed in as " + signedIn.Login) : new ConnStatus(ConnState.NotConnected, "Not signed in"), "AgentDeck account"); who.Text = Cloud.Session is { } s ? $"Signed in as {s.Login} with GitHub." : "Not signed in. Sign in to share chats and agents, list this computer, and borrow friends' computers."; sign.Content = Cloud.Session is null ? "Sign in with GitHub" : "Sign out"; }
         sign.Click += async (_, _) => { if (Cloud.Session is null) await EnsureSignedInAsync(); else Cloud.SignOut(); Paint(); };
         Paint();
-        Section(page, "Account", who, sign);
+        Section(page, "Account", accountPill, who, sign);
 
         var browse = Quiet("Browse shared chats and agents"); browse.Click += (_, _) => BrowseShared();
         Section(page, "Shared chats and agents", Muted("Share a chat or an agent from its right-click menu. People who join chat in the same conversation; each message runs on the sender's own agents."), browse);

@@ -83,9 +83,14 @@ internal static partial class SecondBrainServices
     private const string HealthUrl = "http://127.0.0.1:8181/health";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(3) };
 
-    internal static async Task<bool> SearchUp()
+    internal static async Task<bool> SearchUp(HttpMessageHandler? handler = null)
     {
-        try { return (await Http.GetAsync(HealthUrl)).IsSuccessStatusCode; }
+        try
+        {
+            if (handler is null) return (await Http.GetAsync(HealthUrl)).IsSuccessStatusCode;
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(3) };
+            return (await http.GetAsync(HealthUrl)).IsSuccessStatusCode;
+        }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return false; }
     }
 
