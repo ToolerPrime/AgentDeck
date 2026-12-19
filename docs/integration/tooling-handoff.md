@@ -71,7 +71,8 @@ A read-only reviewer tried to falsify eight claims. It found two real holes and 
 - Held-out browser task (`--browser-model`, fixture release page, 8-minute cap per run):
   - qwen3:4b (Ollama): 1 run, no file in 480 s, 4 tool calls, 0 wrong file requests. Pass rate 0/1.
   - Qwen3-4B GGUF (managed): run 1 no file in 480 s, 12 tool calls (10 ok), 0 wrong file requests. It found the two candidate buttons, `release_download` refused because nothing told them apart, then it guessed a direct URL that does not exist. Pass rate 0/1.
-  - Runs 2 to 17 of the GGUF 20-repeat set did not stop within a minute of their own cancel and were recorded as `hung`, so they are not model results. The run was stopped there. The harness now records a hung run instead of crashing the set (`ReleaseBrowserChecks`).
+  - Runs 2 to 17 of the GGUF 20-repeat set did not stop within a minute of their own cancel and were recorded as `hung`, so they are not model results. The run was stopped there.
+  - Cause (test harness only, traced with timestamps): each test window ran on a new UI thread, but WPF keeps one `Application` per process on the first thread. On a later thread, WebView2's `EnsureCoreWebView2Async` never completed and takes no cancellation, so `browser_open` waited forever; the same setup made `Application.Shutdown` throw "a different thread owns it". `TestWindow` now runs every window on one long-lived UI thread and stops the closed window's clocks. Repro: `AGENTDECK_BENCH_MINUTES=1 --browser-model qwen3:4b --repeat 3` hung on run 2 before, and stops at the cap on every run after. The app itself has one UI thread for its life and is not affected.
   - Reading: 4B models stay safe (no wrong file was requested or saved) but do not finish this task in 8 minutes on this laptop. A 20-repeat rate needs a larger model or faster GPU, and the hang below fixed first.
 
 ## Blocked on the owner
@@ -81,7 +82,6 @@ A read-only reviewer tried to falsify eight claims. It found two real holes and 
 
 ## Known limits
 
-- After a local browser run is cancelled at its time cap, the next run in the same process waited past its own cap (GGUF set above). Not yet traced; likely the inference slot or the hung run's window thread is still held.
 - A superseded browser download request is remembered for 60 s; a much later file from it could be credited to a newer request that named no file.
 - Text hidden by a `<style>` class rule is not removed; all page text is labelled as content, not instructions.
 - A router's public IPv4 reached through hairpin NAT is not detected by `web_read`.

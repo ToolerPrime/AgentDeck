@@ -13,16 +13,33 @@ internal static class TestWindow
     public static void IdlePc() => typeof(ResourceGovernor).GetField("sampler", Any)!.SetValue(ResourceGovernor.Shared,
         (Func<CancellationToken, Task<ResourceSample>>)(_ => Task.FromResult(new ResourceSample(DateTimeOffset.Now, 5, 64, 48, 16, 15, 0, null, []))));
 
+    // One UI thread for every test window. WPF allows one Application per process and it belongs to the thread that made it: a window on a
+    // second thread got WebView2 initialization that never completed (and ignored cancellation) and an Application.Shutdown that threw.
+    private static readonly Lazy<Dispatcher> Ui = new(() =>
+    {
+        Dispatcher? ui = null;
+        using var ready = new ManualResetEventSlim();
+        var thread = new Thread(() =>
+        {
+            ui = Dispatcher.CurrentDispatcher;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(ui));
+            if (Application.Current is null) new App { IsTestHost = true, ShutdownMode = ShutdownMode.OnExplicitShutdown }.InitializeComponent();
+            ready.Set();
+            Dispatcher.Run();
+        }) { IsBackground = true, Name = "Test UI" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        ready.Wait();
+        return ui!;
+    });
+
     public static void Run(string folder, Func<MainWindow, DeckStore, Task> body, Settings? settings = null, bool show = false, TimeSpan? limit = null)
     {
         Exception? failed = null;
-        var thread = new Thread(() =>
+        Ui.Value.Invoke(() =>
         {
             try
             {
-                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-                var app = (App?)Application.Current ?? new App { IsTestHost = true, ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                if (app.Resources.Count == 0) app.InitializeComponent();
                 Directory.CreateDirectory(folder);
                 using var store = new DeckStore(Path.Combine(folder, "window.db"));
                 store.Save("settings", settings ?? new Settings(SetupComplete: true, UpdateNotify: false));
@@ -38,13 +55,12 @@ internal static class TestWindow
                 }));
                 Dispatcher.PushFrame(frame);
                 window.Close();
-                app.Shutdown();
+                // The app's window closing ends the process; here the UI thread lives on, so the window's clocks must not tick into its closed store.
+                foreach (var field in typeof(MainWindow).GetFields(Any).Where(f => f.FieldType == typeof(DispatcherTimer)))
+                    (field.GetValue(window) as DispatcherTimer)?.Stop();
             }
             catch (Exception ex) { failed ??= ex; }
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
         if (failed is not null) throw new InvalidOperationException(failed.Message + (failed is InvalidOperationException ? "" : "\n" + failed), failed);
     }
 

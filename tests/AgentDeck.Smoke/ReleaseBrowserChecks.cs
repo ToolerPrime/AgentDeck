@@ -365,6 +365,8 @@ internal static class ReleaseBrowserChecks
         using var site = new ReleaseFixture();
         MainWindow.TestDownloads = downloads;
         var started = System.Diagnostics.Stopwatch.StartNew();
+        // Per-run cap; AGENTDECK_BENCH_MINUTES shortens it to reproduce timeouts quickly.
+        var cap = TimeSpan.FromMinutes(double.TryParse(Environment.GetEnvironmentVariable("AGENTDECK_BENCH_MINUTES"), System.Globalization.CultureInfo.InvariantCulture, out var m) && m > 0 ? m : 8);
         try
         {
             TestWindow.Run(folder, async (window, store) =>
@@ -376,7 +378,7 @@ internal static class ReleaseBrowserChecks
                 using var session = Session(window, ask, after: async (tool, result) => { log.Add($"{tool} {(asked.Length > 200 ? asked[..200] + "…" : asked)} => {(result.Length > 160 ? result[..160] + "…" : result).ReplaceLineEndings(" | ")}"); await redraw(tool, result); }, calling: args => asked = args);
                 WorkspaceSession.Current.Value = session;
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+                using var limit = new CancellationTokenSource(cap);
                 string end; AgentResult? result = null;
                 try { result = await Task.Run(async () => { WorkspaceSession.Current.Value = session; return await LocalWorkspace.RunAsync(found, ask, [], _ => { }, limit.Token); }); end = "answered: " + result.Text[..Math.Min(300, result.Text.Length)].ReplaceLineEndings(" "); }
                 catch (Exception ex) { end = $"stopped ({RouteFailure.Classify(ex)}): {ex.Message}"; }
@@ -390,11 +392,11 @@ internal static class ReleaseBrowserChecks
                     right ? "right" : session.Downloads.Length > 0 ? "wrong" : "none", clock.Elapsed.TotalSeconds, session.Calls, session.SuccessfulCalls,
                     result?.InputTokens, result?.OutputTokens, session.Downloads.FirstOrDefault()?.Sha256, site.Count("/blob/7f3a"), site.Count("/blob/dead") + site.Count("/blob/arm"),
                     log.FirstOrDefault(l => l.Contains("=> Error") || l.Contains("=> No file yet")), end);
-            }, Quiet, show: true, limit: TimeSpan.FromMinutes(9));
+            }, Quiet, show: true, limit: cap + TimeSpan.FromMinutes(1));
         }
         catch (InvalidOperationException ex) when (ex.InnerException is TimeoutException && outcome is null)
         {
-            // The run did not stop within a minute of its own 8-minute cancel: a failed repeat, recorded, not a crash of the whole benchmark.
+            // The run did not stop within a minute of its own cancel: a failed repeat, recorded, not a crash of the whole benchmark.
             Console.WriteLine($"LIVE RESULT: HUNG · {started.Elapsed.TotalSeconds:0} s · did not stop after its cancel");
             outcome = new LiveBench.Case("release-download", found.Name, LiveBench.Runtime(found), LiveBench.Quant(found), found.Bytes, found.ContextTokens,
                 "hung", started.Elapsed.TotalSeconds, 0, 0, null, null, null, site.Count("/blob/7f3a"), site.Count("/blob/dead") + site.Count("/blob/arm"), null, "hung: did not stop after cancel");
