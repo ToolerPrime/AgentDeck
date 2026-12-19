@@ -84,12 +84,34 @@ public partial class MainWindow
     /// <summary>WPF throws when a dialog names a closed window as its owner; a late callback then gets no owner instead.</summary>
     internal static Window? LiveOwner(Window window) => PresentationSource.FromVisual(window) is null ? null : window;
 
+    private bool unloadedOnExit;
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (live.Count == 0) { CaptureAllChats(); return; }
-        e.Cancel = true;
-        foreach (var chat in live.Values) chat.Stop.Cancel();
-        ExecutionStatus.Text = "Cancelling. Close again after the run stops.";
+        if (live.Count > 0)
+        {
+            e.Cancel = true;
+            foreach (var chat in live.Values) chat.Stop.Cancel();
+            ExecutionStatus.Text = "Cancelling. Close again after the run stops.";
+            return;
+        }
+        CaptureAllChats();
+        // Only hold the close to unload when a model is actually resident, so an idle quit stays instant. Skipped under the test host (no message pump).
+        var modelsResident = (ResourceGovernor.Shared.Latest?.LoadedModels.Length ?? 0) > 0;
+        if (!unloadedOnExit && modelsResident && Application.Current is App { IsTestHost: false }) { e.Cancel = true; _ = FreeModelsThenCloseAsync(); }
+    }
+
+    // Quitting should leave no model resident: Ollama keeps models warm (keep_alive) and a GGUF/LM Studio server keeps its weights in RAM.
+    private async Task FreeModelsThenCloseAsync()
+    {
+        try
+        {
+            ExecutionStatus.Text = "Freeing models and shutting down…";
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            // Bounded so an unresponsive Ollama can never block the quit; whichever finishes first, the finally closes.
+            try { await Task.WhenAny(MemoryOptimizer.FreeAsync(), Task.Delay(TimeSpan.FromSeconds(10))); } catch (Exception ex) { Log("Exit unload: " + ShortError(ex)); }
+            try { await LocalInference.StopWhenFreeAsync(true, timeout.Token); } catch (Exception ex) { Log("Exit stop runtime: " + ShortError(ex)); }
+        }
+        finally { unloadedOnExit = true; Close(); }
     }
 
     private async void UpdateHealth()
