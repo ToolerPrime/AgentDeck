@@ -140,7 +140,7 @@ internal static class CapabilityRouter
         if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
         // Signed in to AgentDeck: the agent raises a Connect card (app_connect) instead of failing.
         if (needs.App is { } app && !Connectors.Covers(app) && Cloud.Session is null && !Connectors.Personal)
-            throw new InvalidOperationException($"Your {app} needs its connector. Open Connect apps (top bar) and connect {app}, or turn on Composio in Connectors. Then ask again.");
+            throw new AppNotConnectedException(app);
         if (needs.Connector && !access.Connectors) throw new InvalidOperationException("Connect the required app in Connectors before requesting actions in that app.");
     }
     /// <summary>Why this model cannot take this task, or null when it can. The single list of hard limits.</summary>
@@ -265,4 +265,11 @@ internal static class CapabilityRouter
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; best eligible available model, quality review recommended");
         }
     }
+}
+
+/// <summary>A message needs an app no connection covers. The chat shows that app's Connect card and sends the message once it is connected.</summary>
+internal sealed class AppNotConnectedException(string app)
+    : InvalidOperationException($"Your {app} needs its connector. Connect {app} in the card in the chat, open Connect apps (top bar) or turn on Composio in Connectors.")
+{
+    public string App { get; } = app;
 }

@@ -395,6 +395,16 @@ public partial class MainWindow
         Render();
     }
 
+    // A message that needs an app nothing covers: the Connect card goes in the chat, and the message sends once the app is connected.
+    private async Task ConnectThenResendAsync(string app, string text)
+    {
+        var result = await AppConnectToolAsync(new JsonObject { ["app"] = app, ["reason"] = "Needed for the message you just sent" }, CancellationToken.None);
+        if (result.StartsWith("Error: no Composio key", StringComparison.Ordinal)) { await OpenAppsAsync(app); return; }
+        if (result.StartsWith("Error", StringComparison.Ordinal)) { ComposerStatus.Text = result[7..]; return; }
+        if (!Connectors.Covers(app) && !result.Contains(" is connected", StringComparison.Ordinal) && !result.Contains("already connected", StringComparison.Ordinal)) return;
+        if (Prompt.Text.Trim() == text.Trim() && text.Trim().Length > 0 && activeRun is null && !preparing) await SubmitAsync();
+    }
+
     // app_connect: the Connect card in chat. It waits for the person (10 minutes at most) and tells the agent what happened.
     private async Task<string> AppConnectToolAsync(JsonObject args, CancellationToken ct)
     {

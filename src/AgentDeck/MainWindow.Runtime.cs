@@ -266,6 +266,10 @@ public partial class MainWindow
         if (routed.Stop) return;
         prompt = routed.Prompt;
         if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
+        // Naming a sign-in connector that is not set up ("use Orgo", "text them with AgentPhone") puts its Connect card in the chat.
+        foreach (var def in Connectors.All.Where(d => d.SignIn is not null && Connectors.Active.All(a => a.Id != d.Id)
+            && System.Text.RegularExpressions.Regex.IsMatch(prompt, $@"\b{System.Text.RegularExpressions.Regex.Escape(d.Name)}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
+            Conversation.Children.Add(ConnectCard(def));
         // What the user wants, in their own words. A question card's text is the model's: "create ... a file?" must not turn an image request into file work.
         var ask = answerPrompt is null ? prompt : AnswerAsk(entries.LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text, prompt);
         if (!AskForFolder(ask)) return;
@@ -559,6 +563,12 @@ public partial class MainWindow
                     "Approve worktree run", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                     return;
             }
+        }
+        catch (AppNotConnectedException missing)
+        {
+            ComposerStatus.Text = $"{missing.App} is not connected yet. Connect it in the chat; your message sends once it is connected.";
+            _ = ConnectThenResendAsync(missing.App, Prompt.Text);
+            return;
         }
         catch (Exception ex) { ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex); return; }
 
