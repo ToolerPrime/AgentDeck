@@ -35,6 +35,7 @@
           </Button>
           <Button x:Name="MemoryButton" Style="{StaticResource QuietButton}" Content="RAM" Click="FreeMemoryClick" AutomationProperties.Name="Free memory" Margin="0,0,6,0"/>
           <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsage" AutomationProperties.Name="Usage limits" Margin="0,0,6,0"/>
+          <Button x:Name="GpuButton" Style="{StaticResource QuietButton}" Content="GPU" Click="GpuClick" AutomationProperties.Name="Rented GPU" Margin="0,0,6,0"/>
           <Popup x:Name="UsagePopup" PlacementTarget="{Binding ElementName=UsageButton}" Placement="Bottom" HorizontalOffset="-260" VerticalOffset="6"
                  StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade" KeyDown="UsageKeyDown">
             <Border Width="380" Margin="0,0,12,16" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="18,16">
