@@ -88,9 +88,26 @@ internal static class SeoHarvest
             : new Uri($"https://www.google.com/search?q={Uri.EscapeDataString(query)}&num={count}&hl=en&gl=us&pws=0");
         var serp = ParseSerp(await fetch(url, ct), query, engine);
         // Google often answers scripts with a consent or "unusual traffic" page. That is reported, never worked around; Bing is asked instead.
-        if (serp.Blocked is null || engine != "google") return serp;
-        var bing = ParseSerp(await fetch(new Uri($"https://www.bing.com/search?q={Uri.EscapeDataString(query)}&count={Math.Min(count, 50)}&setlang=en"), ct), query, "bing");
-        return bing with { Blocked = "google: " + serp.Blocked + (bing.Blocked is null ? "; results are from Bing" : "; bing: " + bing.Blocked) };
+        if (serp.Blocked is not null && engine == "google")
+        {
+            var bing = ParseSerp(await fetch(new Uri($"https://www.bing.com/search?q={Uri.EscapeDataString(query)}&count={Math.Min(count, 50)}&setlang=en"), ct), query, "bing");
+            serp = bing with { Blocked = "google: " + serp.Blocked + (bing.Blocked is null ? "; results are from Bing" : "; bing: " + bing.Blocked) };
+        }
+        return serp.Blocked is null || serp.Organic.Length > 0 ? serp
+            : serp with { Blocked = serp.Blocked + ". Read the results page in AgentDeck's browser instead (browser_open the search URL, then browser_read), or use engine dataforseo." };
+    }
+
+    private static readonly HashSet<string> Filler = ["the", "and", "for", "how", "what", "with", "you", "your", "are", "can", "from", "near", "best"];
+
+    /// <summary>True when most results share no more than one word with the query: Bing answers scripts with results for the first word only
+    /// ("we buy houses san antonio" gives WhatsApp and WeTransfer). Such a page is reported, never read as a ranking.</summary>
+    internal static bool OffTopic(Serp serp)
+    {
+        var words = Regex.Matches(serp.Query.ToLowerInvariant(), "[a-z0-9]{3,}").Select(m => m.Value).Where(w => !Filler.Contains(w))
+            .Select(w => w.Length > 3 && w.EndsWith('s') ? w[..^1] : w).Distinct().ToArray();
+        if (words.Length < 2 || serp.Organic.Length < 3) return false;
+        var onTopic = serp.Organic.Count(h => words.Count(w => $"{h.Title} {h.Snippet} {h.Url}".Contains(w, StringComparison.OrdinalIgnoreCase)) >= 2);
+        return onTopic * 3 < serp.Organic.Length;
     }
 
     internal static async Task<object> RankAsync(string domain, string[] queries, string engine, int count, Func<Uri, CancellationToken, Task<string>> fetch, CancellationToken ct)
@@ -117,7 +134,8 @@ internal static class SeoHarvest
             return new(query, engine, [], [], null, [], [], "the engine showed a consent or robot check; nothing was bypassed");
         var serp = engine == "bing" ? Bing(doc, query) : Google(doc, query);
         // A page with no readable results (scripts-only layout or a changed DOM) is reported, so a rank check never reads it as "not ranking".
-        return serp.Organic.Length == 0 && serp.AiOverview is null ? serp with { Blocked = "no results could be read from the page (it needs scripts, or its layout changed)" } : serp;
+        if (serp.Organic.Length == 0 && serp.AiOverview is null) return serp with { Blocked = "no results could be read from the page (it needs scripts, or its layout changed)" };
+        return OffTopic(serp) ? serp with { Organic = [], AiOverview = null, AiCitations = [], Blocked = "the engine served results that do not match the query (a degraded page for scripts); none are kept" } : serp;
     }
 
     // ponytail: Google's DOM drifts. Organic results are h3 titles inside links; People also ask carry data-q; the AI Overview is found by its
