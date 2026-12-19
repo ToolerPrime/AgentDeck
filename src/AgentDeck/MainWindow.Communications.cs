@@ -139,9 +139,10 @@ public partial class MainWindow
                 tests.Insert(0, Note(string.Join(", ", owned.Select(a => a.Name)) + (owned.Count == 1 ? " uses its own " : " use their own ") + (service == "email" ? "inbox." : "number.")));
                 tests.Insert(1, share);
             }
+            var testBox = new StackPanel { Children = { new TextBlock { Text = "Test it", FontWeight = FontWeights.SemiBold, FontSize = 13, Margin = new Thickness(0, 6, 0, 6) } } };
+            foreach (var t in tests) testBox.Children.Add(t);
             Section(body, service == "email" ? "Agent email (AgentMail)" : "Agent phone (AgentPhone)",
-                status, key, new WrapPanel { Children = { connect, link, disconnect } }, choices, buyRow,
-                Fold("Test it", "Send yourself a test or read what came in", "", [.. tests]));
+                status, key, new WrapPanel { Children = { connect, link, disconnect } }, choices, buyRow, testBox);
             _ = Dispatcher.InvokeAsync(async () => { try { using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20)); await Show(cts.Token); } catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException) { status.Text = ShortError(ex); } });
         }
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);

@@ -29,7 +29,7 @@ public partial class MainWindow
     // Two clicks, never an approval card: Bypass permissions must not be able to buy a number.
     private Button BuyNumberButton(TextBox areaCode, TextBlock status, Action bought)
     {
-        var buy = new Button { Content = "Get a phone number", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 4, 6, 4), HorizontalAlignment = HorizontalAlignment.Left };
+        var buy = new Button { Content = "Get a phone number", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 4, 6, 4), HorizontalAlignment = HorizontalAlignment.Left , MaxWidth = 320 };
         var armed = false;
         buy.Click += async (_, _) =>
         {
