@@ -29,7 +29,7 @@ internal sealed record Attachment(string Name, string Path, long Bytes, int Widt
 internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null, string? Route = null, int Rating = 0, bool Answer = false);
 internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = false, string Mode = "Automatic balanced",
     string? LocalModel = null, bool SetupComplete = false, bool LocalPaused = false, Agent ManualAgent = Agent.Codex, bool ClaudeCreditsOff = false, string PermissionMode = "Ask", int ObjectiveConcurrency = 2, bool BrowserAccess = false, string? LibraryPath = null, int SwitchAtPercent = 90, string[]? OffModels = null,
-    bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = false,
+    bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = true,
     string UserName = "", string Theme = "AgentDeck", string UserBubble = "", string AgentBubble = "", bool UpdateNotify = true, string UpdateFolder = "",
     bool CaptureChats = true, bool BrainSearch = true,
     bool AutoEscalation = true, int MaxFailedAttemptsPerAgent = 2, int MaxTotalAttempts = 4, string[]? LocalServers = null,

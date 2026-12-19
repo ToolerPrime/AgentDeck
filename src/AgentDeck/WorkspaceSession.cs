@@ -221,6 +221,17 @@ internal sealed class RepeatGuard
 internal static class LocalWorkspace
 {
     public const int MaxSteps = 24;
+
+    /// <summary>Shortens the oldest tool results (keeping the last two in full) until the conversation fits the model's context window.
+    /// Lets a small-context model keep working through a long task instead of hitting the budget wall after a few page reads.</summary>
+    private static void TrimOldResults(List<JsonObject> toolMsgs, List<object> messages, object[] tools, int capacity)
+    {
+        for (var i = 0; i < toolMsgs.Count - 2 && OllamaClient.EstimateTokens(messages, tools) > capacity - 1024; i++)
+        {
+            var text = toolMsgs[i]["content"]?.GetValue<string>() ?? "";
+            if (text.Length > 500) toolMsgs[i]["content"] = text[..500] + "\n…[earlier result trimmed to fit context]";
+        }
+    }
     public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images, Action<string> delta, CancellationToken ct,
         Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>>? chat = null)
     {
@@ -246,10 +257,13 @@ internal static class LocalWorkspace
         var refused = false; // a person, a permission or a sign-in stands in the way; another model would meet the same thing
         var guard = new RepeatGuard(); // a small model can call the same thing forever
         var total = new Dictionary<string, int>();
+        var toolMsgs = new List<JsonObject>(); // older tool results get shortened to keep the window inside the model's context
         for (var step = 0; step < MaxSteps; step++)
         {
             ct.ThrowIfCancellationRequested();
-            var capacity = Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 65536);
+            // The same stable window the model is actually loaded at (OllamaClient pins num_ctx to free VRAM); old results are trimmed to fit it.
+            var capacity = model.Source == "local" ? OllamaClient.PlannedContext(model) : Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
+            TrimOldResults(toolMsgs, messages, tools, capacity);
             if (messages.Count > 60 || OllamaClient.EstimateTokens(messages, tools) > capacity - 1024)
                 throw new InvalidOperationException("This task reached the selected model's context budget. Review its tool progress and continue with a larger-context model.");
             JsonElement message; int? usedInput, usedOutput;
@@ -315,7 +329,9 @@ internal static class LocalWorkspace
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException or UnauthorizedAccessException or ArgumentException) { result = "Error: " + TextSafety.Clean(ex.Message); failures++; refused |= ex is UnauthorizedAccessException; }
                 refused |= result.StartsWith("Error:", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.IsMatch(result, @"\b(declined|read only|the person closed|no saved login|signed in|sign-in|CAPTCHA)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 if (name == "browser_screenshot" && !model.Vision && !result.StartsWith("Error:", StringComparison.Ordinal)) result += "\nThis model cannot see pictures. Use browser_elements with a query, or browser_read.";
-                messages.Add(new { role = "tool", tool_name = name, content = BrowserDriver.Fit(result, 14000) });
+                // A small model runs on a small context window; keep each result short so a few of them do not fill it.
+                var toolMsg = new JsonObject { ["role"] = "tool", ["tool_name"] = name, ["content"] = BrowserDriver.Fit(result, model.Parameters is > 0 and < 9 ? 4000 : 14000) };
+                messages.Add(toolMsg); toolMsgs.Add(toolMsg);
                 if (session.CapturedImage is { } path && model.Vision)
                 {
                     session.CapturedImage = null; screenshot = path;

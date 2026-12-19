@@ -1103,7 +1103,8 @@ public partial class MainWindow
         if (agent is not (Agent.Ollama or Agent.Ultron) || prompt.Trim().Length > 120 && !answer) return context;
         // The question card stays for ordinary messages: it is how any agent asks the user. Given an answer, a small model just asked the
         // same question again (Trevor picked Red, Yellow, Blue and got the color card back each time), so answer turns go without it.
-        foreach (var line in answer ? new[] { ContextLead, AdminFormat, TasksFormat, CardInstructions, VisualInstructions, DeckToolsHint, QuestionFormat } : [ContextLead, AdminFormat, TasksFormat, CardInstructions, VisualInstructions, DeckToolsHint])
+        // The tool hint stays: it is what tells a small model it can browse, so "look online for a song" searches instead of guessing.
+        foreach (var line in answer ? new[] { ContextLead, AdminFormat, TasksFormat, CardInstructions, VisualInstructions, QuestionFormat } : [ContextLead, AdminFormat, TasksFormat, CardInstructions, VisualInstructions])
             context = context.Replace(line + Environment.NewLine, "").Replace(line + "\n", "");
         // Earlier replies in the chat that used those formats would be copied again, so they go too.
         return System.Text.RegularExpressions.Regex.Replace(context, answer ? @"```(tasks|powershell-admin|card|question)[^\n]*\n[\s\S]*?```\s*" : @"```(tasks|powershell-admin|card)[^\n]*\n[\s\S]*?```\s*", "");

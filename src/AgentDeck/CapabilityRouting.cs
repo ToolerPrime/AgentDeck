@@ -198,7 +198,11 @@ internal static class CapabilityRouter
         // Multi-step browsing (search, pick the link, click, verify) is still unreliable below about 9B.
         // With Codex or Claude on, tool work skips small local models altogether: they are slow at it and tend to ask instead of act.
         var cloud = (roster.Codex && !settings.CodexPaused || roster.Claude && !settings.ClaudePaused) && settings.Mode is not ("Local-first" or "Subscription-saving" or "Manual assignment");
-        var minimum = cloud ? 14 : needs.Browser ? 8.5 : 7;
+        // Below ~7B models tend to describe an action instead of doing it, and browsing is unreliable below ~9B, so auto-routing prefers
+        // larger ones. It is a preference, not a capability wall (4B models do call tools, verified by probe): in Local-first or a manual
+        // pick, honor the user's model with no floor so a small local model actually runs. Cloud still wins by quality ranking elsewhere.
+        var autoFloor = settings.Mode is not ("Local-first" or "Manual assignment");
+        var minimum = autoFloor ? (needs.Browser ? 8.5 : 7) : 0;
         var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters == 0 || m.Parameters >= minimum).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
         if (capable.Length == 0 && !((needs.Tools || needs.Browser) && cloud)) capable = qualified;
         if (needs.Explicit)
