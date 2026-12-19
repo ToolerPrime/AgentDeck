@@ -116,7 +116,7 @@ public partial class MainWindow
     {
         jarvisAsleep = asleep;
         store.Save("jarvis-asleep", asleep);
-        if (asleep) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); }
+        if (asleep) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); stopListening?.Invoke(); }
         else ApplyJarvis();
         JarvisButton.Opacity = UltronButton.Opacity = asleep ? 0.45 : 1;
         JarvisButton.ToolTip = asleep
@@ -174,6 +174,8 @@ public partial class MainWindow
     internal async Task WakeAsync(byte[]? said, string who = "Jarvis")
     {
         if (jarvisListening) return;
+        // Muted means no microphone at all: a click on his button does not open one either. Unmute first.
+        if (jarvisAsleep) { ComposerStatus.Text = $"{who} is muted, so the microphone stays off. Right-click his button to unmute."; return; }
         if (!jarvisWorking) speaker = who; // a running answer keeps its voice
         StopVoice(); // talking over Jarvis interrupts him
         RememberVoiceTarget(); // before the ring shows: the window in front is the one "show numbers" means
@@ -309,6 +311,7 @@ public partial class MainWindow
     }
 
     // Records until a pause after speech (or 6 s of silence, or 30 s in all) at 16 kHz mono for Whisper.
+    private static Action? stopListening; // closes a command recording in progress and throws its audio away (muting mid-sentence)
     private static Task<byte[]> ListenForCommandAsync(JarvisPanel ui)
     {
         var done = new TaskCompletionSource<byte[]>();
@@ -327,7 +330,9 @@ public partial class MainWindow
             if (level > Math.Max(SpeechFloor, noise * 2.5)) { speech = true; quiet = 0; } else quiet += ms;
             if (speech && quiet > 1100 || !speech && total > 6000 || total > 30000) input.StopRecording();
         };
-        input.RecordingStopped += (_, _) => { input.Dispose(); done.TrySetResult(speech ? heard.ToArray() : []); };
+        var dropped = false;
+        stopListening = () => { dropped = true; try { input.StopRecording(); } catch (Exception ex) when (ex is NAudio.MmException or InvalidOperationException or ObjectDisposedException) { } };
+        input.RecordingStopped += (_, _) => { stopListening = null; input.Dispose(); done.TrySetResult(speech && !dropped ? heard.ToArray() : []); };
         try { input.StartRecording(); }
         catch (NAudio.MmException) { input.Dispose(); done.TrySetResult([]); ui.State("Standing by", "No microphone found."); }
         return done.Task;
