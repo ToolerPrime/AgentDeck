@@ -115,6 +115,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Files && root is not null) names.AddRange(["files_list", "file_read"]);
         if (needs.Terminal && !needs.Edits) names.AddRange(["terminal_run", "terminal_read"]);
         if (needs.ImageGeneration) names.Add("image_generate");
+        if (needs.CodeRun) names.Add("document_create");
         if (needs.Speech) names.Add("speech_generate");
         if (needs.Mesh) names.AddRange(["mesh_list_nodes", "mesh_find_best_agent"]);
         if (needs.Routines) names.AddRange(["routine_create", "routine_list", "routine_update"]);

@@ -116,6 +116,7 @@ public partial class MainWindow
             "files_list" => "Looking through the files",
             "file_read" => Arg("path") is { } path ? "Reading " + System.IO.Path.GetFileName(path) : "Reading a file",
             "image_generate" => "Making the image",
+            "document_create" => "Writing the document",
             "speech_generate" => "Recording the voice",
             "routine_create" or "routine_update" or "routine_list" => "Setting up the routine",
             "communications" => "Checking messages",
@@ -280,6 +281,7 @@ public partial class MainWindow
                     return outcome.Text;
                 }
                 case "image_generate": return await GenerateImageForTask(args, session, ct);
+                case "document_create": return await CreateDocumentAsync(args, ct);
                 case "speech_generate": return await Task.Run(() => SpeakToFile(args["text"]?.GetValue<string>() ?? ""), ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);
                 case "mesh_list_nodes" or "mesh_find_best_agent": return await MeshTool(name, args);
