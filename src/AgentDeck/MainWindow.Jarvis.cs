@@ -105,11 +105,13 @@ public partial class MainWindow
         catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException or IOException) { return null; }
     }
 
-    // Stop or resume listening for "Jarvis": closes the Windows recognizer's mic entirely, not just ignoring it.
+    // Stop or resume listening for "Jarvis": closes the Windows recognizer's mic entirely, not just ignoring it. Muting also cuts him off mid-sentence,
+    // and it is saved, so a restart or an update does not turn the mic back on.
     internal void JarvisSleep(bool asleep)
     {
         jarvisAsleep = asleep;
-        if (asleep) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; }
+        store.Save("jarvis-asleep", asleep);
+        if (asleep) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); }
         else ApplyJarvis();
         JarvisButton.Opacity = UltronButton.Opacity = asleep ? 0.45 : 1;
         JarvisButton.ToolTip = asleep

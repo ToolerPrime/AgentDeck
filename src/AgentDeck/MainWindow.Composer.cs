@@ -30,6 +30,7 @@ public partial class MainWindow
         RefreshChips();
         BrandSidebarModels();
         StartGlobalDictation();
+        if (store.Load("jarvis-asleep", false)) JarvisSleep(true); // muted before the last close: stay muted
         ApplyJarvis();
         Glass.Attach(this);
         System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock)).AddValueChanged(SettingsTitle,
