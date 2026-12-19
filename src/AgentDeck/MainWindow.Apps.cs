@@ -170,7 +170,11 @@ public partial class MainWindow
         var count = new TextBlock { Foreground = Res("Muted"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
         var faces = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { count, faces, close } };
+        // Whether Composio itself answers, so a network or key problem never reads as "None connected".
+        var appsPill = StatusPill.Make(ConnState.Checking, StatusPill.Checking, "Composio");
+        appsPill.Margin = new Thickness(0, 0, 10, 0);
+        var appsState = new ConnStatus(ConnState.Connected, "Connected");
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { appsPill, count, faces, close } };
         DockPanel.SetDock(right, Dock.Right); head.Children.Add(right);
         head.Children.Add(new TextBlock { Text = "Connect apps", FontSize = 24, FontWeight = FontWeights.SemiBold });
         DockPanel.SetDock(head, Dock.Top); root.Children.Add(head);
@@ -212,6 +216,7 @@ public partial class MainWindow
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException)
         {
             Message("Apps could not load: " + ShortError(ex));
+            StatusPill.Set(appsPill, ConnState.Failed, ex is HttpRequestException or OperationCanceledException ? "Could not reach Composio" : "Apps did not load", "Composio");
             return;
         }
         // Ready when the person's own Composio key works, or else AgentDeck's backend (house key) answers.
@@ -221,7 +226,7 @@ public partial class MainWindow
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-            if (!Connectors.Personal && !await EnsureSignedInAsync()) ready = false;
+            if (!Connectors.Personal && !await EnsureSignedInAsync()) { ready = false; appsState = new(ConnState.NotConnected, "Not connected"); }
             else
             {
                 await Connectors.RefreshConnectedAsync(timeout.Token);
@@ -232,7 +237,10 @@ public partial class MainWindow
         {
             Log("Connect apps: " + ShortError(ex));
             ready = Connectors.Personal && !ex.Message.StartsWith("Composio did not accept", StringComparison.Ordinal);
+            appsState = ex.Message.StartsWith("Composio did not accept", StringComparison.Ordinal) ? new(ConnState.Failed, "Key not accepted")
+                : ex is HttpRequestException or OperationCanceledException ? new(ConnState.Failed, "Could not reach Composio") : new(ConnState.Failed, ShortError(ex).TrimEnd('.'));
         }
+        StatusPill.Set(appsPill, appsState, "Composio");
         var keyBox = new PasswordBox { MinHeight = 38, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(10, 0, 10, 0) };
         System.Windows.Automation.AutomationProperties.SetName(keyBox, "Composio key");
         if (!ready)
@@ -275,7 +283,7 @@ public partial class MainWindow
 
         void Counter()
         {
-            count.Text = Connectors.Connected.Count == 0 ? "None connected" : Connectors.Connected.Count + " connected";
+            count.Text = Connectors.Connected.Count > 0 ? Connectors.Connected.Count + " connected" : appsState.State == ConnState.Connected ? "None connected" : "";
             faces.Children.Clear();
             foreach (var app in catalog.Where(a => Connectors.Connected.Contains(a.Slug)).Take(4))
             {

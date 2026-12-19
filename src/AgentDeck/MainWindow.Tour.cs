@@ -140,26 +140,20 @@ public partial class MainWindow
         list.Children.Add(openRouterNote);
         foreach (var agent in new[] { CliAgent.Gemini, CliAgent.Grok })
         {
-            var button = SetupButton("Set up");
-            var row = SetupRow(agent.Label, ToolPath.Find(agent.Command) is not null, button, out var showReady);
+            // Ready means installed and signed in, not just installed.
+            var button = SetupButton(ToolPath.Find(agent.Command) is null ? "Set up" : "Sign in");
+            var row = SetupRow(agent.Label, agent.Ready, button, out var showReady);
+            var note = SetupNote("");
             // Set up installs the CLI if needed and runs its own browser sign-in in a console window.
             button.Click += async (_, _) =>
             {
                 button.IsEnabled = false; button.Content = "Finish in the window\u2026";
-                var exit = -1;
-                try
-                {
-                    var script = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes($"$Host.UI.RawUI.WindowTitle = 'Set up {agent.Label}'; {agent.SetupScript}"));
-                    using var setup = Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -EncodedCommand {script}") { UseShellExecute = true });
-                    if (setup is not null) { await setup.WaitForExitAsync(); exit = setup.ExitCode; }
-                }
-                catch (System.ComponentModel.Win32Exception) { }
-                RefreshPath();
-                if (exit == 0 && ToolPath.Find(agent.Command) is not null) showReady(); // installed and the sign-in window closed cleanly
-                else { button.Content = "Set up"; button.IsEnabled = true; }
+                if (await SetUpCliAgentAsync(agent) && agent.Ready) { showReady(); note.Text = ""; }
+                else { button.Content = ToolPath.Find(agent.Command) is null ? "Set up" : "Sign in"; button.IsEnabled = true; note.Text = $"{agent.Label} is not signed in yet. Press {button.Content} to try again."; }
                 tourGate?.Invoke();
             };
             list.Children.Add(row);
+            list.Children.Add(note);
         }
         return list;
     }
@@ -245,7 +239,7 @@ public partial class MainWindow
             button.Click += async (_, _) =>
             {
                 await SignInConnector(id, def.SignIn!, button, status, null, provider!);
-                if (connectors.Any(c => c.Id == id && c.SignedIn)) showReady();
+                if (!connectorProblems.ContainsKey(id) && connectors.Any(c => c.Id == id && c.SignedIn)) showReady();
             };
             list.Children.Add(row);
             list.Children.Add(status);

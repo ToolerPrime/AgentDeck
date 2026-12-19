@@ -75,7 +75,8 @@ internal static class Connectors
                 if (state.SignedIn && state.Secret is null && state.Headers is not { Count: > 0 })
                 {
                     (headers, url) = ([], def?.SignIn ?? state.Url);
-                    if (state.OAuthProviders is { } providers) OAuth[state.Id] = providers;
+                    // Older saves stored "Claude (finish in the window that opened)": only the first word names the agent.
+                    if (state.OAuthProviders is { } providers) OAuth[state.Id] = [.. providers.Select(p => p.Split(' ')[0])];
                 }
                 else if (state.Headers is { Count: > 0 } saved)
                     (headers, url) = (saved.Select(h => (h.Key, Unprotect(h.Value))).ToArray(), state.Url ?? def?.Url);
@@ -105,8 +106,19 @@ internal static class Connectors
         Active = active;
     }
 
-    /// <summary>True once qmd answers on 127.0.0.1:8181. Set by second brain setup.</summary>
+    /// <summary>True once qmd answers on 127.0.0.1:8181. Set by second brain setup, or by the probe at startup.</summary>
     internal static bool BrainUp { get; set; }
+
+    /// <summary>False until the startup probe or setup has asked qmd, so the state reads Checking rather than not running.</summary>
+    internal static bool BrainChecked { get; set; }
+
+    /// <summary>qmd often already runs (a logon task starts it): ask it at startup instead of waiting for second brain setup.</summary>
+    internal static async Task<bool> ProbeBrainAsync(System.Net.Http.HttpMessageHandler? handler = null)
+    {
+        BrainUp = await SecondBrainServices.SearchUp(handler);
+        BrainChecked = true;
+        return BrainUp;
+    }
 
     private static readonly Dictionary<string, string> Custom = [];
     private static readonly Dictionary<string, string[]> OAuth = [];
@@ -170,11 +182,13 @@ internal static class Connectors
         {
             if (!await Run("claude", false, "mcp", "get", id))
                 await Run("claude", true, "mcp", "add-json", "-s", "local", id, JsonSerializer.Serialize(new { type = "http", url }));
-            // Claude's OAuth login only runs in a real terminal, so it opens its own small window to finish in.
+            // Claude's OAuth login only runs in a real terminal, so it opens its own small window; it counts as connected only once that login succeeds.
             var claude = ToolPath.Find("claude") ?? throw new InvalidOperationException("Claude Code is not installed.");
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c title Sign in to {id} for Claude Code & \"{claude}\" mcp login {id} & pause")
-                { WorkingDirectory = dataFolder, UseShellExecute = true });
-            return "Claude (finish in the window that opened)";
+            using var login = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c title Sign in to {id} for Claude Code & \"{claude}\" mcp login {id} || (pause & exit /b 1)")
+                { WorkingDirectory = dataFolder, UseShellExecute = true }) ?? throw new InvalidOperationException("Could not open the Claude sign-in window.");
+            await login.WaitForExitAsync(ct);
+            if (login.ExitCode != 0) throw new InvalidOperationException("Claude sign-in did not finish. Press Connect Claude to try again.");
+            return "Claude";
         }
         else throw new InvalidOperationException("Choose Codex or Claude for MCP sign-in.");
         return provider;

@@ -163,8 +163,10 @@ public partial class MainWindow
         // Going Dark is one switch shared with the top-bar moon: this button flips it at once, so Save never writes it (it used to undo a moon click).
         var darkToggle = new Button { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 8) };
         var darkState = Note("");
+        var (torRow, vpnRow, paintTunnels) = DarkRows();
         void PaintDark()
         {
+            paintTunnels();
             darkToggle.Content = settings.GoingDark ? "Turn off Going Dark" : "Turn on Going Dark";
             AutomationProperties.SetItemStatus(darkToggle, settings.GoingDark ? "On" : "Off");
             darkState.Text = settings.GoingDark ? "On. " + GoingDarkStatus() : "Off. " + GoingDark.Summary;
@@ -211,6 +213,8 @@ public partial class MainWindow
         var jarvisEngine = Pick(VoiceEngines.Select(v => v.Name).ToArray(), VoiceEngines.FirstOrDefault(v => v.Id == settings.JarvisEngine)?.Name ?? VoiceEngines[0].Name);
         System.Windows.Automation.AutomationProperties.SetName(jarvisEngine, "Voice engine");
         var engineNote = Note("");
+        var enginePill = StatusPill.Make(ConnState.Checking, StatusPill.Checking, "Voice engine");
+        enginePill.Margin = new Thickness(0, 0, 0, 6);
         var voiceLabel = new TextBlock { Text = "Voice" };
         var jarvisServer = new TextBox { Text = settings.JarvisServer, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Blank runs the voice on this PC. To use a voice running on another of your PCs, type its Tailscale address, for example http://100.87.144.23:7861" };
         System.Windows.Automation.AutomationProperties.SetName(jarvisServer, "Voice server address");
@@ -247,6 +251,7 @@ public partial class MainWindow
             var installed = picked.Id == "kokoro" || VoiceInstalled(picked.Id);
             engineNote.Text = picked.Note + (picked.Id == "kokoro" ? "" : " Free for personal, non-commercial use (the makers' license); AgentDeck downloads it from them, it is not bundled."
                 + (installed ? " Installed on this PC." : jarvisServer.Text.Trim().Length > 0 ? " Using the server above." : " Not installed on this PC yet."));
+            StatusPill.Watch(enginePill, "Voice engine", VoiceEngineCheck(picked.Id, installed, jarvisServer.Text.Trim()));
             engineInstall.Content = installed ? "Reinstall on this PC" : "Install on this PC";
             engineInstall.Visibility = picked.Id == "kokoro" ? Visibility.Collapsed : Visibility.Visible;
             // Pocket speaks its one saved clone, so the list below it is only the Kokoro voice used if the voice server is down.
@@ -381,15 +386,16 @@ public partial class MainWindow
                 var set = new Button { Content = stored ? "Replace key" : "Save key" };
                 set.Click += (_, _) =>
                 {
-                    try { Vault.SaveKey(store, name, value.Password); keyNote.Text = name + " saved."; RefreshKeys(); }
+                    try { Vault.SaveKey(store, name, value.Password); LiveCheck.Forget(name + ":"); keyNote.Text = name + " saved."; RefreshKeys(); }
                     catch (InvalidOperationException ex) { keyNote.Text = ex.Message; }
                 };
                 var remove = new Button { Content = "Remove", Style = quiet, Visibility = stored ? Visibility.Visible : Visibility.Collapsed };
-                remove.Click += (_, _) => { Vault.RemoveKey(store, name); keyNote.Text = name + " removed."; RefreshKeys(); };
+                remove.Click += (_, _) => { Vault.RemoveKey(store, name); LiveCheck.Forget(name + ":"); keyNote.Text = name + " removed."; RefreshKeys(); };
                 var openRouterSignIn = OpenRouterSignIn(keyNote, RefreshKeys);
+                openRouterSignIn.Content = stored ? "Sign in again" : "Sign in with OpenRouter";
                 openRouterSignIn.Margin = new Thickness(0, 0, 8, 0);
                 openRouterSignIn.Visibility = name.Equals(OpenRouter.KeyName, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
-                return Fold(name, Purpose(name), Vault.Key(name) is null ? "Not set" : "Set",
+                return Fold(name, Purpose(name), KeyCheck(name),
                     Note(stored ? "Enter a new value to replace the stored one." : Vault.Key(name) is null ? "Paste the key value." : "Set by an environment variable. Save a value here to use that instead."),
                     value, new StackPanel { Orientation = Orientation.Horizontal, Children = { openRouterSignIn, set, remove } });
             }
@@ -520,18 +526,17 @@ public partial class MainWindow
         Group("Agents and models");
         var providersPage = Page("Providers", "\uE99A", () => $"Codex {(codex.IsChecked == true ? "paused" : "on")}, Claude {(claude.IsChecked == true ? "paused" : "on")}, local models {(local.IsChecked == true ? "paused" : "on")}");
         providersPage.Children.Add(intro);
-        Section(providersPage, "Cloud agents", codex, claude, credits, local, grokTools, llm[0], llm[1], llm[2]);
-        var openRouterNote = Note(Vault.Key(OpenRouter.KeyName) is null ? "Amazon Ergo, Kimi, DeepSeek, GLM, MiniMax and Qwen Max. Sign in, no key to copy." : "Connected. Its models are in the model list.");
-        var openRouter = OpenRouterSignIn(openRouterNote, RefreshKeys);
-        openRouter.HorizontalAlignment = HorizontalAlignment.Left;
-        Section(providersPage, "More cloud models", new TextBlock { Text = "OpenRouter" }, openRouterNote, openRouter,
+        Section(providersPage, "Cloud agents", [.. AgentSignInRows(), codex, claude, credits, local, grokTools, llm[0], llm[1], llm[2]]);
+        var openRouterNote = Note("Amazon Ergo, Kimi, DeepSeek, GLM, MiniMax and Qwen Max. Sign in, no key to copy.");
+        Section(providersPage, "More cloud models", OpenRouterRow(openRouterNote, RefreshKeys), openRouterNote,
             new TextBlock { Text = "Venice", Margin = new Thickness(0, 8, 0, 4) }, veniceKey);
 
         var findModels = new Button { Content = "Find and download models\u2026", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         findModels.Click += (_, _) => ShowModelSearch(null);
         Section(Page("Local models", "\uE7F8", () => model.SelectedItem is "Automatic" or null ? "Automatic model pick" : $"{model.SelectedItem}"), "Models on this PC",
             new TextBlock { Text = "Default local model" }, model, findModels, llm[3], llm[4], probe, localFirst,
-            Fold("Local servers", "LM Studio, Lemonade, llama.cpp or Magnitude on this PC", (settings.LocalServers?.Length ?? 0) == 0 ? "Off" : $"{settings.LocalServers!.Length} listed", servers, detect, serversNote));
+            Fold("Ollama", "Free local models, served on this PC", OllamaCheck(), OllamaGet()),
+            Fold("Local servers", "LM Studio, Lemonade, llama.cpp or Magnitude on this PC", LocalServersCheck(), servers, detect, serversNote));
         BuildUltronPage(Page("Ultron", "\uE945", UltronSummary));
         // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
         BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));
@@ -568,14 +573,14 @@ public partial class MainWindow
             PaintDark();
         };
         var darkPage = Page("Going Dark", "\uE708", () => settings.GoingDark ? "On" : "Off");
-        Section(darkPage, "Going Dark", darkState, darkToggle, darkTor, new TextBlock { Text = "Tor" }, torMode, torDir,
+        Section(darkPage, "Going Dark", darkState, darkToggle, torRow, vpnRow, darkTor, new TextBlock { Text = "Tor" }, torMode, torDir,
             new TextBlock { Text = "VPN client (AgentDeck starts it and blocks its own network tools until the tunnel is up)" }, vpn, wgConf, darkRental, Note(GoingDark.Guidance));
         Section(Page("Run recorder", "\uE9D9", () => telemetryOff.IsChecked == true ? "Off" : "On"), "Flight logs",
             Note("AgentDeck logs each run's plan, decisions, tool names and failures on this PC so a bad run can be traced. Prompts, tool arguments and results are never recorded."), telemetryOff);
 
         Group("Jarvis and HUD");
         Section(Page("Jarvis", "\uE720", () => jarvisOn.IsChecked != true ? "Off" : engineOf[(string)jarvisEngine.SelectedItem] == "pocket-jarvis" ? "On, cloned Jarvis voice" : $"On, {jarvisVoice.SelectedItem} voice"), "Voice assistant", jarvisOn, voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
-            new TextBlock { Text = "Voice engine" }, jarvisEngine, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare,
+            new TextBlock { Text = "Voice engine" }, jarvisEngine, enginePill, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare,
             new TextBlock { Text = "Clone a voice (optional)" }, cloneClip, cloneBrowse, new TextBlock { Text = "What the clip says" }, cloneText, cloneNote,
             new TextBlock { Text = "Gods Eye View globe (optional)" }, godsEye, godsEyeDir, godsEyeNote,
             new TextBlock { Text = "World Monitor (optional)" }, worldMonitor, worldMonitorDir, worldMonitorNote);
@@ -621,13 +626,25 @@ public partial class MainWindow
     }
 
     // A row that opens in place to show its editor, for the API keys list.
-    private StackPanel Fold(string title, string detail, string state, params UIElement[] editor)
+    private StackPanel Fold(string title, string detail, string state, params UIElement[] editor) =>
+        Fold(title, detail, state.Length == 0 ? null : new TextBlock { Text = state, FontSize = 12, Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center }, state, editor);
+
+    // The same row with a live state pill: the row's spoken name follows the pill when its check lands.
+    private StackPanel Fold(string title, string detail, Task<ConnStatus> state, params UIElement[] editor)
+    {
+        var pill = StatusPill.Make(ConnState.Checking, StatusPill.Checking, title);
+        var fold = Fold(title, detail, pill, StatusPill.Checking, editor);
+        StatusPill.Watch(pill, title, state, now => AutomationProperties.SetName(fold.Children[0], $"{title}, {now.Text}"));
+        return fold;
+    }
+
+    private StackPanel Fold(string title, string detail, FrameworkElement? badge, string state, UIElement[] editor)
     {
         var mark = new TextBlock { Text = detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
         var head = RowButton("", title, mark, "");
-        if (state.Length > 0)
+        if (badge is not null)
         {
-            var badge = new TextBlock { Text = state, FontSize = 12, Foreground = (Brush)FindResource(state == "Set" ? "Mint" : "Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            badge.Margin = new Thickness(10, 0, 0, 0);
             DockPanel.SetDock(badge, Dock.Right);
             ((DockPanel)head.Content).Children.Insert(1, badge);
         }

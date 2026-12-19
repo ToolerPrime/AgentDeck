@@ -191,7 +191,7 @@ public partial class MainWindow : Window
     private void RefreshHealth(object sender, RoutedEventArgs e) => UpdateHealth();
 
     private static string HealthText(string label, string command, bool paused) =>
-        $"{label} · {(paused ? "Paused" : ToolPath.Find(command) is null ? "CLI missing" : "CLI found")}";
+        $"{label} · {(paused ? "Paused" : ToolPath.Find(command) is null ? "CLI missing" : StatusPill.Checking)}";
 
     private void AddFiles(object sender, RoutedEventArgs e)
     {

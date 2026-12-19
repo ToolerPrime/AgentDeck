@@ -124,6 +124,7 @@ public partial class MainWindow
         RefreshLocalModels();
         RenderUsage();
         RefreshAgents();
+        healthPainted?.Invoke();
         if (activeRun is null)
             ComposerStatus.Text = "Read-only assistant runs · project folders are private unless you explicitly attach content.";
     }
