@@ -188,7 +188,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RefreshHealth(object sender, RoutedEventArgs e) => UpdateHealth();
+    private void RefreshHealth(object sender, RoutedEventArgs e) { UpdateHealth(); if (UsagePopup.IsOpen) { _ = RefreshClaudeLimitsAsync(true); _ = RefreshBalancesAsync(true); } }
 
     private static string HealthText(string label, string command, bool paused) =>
         $"{label} · {(paused ? "Paused" : ToolPath.Find(command) is null ? "CLI missing" : StatusPill.Checking)}";

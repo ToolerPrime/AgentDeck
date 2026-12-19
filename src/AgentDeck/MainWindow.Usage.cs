@@ -33,7 +33,7 @@ public partial class MainWindow
         UsagePopup.HorizontalOffset = ring ? -350 : -260;
         UsagePopup.VerticalOffset = ring ? -6 : 6;
         UsagePopup.IsOpen = !UsagePopup.IsOpen;
-        if (UsagePopup.IsOpen) _ = RefreshClaudeLimitsAsync();
+        if (UsagePopup.IsOpen) { _ = RefreshClaudeLimitsAsync(); _ = RefreshBalancesAsync(); }
         if (UsagePopup.IsOpen)
             Dispatcher.BeginInvoke(() => UsageRefresh.Focus(), System.Windows.Threading.DispatcherPriority.Input);
     }
@@ -85,6 +85,7 @@ public partial class MainWindow
             settings.CodexPaused ? "Codex is paused in Settings." : "No limit data yet. Select Refresh to read the ChatGPT plan limits.");
         AddSection(Agent.Ollama, localModelCount is int n ? $"Local models · {n} installed" : "Local models", [],
             "No plan limit. Local models run on this PC.", placeholder: false);
+        AddBalanceSection();
         UsageUpdated.Text = string.Join(" · ", new[] { claudeLimitsRead == default ? null : $"Claude read {claudeLimitsRead:t}",
             codexUsage is { } u ? $"Codex read {u.At:t}" : null }.Where(x => x is not null).DefaultIfEmpty("Limits not read yet"));
     }
