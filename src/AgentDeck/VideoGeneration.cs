@@ -48,7 +48,8 @@ internal static class VideoGeneration
         static bool Has(string name, params string[] parts) => parts.All(p => name.Contains(p, StringComparison.OrdinalIgnoreCase));
         return (unets.FirstOrDefault(u => Has(u, "ltx") && u.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)),
             // The plain Gemma file has no text_embedding_projection, and ComfyUI then loads it as the wrong model; only "with-proj" works.
-            encoders.FirstOrDefault(e => Has(e, "with-proj", "ltx")),
+            // A quantized encoder (int8/fp8, about 15 GB) before bf16 (26 GB): far less RAM, same prompts.
+            encoders.Where(e => Has(e, "with-proj", "ltx")).OrderBy(e => Has(e, "int8") || Has(e, "fp8") ? 0 : 1).FirstOrDefault(),
             vaes.FirstOrDefault(v => Has(v, "ltx", "video")), vaes.FirstOrDefault(v => Has(v, "ltx", "audio")));
     }
 

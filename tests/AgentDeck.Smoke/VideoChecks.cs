@@ -63,7 +63,8 @@ internal static class VideoChecks
         // LTX 2.5: only a complete set (GGUF, with-proj encoder, both VAEs) is used; the plain Gemma file found on JARVIS is not enough.
         string[] ltxUnets = ["Wan2.2-TI2V-5B-Q8_0.gguf", "ltx-2.5-22b-distilled-Q4_K_M.gguf"], vaes = ["Wan2.2_VAE.safetensors", "ltx-2.5-video-vae-conv-bf16.safetensors", "ltx-2.5-audio-vae-bf16.safetensors"];
         Require(VideoGeneration.Ltx(ltxUnets, ["LTX-2.5-text_encoder-INT8-ConvRot.safetensors"], vaes) is { Unet: not null, Encoder: null }, "LTX without the with-proj text encoder is reported as missing it, not run with the wrong encoder");
-        var ltx = VideoGeneration.Ltx(ltxUnets, ["gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"], vaes);
+        var ltx = VideoGeneration.Ltx(ltxUnets, ["gemma4-12b-with-proj-ltx-2.5-bf16.safetensors", "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"], vaes);
+        Require(ltx.Encoder == "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors", "With both LTX encoders installed, the smaller int8 one is used");
         Require(ltx is ("ltx-2.5-22b-distilled-Q4_K_M.gguf", not null, "ltx-2.5-video-vae-conv-bf16.safetensors", "ltx-2.5-audio-vae-bf16.safetensors"), "A complete LTX set is found by name");
         Require(VideoGeneration.PrefersLtx("auto", "a video of a man talking to the camera") && VideoGeneration.PrefersLtx("ltx", "a cat") && !VideoGeneration.PrefersLtx("auto", "a cat walking") && !VideoGeneration.PrefersLtx("wan", "with sound"),
             "LTX is chosen when named or when the request wants sound; Wan stays the default");
