@@ -58,7 +58,8 @@ internal static class VideoGeneration
 
     // Stage one of ComfyUI's own LTX 2.5 text-to-video template (video_ltx2_5_t2v): distilled sigmas, dual CFG 1, audio and video latents
     // sampled together, tiled decode. The template's x2 latent upscale is left out, so this renders at the final size directly.
-    // Checked live on JARVIS 2026-12-19: ComfyUI accepts the graph; the render itself needs the gated with-proj encoder, not yet on JARVIS.
+    // Verified live on JARVIS 2026-12-19 with gemma4-12b-with-proj-ltx-2.5-bf16 (unsloth mirror, SHA-256 checked): 49 frames at 512x288 with
+    // an aac track in about 22 minutes on the first load (the 26 GB encoder offloads from a 16 GB card); later runs skip the load.
     internal static Dictionary<string, object> LtxGraph(string unet, string encoder, string videoVae, string audioVae, VideoPrompts p)
     {
         static object[] At(string node, int slot = 0) => [node, slot];
