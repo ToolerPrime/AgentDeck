@@ -79,6 +79,8 @@ public partial class MainWindow
             ToolTip = "Ask anything. Enter sends, Esc closes." };
         var screen = quickScreen = new CheckBox { Content = "Include the app I was looking at", Foreground = ink, Margin = new Thickness(0, 8, 0, 0), FontSize = 12 };
         quickApproval = new StackPanel { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(quickApproval, System.Windows.Automation.AutomationLiveSetting.Assertive); // screen readers announce an approval as it appears
+        System.Windows.Automation.AutomationProperties.SetName(input, "Ask AgentDeck");
         var answer = new TextBox { IsReadOnly = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = ink, TextWrapping = TextWrapping.Wrap, FontSize = 14,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 360, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
         var open = new Button { Content = "Open in AgentDeck", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
@@ -93,7 +95,7 @@ public partial class MainWindow
         };
         window.Loaded += (_, _) => PlaceQuickChat();
         window.SizeChanged += (_, _) => PlaceQuickChat();
-        window.IsVisibleChanged += (_, _) => heading.Text = quickComputer ? "Tell AgentDeck what to do on your screen" : "Ask AgentDeck";
+        window.IsVisibleChanged += (_, _) => System.Windows.Automation.AutomationProperties.SetName(input, heading.Text = quickComputer ? "Tell AgentDeck what to do on your screen" : "Ask AgentDeck");
         window.Activated += (_, _) => { if (quickApproval!.Visibility != Visibility.Visible) Keyboard.Focus(input); };
         window.Deactivated += (_, _) => { if (!busyQuick) window.Hide(); };
         window.PreviewKeyDown += async (_, e) =>
