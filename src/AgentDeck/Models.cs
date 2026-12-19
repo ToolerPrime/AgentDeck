@@ -52,7 +52,9 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // Check once per model build that advertised tool calling and vision really work before trusting them (CapabilityProbe). Off by default.
     bool ProbeLocalModels = false,
     // Optional SearXNG instance for web_search (an AGPL service the user runs; never bundled). Unset = no search tool.
-    string? SearxngUrl = null);
+    string? SearxngUrl = null,
+    // Grok Build runs AgentDeck's own tools (browser, files, terminal, documents) under the same approval cards as Claude and Codex.
+    bool GrokTools = false);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

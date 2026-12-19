@@ -79,6 +79,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
         if (args.Contains("--memory")) { await MemoryChecks.RunAsync(); return 0; }
         if (args.Contains("--documents")) { await DocumentChecks.RunAsync(); return 0; }
+        if (args.Contains("--grok")) { GrokToolChecks.Run(); return 0; }
         if (args.Contains("--runtime")) { RuntimePlanChecks.Run(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
         if (args.Contains("--attest")) { AttestationChecks.Run(); return 0; }

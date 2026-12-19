@@ -479,10 +479,11 @@ public partial class MainWindow
                     if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
                     route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + (agent.Thinker == "Hermes" ? "" : " · xAI API, billed to your xAI key") + " · task-scoped AgentDeck tools";
                 }
-                else if (agent?.Thinker == "Grok Build" && !strict && CapabilityRouter.ReadOnlyTask(needs))
+                else if (agent?.Thinker == "Grok Build" && !strict && (CapabilityRouter.ReadOnlyTask(needs) || CapabilityRouter.GrokCanTool(settings, needs)))
                 {
                     if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
-                    route = (Agent.Grok, null); routeLine = "Grok Build · your Grok subscription, read-only";
+                    route = (Agent.Grok, null);
+                    routeLine = CapabilityRouter.ReadOnlyTask(needs) ? "Grok Build · your Grok subscription, read-only" : "Grok Build · your Grok subscription · AgentDeck tools, approvals in this window";
                 }
                 // Both Grok choices are a named model: say what they cannot do instead of sending the task to another one.
                 else if (agent is not null && (agent.Thinker == "Grok Build" || agent.Thinker.StartsWith("Grok · ")))

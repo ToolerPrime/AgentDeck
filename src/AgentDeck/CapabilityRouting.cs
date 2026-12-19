@@ -158,12 +158,16 @@ internal static class CapabilityRouter
         yield return ("Claude", !roster.Claude ? "not signed in or not available" : settings.ClaudePaused ? "paused in Settings" : needs.Vision ? "this adapter takes text only"
             : needs.Explicit ? "filtered model" : needs.Pdf ? "no file tools to open the PDF text" : null);
         yield return ("Gemini CLI", !roster.Gemini ? "not installed or not signed in" : !ReadOnlyTask(needs) ? "read-only: no AgentDeck tools or images" : null);
-        yield return ("Grok Build", !roster.Grok ? "not installed or not signed in" : !ReadOnlyTask(needs) ? "read-only: no AgentDeck tools or images" : null);
+        yield return ("Grok Build", !roster.Grok ? "not installed or not signed in" : !ReadOnlyTask(needs) && !GrokCanTool(settings, needs)
+            ? (settings.GrokTools ? "no images, PDFs, connected apps or uncensored work" : "read-only: turn on Grok tools in Settings") : null);
         foreach (var m in roster.Models)
             yield return (m.Label, Exclusion(m, settings, needs) ?? (RouteStats.Current.Rested(m.Id, needs.Primary, now) ? "rested: failed this kind of task 3 times this week" : null));
     }
 
     /// <summary>Gemini CLI and Grok Build run read-only with their own web search: text questions only, no AgentDeck tools or images.</summary>
+    /// <summary>Grok Build with AgentDeck's tools (Settings toggle): embedded tool work only, never images, vision, PDFs, connectors or uncensored work.</summary>
+    internal static bool GrokCanTool(Settings s, TaskNeeds n) => s.GrokTools && n.Tools && n.Target == ToolTarget.Embedded && !n.ImageGeneration && !n.Vision && !n.Pdf && !n.Explicit && !n.Connector;
+
     internal static bool ReadOnlyTask(TaskNeeds needs) => !needs.Vision && !needs.Explicit && !needs.Pdf && needs.Target == ToolTarget.Embedded && !(needs with { Browser = false }).Tools;
 
     /// <summary>The category leader from the model study when one is available and able, else null (balanced routing decides).</summary>
@@ -176,7 +180,7 @@ internal static class CapabilityRouter
                 Agent.Codex => roster.Codex && !settings.CodexPaused && !needs.Explicit,
                 Agent.Claude => roster.Claude && !settings.ClaudePaused && settings.ClaudeCreditsOff && !needs.Vision && !needs.Explicit && !needs.Pdf,
                 Agent.Gemini => roster.Gemini && ReadOnlyTask(needs),
-                Agent.Grok => roster.Grok && ReadOnlyTask(needs),
+                Agent.Grok => roster.Grok && (ReadOnlyTask(needs) || GrokCanTool(settings, needs)),
                 _ => false,
             })
                 return new(agent, null, $"{needs.Describe()}; {category} leader: {lead.Why}");

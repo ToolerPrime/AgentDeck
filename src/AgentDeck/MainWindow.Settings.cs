@@ -58,6 +58,8 @@ public partial class MainWindow
             IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
         var control = new CheckBox { Content = Wrapped("Let agents control the browser (click, type, navigate in the Browser tab)"),
             IsChecked = settings.BrowserControl, ToolTip = "Separate from the Chrome toggle. Local models drive the Browser tab directly; Codex and Claude Code use AgentDeck's own browser tools, each task in its own tab. No debugging port is opened." };
+        var grokTools = new CheckBox { Content = Wrapped("Let Grok Build use AgentDeck's tools (browser, files, terminal, documents). Off by default."), IsChecked = settings.GrokTools,
+            ToolTip = "Grok's own shell and file tools stay off. It calls AgentDeck's tools instead, and each one asks here like Claude and Codex do." };
         var trustedNote = new TextBlock { Text = "Sites agents may download from without asking, one per line (a site covers its subdomains). The download card's Always allow adds to this.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Foreground = (Brush)FindResource("Muted") };
         var trusted = new TextBox { Text = string.Join(Environment.NewLine, settings.TrustedDownloadSites ?? []), AcceptsReturn = true, MinHeight = 44, Margin = new Thickness(0, 4, 0, 6), TextWrapping = TextWrapping.NoWrap };
         AutomationProperties.SetName(trusted, "Trusted download sites");
@@ -247,7 +249,7 @@ public partial class MainWindow
         void Save()
         {
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
-                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, ComputerUse = computerChoices[Math.Max(0, computer.SelectedIndex)].Item1, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
+                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true, ComputerUse = computerChoices[Math.Max(0, computer.SelectedIndex)].Item1, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 AutoEscalation = escalate.IsChecked == true,
                 MaxFailedAttemptsPerAgent = perAgent.SelectedItem is int each ? each : settings.MaxFailedAttemptsPerAgent,
@@ -277,6 +279,7 @@ public partial class MainWindow
             if (settings.BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
             BrowserTool.Enabled = settings.BrowserAccess;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
+            CliAgent.GrokTools = settings.GrokTools;
             ApplyAppearance();
             if (activeRun is null) RenderAll(); // re-rendering mid-run would detach the reply that is still streaming
             CheckForUpdate(false);
@@ -450,7 +453,7 @@ public partial class MainWindow
 
         Section(Page("Notifications", "", () => readNotify() is { Sounds: true } n ? $"Sounds on, volume {n.Volume:P0}" : "Sounds off"), "Sounds and alerts", notifyUi);
 
-        Section(Page("Devices and tools", "", () => $"Chrome access {OnOff(browser)}, browser control {OnOff(control)}, computer use {computerChoices[Math.Max(0, computer.SelectedIndex)].Item1}"), "Browser and devices", browser, control, trustedNote, trusted, searxNote, searx, computer, devices, probe, localFirst);
+        Section(Page("Devices and tools", "", () => $"Chrome access {OnOff(browser)}, browser control {OnOff(control)}, computer use {computerChoices[Math.Max(0, computer.SelectedIndex)].Item1}"), "Browser and devices", browser, control, grokTools, trustedNote, trusted, searxNote, searx, computer, devices, probe, localFirst);
 
         BuildAccountPage(Page("Account and sharing", "\uE77B", AccountSummary));
 

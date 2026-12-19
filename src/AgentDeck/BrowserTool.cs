@@ -62,6 +62,9 @@ internal static class BrowserTool
     // AgentDeck's own Terminal and Browser tools are always on; Chrome when Settings allows it; then the user's connectors.
     public static string ClaudeConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + ClaudeChrome + ClaudeGlobe + (IncludeConnectors ? Connectors.ClaudeServers : "") + "}}";
 
+    // Grok Build gets AgentDeck's servers but no connectors: their tools do not pass WorkspaceSession.CallAsync.
+    public static string GrokConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + ClaudeChrome + ClaudeGlobe + "}}";
+
     public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (AttachChrome ? ",mcp__" + Server : "") + (Globe is null ? "" : ",mcp__gods-eye") + (IncludeConnectors ? Connectors.ClaudeAllowed : "");
 
     public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + CodexChrome + CodexGlobe + (IncludeConnectors ? Connectors.CodexServers : "") + " }";

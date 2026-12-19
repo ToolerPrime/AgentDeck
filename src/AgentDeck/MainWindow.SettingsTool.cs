@@ -127,6 +127,7 @@ public partial class MainWindow
         if (settings.BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
         BrowserTool.Enabled = settings.BrowserAccess;
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
+        CliAgent.GrokTools = settings.GrokTools;
         ApplyAppearance();
         UpdateHealth();
         Log("An agent changed a setting with approval");

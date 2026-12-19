@@ -359,7 +359,9 @@ internal static class Coordinator
                     {
                         Agent.Droid => await DroidClient.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Gemini => await CliAgent.Gemini.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
-                        Agent.Grok => await CliAgent.Grok.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
+                        Agent.Grok => CliAgent.GrokTools && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                            ? await CliAgent.Grok.RunToolsAsync(TextSafety.Clean(plain), Delta, ct)
+                            : await CliAgent.Grok.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Ultron => await UltronClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
                         _ => await HermesClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
                     };
