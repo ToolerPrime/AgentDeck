@@ -144,7 +144,7 @@ public partial class MainWindow
             });
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { App.LogError(ex); Connectors.BrainUp = false; }
-        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        Connectors.Apply(Connectors.ForAgents(connectors));
         RefreshOverview();
     }
 

@@ -120,7 +120,7 @@ public partial class MainWindow
         CodexHealth.Text = results[0].Label;
         ClaudeHealth.Text = results[1].Label;
         foreach (var row in new[] { CodexHealth, ClaudeHealth })
-            row.Cursor = row.Text.Contains("Click here to sign in") ? System.Windows.Input.Cursors.Hand : null;
+            row.Cursor = row.Text.Contains("Click here") ? System.Windows.Input.Cursors.Hand : null;
         RefreshLocalModels();
         RenderUsage();
         RefreshAgents();
@@ -161,17 +161,27 @@ public partial class MainWindow
     private async void SignInProvider(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         var row = (TextBlock)sender;
+        // The credits confirmation lives next to Pause Claude on the Providers page.
+        if (row == ClaudeHealth && row.Text.Contains("usage credits")) { EditSettings("Providers"); return; }
         if (!row.Text.Contains("Click here to sign in")) return;
-        var (name, command, args) = row == ClaudeHealth ? ("Claude Code", "claude", "auth login --claudeai") : ("Codex", "codex", "login");
-        if (ToolPath.Find(command) is not { } exe) return;
-        row.Text = $"{name} · Finish signing in in your browser…";
+        row.Text = $"{(row == ClaudeHealth ? "Claude Code" : "Codex")} · Finish signing in in your browser…";
+        await SignInCliAsync(row == ClaudeHealth);
+        UpdateHealth();
+    }
+
+    // The CLI's own browser sign-in, in a console window. False when the CLI is missing or the sign-in did not finish.
+    internal async Task<bool> SignInCliAsync(bool claude)
+    {
+        var (name, command, args) = claude ? ("Claude Code", "claude", "auth login --claudeai") : ("Codex", "codex", "login");
+        if (ToolPath.Find(command) is not { } exe) return false;
         try
         {
-            using var login = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c title Sign in to {name} & \"{exe}\" {args} || pause") { UseShellExecute = true });
-            if (login is not null) await login.WaitForExitAsync();
+            using var login = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c title Sign in to {name} & \"{exe}\" {args} || (pause & exit /b 1)") { UseShellExecute = true });
+            if (login is null) return false;
+            await login.WaitForExitAsync();
+            return login.ExitCode == 0;
         }
-        catch (System.ComponentModel.Win32Exception) { }
-        UpdateHealth();
+        catch (System.ComponentModel.Win32Exception) { return false; }
     }
 
     private async Task<(bool Ready, string Label)> CheckClaude(Settings snapshot)
@@ -179,7 +189,7 @@ public partial class MainWindow
         if (snapshot.ClaudePaused || ToolPath.Find("claude") is null)
             return (false, HealthText("Claude Code", "claude", snapshot.ClaudePaused));
         if (!snapshot.ClaudeCreditsOff)
-            return (false, "Claude Code · Confirm usage credits are off in Settings.");
+            return (false, "Claude Code · Click here to confirm usage credits are off.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(9));
         try
         {

@@ -70,7 +70,7 @@ public partial class MainWindow
     {
         if (project is not { Team: { Length: > 0 } folder } current || IsCloud(folder))
         {
-            ComposerStatus.Text = "Configure a shared team folder to use the compute mesh. For a friend's computer, use Settings > Account > Find compute.";
+            ComposerStatus.Text = "Configure a shared team folder to use the compute mesh. For a friend's computer, use Settings > Devices and sharing > Find compute.";
             return;
         }
         if (teamWorkersOpen) return;

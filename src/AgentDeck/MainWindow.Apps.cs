@@ -37,7 +37,7 @@ public partial class MainWindow
     {
         connectors = connectors.Where(c => c.Id != "composio").Append(new ConnectorState("composio", true, Connectors.Protect(key))).ToList();
         store.Save("connectors", connectors);
-        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        Connectors.Apply(Connectors.ForAgents(connectors));
         RefreshOverview();
     }
 
@@ -49,7 +49,7 @@ public partial class MainWindow
         var (url, key) = await Connectors.AppsEnableAsync(timeout.Token);
         connectors = connectors.Append(new ConnectorState(Connectors.AppsId, true, null, url, new() { ["x-agentdeck-key"] = Connectors.Protect(key) }, false, "Connected apps")).ToList();
         store.Save("connectors", connectors);
-        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        Connectors.Apply(Connectors.ForAgents(connectors));
         RefreshOverview();
     }
 

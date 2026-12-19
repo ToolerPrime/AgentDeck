@@ -7,17 +7,18 @@ using System.Windows.Media;
 
 namespace AgentDeck;
 
-// Settings drawer: a short list of categories, each opening its own page in the same panel. Every page is built once
-// and only shown or hidden, so edits on one page survive a visit to another until Save. First-run setup stays one page.
+// Settings drawer: six groups of pages, each opening in the same panel. Every page is built once and only shown or hidden,
+// so edits on one page survive a visit to another until Save. First-run setup is its own window (MainWindow.Tour.cs).
 public partial class MainWindow
 {
     private static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
-    private void ShowSettings(object sender, RoutedEventArgs e) => EditSettings(false);
+    private void ShowSettings(object sender, RoutedEventArgs e) => EditSettings();
 
-    private void EditSettings(bool setup)
+    // Opens the list, or one page by its title: the moon, usage window, effort chip and Jarvis menus link straight to theirs.
+    private void EditSettings(string? open = null)
     {
-        SettingsTitle.Text = setup ? "Set up AgentDeck" : "Settings";
+        SettingsTitle.Text = "Settings";
         var body = SettingsBody;
         body.Children.Clear();
         var muted = (Brush)FindResource("Muted");
@@ -29,12 +30,11 @@ public partial class MainWindow
         // Agents and models
         var codex = new CheckBox { Content = "Pause Codex", IsChecked = settings.CodexPaused };
         var claude = new CheckBox { Content = "Pause Claude Code", IsChecked = settings.ClaudePaused };
-        var local = new CheckBox { Content = "Pause Ollama", IsChecked = settings.LocalPaused };
+        var local = new CheckBox { Content = "Pause local models", IsChecked = settings.LocalPaused };
         var credits = new CheckBox { Content = Wrapped("I confirmed usage credits are off in Claude Code"), IsChecked = settings.ClaudeCreditsOff,
-            ToolTip = "Check /usage in the Claude Code CLI before enabling AgentDeck runs." };
+            ToolTip = "Check /usage in the Claude Code CLI before enabling AgentDeck runs.", Margin = new Thickness(24, 2, 0, 8) };
         var llm = LlmSettings(out var applyLlm);
         var intro = Note("Provider credentials stay with their installed CLI. Claude starts paused. Projects and conversations are stored on this PC.");
-        var tour = new Button { Content = "Take the tour", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
         // Local OpenAI-compatible servers (LM Studio, Lemonade, llama-server): off while the list is empty.
         var servers = new TextBox { Text = string.Join(Environment.NewLine, settings.LocalServers ?? []), AcceptsReturn = true, MinHeight = 56, Margin = new Thickness(0, 4, 0, 6),
             TextWrapping = TextWrapping.NoWrap, ToolTip = "One address per line, for example http://127.0.0.1:1234/v1. Only addresses on this PC are used." };
@@ -51,7 +51,6 @@ public partial class MainWindow
             serversNote.Text = found.Length == 0 ? "No server answered. Start one in LM Studio, Lemonade or llama-server, then try again." : $"Found {found.Length}. Save to use their models.";
             detect.IsEnabled = true;
         };
-        tour.Click += (_, _) => ShowTour();
 
         // Devices and tools
         var browser = new CheckBox { Content = Wrapped("Let agents use my Chrome (Chrome asks before each connection)"),
@@ -69,12 +68,7 @@ public partial class MainWindow
         var probe = new CheckBox { Content = Wrapped("Test each local model's tool and picture support once before trusting it"), IsChecked = settings.ProbeLocalModels,
             ToolTip = "Runs a short check the first time a model build is used. A model that only claims tool calling is then not given tool tasks." };
         var localFirst = new CheckBox { Content = Wrapped("When a local model fails a task, try one other proven local model before a cloud agent"), IsChecked = settings.LocalFirstRecovery };
-        // Like Grok Bot's local tool permission: ask per app (default), always, or never.
-        var computerChoices = new[] { ("risky", "Computer use: ask only before sending, buying, deleting, moving or recording"), ("ask", "Computer use: ask before each new app"), ("always", "Computer use: let agents use any app without asking"), ("never", "Computer use: off") };
-        var computer = new ComboBox { ItemsSource = computerChoices.Select(c => c.Item2).ToArray(), SelectedIndex = Math.Max(0, Array.FindIndex(computerChoices, c => c.Item1 == settings.ComputerUse)), Margin = new Thickness(0, 8, 0, 4),
-            ToolTip = "Agents see the screen and use the mouse and keyboard in other apps on this PC. They can never control AgentDeck itself." };
-        var devices = new Button { Content = "Manage devices and image generation…", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 4) };
-        devices.Click += (_, _) => EditCompute();
+        var computer = ComputerUsePick();
 
         // Appearance: the current theme by name, one row of swatches, and the rest behind "Show all".
         var userName = new TextBox { Text = settings.UserName, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Shown above every message you send, in personal and team projects." };
@@ -126,6 +120,7 @@ public partial class MainWindow
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
         var mode = Pick(Coordinator.Modes, settings.Mode);
+        var manualLabel = new TextBlock { Text = "Agent for manual assignment" };
         var manual = Pick(new[] { Agent.Codex, Agent.Claude, Agent.Ollama }, settings.ManualAgent);
         var model = Pick(roster.Models.Select(x => x.Label).Prepend("Automatic").ToArray(), roster.Models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel)?.Label ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
@@ -145,6 +140,16 @@ public partial class MainWindow
             ToolTip = "Runs JavaScript in a sandbox inside AgentDeck with no file, network or process access of its own. It can only call the tools this task already has, through the same approvals. Up to 30 tool calls and 2 minutes per script." };
         var autoSkills = new CheckBox { Content = Wrapped("Use matching skills from Claude, Codex and shared folders automatically"),
             IsChecked = settings.AutoSkills, ToolTip = "Adds up to two portable skills whose description fits the task (one in Token-max). Skills that need their own tools or scripts stay manual." };
+        // Options only show in the modes that read them: the manual agent in Manual assignment, answer length and Jev routing in Smart and Token-max.
+        var styleLabel = new TextBlock { Text = "Answer length" };
+        void ShowModeOptions()
+        {
+            manualLabel.Visibility = manual.Visibility = mode.SelectedItem as string == "Manual assignment" ? Visibility.Visible : Visibility.Collapsed;
+            var smart = mode.SelectedItem as string is Smart.SmartMode or Smart.TokenMax ? Visibility.Visible : Visibility.Collapsed;
+            styleLabel.Visibility = style.Visibility = jev.Visibility = jevPrivacy.Visibility = smart;
+        }
+        mode.SelectionChanged += (_, _) => ShowModeOptions();
+        ShowModeOptions();
 
         // Library
         var library = new TextBox { Text = settings.LibraryPath ?? "", Margin = new Thickness(0, 4, 0, 6), MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center };
@@ -155,12 +160,21 @@ public partial class MainWindow
             if (dialog.ShowDialog(this) == true) library.Text = dialog.FolderName;
         };
 
-        var dark = new CheckBox { Content = Wrapped(GoingDark.Summary), IsChecked = settings.GoingDark };
+        // Going Dark is one switch shared with the top-bar moon: this button flips it at once, so Save never writes it (it used to undo a moon click).
+        var darkToggle = new Button { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 8) };
+        var darkState = Note("");
+        void PaintDark()
+        {
+            darkToggle.Content = settings.GoingDark ? "Turn off Going Dark" : "Turn on Going Dark";
+            AutomationProperties.SetItemStatus(darkToggle, settings.GoingDark ? "On" : "Off");
+            darkState.Text = settings.GoingDark ? "On. " + GoingDarkStatus() : "Off. " + GoingDark.Summary;
+        }
+        PaintDark();
         var darkTor = new CheckBox { Content = Wrapped("Send the AgentDeck browser through Tor: .onion sites open, normal sites load through Tor too (auto uses Tor Browser if it is running, otherwise AgentDeck installs and runs tor.exe)"), IsChecked = settings.GoingDarkTor };
-        var torMode = new ComboBox { ItemsSource = new[] { "auto", "browser", "daemon" }, SelectedItem = settings.TorMode is "daemon" or "browser" ? settings.TorMode : "auto", Margin = new Thickness(0, 4, 0, 6),
-            ToolTip = "browser: Tor Browser's port 9150. daemon: AgentDeck starts tor.exe from the folder below on port 9050." };
+        var torMode = TorModePick();
         var torDir = new TextBox { Text = settings.TorDir, Margin = new Thickness(0, 4, 0, 6), ToolTip = "Folder holding tor.exe from the Tor Expert Bundle (daemon mode). Blank uses " + GoingDark.DefaultTorDir };
-        var vpn = new ComboBox { ItemsSource = GoingDark.VpnClients.Prepend("none").ToArray(), SelectedItem = GoingDark.VpnClients.Contains(settings.VpnClient) ? settings.VpnClient : "none", Margin = new Thickness(0, 4, 0, 6) };
+        AutomationProperties.SetName(torDir, "Tor folder");
+        var vpn = VpnPick();
         var wgConf = new TextBox { Text = settings.WireguardConf, Margin = new Thickness(0, 4, 0, 6), ToolTip = "WireGuard tunnel .conf path (wireguard only). AgentDeck passes the path to WireGuard and never reads the file." };
         var darkRental = new CheckBox { Content = Wrapped("Allow rented and borrowed GPUs (Vast.ai, RunPod) and Venice in Going Dark. Warning: your prompts then leave this PC for that provider."), IsChecked = settings.GoingDarkAllowRental };
         var telemetryOff = new CheckBox { Content = Wrapped("Stop AgentDeck's run recorder from writing flight logs"), IsChecked = settings.TelemetryOff };
@@ -173,6 +187,9 @@ public partial class MainWindow
         var updateStatus = Note($"Running AgentDeck {BuildLabel}, built {File.GetLastWriteTime(RunningExe):MMM d, h:mm tt}.");
         var checkNow = new Button { Content = "Check now", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left };
         var restartNow = new Button { Content = "Refresh (restart AgentDeck)", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        // Setup saves each choice as it is made, so unsaved edits here would overwrite them: close first.
+        var runSetup = new Button { Content = "Run setup again", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        runSetup.Click += (_, _) => { CloseSettings(this, new RoutedEventArgs()); ShowSetup(); };
         checkNow.Click += async (_, _) =>
         {
             settings = settings with { UpdateFolder = updateFolder.Text.Trim() };
@@ -186,17 +203,9 @@ public partial class MainWindow
 
         // Jarvis
         var jarvisOn = new CheckBox { Content = Wrapped("Turn on Jarvis: say \u201CJarvis\u201D or \u201CHey Jarvis\u201D (or click the Jarvis button), then ask for anything"), IsChecked = settings.Jarvis };
-        var jarvisVoice = Pick(JarvisVoices.Select(JarvisVoiceName).ToArray(), JarvisVoiceName(settings.JarvisVoice));
+        var jarvisVoice = JarvisVoicePick();
         var jarvisNote = Note("He listens for his name with Windows speech recognition and speaks with a voice that runs on this PC. Only what you ask him goes to the agents, through smart routing, like a typed message. Say \u201CJarvis, stop\u201D to cut him off or cancel a run.");
-        var jarvisTest = new Button { Content = "Hear this voice", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
-        jarvisTest.Click += async (_, _) =>
-        {
-            jarvisTest.IsEnabled = false;
-            if (!File.Exists(KokoroModel)) jarvisTest.Content = "Downloading the voice once (164 MB)\u2026";
-            await LoadVoiceAsync(null);
-            jarvisTest.Content = "Hear this voice"; jarvisTest.IsEnabled = true;
-            await SayAsync("Good evening. All systems are online. What shall we work on?", JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)]);
-        };
+        var jarvisTest = HearVoiceButton(jarvisVoice);
         // Big voices: Fish Audio or Higgs Audio, run on this PC or on another of your PCs over Tailscale.
         var engineOf = VoiceEngines.ToDictionary(v => v.Name, v => v.Id);
         var jarvisEngine = Pick(VoiceEngines.Select(v => v.Name).ToArray(), VoiceEngines.FirstOrDefault(v => v.Id == settings.JarvisEngine)?.Name ?? VoiceEngines[0].Name);
@@ -259,8 +268,8 @@ public partial class MainWindow
         {
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
                 LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
-                GoingDark = dark.IsChecked == true, GoingDarkTor = darkTor.IsChecked == true, TorMode = (string)torMode.SelectedItem, TorDir = torDir.Text.Trim(),
-                VpnClient = vpn.SelectedItem is "none" or null ? "" : (string)vpn.SelectedItem, WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true, TelemetryOff = telemetryOff.IsChecked == true, ComputerUse = computerChoices[Math.Max(0, computer.SelectedIndex)].Item1, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
+                GoingDarkTor = darkTor.IsChecked == true, TorMode = (string)torMode.SelectedItem, TorDir = torDir.Text.Trim(),
+                VpnClient = VpnOf(vpn), WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true, TelemetryOff = telemetryOff.IsChecked == true, ComputerUse = ComputerUseOf(computer), SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 AutoEscalation = escalate.IsChecked == true,
                 MaxFailedAttemptsPerAgent = perAgent.SelectedItem is int each ? each : settings.MaxFailedAttemptsPerAgent,
@@ -288,6 +297,7 @@ public partial class MainWindow
             store.Save("settings", settings);
             ApplyJarvis();
             ApplyGoingDark();
+            FollowBrainSwitch();
             if (GoingDark.Effective(settings).BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
             BrowserTool.Enabled = settings.BrowserAccess && !settings.GoingDark;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
@@ -299,20 +309,9 @@ public partial class MainWindow
             UpdateHealth();
         }
         settingsSave = Save;
-        SettingsSave.Content = setup ? "Finish setup" : "Save"; SettingsSave.Visibility = Visibility.Visible; settingsSaveTitle = SettingsTitle.Text;
+        SettingsSave.Content = "Save"; SettingsSave.Visibility = Visibility.Visible; settingsSaveTitle = SettingsTitle.Text;
         SettingsPanel.Visibility = Visibility.Visible;
         Motion.SlideIn(SettingsPanel);
-
-        if (setup)
-        {
-            // First run: only what a new user needs. Everything else keeps its default until they open Settings.
-            body.Children.Add(intro);
-            Section(body, "Agents", codex, claude, credits, local);
-            Section(body, "You", new TextBlock { Text = "Your name" }, userName, themeLabel, themeGrid, allThemes, themeHint);
-            body.Children.Add(tour);
-            codex.Focus();
-            return;
-        }
 
         // Saved logins: encrypted for this Windows user; agents get placeholders, never the password.
         var vaultList = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
@@ -356,9 +355,11 @@ public partial class MainWindow
         // API keys: one row per key, click to edit. Encrypted for this Windows user; a stored value is never shown.
         var keyList = new StackPanel();
         var keyNote = Note("");
+        var veniceKey = new StackPanel(); // the same Venice row, on the Providers page
         void RefreshKeys()
         {
             keyList.Children.Clear();
+            veniceKey.Children.Clear();
             var saved = Vault.LoadKeys(store).Select(k => k.Name).ToList();
             // Keys AgentDeck reads by name are listed even before they are set: Jev, Venice (its models join the model list once saved),
             // Higgsfield (video_generate model higgsfield) and DataForSEO (seo_harvest engine dataforseo).
@@ -372,7 +373,7 @@ public partial class MainWindow
                 DataForSeo.LoginName or DataForSeo.PasswordName => "DataForSEO search data (paid)",
                 _ => "Custom key",
             };
-            foreach (var name in named.Where(k => !saved.Contains(k, StringComparer.OrdinalIgnoreCase)).Concat(saved))
+            StackPanel KeyFold(string name)
             {
                 var stored = saved.Contains(name, StringComparer.OrdinalIgnoreCase);
                 var value = new PasswordBox { Margin = new Thickness(0, 0, 0, 8) };
@@ -385,27 +386,16 @@ public partial class MainWindow
                 };
                 var remove = new Button { Content = "Remove", Style = quiet, Visibility = stored ? Visibility.Visible : Visibility.Collapsed };
                 remove.Click += (_, _) => { Vault.RemoveKey(store, name); keyNote.Text = name + " removed."; RefreshKeys(); };
-                var openRouterSignIn = new Button { Content = "Sign in with OpenRouter", Margin = new Thickness(0, 0, 8, 0),
-                    Visibility = name.Equals(OpenRouter.KeyName, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed };
-                openRouterSignIn.Click += async (_, _) =>
-                {
-                    keyNote.Text = "Finish signing in to OpenRouter in your browser.";
-                    try
-                    {
-                        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-                        var key = await OpenRouter.SignInAsync(u => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }), limit.Token);
-                        Vault.SaveKey(store, OpenRouter.KeyName, key);
-                        keyNote.Text = "OpenRouter connected. Its models join the model list now.";
-                        RefreshKeys();
-                        UpdateHealth();
-                    }
-                    catch (OperationCanceledException) { keyNote.Text = "OpenRouter sign-in timed out. Try again."; }
-                    catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or System.Net.HttpListenerException) { keyNote.Text = ex.Message; }
-                };
-                keyList.Children.Add(Fold(name, Purpose(name), Vault.Key(name) is null ? "Not set" : "Set",
+                var openRouterSignIn = OpenRouterSignIn(keyNote, RefreshKeys);
+                openRouterSignIn.Margin = new Thickness(0, 0, 8, 0);
+                openRouterSignIn.Visibility = name.Equals(OpenRouter.KeyName, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+                return Fold(name, Purpose(name), Vault.Key(name) is null ? "Not set" : "Set",
                     Note(stored ? "Enter a new value to replace the stored one." : Vault.Key(name) is null ? "Paste the key value." : "Set by an environment variable. Save a value here to use that instead."),
-                    value, new StackPanel { Orientation = Orientation.Horizontal, Children = { openRouterSignIn, set, remove } }));
+                    value, new StackPanel { Orientation = Orientation.Horizontal, Children = { openRouterSignIn, set, remove } });
             }
+            foreach (var name in named.Where(k => !saved.Contains(k, StringComparer.OrdinalIgnoreCase)).Concat(saved))
+                keyList.Children.Add(KeyFold(name));
+            veniceKey.Children.Add(KeyFold(Venice.KeyName));
         }
         var keyName = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "For example OPENAI_API_KEY" };
         var keyValue = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
@@ -458,7 +448,15 @@ public partial class MainWindow
             results.Children.Clear();
             if (words.Length == 0) return;
             var hits = SettingsSearch.Find(pages.Select(p => (p.Title, (FrameworkElement)p.Page)), words).Take(40).ToArray();
-            if (hits.Length == 0) results.Children.Add(new TextBlock { Text = "No setting matches.", Foreground = muted, Margin = new Thickness(4, 4, 0, 8) });
+            // Connections that open their own panel match on their title and description.
+            foreach (var (title, _, detail, go) in ConnectionLinks().Where(l => words.All(w => (l.Title + " " + l.Detail).Contains(w, StringComparison.OrdinalIgnoreCase))))
+            {
+                var button = RowButton("", title, new TextBlock { Text = "Connections", Foreground = muted, FontSize = 12 }, "\uE8A7");
+                AutomationProperties.SetName(button, $"{title}, in Connections");
+                button.Click += (_, _) => { Save(); go(); }; // these open another panel, so keep edits made here first
+                results.Children.Add(button);
+            }
+            if (hits.Length == 0 && results.Children.Count == 0) results.Children.Add(new TextBlock { Text = "No setting matches.", Foreground = muted, Margin = new Thickness(4, 4, 0, 8) });
             foreach (var hit in hits)
             {
                 var (title, page, row) = pages.First(p => p.Title == hit.Page);
@@ -509,66 +507,104 @@ public partial class MainWindow
             return page;
         }
 
-        var agentsPage = Page("Agents and models", "", () => $"Codex {(codex.IsChecked == true ? "paused" : "on")}, Claude {(claude.IsChecked == true ? "paused" : "on")}, Ollama {(local.IsChecked == true ? "paused" : "on")}");
-        agentsPage.Children.Add(intro);
-        Section(agentsPage, "Providers", codex, claude, local, Fold("Advanced", "Credit confirmation, limits and local model list", "", [credits, .. llm]),
-            Fold("Local servers", "LM Studio, Lemonade, llama.cpp or Magnitude on this PC", (settings.LocalServers?.Length ?? 0) == 0 ? "Off" : $"{settings.LocalServers!.Length} listed", servers, detect, serversNote));
+        void Group(string title) => list.Children.Add(new TextBlock { Text = title, Foreground = muted, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 12, 0, 6) });
+        void Link(string title, string icon, string detail, Action go)
+        {
+            var row = RowButton(icon, title, new TextBlock { Text = detail, Foreground = muted, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) }, "\uE8A7");
+            AutomationProperties.SetName(row, title);
+            AutomationProperties.SetHelpText(row, detail);
+            row.Click += (_, _) => go();
+            list.Children.Add(row);
+        }
 
+        Group("Agents and models");
+        var providersPage = Page("Providers", "\uE99A", () => $"Codex {(codex.IsChecked == true ? "paused" : "on")}, Claude {(claude.IsChecked == true ? "paused" : "on")}, local models {(local.IsChecked == true ? "paused" : "on")}");
+        providersPage.Children.Add(intro);
+        Section(providersPage, "Cloud agents", codex, claude, credits, local, grokTools, llm[0], llm[1], llm[2]);
+        var openRouterNote = Note(Vault.Key(OpenRouter.KeyName) is null ? "Amazon Ergo, Kimi, DeepSeek, GLM, MiniMax and Qwen Max. Sign in, no key to copy." : "Connected. Its models are in the model list.");
+        var openRouter = OpenRouterSignIn(openRouterNote, RefreshKeys);
+        openRouter.HorizontalAlignment = HorizontalAlignment.Left;
+        Section(providersPage, "More cloud models", new TextBlock { Text = "OpenRouter" }, openRouterNote, openRouter,
+            new TextBlock { Text = "Venice", Margin = new Thickness(0, 8, 0, 4) }, veniceKey);
+
+        var findModels = new Button { Content = "Find and download models\u2026", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        findModels.Click += (_, _) => ShowModelSearch(null);
+        Section(Page("Local models", "\uE7F8", () => model.SelectedItem is "Automatic" or null ? "Automatic model pick" : $"{model.SelectedItem}"), "Models on this PC",
+            new TextBlock { Text = "Default local model" }, model, findModels, llm[3], llm[4], probe, localFirst,
+            Fold("Local servers", "LM Studio, Lemonade, llama.cpp or Magnitude on this PC", (settings.LocalServers?.Length ?? 0) == 0 ? "Off" : $"{settings.LocalServers!.Length} listed", servers, detect, serversNote));
         BuildUltronPage(Page("Ultron", "\uE945", UltronSummary));
-        ultronRow = (Button)list.Children[^1];
         // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
         BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));
-        hermesRow = (Button)list.Children[^1];
 
-        Section(Page("Routing", "", () => $"{mode.SelectedItem} mode"), "How work is assigned", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
-            new TextBlock { Text = "Ollama model" }, model,
+        Group("Routing");
+        Section(Page("Routing", "\uE8AB", () => $"{mode.SelectedItem} mode"), "How work is assigned", new TextBlock { Text = "Routing mode" }, mode, manualLabel, manual,
+            styleLabel, style, jev, jevPrivacy,
             Fold("When a model fails", "Hand off automatically, tries per model and per task", "", escalate,
                 new TextBlock { Text = "Tries per model" }, perAgent, new TextBlock { Text = "Tries per task, all models together" }, totalTries),
-            Fold("Advanced", "Parallel tasks, answer length, Jev, code mode, auto skills", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
-                new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, jevPrivacy, jevScreen, codeMode, autoSkills));
+            Fold("Advanced", "Parallel tasks, injection screen, code mode, auto skills", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
+                jevScreen, codeMode, autoSkills));
 
-        var appearancePage = Page("Appearance", "", () => "Theme: " + chosenTheme);
-        Section(appearancePage, "You", new TextBlock { Text = "Your name" }, userName);
-        Section(appearancePage, "Theme", themeLabel, themeGrid, allThemes, themeHint);
-        Section(appearancePage, "Message colors", Fold("My messages", "Follows your theme unless you pick a color", "", userBubble), Fold("Agent messages", "Follows your theme unless you pick a color", "", agentBubble),
-            Note("Set a background picture per project: Project settings in the left panel."));
+        Group("Connections");
+        var keysPage = Page("Keys and logins", "\uE8D7", () => $"{Vault.LoadKeys(store).Count} key{(Vault.LoadKeys(store).Count == 1 ? "" : "s")}, {Vault.Load(store).Count} login{(Vault.Load(store).Count == 1 ? "" : "s")} saved");
+        keysPage.Children.Add(Note("Stored encrypted for this Windows account. A saved value is never shown again. Environment variables of the same name still work if no key is saved."));
+        Section(keysPage, "API keys", keyList,
+            Fold("Add a key", "Any name, like OPENAI_API_KEY", "", new TextBlock { Text = "Name" }, keyName, new TextBlock { Text = "Value" }, keyValue, keyAdd),
+            Fold("Paste a .env file", "Import many keys at once", "", keyBulk, keyImport), keyNote);
+        Section(keysPage, "Saved logins", Note("Every model can sign in, in AgentDeck's Browser tab or in Chrome. AgentDeck types the password and 2FA code itself, only on the saved site, and removes them from anything the model reads. " +
+            "If a site asks for something not saved (a captcha, a texted code), the agent asks you to finish it in the browser."), vaultList,
+            Fold("Add a login", "Site, username, password and an optional 2FA key", "", new TextBlock { Text = "Label" }, vaultLabel, new TextBlock { Text = "Site" }, vaultSite,
+                new TextBlock { Text = "Username or email" }, vaultUser, new TextBlock { Text = "Password" }, vaultPass, new TextBlock { Text = "2FA setup key (optional)" }, vaultTotp, vaultAdd, vaultNote));
+        foreach (var (title, icon, detail, go) in ConnectionLinks()) Link(title, icon, detail, () => { Save(); go(); }); // opens another panel: keep edits first
 
-        Section(Page("Notifications", "", () => readNotify() is { Sounds: true } n ? $"Sounds on, volume {n.Volume:P0}" : "Sounds off"), "Sounds and alerts", notifyUi);
+        Group("Privacy and control");
+        Section(Page("Computer and browser", "\uE7F4", () => $"Computer use {ComputerUseOf(computer)}, Chrome access {OnOff(browser)}, browser control {OnOff(control)}"), "What agents may use",
+            new TextBlock { Text = "Computer use" }, computer, browser, control, trustedNote, trusted, searxNote, searx);
+        // Turning it on here uses the Tor and VPN choices on this page, so they are applied first.
+        darkToggle.Click += (_, e) =>
+        {
+            settings = settings with { GoingDarkTor = darkTor.IsChecked == true, TorMode = (string)torMode.SelectedItem, TorDir = torDir.Text.Trim(),
+                VpnClient = VpnOf(vpn), WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true };
+            ToggleGoingDark(darkToggle, e);
+            PaintDark();
+        };
+        var darkPage = Page("Going Dark", "\uE708", () => settings.GoingDark ? "On" : "Off");
+        Section(darkPage, "Going Dark", darkState, darkToggle, darkTor, new TextBlock { Text = "Tor" }, torMode, torDir,
+            new TextBlock { Text = "VPN client (AgentDeck starts it and blocks its own network tools until the tunnel is up)" }, vpn, wgConf, darkRental, Note(GoingDark.Guidance));
+        Section(Page("Run recorder", "\uE9D9", () => telemetryOff.IsChecked == true ? "Off" : "On"), "Flight logs",
+            Note("AgentDeck logs each run's plan, decisions, tool names and failures on this PC so a bad run can be traced. Prompts, tool arguments and results are never recorded."), telemetryOff);
 
-        Section(Page("Devices and tools", "", () => $"Chrome access {OnOff(browser)}, browser control {OnOff(control)}, computer use {computerChoices[Math.Max(0, computer.SelectedIndex)].Item1}"), "Browser and devices", browser, control, grokTools, trustedNote, trusted, searxNote, searx, computer, devices, probe, localFirst);
-
-        Section(Page("Going Dark", "\uE72E", () => dark.IsChecked == true ? "On" : "Off"), "Privacy", dark, darkTor, new TextBlock { Text = "Tor" }, torMode, torDir,
-            new TextBlock { Text = "VPN client (AgentDeck starts it and blocks its own network tools until the tunnel is up)" }, vpn, wgConf, darkRental, telemetryOff,
-            Note(GoingDarkStatus()), Note(GoingDark.Guidance));
-
-        BuildAccountPage(Page("Account and sharing", "\uE77B", AccountSummary));
-
-        Section(Page("Library", "", () => library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder"), "Markdown library folder", library,
-            Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
-
-        Section(Page("Jarvis", "", () => jarvisOn.IsChecked != true ? "Off" : engineOf[(string)jarvisEngine.SelectedItem] == "pocket-jarvis" ? "On, cloned Jarvis voice" : $"On, {jarvisVoice.SelectedItem} voice"), "Voice assistant", jarvisOn, voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
+        Group("Jarvis and HUD");
+        Section(Page("Jarvis", "\uE720", () => jarvisOn.IsChecked != true ? "Off" : engineOf[(string)jarvisEngine.SelectedItem] == "pocket-jarvis" ? "On, cloned Jarvis voice" : $"On, {jarvisVoice.SelectedItem} voice"), "Voice assistant", jarvisOn, voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
             new TextBlock { Text = "Voice engine" }, jarvisEngine, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare,
             new TextBlock { Text = "Clone a voice (optional)" }, cloneClip, cloneBrowse, new TextBlock { Text = "What the clip says" }, cloneText, cloneNote,
             new TextBlock { Text = "Gods Eye View globe (optional)" }, godsEye, godsEyeDir, godsEyeNote,
             new TextBlock { Text = "World Monitor (optional)" }, worldMonitor, worldMonitorDir, worldMonitorNote);
-        Section(Page("Updates", "", () => $"{BuildLabel}, update notices {OnOff(notify)}"), "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
 
-        var loginsPage = Page("Saved logins", "", () => Vault.Load(store).Count is > 0 and var n ? $"{n} saved" : "None saved");
-        loginsPage.Children.Add(Note("Every model can sign in, in AgentDeck's Browser tab or in Chrome. AgentDeck types the password and 2FA code itself, only on the saved site, and removes them from anything the model reads. " +
-            "If a site asks for something not saved (a captcha, a texted code), the agent asks you to finish it in the browser."));
-        Section(loginsPage, "Saved", vaultList);
-        Section(loginsPage, "Add a login", new TextBlock { Text = "Label" }, vaultLabel, new TextBlock { Text = "Site" }, vaultSite, new TextBlock { Text = "Username or email" }, vaultUser,
-            new TextBlock { Text = "Password" }, vaultPass, new TextBlock { Text = "2FA setup key (optional)" }, vaultTotp, vaultAdd, vaultNote);
+        Group("You and this PC");
+        var lookPage = Page("Look and sound", "\uE790", () => "Theme: " + chosenTheme + (readNotify() is { Sounds: true } n ? ", sounds on" : ", sounds off"));
+        Section(lookPage, "You", new TextBlock { Text = "Your name" }, userName);
+        Section(lookPage, "Theme", themeLabel, themeGrid, allThemes, themeHint);
+        Section(lookPage, "Message colors", Fold("My messages", "Follows your theme unless you pick a color", "", userBubble), Fold("Agent messages", "Follows your theme unless you pick a color", "", agentBubble),
+            Note("Set a background picture per project: Project settings in the left panel."));
+        Section(lookPage, "Sounds and alerts", notifyUi);
 
-        var keysPage = Page("API keys", "", () => Vault.LoadKeys(store).Count is > 0 and var n ? $"{n} key{(n == 1 ? "" : "s")} saved" : Vault.Key("TYPESAFE_API_KEY") is null ? "No keys saved" : "1 key set by environment");
-        keysPage.Children.Add(Note("Stored encrypted for this Windows account. A saved value is never shown again. Environment variables of the same name still work if no key is saved."));
-        keysPage.Children.Add(keyList);
-        keysPage.Children.Add(Fold("Add a key", "Any name, like OPENAI_API_KEY", "", new TextBlock { Text = "Name" }, keyName, new TextBlock { Text = "Value" }, keyValue, keyAdd));
-        keysPage.Children.Add(Fold("Paste a .env file", "Import many keys at once", "", keyBulk, keyImport));
-        keysPage.Children.Add(keyNote);
+        Section(Page("Second brain", "\uE8F1", () => (library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder") + (brainSearch.IsChecked == true ? ", search on" : "")), "Markdown library folder", library,
+            Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
 
-        list.Children.Add(tour);
-        Show(null);
+        // Account, sharing and paired devices on one page; each part saves with its own button, so Save above leaves them alone.
+        var devicesPage = Page("Devices and sharing", "\uE77B", AccountSummary);
+        BuildAccountPage(devicesPage);
+        var compute = new StackPanel();
+        devicesPage.Children.Add(compute);
+        BuildComputePage(compute);
+
+        var updatesPage = Page("Updates and help", "\uE895", () => $"{BuildLabel}, update notices {OnOff(notify)}");
+        Section(updatesPage, "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
+        Section(updatesPage, "Help", Note("Setup walks through sign-in, local models, apps, privacy, Jarvis and your look again. Each step saves as you go."), runSetup);
+
+        var target = pages.FirstOrDefault(p => p.Title == open);
+        if (target.Row is not null) opened = target.Row;
+        Show(target.Page);
     }
 
     // One list row: icon, title over a muted detail line, and a trailing mark. A real button, so Tab and Enter work.
@@ -614,6 +650,111 @@ public partial class MainWindow
             stack.Children.Add(item);
         body.Children.Add(new Border { Child = stack, Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line"),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 12, 16, 8) });
+    }
+
+    // Pickers and buttons shared by Settings and the first-run setup, so both show the same choices.
+    private static readonly (string Id, string Label)[] ComputerUseChoices = [("risky", "Computer use: ask only before sending, buying, deleting, moving or recording"),
+        ("ask", "Computer use: ask before each new app"), ("always", "Computer use: let agents use any app without asking"), ("never", "Computer use: off")];
+
+    // Like Grok Bot's local tool permission: ask per app (default), always, or never.
+    private ComboBox ComputerUsePick()
+    {
+        var pick = new ComboBox { ItemsSource = ComputerUseChoices.Select(c => c.Label).ToArray(), SelectedIndex = Math.Max(0, Array.FindIndex(ComputerUseChoices, c => c.Id == settings.ComputerUse)),
+            Margin = new Thickness(0, 4, 0, 8), ToolTip = "Agents see the screen and use the mouse and keyboard in other apps on this PC. They can never control AgentDeck itself." };
+        AutomationProperties.SetName(pick, "Computer use");
+        return pick;
+    }
+
+    private static string ComputerUseOf(ComboBox pick) => ComputerUseChoices[Math.Max(0, pick.SelectedIndex)].Id;
+
+    private ComboBox TorModePick()
+    {
+        var pick = new ComboBox { ItemsSource = new[] { "auto", "browser", "daemon" }, SelectedItem = settings.TorMode is "daemon" or "browser" ? settings.TorMode : "auto", Margin = new Thickness(0, 4, 0, 6),
+            ToolTip = "browser: Tor Browser's port 9150. daemon: AgentDeck starts tor.exe from the folder below on port 9050." };
+        AutomationProperties.SetName(pick, "Tor mode");
+        return pick;
+    }
+
+    private ComboBox VpnPick()
+    {
+        var pick = new ComboBox { ItemsSource = GoingDark.VpnClients.Prepend("none").ToArray(), SelectedItem = GoingDark.VpnClients.Contains(settings.VpnClient) ? settings.VpnClient : "none", Margin = new Thickness(0, 4, 0, 6) };
+        AutomationProperties.SetName(pick, "VPN client");
+        return pick;
+    }
+
+    private static string VpnOf(ComboBox pick) => pick.SelectedItem is "none" or null ? "" : (string)pick.SelectedItem;
+
+    private ComboBox JarvisVoicePick()
+    {
+        var pick = new ComboBox { ItemsSource = JarvisVoices.Select(JarvisVoiceName).ToArray(), SelectedItem = JarvisVoiceName(settings.JarvisVoice),
+            Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
+        AutomationProperties.SetName(pick, "Jarvis voice");
+        return pick;
+    }
+
+    private Button HearVoiceButton(ComboBox voice)
+    {
+        var hear = new Button { Content = "Hear this voice", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        hear.Click += async (_, _) =>
+        {
+            hear.IsEnabled = false;
+            if (!File.Exists(KokoroModel)) hear.Content = "Downloading the voice once (164 MB)\u2026";
+            await LoadVoiceAsync(null);
+            hear.Content = "Hear this voice"; hear.IsEnabled = true;
+            await SayAsync("Good evening. All systems are online. What shall we work on?", JarvisVoices[Math.Max(0, voice.SelectedIndex)]);
+        };
+        return hear;
+    }
+
+    // OpenRouter signs in in the browser and hands back a key, so there is nothing to copy. It saves at once.
+    private Button OpenRouterSignIn(TextBlock status, Action? after = null)
+    {
+        var button = new Button { Content = "Sign in with OpenRouter" };
+        button.Click += async (_, _) =>
+        {
+            status.Text = "Finish signing in to OpenRouter in your browser.";
+            try
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+                var key = await OpenRouter.SignInAsync(u => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }), limit.Token);
+                Vault.SaveKey(store, OpenRouter.KeyName, key);
+                status.Text = "OpenRouter connected. Its models join the model list now.";
+                after?.Invoke();
+                UpdateHealth();
+            }
+            catch (OperationCanceledException) { status.Text = "OpenRouter sign-in timed out. Try again."; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or System.Net.HttpListenerException) { status.Text = ex.Message; }
+        };
+        return button;
+    }
+
+    // The Connections hub: each opens its own panel or window. The top bar, Settings and its search share this list.
+    private (string Title, string Icon, string Detail, Action Open)[] ConnectionLinks() =>
+    [
+        ("Connectors", "\uE71B", "Composio, Obsidian, AgentPhone, Orgo, your own MCP servers and phone access", () => ShowConnectors(this, new RoutedEventArgs())),
+        ("Connect apps", "\uECAA", "Gmail, Slack, Notion, HubSpot and 1,000+ more, signed in on each app's own page", () => _ = OpenAppsAsync()),
+        ("Email and phone", "\uE715", "AgentMail inboxes and AgentPhone numbers for agents", () => ShowCommunications(this, new RoutedEventArgs())),
+        ("GitHub", "\uE943", "Accounts, repositories and sync", () => ShowGitHub(this, new RoutedEventArgs())),
+    ];
+
+    private void ShowConnections()
+    {
+        SettingsTitle.Text = "Connections";
+        var body = SettingsBody;
+        body.Children.Clear();
+        var muted = (Brush)FindResource("Muted");
+        body.Children.Add(new TextBlock { Text = "Sign in once and every agent can use it.", TextWrapping = TextWrapping.Wrap, Foreground = muted, FontSize = 12, Margin = new Thickness(0, 0, 0, 10) });
+        foreach (var (title, icon, detail, go) in ConnectionLinks().Append(("Keys and logins", "\uE8D7", "API keys and saved site logins, encrypted on this PC", () => EditSettings("Keys and logins"))))
+        {
+            var row = RowButton(icon, title, new TextBlock { Text = detail, Foreground = muted, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) }, "\uE76C");
+            AutomationProperties.SetName(row, title);
+            AutomationProperties.SetHelpText(row, detail);
+            row.Click += (_, _) => go();
+            body.Children.Add(row);
+        }
+        SettingsPanel.Visibility = Visibility.Visible;
+        Motion.SlideIn(SettingsPanel);
+        body.Children[1].Focus();
     }
 
     private Action? settingsSave;

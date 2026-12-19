@@ -87,7 +87,6 @@ public partial class MainWindow
     {
         if (width <= 0) return; // not measured yet
         var compact = true; // one slim header: the menu and the rest sit behind icons
-        MenuHeads.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         CompactMenu.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         UsageButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; // the composer ring remains available
         var left = ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0;
@@ -111,6 +110,14 @@ public partial class MainWindow
             }
             menu.Items.Add(group);
         }
+        // Settings and setup sit at the top level so they are one click from the menu.
+        menu.Items.Add(new Separator());
+        var settingsItem = new MenuItem { Header = "Settings", InputGestureText = "Ctrl+," };
+        settingsItem.Click += (_, _) => ShowSettings(this, new RoutedEventArgs());
+        var setupItem = new MenuItem { Header = "Run setup again" };
+        setupItem.Click += (_, _) => ShowSetup();
+        menu.Items.Add(settingsItem);
+        menu.Items.Add(setupItem);
         menu.IsOpen = true;
     }
 
@@ -129,21 +136,6 @@ public partial class MainWindow
             default: return;
         }
         e.Handled = true;
-    }
-
-    private void OpenMenu(object sender, RoutedEventArgs e)
-    {
-        var button = (Button)sender;
-        var target = (IInputElement?)lastText ?? Prompt;
-        var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, VerticalOffset = 4 };
-        foreach (var (header, gesture, action) in MenuItems((string)button.Tag, target))
-        {
-            if (header == "-") { menu.Items.Add(new Separator()); continue; }
-            var item = new MenuItem { Header = header, InputGestureText = gesture };
-            item.Click += (_, _) => action();
-            menu.Items.Add(item);
-        }
-        menu.IsOpen = true;
     }
 
     private (string, string, Action)[] MenuItems(string name, IInputElement target)
@@ -171,7 +163,6 @@ public partial class MainWindow
                 ("Select all", "Ctrl+A", () => ApplicationCommands.SelectAll.Execute(null, target)),
                 Line(),
                 ("Skills…", "", () => ShowSkills(this, none)),
-                ("Settings…", "Ctrl+,", () => ShowSettings(this, none)),
             ],
             "View" =>
             [
@@ -188,7 +179,6 @@ public partial class MainWindow
             ],
             _ =>
             [
-                ("Take the tour", "", ShowTour),
                 ("Keyboard shortcuts", "", () => DeckBox.Show(this,
                     "Enter  send\nShift+Enter  new line\nCtrl+B  projects panel\nCtrl+`  terminal\nCtrl+,  settings\nEscape  close settings", "AgentDeck shortcuts")),
                 ("About AgentDeck", "", () => DeckBox.Show(this,

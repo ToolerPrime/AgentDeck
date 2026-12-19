@@ -178,7 +178,7 @@ public partial class MainWindow
         string path;
         if (codex)
         {
-            if (!CodexImages) throw new InvalidOperationException("Codex cannot make images right now. Sign in to Codex and turn it on in Settings, or set up an image provider in Settings, Devices and generation.");
+            if (!CodexImages) throw new InvalidOperationException("Codex cannot make images right now. Sign in to Codex and turn it on in Settings, or set up an image provider in Settings, Devices and sharing.");
             if (prompt.Trim().Length is < 1 or > 12000) throw new InvalidOperationException("Image prompts must contain 1 to 12,000 characters.");
             path = await ImageGeneration.SaveAsync(await CodexClient.GenerateImageAsync(Workspace, prompt.Trim(), session.Attachments.Where(a => a.Width > 0).ToArray(), ct), folder, ct);
         }
@@ -203,7 +203,7 @@ public partial class MainWindow
         {
             if (session.ProjectId is { } here && IsLocalOnly(here)) throw new InvalidOperationException("This chat is local-only (or Going Dark is on), so Higgsfield, a cloud service, is not used. Ask for a local video instead.");
             if (Vault.Key(Higgsfield.KeyIdName) is not { } id || Vault.Key(Higgsfield.SecretName) is not { } secret)
-                throw new InvalidOperationException("Higgsfield needs HF_API_KEY_ID and HF_API_KEY_SECRET under Settings > API keys (console.higgsfield.ai).");
+                throw new InvalidOperationException("Higgsfield needs HF_API_KEY_ID and HF_API_KEY_SECRET under Settings > Keys and logins (console.higgsfield.ai).");
             try
             {
                 Say($"Sending a {Math.Max(seconds, 3)} second video to Higgsfield…");
@@ -315,10 +315,13 @@ public partial class MainWindow
         ComposerStatus.Text = "Edit either prompt and send. They are used exactly as written; leave negative empty if you don't need it.";
     }
 
-    private void EditCompute()
+    // Older entry points open the same page inside Settings, so unsaved edits on other pages survive.
+    private void EditCompute() => EditSettings("Devices and sharing");
+
+    // Paired devices, sharing, ComfyUI and image generation. Each part saves on its own button; a refresh rebuilds only this host.
+    private void BuildComputePage(StackPanel body)
     {
-        SettingsTitle.Text = "Devices and generation";
-        var body = SettingsBody; body.Children.Clear();
+        body.Children.Clear();
         TextBlock Hint(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 6, 0, 10), FontSize = 12 };
         TextBox Input(string text, string name) { var input = new TextBox { Text = text, MinHeight = 32, Margin = new Thickness(0, 4, 0, 8) }; System.Windows.Automation.AutomationProperties.SetName(input, name); return input; }
         var state = Hint("");
@@ -335,7 +338,7 @@ public partial class MainWindow
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7)); var probe = await ComputeDevices.ProbeAsync(node, timeout.Token);
                 if (probe.Manifest is null) throw new InvalidOperationException(probe.Status);
                 computeProbes = computeProbes.Append(probe).ToArray();
-                computeNodes.Add(node); store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth(); EditCompute();
+                computeNodes.Add(node); store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth(); BuildComputePage(body);
             }
             catch (Exception ex) { state.Text = ShortError(ex); }
             finally { add.IsEnabled = true; }
@@ -399,13 +402,12 @@ public partial class MainWindow
             VideoGeneration.LocalReady = () => ComfyUi.Folder(typed) is not null;
             if (everything.IsChecked == true) store.Save("image-provider", new ImageProvider(true, ComfyUi.Local.ToString(), "auto"));
             else if (ComfyUi.IsServer(image)) store.Save("image-provider", new ImageProvider());
-            EditCompute();
+            BuildComputePage(body);
         };
         Section(body, "ComfyUI on this PC", comfyState, Hint("Free and private. Say \"use ComfyUI to make a lighthouse at dusk, no people\": a local model writes the positive and negative prompts, and AgentDeck starts ComfyUI when it is needed. To write them yourself, type /image, or use the pencil under a finished picture."),
             everything, Hint("Folder (blank finds it)"), comfyFolder, saveComfy);
         Section(body, "Image generation", enabled, Hint("OpenAI-compatible API base URL, including /v1/ if required. The provider must support images/generations with PNG base64 output. Without a provider, images come from Codex on your ChatGPT plan; say \"use Codex\" to pick it any time."), endpoint,
             Hint("Model"), model, Hint("API key (leave blank to keep saved key)"), imageKey, saveImage);
-        SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
     }
 }
 

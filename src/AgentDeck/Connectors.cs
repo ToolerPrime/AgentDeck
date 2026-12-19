@@ -47,6 +47,11 @@ internal static class Connectors
 
     public static string Unprotect(string text) => Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(text), null, DataProtectionScope.CurrentUser));
 
+    /// <summary>The saved states agents get as MCP servers. AgentMail and AgentPhone keys belong to the built-in email and phone tool,
+    /// so those two reach agents here only through a browser sign-in (no key), like Orgo.</summary>
+    public static IEnumerable<ConnectorState> ForAgents(IEnumerable<ConnectorState> states) =>
+        states.Where(s => s.Id is not ("agentmail" or "agentphone") || s.SignedIn && s.Secret is null);
+
     // The servers in use, with each header value already exported to an environment variable.
     public static List<(string Id, string Url, (string Name, string Env)[] Headers)> Active { get; private set; } = [];
 

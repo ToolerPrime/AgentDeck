@@ -99,7 +99,7 @@ internal sealed partial class FlightRecorder(string folder)
         From = S(e.From), To = S(e.To), HardwareNote = S(e.HardwareNote), Who = S(e.Who),
     };
 
-    internal static bool Off; // Settings > Going Dark > stop the run recorder
+    internal static bool Off; // Settings > Run recorder
 
     public void Record(string runId, FlightEvent e)
     {

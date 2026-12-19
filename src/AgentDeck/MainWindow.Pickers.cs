@@ -43,7 +43,7 @@ public partial class MainWindow
                 break;
             case "Claude":
                 var claudeWhy = ToolPath.Find("claude") is null ? "Claude Code is not installed" : !roster.Claude ? "Claude Code is not signed in" : s.ClaudePaused ? "Claude is paused or past its limit in Settings"
-                    : !s.ClaudeCreditsOff ? "tick the usage credits box in Settings, LLMs" : null;
+                    : !s.ClaudeCreditsOff ? "tick the usage credits box in Settings, Providers" : null;
                 list.AddRange(ModelCatalog.Claude.Select(c => new ModelOption(provider, "Claude · " + c.Id, c.Label, claudeKit, c.Score, claudeWhy, ModelCatalog.GoodAt(c.Id))));
                 break;
             case "Grok":
@@ -67,7 +67,7 @@ public partial class MainWindow
                     var off = settings.OffModels?.Contains(m.Id) == true || settings.OffModels?.Contains(m.Name) == true;
                     list.Add(new(provider, m.ViaOllama ? "Ollama · " + m.Label : m.Label, m.Label,
                         hermes && m.ViaOllama && m.ContextTokens >= 64000 ? [.. ModelCatalog.LocalTags(m), "Hermes tools"] : ModelCatalog.LocalTags(m), ModelCatalog.Score(m),
-                        s.LocalPaused ? "local models are paused in Settings" : off ? "turned off in Settings, LLMs" : null, ModelCatalog.GoodAt(m.Name, m)));
+                        s.LocalPaused ? "local models are paused in Settings" : off ? "turned off in Settings, Providers" : null, ModelCatalog.GoodAt(m.Name, m)));
                 }
                 break;
         }
