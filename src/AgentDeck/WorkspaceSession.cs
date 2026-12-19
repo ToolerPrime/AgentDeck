@@ -112,6 +112,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Browser && needs.Target != ToolTarget.RemoteComputer) names.AddRange(WebSearch.Instance(WebSearch.Configured()) is null ? ["web_read"] : ["web_search", "web_read"]);
         if (needs.Browser && needs.Target == ToolTarget.Embedded) names.AddRange(["browser_hand_off", "browser_elements", "browser_click", "browser_type"]); // a remote PC runs only the basic browser tools
         if (needs.Connector) names.Add("app_connect");
+        if (needs.Connector || needs.Communications || needs.Terminal || needs.ImageGeneration || needs.VideoGeneration || needs.Seo) names.Add("key_request");
         if (needs.Files && root is not null) names.AddRange(["files_list", "file_read"]);
         if (needs.Terminal && !needs.Edits) names.AddRange(["terminal_run", "terminal_read"]);
         if (needs.ImageGeneration) names.Add("image_generate");

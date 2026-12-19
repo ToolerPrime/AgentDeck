@@ -212,7 +212,7 @@ public partial class MainWindow
         };
         list.Children.Add(servers);
         list.Children.Add(serversNote);
-        var query = new TextBox { MinWidth = 260, Margin = new Thickness(0, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "For example qwen coder, or uncensored" };
+        var query = new TextBox { Tag = "e.g. qwen coder, or uncensored", MinWidth = 260, Margin = new Thickness(0, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "For example qwen coder, or uncensored" };
         System.Windows.Automation.AutomationProperties.SetName(query, "Search for a model");
         var search = SetupButton("Search after setup");
         var searchNote = SetupNote("");
@@ -316,7 +316,7 @@ public partial class MainWindow
     private FrameworkElement YouList()
     {
         var list = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
-        var name = new TextBox { Text = settings.UserName, MinWidth = 260, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 0, 0), ToolTip = "Shown above every message you send" };
+        var name = new TextBox { Tag = "Your name", Text = settings.UserName, MinWidth = 260, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 0, 0), ToolTip = "Shown above every message you send" };
         System.Windows.Automation.AutomationProperties.SetName(name, "Your name");
         name.TextChanged += (_, _) => { if (name.Text.Trim().Length > 0) SaveSetting(settings with { UserName = name.Text.Trim() }); };
         list.Children.Add(new TextBlock { Text = "Your name", FontSize = 13, Foreground = Brushes.White });

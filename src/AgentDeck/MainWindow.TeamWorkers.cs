@@ -85,7 +85,7 @@ public partial class MainWindow
         using var lifetime = new CancellationTokenSource();
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
         var peers = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 2) };
-        var target = new TextBox { MaxLength = 8, ToolTip = "Leave blank for automatic assignment" };
+        var target = new TextBox { Tag = "Blank assigns automatically", MaxLength = 8, ToolTip = "Leave blank for automatic assignment" };
         var kind = new ComboBox { ItemsSource = new[] { "Text answer", "Git coding job", "Cloud review" }, SelectedIndex = 0 };
         var prompt = new TextBox { Height = 80, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             MaxLength = TeamWorkers.PromptLimit, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };

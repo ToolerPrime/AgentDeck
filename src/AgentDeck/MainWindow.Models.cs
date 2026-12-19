@@ -161,7 +161,7 @@ public partial class MainWindow
         body.Children.Add(new TextBlock { Text = $"Available RAM: {pc.AvailableRam:0.0} GiB. Fit is a memory estimate with a 1.5 GiB runtime allowance, not a speed or quality benchmark. Longer contexts need more memory. Gated/private HF models require access on your Hugging Face account and Ollama's SSH key setup.", TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(4, 0, 0, 12) });
         var access = new Button { Content = "Hugging Face access and Ollama setup…", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
         access.Click += (_, _) => Process.Start(new ProcessStartInfo("https://huggingface.co/docs/hub/en/ollama") { UseShellExecute = true }); body.Children.Add(access);
-        var search = new TextBox { Text = query ?? "", MinHeight = 34, VerticalContentAlignment = VerticalAlignment.Center };
+        var search = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "Search Hugging Face models", Text = query ?? "" };
         System.Windows.Automation.AutomationProperties.SetName(search, "Search Hugging Face models");
         var goals = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
         var results = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };

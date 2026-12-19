@@ -93,7 +93,7 @@
               <Button x:Name="ArchivedToggle" DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,8,0" Click="ToggleArchived" ToolTip="Show archived chats and agents" AutomationProperties.Name="Show archived"><TextBlock Text="&#xE7B8;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"/></Button>
               <Button DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,8,0" Click="SidebarSearchToggle" ToolTip="Search chats and agents" AutomationProperties.Name="Search chats and agents"><TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"/></Button>
             </DockPanel>
-            <TextBox x:Name="SidebarSearch" Visibility="Collapsed" TextChanged="SidebarFilter" MinHeight="32" VerticalContentAlignment="Center" Margin="0,0,0,10" AutomationProperties.Name="Search chats and agents"/>
+            <TextBox x:Name="SidebarSearch" Style="{StaticResource SearchBox}" Tag="Search chats and agents" Visibility="Collapsed" TextChanged="SidebarFilter" Margin="0,0,0,10" AutomationProperties.Name="Search chats and agents"/>
           </StackPanel>
           <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
             <Button DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="8,0,0,0" Click="FindModels" ToolTip="Find models that fit this PC" AutomationProperties.Name="Find models"><TextBlock Text="&#xE8F1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>

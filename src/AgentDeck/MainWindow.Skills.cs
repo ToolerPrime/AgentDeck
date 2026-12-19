@@ -73,12 +73,9 @@ public partial class MainWindow
                 Foreground = B("Muted"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) } } });
 
         // The shared TextBox template applies Padding twice (template margin plus the box itself), so keep it small.
-        var search = new TextBox { FontSize = 15, MinHeight = 44, Padding = new Thickness(9, 4, 9, 4) };
+        var search = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "What do you want to do?  e.g. edit a video, write SEO copy, review my code", FontSize = 15, MinHeight = 44 };
         System.Windows.Automation.AutomationProperties.SetName(search, "What do you want to do?");
-        var hint = new TextBlock { Text = "What do you want to do?  e.g. edit a video, write SEO copy, review my code", Foreground = B("Muted"), FontSize = 15,
-            IsHitTestVisible = false, Margin = new Thickness(20, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        search.TextChanged += (_, _) => hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var searchHost = new Grid { Margin = new Thickness(0, 0, 0, 10), Children = { search, hint } };
+        var searchHost = new Grid { Margin = new Thickness(0, 0, 0, 10), Children = { search } };
         var status = new TextBlock { Foreground = B("Muted"), FontSize = 12, Margin = new Thickness(2, 0, 0, 8) };
         var results = new StackPanel();
         var findView = new DockPanel();

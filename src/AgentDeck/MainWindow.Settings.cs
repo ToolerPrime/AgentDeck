@@ -63,7 +63,7 @@ public partial class MainWindow
         var trusted = new TextBox { Text = string.Join(Environment.NewLine, settings.TrustedDownloadSites ?? []), AcceptsReturn = true, MinHeight = 44, Margin = new Thickness(0, 4, 0, 6), TextWrapping = TextWrapping.NoWrap };
         AutomationProperties.SetName(trusted, "Trusted download sites");
         var searxNote = new TextBlock { Text = "Your own SearXNG address, for searching without opening a browser (optional; its settings.yml must allow the json format).", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Foreground = (Brush)FindResource("Muted") };
-        var searx = new TextBox { Text = settings.SearxngUrl ?? "", Margin = new Thickness(0, 4, 0, 6), ToolTip = "For example http://127.0.0.1:8888. Leave empty to search in the Browser tab." };
+        var searx = new TextBox { Tag = "http://127.0.0.1:8888 (blank uses the browser)", Text = settings.SearxngUrl ?? "", Margin = new Thickness(0, 4, 0, 6), ToolTip = "For example http://127.0.0.1:8888. Leave empty to search in the Browser tab." };
         AutomationProperties.SetName(searx, "SearXNG address");
         var probe = new CheckBox { Content = Wrapped("Test each local model's tool and picture support once before trusting it"), IsChecked = settings.ProbeLocalModels,
             ToolTip = "Runs a short check the first time a model build is used. A model that only claims tool calling is then not given tool tasks." };
@@ -71,7 +71,7 @@ public partial class MainWindow
         var computer = ComputerUsePick();
 
         // Appearance: the current theme by name, one row of swatches, and the rest behind "Show all".
-        var userName = new TextBox { Text = settings.UserName, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Shown above every message you send, in personal and team projects." };
+        var userName = new TextBox { Tag = "Your name", Text = settings.UserName, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Shown above every message you send, in personal and team projects." };
         var chosenTheme = Appearance.Themes.Contains(settings.Theme) ? settings.Theme : "AgentDeck";
         var themeLabel = new TextBlock { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) };
         var themeGrid = new WrapPanel();
@@ -172,10 +172,11 @@ public partial class MainWindow
         PaintDark();
         var darkTor = new CheckBox { Content = Wrapped("Send the AgentDeck browser through Tor: .onion sites open, normal sites load through Tor too (auto uses Tor Browser if it is running, otherwise AgentDeck installs and runs tor.exe)"), IsChecked = settings.GoingDarkTor };
         var torMode = TorModePick();
-        var torDir = new TextBox { Text = settings.TorDir, Margin = new Thickness(0, 4, 0, 6), ToolTip = "Folder holding tor.exe from the Tor Expert Bundle (daemon mode). Blank uses " + GoingDark.DefaultTorDir };
+        var torDir = new TextBox { Text = settings.TorDir, Tag = "tor.exe folder (blank uses the default)", Margin = new Thickness(0, 4, 0, 6), ToolTip = "Folder holding tor.exe from the Tor Expert Bundle (daemon mode). Blank uses " + GoingDark.DefaultTorDir };
         AutomationProperties.SetName(torDir, "Tor folder");
         var vpn = VpnPick();
-        var wgConf = new TextBox { Text = settings.WireguardConf, Margin = new Thickness(0, 4, 0, 6), ToolTip = "WireGuard tunnel .conf path (wireguard only). AgentDeck passes the path to WireGuard and never reads the file." };
+        var wgConf = new TextBox { Text = settings.WireguardConf, Tag = "WireGuard .conf path (WireGuard only)", Margin = new Thickness(0, 4, 0, 6), ToolTip = "WireGuard tunnel .conf path (wireguard only). AgentDeck passes the path to WireGuard and never reads the file." };
+        AutomationProperties.SetName(wgConf, "WireGuard config file");
         var darkRental = new CheckBox { Content = Wrapped("Allow rented and borrowed GPUs (Vast.ai, RunPod) and Venice in Going Dark. Warning: your prompts then leave this PC for that provider."), IsChecked = settings.GoingDarkAllowRental };
         var telemetryOff = new CheckBox { Content = Wrapped("Stop AgentDeck's run recorder from writing flight logs"), IsChecked = settings.TelemetryOff };
         var captureChats = new CheckBox { Content = Wrapped("Save chats to the second brain's raw/ folder (agents turn them into wiki notes when asked)"), IsChecked = settings.CaptureChats };
@@ -183,7 +184,7 @@ public partial class MainWindow
 
         // Updates
         var notify = new CheckBox { Content = "Tell me when a newer AgentDeck build is ready", IsChecked = settings.UpdateNotify, Margin = new Thickness(0, 0, 0, 8) };
-        var updateFolder = new TextBox { Text = settings.UpdateFolder, Margin = new Thickness(0, 4, 0, 8), ToolTip = "The AgentDeck source folder to look in. Empty finds it automatically from this app's own folder." };
+        var updateFolder = new TextBox { Tag = "AgentDeck source folder (blank finds it)", Text = settings.UpdateFolder, Margin = new Thickness(0, 4, 0, 8), ToolTip = "The AgentDeck source folder to look in. Empty finds it automatically from this app's own folder." };
         var updateStatus = Note($"Running AgentDeck {BuildLabel}, built {File.GetLastWriteTime(RunningExe):MMM d, h:mm tt}.");
         var checkNow = new Button { Content = "Check now", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left };
         var restartNow = new Button { Content = "Refresh (restart AgentDeck)", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
@@ -212,22 +213,22 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(jarvisEngine, "Voice engine");
         var engineNote = Note("");
         var voiceLabel = new TextBlock { Text = "Voice" };
-        var jarvisServer = new TextBox { Text = settings.JarvisServer, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Blank runs the voice on this PC. To use a voice running on another of your PCs, type its Tailscale address, for example http://100.87.144.23:7861" };
+        var jarvisServer = new TextBox { Tag = "Blank runs the voice on this PC", Text = settings.JarvisServer, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Blank runs the voice on this PC. To use a voice running on another of your PCs, type its Tailscale address, for example http://100.87.144.23:7861" };
         System.Windows.Automation.AutomationProperties.SetName(jarvisServer, "Voice server address");
         var jarvisShare = new CheckBox { Content = Wrapped($"Let my other PCs use this PC's voice over Tailscale (port {VoicePort}, tailnet only)"), IsChecked = settings.JarvisShare };
         var godsEye = new CheckBox { Content = Wrapped($"Show the Gods Eye View globe in the HUD (runs it on this PC, port {GodsEyePort})"), IsChecked = settings.GodsEye };
-        var godsEyeDir = new TextBox { Text = settings.GodsEyeDir.Trim() is { Length: > 0 } gd ? gd : GodsEyeDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The Gods Eye View checkout (the folder with package.json). Install it with Voice\\..\\GodsEye\\install.ps1; blank uses the default folder." };
+        var godsEyeDir = new TextBox { Tag = "God's Eye View folder", Text = settings.GodsEyeDir.Trim() is { Length: > 0 } gd ? gd : GodsEyeDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The Gods Eye View checkout (the folder with package.json). Install it with Voice\\..\\GodsEye\\install.ps1; blank uses the default folder." };
         System.Windows.Automation.AutomationProperties.SetName(godsEyeDir, "Gods Eye View folder");
         var godsEyeNote = Note("A Cesium 3D globe (Bilawal Sidhu, MIT) embedded in the HUD and drivable by Jarvis through its MCP. Run GodsEye\\install.ps1 once to fetch, build and register it; needs Node.js 24+. Full imagery needs your own Cesium ion or Google Maps key, entered in the globe's own POWER UP panel.");
         var worldMonitor = new CheckBox { Content = Wrapped($"Show World Monitor in the HUD (runs it on this PC, port {WorldMonitorPort})"), IsChecked = settings.WorldMonitor };
-        var worldMonitorDir = new TextBox { Text = settings.WorldMonitorDir.Trim() is { Length: > 0 } wd ? wd : WorldMonitorDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The World Monitor checkout (the folder with package.json). Install it with WorldMonitor\\install.ps1; blank uses the default folder." };
+        var worldMonitorDir = new TextBox { Tag = "World Monitor folder", Text = settings.WorldMonitorDir.Trim() is { Length: > 0 } wd ? wd : WorldMonitorDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The World Monitor checkout (the folder with package.json). Install it with WorldMonitor\\install.ps1; blank uses the default folder." };
         System.Windows.Automation.AutomationProperties.SetName(worldMonitorDir, "World Monitor folder");
         var worldMonitorNote = Note("A live global-intelligence dashboard (Elie Habib, AGPL-3.0) shown as the HUD's World panel; Jarvis reads its news, markets, conflict, hazard and risk data through its MCP. Run WorldMonitor\\install.ps1 once to fetch it and register the MCP; needs Node.js 24+. No key needed; a World Monitor Pro key (install.ps1 -ApiKey) adds country briefs, risk scores and search.");
         var engineInstall = new Button { Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         // Voice cloning: Fish Audio or Higgs Audio copy the voice in a short clip you choose; Whisper writes down what the clip says.
-        var cloneClip = new TextBox { Text = settings.JarvisClip, Margin = new Thickness(0, 4, 0, 6), ToolTip = "A clean 10 to 30 second recording of the voice Jarvis should copy (wav, mp3, m4a or flac). Blank uses the voice picked above." };
+        var cloneClip = new TextBox { Tag = "Voice clip, 10 to 30 seconds", Text = settings.JarvisClip, Margin = new Thickness(0, 4, 0, 6), ToolTip = "A clean 10 to 30 second recording of the voice Jarvis should copy (wav, mp3, m4a or flac). Blank uses the voice picked above." };
         System.Windows.Automation.AutomationProperties.SetName(cloneClip, "Voice clip to clone");
-        var cloneText = new TextBox { Text = settings.JarvisClipText, Margin = new Thickness(0, 4, 0, 6), TextWrapping = TextWrapping.Wrap, MinHeight = 54, ToolTip = "Exactly what the clip says. Filled in for you; fix any wrong words." };
+        var cloneText = new TextBox { Tag = "What the clip says", Text = settings.JarvisClipText, Margin = new Thickness(0, 4, 0, 6), TextWrapping = TextWrapping.Wrap, MinHeight = 54, ToolTip = "Exactly what the clip says. Filled in for you; fix any wrong words." };
         System.Windows.Automation.AutomationProperties.SetName(cloneText, "What the voice clip says");
         var cloneNote = Note("Pick Fish Audio S1-mini (about 4 GB of graphics memory) or Higgs Audio v2 as the engine to hear the clone; Kokoro can't clone. One speaker, no music or background noise. Only clone a voice you have the right to use, like your own or one you have permission for.");
         var cloneBrowse = new Button { Content = "Choose a voice clip\u2026", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
@@ -315,8 +316,8 @@ public partial class MainWindow
 
         // Saved logins: encrypted for this Windows user; agents get placeholders, never the password.
         var vaultList = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
-        var vaultLabel = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "Name the agent uses, e.g. github" };
-        var vaultSite = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "Site the login is for, e.g. github.com. Passwords are only filled on this site." };
+        var vaultLabel = new TextBox { Tag = "Name, e.g. github", Margin = new Thickness(0, 4, 0, 8), ToolTip = "Name the agent uses, e.g. github" };
+        var vaultSite = new TextBox { Tag = "Site, e.g. github.com", Margin = new Thickness(0, 4, 0, 8), ToolTip = "Site the login is for, e.g. github.com. Passwords are only filled on this site." };
         var vaultUser = new TextBox { Margin = new Thickness(0, 4, 0, 8) };
         var vaultPass = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
         var vaultTotp = new PasswordBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "The setup key or otpauth:// link the site shows when you turn on an authenticator app. AgentDeck makes the 6-digit codes." };
@@ -397,7 +398,7 @@ public partial class MainWindow
                 keyList.Children.Add(KeyFold(name));
             veniceKey.Children.Add(KeyFold(Venice.KeyName));
         }
-        var keyName = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "For example OPENAI_API_KEY" };
+        var keyName = new TextBox { Tag = "Name, e.g. OPENAI_API_KEY", Margin = new Thickness(0, 4, 0, 8), ToolTip = "For example OPENAI_API_KEY" };
         var keyValue = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
         var keyBulk = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 90, MaxHeight = 160, Margin = new Thickness(0, 0, 0, 8),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12,
@@ -431,18 +432,15 @@ public partial class MainWindow
 
         // Search: matches every label, choice, tooltip and page name; a result opens its page, unfolds the row it sits in and focuses it.
         var pages = new List<(string Title, StackPanel Page, Button Row)>();
-        var search = new TextBox { Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(10, 7, 10, 7), FontSize = 14,
-            ToolTip = "Search settings (Ctrl+F)" };
+        var search = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "Search settings", Margin = new Thickness(0, 0, 0, 10), ToolTip = "Search settings (Ctrl+F)" };
         AutomationProperties.SetName(search, "Search settings");
-        var hint = new TextBlock { Text = "Search settings", Foreground = muted, FontSize = 14, Margin = new Thickness(14, 8, 0, 0), IsHitTestVisible = false };
         var results = new StackPanel { Visibility = Visibility.Collapsed };
-        list.Children.Add(new Grid { Children = { search, hint } });
+        list.Children.Add(search);
         list.Children.Add(results);
         settingsSearch = search;
         search.TextChanged += (_, _) =>
         {
             var words = search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            hint.Visibility = words.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             foreach (FrameworkElement child in list.Children.OfType<FrameworkElement>().Skip(2)) child.Visibility = words.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             results.Visibility = words.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             results.Children.Clear();
@@ -456,24 +454,29 @@ public partial class MainWindow
                 button.Click += (_, _) => { Save(); go(); }; // these open another panel, so keep edits made here first
                 results.Children.Add(button);
             }
-            if (hits.Length == 0 && results.Children.Count == 0) results.Children.Add(new TextBlock { Text = "No setting matches.", Foreground = muted, Margin = new Thickness(4, 4, 0, 8) });
-            foreach (var hit in hits)
+            if (hits.Length == 0 && results.Children.Count == 0) results.Children.Add(new TextBlock { Text = $"No setting matches \u201c{search.Text.Trim()}\u201d. Try fewer words.", Foreground = muted, Margin = new Thickness(4, 4, 0, 8) });
+            // Grouped by page, best page first, so a word that hits many rows reads as one list per page.
+            foreach (var group in hits.GroupBy(h => h.Page))
             {
-                var (title, page, row) = pages.First(p => p.Title == hit.Page);
-                var button = RowButton("", hit.Text, new TextBlock { Text = title, Foreground = muted, FontSize = 12 }, "\uE76C");
-                AutomationProperties.SetName(button, $"{hit.Text}, in {title}");
-                button.Click += (_, _) =>
+                results.Children.Add(new TextBlock { Text = group.Key, Foreground = muted, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 10, 0, 6) });
+                foreach (var hit in group)
                 {
-                    opened = row;
-                    Show(page);
-                    SettingsSearch.Reveal(hit.Element);
-                    Dispatcher.BeginInvoke(() =>
+                    var (title, page, row) = pages.First(p => p.Title == hit.Page);
+                    var button = RowButton("", hit.Text, new TextBlock { Text = "Settings \u203a " + title, Foreground = muted, FontSize = 12 }, "\uE76C");
+                    AutomationProperties.SetName(button, $"{hit.Text}, in {title}");
+                    button.Click += (_, _) =>
                     {
-                        hit.Element.BringIntoView();
-                        SettingsSearch.Target(hit.Element)?.Focus();
-                    }, System.Windows.Threading.DispatcherPriority.Loaded);
-                };
-                results.Children.Add(button);
+                        opened = row;
+                        Show(page);
+                        SettingsSearch.Reveal(hit.Element);
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            hit.Element.BringIntoView();
+                            SettingsSearch.Target(hit.Element)?.Focus();
+                        }, System.Windows.Threading.DispatcherPriority.Loaded);
+                    };
+                    results.Children.Add(button);
+                }
             }
         };
         search.KeyDown += (_, e) => { if (e.Key == Key.Escape && search.Text.Length > 0) { search.Clear(); e.Handled = true; } };
@@ -569,7 +572,7 @@ public partial class MainWindow
         };
         var darkPage = Page("Going Dark", "\uE708", () => settings.GoingDark ? "On" : "Off");
         Section(darkPage, "Going Dark", darkState, darkToggle, darkTor, new TextBlock { Text = "Tor" }, torMode, torDir,
-            new TextBlock { Text = "VPN client (AgentDeck starts it and blocks its own network tools until the tunnel is up)" }, vpn, wgConf, darkRental, Note(GoingDark.Guidance));
+            new TextBlock { Text = "VPN client (AgentDeck starts it and blocks its own network tools until the tunnel is up)", TextWrapping = TextWrapping.Wrap }, vpn, wgConf, darkRental, Note(GoingDark.Guidance));
         Section(Page("Run recorder", "\uE9D9", () => telemetryOff.IsChecked == true ? "Off" : "On"), "Flight logs",
             Note("AgentDeck logs each run's plan, decisions, tool names and failures on this PC so a bad run can be traced. Prompts, tool arguments and results are never recorded."), telemetryOff);
 

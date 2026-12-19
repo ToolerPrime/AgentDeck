@@ -128,7 +128,27 @@ public partial class MainWindow
         var provider = current == SmartRouting || agentProfiles.Any(a => a.Name == current) ? store.Load("llm-provider", "ChatGPT") : ProviderOfChoice(current);
         if (provider == "Grok" && grokModels.Length == 0 && store.Load<string?>("xai-key", null) is { } key) await LoadGrokModels(key);
         var menu = new ContextMenu { PlacementTarget = ModelChip, Placement = System.Windows.Controls.Primitives.PlacementMode.Top, VerticalOffset = -6 };
-        foreach (var option in ModelOptions(provider))
+        var options = ModelOptions(provider);
+        var rows = new List<(MenuItem Item, string Text)>();
+        if (options.Count > 8)
+        {
+            // Type to narrow a long model list: name, what it is good at and its tags all match.
+            var filter = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "Search models", MinWidth = 300 };
+            System.Windows.Automation.AutomationProperties.SetName(filter, "Search models");
+            filter.TextChanged += (_, _) =>
+            {
+                var words = filter.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                foreach (var (row, text) in rows) row.Visibility = words.All(w => text.Contains(w, StringComparison.OrdinalIgnoreCase)) ? Visibility.Visible : Visibility.Collapsed;
+            };
+            filter.KeyDown += (_, k) =>
+            {
+                if (k.Key != System.Windows.Input.Key.Enter || rows.FirstOrDefault(r => r.Item.IsVisible && r.Item.IsEnabled).Item is not { } first) return;
+                first.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); menu.IsOpen = false; k.Handled = true;
+            };
+            menu.Items.Add(new MenuItem { Header = filter, StaysOpenOnClick = true, Background = Brushes.Transparent, Padding = new Thickness(0) });
+            menu.Opened += (_, _) => Dispatcher.BeginInvoke(() => filter.Focus(), System.Windows.Threading.DispatcherPriority.Input);
+        }
+        foreach (var option in options)
         {
             var header = new StackPanel();
             header.Children.Add(new TextBlock { Text = option.Label + (option.Score > 0 ? $"  ·  score {option.Score}" : ""), FontSize = 13 });
@@ -140,6 +160,7 @@ public partial class MainWindow
             ToolTipService.SetShowOnDisabled(item, true);
             item.Click += (_, _) => SelectChoice(option.Choice);
             menu.Items.Add(item);
+            rows.Add((item, $"{option.Label} {option.GoodAt} {string.Join(' ', option.Tags)}"));
         }
         if (provider == "Grok")
         {

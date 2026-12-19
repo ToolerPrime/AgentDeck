@@ -32,18 +32,16 @@ public partial class MainWindow
             new TextBlock { Text = "The most downloaded skills and most used connectors, plus ready-made packs for your industry. Skills install for Codex, Claude and Hermes.",
                 Foreground = B("Muted"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) } } });
 
-        var search = new TextBox { FontSize = 14, MinHeight = 38, Padding = new Thickness(8, 3, 8, 3), MinWidth = 260 };
+        var search = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "Search, e.g. slack, video, seo, transcribe", FontSize = 14, MinHeight = 38, MinWidth = 260 };
         System.Windows.Automation.AutomationProperties.SetName(search, "Search the store");
         var period = new ComboBox { MinWidth = 140, Margin = new Thickness(8, 0, 0, 0), VerticalContentAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(period, "Ranking");
         var category = new ComboBox { MinWidth = 140, Margin = new Thickness(8, 0, 0, 0), VerticalContentAlignment = VerticalAlignment.Center,
             ItemsSource = new[] { "All", "creative", "productivity", "development", "research", "automation", "communication", "integrations", "finance", "operations", "knowledge", "agents", "security", "lifestyle" }, SelectedIndex = 0 };
         System.Windows.Automation.AutomationProperties.SetName(category, "Category");
-        var hint = new TextBlock { Text = "Search, e.g. slack, video, seo, transcribe", Foreground = B("Muted"), FontSize = 14, IsHitTestVisible = false, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        search.TextChanged += (_, _) => hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         var filters = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { period, category } };
-        DockPanel.SetDock(right, Dock.Right); filters.Children.Add(right); filters.Children.Add(new Grid { Children = { search, hint } });
+        DockPanel.SetDock(right, Dock.Right); filters.Children.Add(right); filters.Children.Add(search);
 
         var create = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         var status = new TextBlock { Foreground = B("Muted"), FontSize = 12, Margin = new Thickness(2, 0, 0, 8), TextWrapping = TextWrapping.Wrap };

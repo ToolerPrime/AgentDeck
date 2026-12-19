@@ -10,14 +10,18 @@ internal static class CommunicationChecks
     private sealed class Fixture : HttpMessageHandler
     {
         internal readonly List<(string Url, string Method, string Body)> Calls = [];
-        internal bool Reject;
+        internal bool Reject, NoVoiceAgent;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             if (request.Headers.Authorization?.Scheme != "Bearer" || request.Headers.Authorization.Parameter != "fixture-secret-value") throw new InvalidOperationException("Wrong auth header.");
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct); var url = request.RequestUri!.AbsoluteUri;
             Calls.Add((url, request.Method.Method, body));
             var result = Reject ? "fixture-secret-value rejected" : url.Contains("/v0/inboxes?") ? """{"inboxes":[{"inbox_id":"inbox-1","email":"agent@example.invalid"}]}"""
-                : url.Contains("/v1/numbers?") ? """{"data":[{"id":"number-1","phoneNumber":"+12105550123","status":"active","outboundSms":"enabled","agentId":"voice-1"}],"hasMore":false}"""
+                : url.Contains("/v1/numbers?") ? (NoVoiceAgent ? """{"data":[{"id":"number-1","phoneNumber":"+12105550123","status":"active","outboundSms":"enabled"}],"hasMore":false}"""
+                    : """{"data":[{"id":"number-1","phoneNumber":"+12105550123","status":"active","outboundSms":"enabled","agentId":"voice-1"}],"hasMore":false}""")
+                : url.Contains("/v1/agents?") ? """{"data":[{"id":"other","name":"Support Bot"}],"total":1}"""
+                : url.EndsWith("/v1/agents") ? """{"id":"voice-new","name":"AgentDeck"}"""
+                : url.EndsWith("/v1/numbers") ? """{"id":"number-2","phoneNumber":"+12105550199","status":"active","outboundSms":"registration_required"}"""
                 : request.Method == HttpMethod.Get ? """{"messages":[{"message_id":"one","text":"test"}]}""" : """{"message_id":"submitted-1","id":"submitted-1","status":"queued"}""";
             return new HttpResponseMessage(Reject ? HttpStatusCode.Unauthorized : HttpStatusCode.OK) { Content = new StringContent(result, Encoding.UTF8, "application/json") };
         }
@@ -36,6 +40,17 @@ internal static class CommunicationChecks
         using (var parsed = JsonDocument.Parse(fixture.Calls.Last().Body)) Check(parsed.RootElement.Str("number_id") == "number-1" && parsed.RootElement.Str("to_number") == "+12105550124", "AgentPhone sends from the selected number, without silently selecting another sender");
         await Communications.Act("phone", phone, "call", new JsonObject { ["to"] = "+12105550124", ["text"] = "Reviewed greeting" }, ct, http);
         using (var parsed = JsonDocument.Parse(fixture.Calls.Last().Body)) Check(parsed.RootElement.Str("fromNumberId") == "number-1" && parsed.RootElement.Str("agentId") == "voice-1" && parsed.RootElement.True("disableRecording"), "AgentPhone calls use the owned voice-agent binding and disable recording");
+        var (connected, _) = await Communications.Connect("phone", secret, new CommunicationAccount(), ct, http);
+        Check(connected is { On: true, Identity: "number-1", Verified: not null }, "One Connect click verifies the key and gives every agent the account's number");
+        var bought = await Communications.GetPhoneNumber(secret, "210", ct, http);
+        using (var parsed = JsonDocument.Parse(fixture.Calls.Last().Body))
+            Check(bought is { Id: "number-2", AgentId: "voice-new" } && parsed.RootElement.Str("agentId") == "voice-new" && parsed.RootElement.Str("areaCode") == "210" && fixture.Calls.Any(c => c.Url.EndsWith("/v1/agents") && c.Method == "POST"),
+                "Getting a number creates AgentDeck's voice agent once and buys the number with it attached");
+        fixture.NoVoiceAgent = true;
+        await Communications.Act("phone", phone, "call", new JsonObject { ["to"] = "+12105550124", ["text"] = "Reviewed greeting" }, ct, http);
+        using (var parsed = JsonDocument.Parse(fixture.Calls.Last().Body))
+            Check(parsed.RootElement.Str("agentId") == "voice-new" && fixture.Calls.Any(c => c.Url.EndsWith("/v1/agents/voice-new/numbers") && c.Body.Contains("number-1")), "A first call attaches the voice agent itself instead of sending the owner to the console");
+        fixture.NoVoiceAgent = false;
         var before = fixture.Calls.Count; var denied = false;
         try { await Communications.Act("email", email with { On = false }, "send", [], ct, http); } catch (InvalidOperationException) { denied = true; }
         Check(denied && fixture.Calls.Count == before, "Disabled communication accounts cannot make network requests");

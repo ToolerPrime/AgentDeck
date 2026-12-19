@@ -181,7 +181,7 @@ public partial class MainWindow
         Section(body, "Accounts", Words("Connect personal and work accounts. Each repository keeps its selected account."), account, Row(import, signIn, disconnect),
             new Expander { Header = "Or use an access token", Foreground = (Brush)FindResource("Text"), Content = new StackPanel { Children = { Words("Choose the repositories you need. Contents read permission supports fetch; Contents write is needed to push. Organization SSO may need separate approval."), token, Row(add, help) } } });
         var repo = Pick("GitHub repository");
-        var search = new TextBox { MinHeight = 34, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Filter loaded repositories" }; System.Windows.Automation.AutomationProperties.SetName(search, "Filter GitHub repositories");
+        var search = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "Filter repositories", Margin = new Thickness(0, 4, 0, 8), ToolTip = "Filter loaded repositories" }; System.Windows.Automation.AutomationProperties.SetName(search, "Filter GitHub repositories");
         GitHubRepo[] available = [];
         search.TextChanged += (_, _) => { repo.ItemsSource = available.Where(r => r.FullName.Contains(search.Text.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray(); repo.SelectedIndex = 0; };
         account.SelectionChanged += (_, _) => { available = []; repo.ItemsSource = available; };
@@ -223,7 +223,7 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(output, "Repository status details");
         var changed = new StackPanel();
         GitCommitReview? reviewed = null; string[] selected = []; string? reviewedFolder = null;
-        var message = new TextBox { MinHeight = 34, Margin = new Thickness(0, 6, 0, 8), ToolTip = "Commit message" }; System.Windows.Automation.AutomationProperties.SetName(message, "Commit message");
+        var message = new TextBox { Tag = "Commit message", MinHeight = 34, Margin = new Thickness(0, 6, 0, 8), ToolTip = "Commit message" }; System.Windows.Automation.AutomationProperties.SetName(message, "Commit message");
         var preview = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, Height = 240, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 };
         System.Windows.Automation.AutomationProperties.SetName(preview, "Selected file changes for commit");
         async Task Inspect(CancellationToken ct)

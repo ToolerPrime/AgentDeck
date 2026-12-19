@@ -125,6 +125,7 @@ public partial class MainWindow
             "github_status" or "github_sync" => "Syncing with GitHub",
             "skill_install" => "Installing a skill",
             "app_connect" => "Connecting an app",
+            "key_request" => "Asking for a key",
             "browser_hand_off" => "Waiting for you in the browser",
             "settings_list" or "settings_update" => "Changing settings",
             "connector_install" => "Adding a connector",
@@ -149,6 +150,7 @@ public partial class MainWindow
                 case "browser_hand_off": return await HandOffBrowserAsync(args, ct);
                 case "settings_list" or "settings_update": return await SettingsToolAsync(name, args);
                 case "app_connect": return await AppConnectToolAsync(args, ct);
+                case "key_request": return await KeyRequestToolAsync(args, session, ct);
                 case "files_list":
                 {
                     var root = session.Root ?? throw new InvalidOperationException("No project folder was selected.");
