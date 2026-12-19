@@ -14,6 +14,46 @@ public partial class MainWindow
     private void SaveGitAccount(GitHubAccount account) => store.Save("github-accounts", GitAccounts.Where(a => !a.Login.Equals(account.Login, StringComparison.OrdinalIgnoreCase)).Append(account).ToList());
     private GitHubLink? ChatRepository => GitLinks.FirstOrDefault(r => r.Id == project?.Repository);
 
+    private async Task ImportGitLoginsAsync(CancellationToken ct)
+    {
+        if (GitAccounts.Count > 0 || ToolPath.Find("gh") is null) return;
+        try { foreach (var saved in await GitHubSync.Import(ct)) SaveGitAccount(saved); } catch (InvalidOperationException) { }
+    }
+
+    /// <summary>One step from a chat to GitHub, no panel: reuse the gh login on this PC, read the folder's origin remote and link it.
+    /// Used when a folder is chosen, when you type "connect to git", and by the GitHub tools when nothing is linked yet.</summary>
+    internal async Task<(GitHubLink? Link, string Note)> ConnectChatGitAsync(CancellationToken ct)
+    {
+        if (project?.Root is not { } root) return (null, "This chat has no folder yet. Click the folder chip under the message box, choose the project folder, then say \"connect to git\".");
+        await ImportGitLoginsAsync(ct);
+        var full = Path.GetFullPath(root);
+        var name = Path.GetFileName(full.TrimEnd('\\', '/'));
+        if (await GitHubSync.OriginRepo(full, ct) is not { } repoName)
+        {
+            // Not a checkout itself, but one connected repository lives inside it (a clone made from here): use that one.
+            var inside = GitLinks.Where(r => r.Folder.StartsWith(full.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (inside.Length == 1 && activeRun is null) { LinkChatRepository(inside[0]); return (inside[0], $"{inside[0].Repo} is connected."); }
+            return (null, $"{name} is not a GitHub checkout (it has no github.com origin remote). Open GitHub in the sidebar to clone a repository here.");
+        }
+        var existing = GitLinks.FirstOrDefault(r => r.Folder.Equals(full, StringComparison.OrdinalIgnoreCase));
+        var owner = GitAccounts.FirstOrDefault(a => a.Login.Equals(existing?.Account, StringComparison.OrdinalIgnoreCase))
+            ?? GitAccounts.FirstOrDefault(a => repoName.StartsWith(a.Login + "/", StringComparison.OrdinalIgnoreCase)) ?? GitAccounts.FirstOrDefault();
+        if (owner is null) return (null, "No GitHub login on this PC yet. Open GitHub in the sidebar and choose Sign in with browser, then say \"connect to git\" again.");
+        var link = existing ?? new GitHubLink(Guid.NewGuid().ToString("N"), owner.Login, repoName, full);
+        if (existing is null) store.Save("github-repositories", GitLinks.Append(link).ToList());
+        if (project.Repository != link.Id)
+        {
+            // Same folder, so only the link changes: safe even while a task runs (the agent's own GitHub tool can call this).
+            var current = projects.First(p => p.Id == project.Id);
+            var next = current with { Repository = link.Id };
+            projects[projects.IndexOf(current)] = next;
+            store.Save("projects", projects);
+            project = next;
+            KeepProjectSelected(); RefreshOverview();
+        }
+        return (link, $"{repoName} is connected as {owner.Login}.");
+    }
+
     internal void LinkChatRepository(GitHubLink? link)
     {
         // Block only a live run: changing Root under a running agent is unsafe. `preparing` is the transient submit phase, and the "Choose a project" dialog that first sets a folder runs inside it, so it must be allowed.
@@ -224,34 +264,17 @@ public partial class MainWindow
         // Like Codex and Claude Code: reuse the gh login already on this PC and connect the project's own checkout, so Sync works with no setup.
         async Task AutoLink(CancellationToken ct)
         {
-            if (project?.Root is not { } root) return;
-            if (await GitHubSync.OriginRepo(root, ct) is not { } repoName)
-            {
-                // The chat's folder is not a checkout, but a connected repository lives inside it (a clone made from here): use that one.
-                var inside = project.Repository is null ? GitLinks.Where(r => r.Folder.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)).ToArray() : [];
-                if (inside.Length == 1 && !preparing && activeRun is null) { LinkChatRepository(inside[0]); Links(inside[0].Id); await Inspect(ct); status.Text = inside[0].Repo + " is linked to this chat."; }
-                return;
-            }
-            var existing = GitLinks.FirstOrDefault(r => r.Folder.Equals(Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase));
-            var owner = GitAccounts.FirstOrDefault(a => a.Login.Equals(existing?.Account, StringComparison.OrdinalIgnoreCase))
-                ?? GitAccounts.FirstOrDefault(a => repoName.StartsWith(a.Login + "/", StringComparison.OrdinalIgnoreCase)) ?? GitAccounts.FirstOrDefault();
-            if (owner is null) return;
-            var link = existing ?? new GitHubLink(Guid.NewGuid().ToString("N"), owner.Login, repoName, Path.GetFullPath(root));
-            if (existing is null) store.Save("github-repositories", GitLinks.Append(link).ToList());
+            var (link, note) = await ConnectChatGitAsync(ct);
+            if (link is null) { if (project?.Root is not null) status.Text = note; return; }
             Links(link.Id);
-            if (project.Repository != link.Id) LinkChatRepository(link);
             await Inspect(ct);
-            status.Text = $"{repoName} is connected as {owner.Login}. Fetch, Pull and Push below work on {Path.GetFileName(root.TrimEnd('\\', '/'))}.";
+            status.Text = note + " Fetch, Pull and Push below work on it.";
         }
         afterSignIn = AutoLink;
         _ = Work(async ct =>
         {
-            if (GitAccounts.Count == 0 && ToolPath.Find("gh") is not null)
-            {
-                status.Text = "Looking for GitHub logins on this PC…";
-                try { foreach (var saved in await GitHubSync.Import(ct)) SaveGitAccount(saved); } catch (InvalidOperationException) { }
-                Accounts();
-            }
+            if (GitAccounts.Count == 0) status.Text = "Looking for GitHub logins on this PC…";
+            await ImportGitLoginsAsync(ct); Accounts();
             if (GitAccounts.Count == 0) { status.Text = "Sign in with browser to connect GitHub."; return; }
             await AutoLink(ct);
         });

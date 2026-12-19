@@ -58,9 +58,13 @@ internal static class ComfyChecks
             && !Comfy("make a cat") && !Comfy("use codex to make a cat", own, on: true) && !Comfy("make a cat", codex: false, installed: false), "ComfyUI draws when named, saved, continued or the only one allowed; Codex still draws the rest");
 
         var have = new ComfyModels(["flux-2-klein-4b.safetensors", "z_image_turbo_int8_convrot.safetensors", "Wan2.2.safetensors"], []);
-        Require(ImageGeneration.ComfyPick("auto", have).StartsWith("flux-2") && ImageGeneration.ComfyPick("z-image", have).StartsWith("z_image") && ImageGeneration.ComfyPick("Z-Image Turbo", have).StartsWith("z_image") && ImageGeneration.ComfyPick("sdxl", have).StartsWith("flux-2")
-            && ImageGeneration.ComfyPick(null, new([], ["juggernaut.safetensors"])) == "juggernaut.safetensors", "The model is one ComfyUI has, the named one when it is there");
-        try { ImageGeneration.ComfyPick("auto", new(["Wan2.2.safetensors"], [])); Require(false, "A video model is never picked for a picture"); }
+        Require(ImageGeneration.ComfyPick("auto", null, have).StartsWith("flux-2") && ImageGeneration.ComfyPick("z-image", null, have).StartsWith("z_image") && ImageGeneration.ComfyPick("Z-Image Turbo", null, have).StartsWith("z_image") && ImageGeneration.ComfyPick("sdxl", null, have).StartsWith("flux-2")
+            && ImageGeneration.ComfyPick(null, null, new([], ["juggernaut.safetensors"])) == "juggernaut.safetensors", "The model is one ComfyUI has, the named one when it is there");
+        Require(ImageGeneration.ContentFamily("draw an anime girl") == "sdxl" && ImageGeneration.ContentFamily("a poster that says SALE") == "ideogram" && ImageGeneration.ContentFamily("a photo of a dog") == "z-image" && ImageGeneration.ContentFamily("a fox") is null,
+            "Content type picks the family: anime to sdxl, words to ideogram, photo to z-image");
+        Require(ImageGeneration.ComfyPick(null, "sdxl", new(["flux-2-klein-4b.safetensors"], ["noobaiXL_v10.safetensors", "juggernaut.safetensors"])) == "noobaiXL_v10.safetensors"
+            && ImageGeneration.ComfyPick("pony", null, new([], ["ponyDiffusionV6XL.safetensors"])) == "ponyDiffusionV6XL.safetensors", "Anime routes to an anime checkpoint, and a named anime model is honored");
+        try { ImageGeneration.ComfyPick("auto", null, new(["Wan2.2.safetensors"], [])); Require(false, "A video model is never picked for a picture"); }
         catch (InvalidOperationException ex) when (ex.Message.Contains("no image model")) { Console.WriteLine("PASS A video model is never picked for a picture"); }
         string Json(ImagePrompts p) => JsonSerializer.Serialize(ImageGeneration.ComfyGraph("flux-2-klein-4b.safetensors", p));
         Require(Json(new("a fox", "people", "landscape", 9)) is var g && g.Contains("\"people\"") && g.Contains("\"cfg\":2") && g.Contains("\"width\":1216") && g.Contains("\"noise_seed\":9") && Json(new("a fox")).Contains("\"cfg\":1"), "A negative prompt turns on the guidance it needs, and the shape and seed reach the graph");

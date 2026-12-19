@@ -311,7 +311,7 @@ internal static class Coordinator
             var floor = stage != "Response" && smart.Tier == Tier.Light;
             if (floor) smart = Smart.Floor(smart);
             if (agent == Agent.Claude && ClaudeClient.Model.Value is null) ClaudeClient.Model.Value = smart.ClaudeModel;
-            if (agent == Agent.Codex) CodexClient.Effort.Value = smart.CodexEffort;
+            if (agent == Agent.Codex) { CodexClient.Effort.Value = smart.CodexEffort; CodexClient.Model.Value ??= smart.CodexModel; }
         }
         var partial = new StringBuilder();
         void Delta(string chunk)
@@ -359,7 +359,9 @@ internal static class Coordinator
                     {
                         Agent.Droid => await DroidClient.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Gemini => await CliAgent.Gemini.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
-                        Agent.Grok => await CliAgent.Grok.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
+                        Agent.Grok => CliAgent.GrokTools && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                            ? await CliAgent.Grok.RunToolsAsync(TextSafety.Clean(plain), Delta, ct)
+                            : await CliAgent.Grok.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Ultron => await UltronClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
                         _ => await HermesClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
                     };
@@ -369,7 +371,8 @@ internal static class Coordinator
                 default:
                     var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
                     // Local-only is enforced here, where the request leaves, not only when the route was chosen: the endpoint is checked now.
-                    if (DelegationChain.Current.LocalOnly && await RuntimeAttestation.LocalDispatchBlockerAsync(localModel, OllamaClient.Address, ct) is { } leaves)
+                    if (DelegationChain.Current.LocalOnly && !(DelegationChain.RentalsAllowed.Value && localModel.Source is not "local" and not OpenRouter.Source)
+                        && await RuntimeAttestation.LocalDispatchBlockerAsync(localModel, OllamaClient.Address, ct) is { } leaves)
                         throw new InvalidOperationException(leaves);
                     dispatched = true;
                     result = localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }

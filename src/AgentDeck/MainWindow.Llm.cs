@@ -8,8 +8,10 @@ namespace AgentDeck;
 // LLM switches: turn any model off, and take Codex or Claude out of routing once its plan usage passes a threshold.
 public partial class MainWindow
 {
-    internal double? CodexUsedPercent => codexUsage?.Windows.Max(x => x.UsedPercent);
-    internal double? ClaudeUsedPercent => ClaudeClient.Limits.Values.Max(x => x.UsedPercent);
+    // A window whose reset time has passed no longer counts: a saved 95% from last week kept Claude out of every route until it was called again.
+    internal double? CodexUsedPercent => codexUsage?.Windows.Where(Current).Max(x => x.UsedPercent);
+    internal double? ClaudeUsedPercent => ClaudeClient.Limits.Values.Where(Current).Max(x => x.UsedPercent);
+    private static bool Current(LimitWindow w) => w.ResetsAt is not { } at || at > DateTimeOffset.Now;
 
     // Settings as routing should see them: switched-off and over-threshold providers count as paused.
     internal Settings Effective()
@@ -23,7 +25,10 @@ public partial class MainWindow
 
     // Local-only keeps work on this PC: other computers, borrowed devices and rented GPUs are left out too.
     internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Where(OnPreferredDevice)
-        .Where(m => !LocalOnly || m.Source == "local").ToArray(), Gemini = roster.Gemini && !LocalOnly, Grok = roster.Grok && !LocalOnly };
+        .Where(m => !LocalOnly || m.Source == "local" || DarkRental && m.Source != OpenRouter.Source).ToArray(), Gemini = roster.Gemini && !LocalOnly, Grok = roster.Grok && !LocalOnly };
+
+    // Going Dark with rentals allowed: rented and borrowed GPUs (Vast.ai, RunPod) and Venice's no-log API count (OpenRouter never: its providers may log), unless this chat itself is set to local only. Cloud agents stay out.
+    private bool DarkRental => settings is { GoingDark: true, GoingDarkAllowRental: true } && !(project is { } p && ChatLocalOnly(p.Id));
 
     /// <summary>The roster without local models bigger than this PC's graphics card, for automatic choices. If none fit, all stay. A model the user picks by name is not limited.</summary>
     internal Roster FittingRoster() => CapabilityRouter.FitsGpu(EffectiveRoster(), (hardware ??= DetectHardware()) is { VramGb: > 0 } pc ? pc.VramGb : -1, false);

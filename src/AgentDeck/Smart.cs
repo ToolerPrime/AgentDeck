@@ -9,9 +9,9 @@ namespace AgentDeck;
 internal enum Tier { Light, Standard, Heavy }
 
 /// <summary>One routing decision: how hard the task is, which model size and effort that needs, and how terse the answer should be.</summary>
-internal sealed record SmartPlan(Tier Tier, string Source, bool Mechanical, string? ClaudeModel, string CodexEffort, string Style, bool Aggressive = false, bool Private = false, bool Script = false)
+internal sealed record SmartPlan(Tier Tier, string Source, bool Mechanical, string? ClaudeModel, string CodexEffort, string Style, bool Aggressive = false, bool Private = false, bool Script = false, string? CodexModel = null)
 {
-    public string Describe() => $"{Tier} task ({Source}) · Claude {ClaudeModel ?? "default"} · Codex {CodexEffort} effort · {Style} output" + (Private ? " · private data" : "") + (Script ? " · code mode" : "");
+    public string Describe() => $"{Tier} task ({Source}) · Claude {ClaudeModel ?? "default"} · Codex {CodexModel ?? "default"} {CodexEffort} effort · {Style} output" + (Private ? " · private data" : "") + (Script ? " · code mode" : "");
 }
 
 internal static class Smart
@@ -26,6 +26,13 @@ internal static class Smart
     // Light work (summaries, formatting, small edits) is within every size; Heavy (multi-file design, debugging) keeps the largest.
     static readonly string[] ClaudeBySize = ["haiku", "sonnet", "opus"];
     static readonly string[] EffortBySize = ["low", "medium", "high"];
+    // Codex used its own config default (gpt-6.3-astra, the largest) for every task, even "how are you". Size it like Claude.
+    // shortcut: ids from Codex's model list on 2026-12-17; update when OpenAI renames them.
+    static readonly string[] CodexBySize = ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"];
+    public static readonly string[] Efforts = ["Auto", "Low", "Medium", "High", "Max"];
+
+    /// <summary>How many agents may work at once (objective workers, swarm members) at the chosen effort. Auto keeps the Settings number.</summary>
+    public static int Agents(Settings s, int auto) => s.Effort switch { "Low" => 1, "Medium" => 2, "High" => 3, "Max" => 4, _ => auto };
 
     static readonly string[] HeavyWords = ["refactor", "architect", "debug", "investigate", "migrate", "security", "race condition", "root cause", "design", "across the", "multi-file", "end to end", "performance"];
     // Jev is called on TypeSafe's own API (api.typesafe.ai) through Jev.cs. The key comes from Settings > API keys, or the TYPESAFE_API_KEY environment variable.
@@ -59,8 +66,10 @@ internal static class Smart
     /// <summary>Mode and output rules on top of a tier. Pure, so it is unit tested.</summary>
     public static SmartPlan Decide(Settings s, Tier tier, string source, bool mechanical, bool stageFloor)
     {
-        var size = (int)tier;
-        if (s.Mode == TokenMax && size > 0 && !stageFloor) size--; // token-max accepts one size down; Heavy still gets a Standard model, never Light
+        var size = s.Effort switch { "Low" => 0, "Medium" => 1, "High" or "Max" => 2, _ => (int)tier };
+        var fixedEffort = s.Effort is "Low" or "Medium" or "High" or "Max";
+        if (fixedEffort) { tier = (Tier)size; stageFloor = false; } // the user's effort wins over the task's own size
+        if (!fixedEffort && s.Mode == TokenMax && size > 0 && !stageFloor) size--; // token-max accepts one size down; Heavy still gets a Standard model, never Light
         if (stageFloor) size = Math.Max(size, 1);                   // planning, handoff and review stages never drop to the smallest model
         var style = s.OutputStyle switch
         {
@@ -69,10 +78,10 @@ internal static class Smart
             "Normal" => "Normal",
             _ => tier == Tier.Light || (s.Mode == TokenMax && tier == Tier.Standard) ? "Terse" : "Normal"
         };
-        return new SmartPlan(tier, source, mechanical, ClaudeBySize[size], EffortBySize[size], style, s.Mode == TokenMax);
+        return new SmartPlan(tier, source, mechanical, ClaudeBySize[size], s.Effort == "Max" ? "xhigh" : EffortBySize[size], style, s.Mode == TokenMax, CodexModel: CodexBySize[size]);
     }
 
-    public static SmartPlan Floor(SmartPlan p) => p with { ClaudeModel = ClaudeBySize[1], CodexEffort = EffortBySize[1] };
+    public static SmartPlan Floor(SmartPlan p) => p with { ClaudeModel = ClaudeBySize[1], CodexEffort = EffortBySize[1], CodexModel = CodexBySize[1] };
 
     public static (Tier, string, bool) Heuristic(string prompt)
     {

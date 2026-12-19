@@ -509,6 +509,17 @@ internal static class WorkspaceUiChecks
             var shown = shortBox.Tag is RichTextBox { Visibility: Visibility.Visible } richBox ? (FrameworkElement)richBox : shortBox;
             Require(shown.ActualHeight > 0 && shown.ActualHeight < MainWindow.ChatSize * 2.4, $"A short message stays on one line (\"{word}\", {shown.ActualWidth:0}x{shown.ActualHeight:0})");
         }
+        // Choosing another folder updates this chat and its chip right away, every time (it used to keep the old folder).
+        foreach (var name in new[] { "folder-one", "folder-two" })
+        {
+            var picked = Path.Combine(Path.GetTempPath(), "agentdeck-smoke-" + name);
+            Directory.CreateDirectory(picked);
+            window.SetChatFolder(picked);
+            var chat = (Project?)typeof(MainWindow).GetField("project", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(window);
+            var chip = (Button)window.FindName("FolderChip");
+            Require(chat?.Root == picked && chip.Content is StackPanel { Children: [TextBlock { Text: var label }, ..] } && label == "agentdeck-smoke-" + name,
+                $"Choosing {name} switches the chat's folder and its chip");
+        }
         var answerBubble = (Border)((FrameworkElement)answer.Parent).Parent;
         double smallBubble = 0, smallScale = 0;
         foreach (var width in new[] { 960d, 1100d, 1320d, 1920d, 2560d, 3440d, 960d })
@@ -518,7 +529,7 @@ internal static class WorkspaceUiChecks
             Layout(width);
             var monitor = (FrameworkElement)window.FindName("MonitorPanel");
             Require(monitor.TranslatePoint(new Point(monitor.ActualWidth, 0), root).X <= width + 1, $"Opening Files keeps the workspace inside {width} DIP");
-            foreach (var name in new[] { "RunButton", "ModeChip", "FolderChip", "MoreChip" })
+            foreach (var name in new[] { "RunButton", "ModeChip", "EffortChip", "FolderChip", "MoreChip" })
             {
                 var control = (FrameworkElement)window.FindName(name);
                 Require(control.TranslatePoint(new Point(control.ActualWidth, 0), root).X <= monitor.TranslatePoint(new Point(), root).X,
@@ -894,7 +905,7 @@ internal static class WorkspaceUiChecks
         Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)((StackPanel)window.FindName("SettingsBody")).Children[0]).Children.OfType<Button>().Count(b => b.Content is DockPanel) == 13, "Settings opens to thirteen category rows (account, sharing and Jarvis included), devices and tools among them");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)((StackPanel)window.FindName("SettingsBody")).Children[0]).Children.OfType<Button>().Count(b => b.Content is DockPanel) == 14, "Settings opens to fourteen category rows (account, sharing, Jarvis and Going Dark included), devices and tools among them");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

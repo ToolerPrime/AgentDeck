@@ -36,5 +36,5 @@ public partial class MainWindow
             (lines.Count == 0 ? "(The thread is empty.)" : string.Join("\n", lines));
     }
 
-    internal AgentProfile[] SwarmMembers() => agentProfiles.Take(SwarmSize).ToArray();
+    internal AgentProfile[] SwarmMembers() => agentProfiles.Take(Math.Max(2, Smart.Agents(settings, SwarmSize))).ToArray(); // effort Low still swarms with two
 }

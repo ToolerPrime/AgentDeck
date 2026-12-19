@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation;
@@ -220,7 +221,42 @@ internal static class DesktopControl
     /// SelectionItem, Value) when it supports that, which needs no mouse, no keyboard and no focus; anything else falls back to real input.
     /// One task at a time holds the desktop (DesktopLease). approveApp returns null to go ahead or the refusal to report.
     /// </summary>
-    internal static async Task<string> ActAsync(WorkspaceSession scope, JsonObject args, Func<string, Task<string?>> approveApp)
+    /// <summary>Draws AgentDeck's own pointer at a screen point (pixels, with the target's DPI) just before input, so the person sees where it acts. Set by the app.</summary>
+    internal static Action<int, int, uint>? Pointer { get; set; }
+
+    /// <summary>Controls and keys that send, buy, delete, move or record. Like Opensky, these ask first even when the app needs no approval.</summary>
+    internal static readonly Regex Risky = new(@"\b(send|post|publish|submit|reply|tweet|buy|purchase|pay|checkout|check out|place (your )?order|order now|subscribe|donate|transfer|withdraw|delete|remove|discard|erase|trash|empty|uninstall|move|record|sign(?! ?(in|up|out|on))|confirm)\b", RegexOptions.IgnoreCase);
+    private static readonly Regex MessageField = new(@"\b(message|reply|chat|comment|compose|post|tweet|email|mail|body|write)\b", RegexOptions.IgnoreCase);
+
+    /// <summary>What this action would send, buy, delete, move or record, said for the approval card; null when it does none of those.</summary>
+    internal static string? RiskOf(string action, JsonObject args, ElementRef? element, (int X, int Y) point)
+    {
+        if (action == "drag") return "Drag (this can move files or items)";
+        if (action is "click" or "double_click" or "right_click")
+        {
+            var name = element?.Name ?? NameAt(point);
+            return action != "right_click" && name is { Length: > 0 } && Risky.IsMatch(name) ? $"Click \"{name}\"" : null;
+        }
+        if (action is not ("key" or "type")) return null;
+        var keys = (args["keys"]?.GetValue<string>() ?? "").ToLowerInvariant().Replace(" ", "");
+        if (action == "key" && (keys.Split('+').Any(k => k is "delete" or "del") || keys is "ctrl+enter" or "ctrl+return" or "alt+s" or "ctrl+shift+enter")) return $"Press {keys}";
+        var enter = action == "key" ? keys is "enter" or "return" : (args["text"]?.GetValue<string>() ?? "").Contains('\n');
+        return enter && FocusedName() is { } field && MessageField.IsMatch(field) ? $"Press Enter in \"{field}\" (this can send it)" : null;
+    }
+
+    private static string? NameAt((int X, int Y) p)
+    {
+        try { return AutomationElement.FromPoint(new Point(p.X, p.Y))?.Current.Name; }
+        catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException) { return null; }
+    }
+
+    private static string? FocusedName()
+    {
+        try { return AutomationElement.FocusedElement is { } f ? (f.Current.Name + " " + f.Current.HelpText + " " + f.Current.AutomationId).Trim() : null; }
+        catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException) { return null; }
+    }
+
+    internal static async Task<string> ActAsync(WorkspaceSession scope, JsonObject args, Func<string, Task<string?>> approveApp, Func<string, string, Task<string?>>? approveRisk = null)
     {
         var action = args["action"]?.GetValue<string>() ?? "";
         double Num(string key) => args[key]?.GetValue<double>() ?? throw new ArgumentException($"{key} is required for this action.");
@@ -273,6 +309,7 @@ internal static class DesktopControl
         if (target is null) return OwnText;
         var app = AppName(element?.Host?.Pid ?? target.Pid);
         if (await approveApp(app) is { } refused) return refused;
+        if (approveRisk is not null && await Task.Run(() => RiskOf(action, args, element, point)) is { } risk && await approveRisk(app, risk) is { } declined) return declined;
 
         // Immediately before input: nothing about the target may have changed while the approval card waited.
         if (Stopped(scope)) return StoppedText;
@@ -280,6 +317,7 @@ internal static class DesktopControl
         if (Identify(target.Handle) != target) return ChangedText;
         if (element is not null)
         {
+            if (frame is not null) { var (ex, ey) = ToScreen(frame, element.X, element.Y); Pointer?.Invoke(ex, ey, target.Dpi); } // UI Automation acts without the mouse; the pointer still shows where
             var (done, how, center) = await Task.Run(() => UsePattern(target, element, action, args["text"]?.GetValue<string>()));
             if (!done) return how;
             if (how.Length > 0) return how;
@@ -302,6 +340,7 @@ internal static class DesktopControl
             if (action == "drag" && Identify(RootAt(end)) is null) return "Error: cannot drag onto AgentDeck.";
             if (keyboard && await Task.Run(() => KeyboardRefusal(target, action, args["keys"]?.GetValue<string>())) is { } field) return field;
         }
+        if (action is not ("focus" or "type" or "key")) Pointer?.Invoke(point.X, point.Y, target.Dpi);
         switch (action)
         {
             case "focus": Focus(target.Handle); break;
@@ -391,24 +430,34 @@ internal static class DesktopControl
 
     internal static void Click(int x, int y, string button = "left", int count = 1)
     {
-        SetCursorPos(x, y);
         var (down, up) = button switch { "right" => (0x0008u, 0x0010u), "middle" => (0x0020u, 0x0040u), _ => (0x0002u, 0x0004u) };
-        for (var i = 0; i < count; i++) Send(Mouse(down), Mouse(up));
+        GiveBack(() => { SetCursorPos(x, y); for (var i = 0; i < count; i++) Send(Mouse(down), Mouse(up)); });
+    }
+
+    /// <summary>Puts the person's mouse back where it was once the input is sent, so AgentDeck borrows the cursor for a moment instead of taking it.</summary>
+    private static void GiveBack(Action input)
+    {
+        GetCursorPos(out var was);
+        input();
+        Thread.Sleep(30); // the target reads the click at the clicked point before the cursor leaves
+        SetCursorPos(was.X, was.Y);
     }
 
     internal static void Move(int x, int y) => SetCursorPos(x, y);
 
     internal static void Drag(int x1, int y1, int x2, int y2)
     {
-        SetCursorPos(x1, y1); Send(Mouse(0x0002));
-        for (var i = 1; i <= 10; i++) { SetCursorPos(x1 + (x2 - x1) * i / 10, y1 + (y2 - y1) * i / 10); Thread.Sleep(15); }
-        Send(Mouse(0x0004));
+        GiveBack(() =>
+        {
+            SetCursorPos(x1, y1); Send(Mouse(0x0002));
+            for (var i = 1; i <= 10; i++) { SetCursorPos(x1 + (x2 - x1) * i / 10, y1 + (y2 - y1) * i / 10); Thread.Sleep(15); }
+            Send(Mouse(0x0004));
+        });
     }
 
     internal static void Scroll(int x, int y, int clicks)
     {
-        SetCursorPos(x, y);
-        Send(Mouse(0x0800, unchecked((uint)(-clicks * 120)))); // positive clicks scroll down
+        GiveBack(() => { SetCursorPos(x, y); Send(Mouse(0x0800, unchecked((uint)(-clicks * 120)))); }); // positive clicks scroll down
     }
 
     internal static void Type(string text)
@@ -462,6 +511,7 @@ internal static class DesktopControl
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint h, out RECT r);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(POINT p);
     [DllImport("user32.dll")] private static extern bool IsChild(nint parent, nint child);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint h, uint flags);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint h);

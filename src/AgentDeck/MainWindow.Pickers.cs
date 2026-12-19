@@ -47,10 +47,11 @@ public partial class MainWindow
                 list.AddRange(ModelCatalog.Claude.Select(c => new ModelOption(provider, "Claude · " + c.Id, c.Label, claudeKit, c.Score, claudeWhy)));
                 break;
             case "Grok":
+                // xAI's own CLI, signed in with a SuperGrok, X Premium or Cursor account instead of an API key: no key to paste, so it
+                // leads the list. With Grok tools on in Settings it runs AgentDeck's tools; the API models below need an xAI key and Hermes.
+                list.Add(new(provider, "Grok Build", "Grok Build (your Grok sign-in, no API key)", s.GrokTools ? ["Web search", "Reasoning", "Tools"] : ["Web search", "Reasoning"], 95, ToolPath.Find("grok") is null ? "Grok Build is not installed" : null));
                 var grokWhy = !HermesClient.Installed(HermesSettings) ? "needs Hermes (Settings, Hermes) to run with tools" : store.Load<string?>("xai-key", null) is null ? "add an xAI API key first" : null;
                 list.AddRange((grokModels.Length > 0 ? grokModels : ["grok-4"]).Select(id => new ModelOption(provider, "Grok · " + id, id, grokKit, 90, grokWhy)));
-                // xAI's own CLI, signed in with a SuperGrok, X Premium or Cursor account instead of an API key. Read-only, like droid.
-                list.Add(new(provider, "Grok Build", "Grok Build (your Grok sign-in)", ["Web search", "Reasoning"], 85, ToolPath.Find("grok") is null ? "Grok Build is not installed" : null));
                 break;
             case "Gemini":
                 list.Add(new(provider, "Gemini CLI", "Gemini CLI (your Google sign-in)", ["Web search", "Reasoning"], 88, ToolPath.Find("gemini") is null ? "Gemini CLI is not installed (npm install -g @google/gemini-cli)" : null));

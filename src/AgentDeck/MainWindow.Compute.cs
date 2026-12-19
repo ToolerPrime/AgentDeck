@@ -53,6 +53,7 @@ public partial class MainWindow
     {
         var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (detail.Length > 32000) return false;
+        if (settings.BypassPermissions) return true; // Bypass permissions: no approval cards at all
         // In the task's own chat the request is a card in the conversation (an editable draft for an email or text), like Grok's;
         // anywhere else it stays a dialog so it is never missed.
         if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return ReviewInline(title, prompt, args, detail, ct);
@@ -185,8 +186,69 @@ public partial class MainWindow
         return AddGenerated(path, codex ? "Generated image · Codex" : "Generated image");
     }
 
+    /// <summary>video_generate: a short clip on this PC's ComfyUI (Wan 2.2, or LTX 2.5 with sound). model "higgsfield" renders it on
+    /// Higgsfield instead (paid, cloud), which a local-only chat or Going Dark refuses.</summary>
+    private async Task<string> GenerateVideoForTask(JsonObject args, WorkspaceSession session, CancellationToken ct)
+    {
+        var prompt = (args["prompt"]?.GetValue<string>() ?? "").Trim();
+        if (prompt.Length is < 1 or > 6000) throw new InvalidOperationException("Video prompts must contain 1 to 6,000 characters.");
+        var all = session.Goal + "\n" + prompt;
+        if (ModelCatalog.Minor().IsMatch(all) && ModelCatalog.Explicit().IsMatch(all)) throw new InvalidOperationException("AgentDeck does not make sexual content involving minors.");
+        void Say(string text) => ComposerStatus.Text = text;
+        var model = args["model"]?.GetValue<string>() is "wan" or "ltx" or "higgsfield" ? args["model"]!.GetValue<string>() : "auto";
+        var seconds = args["seconds"]?.GetValue<int>() is int s ? Math.Clamp(s, 2, 10) : VideoGeneration.Seconds(session.Goal);
+        var aspect = args["aspect"]?.GetValue<string>() is "16:9" or "9:16" or "1:1" ? args["aspect"]!.GetValue<string>() : VideoGeneration.AspectOf(session.Goal);
+        var prompts = new VideoPrompts(prompt, args["negative_prompt"]?.GetValue<string>()?.Trim() ?? "", seconds, aspect, Random.Shared.NextInt64(1, 1L << 48));
+        if (model == "higgsfield")
+        {
+            if (session.ProjectId is { } here && IsLocalOnly(here)) throw new InvalidOperationException("This chat is local-only (or Going Dark is on), so Higgsfield, a cloud service, is not used. Ask for a local video instead.");
+            if (Vault.Key(Higgsfield.KeyIdName) is not { } id || Vault.Key(Higgsfield.SecretName) is not { } secret)
+                throw new InvalidOperationException("Higgsfield needs HF_API_KEY_ID and HF_API_KEY_SECRET under Settings > API keys (console.higgsfield.ai).");
+            try
+            {
+                Say($"Sending a {Math.Max(seconds, 3)} second video to Higgsfield…");
+                var clip = await Higgsfield.GenerateAsync(id, secret, prompts, System.IO.Path.Combine(data, "generated"), Say, ct);
+                return AddGenerated(clip, $"Generated video · Higgsfield · Kling 4.5\n\nPrompt: {prompt}\n\nLength: {Math.Max(seconds, 3)} s · {aspect}");
+            }
+            finally { ComposerStatus.Text = ""; }
+        }
+        var provider = store.Load("image-provider", new ImageProvider());
+        var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
+        try
+        {
+            await ComfyUi.EnsureAsync(server, ComfyFolder, Say, ct);
+            var unets = await VideoGeneration.UnetsAsync(server, ct);
+            var folder = System.IO.Path.Combine(data, "generated");
+            if (VideoGeneration.PrefersLtx(model, session.Goal + "\n" + prompt))
+            {
+                var ltx = VideoGeneration.Ltx(unets, await VideoGeneration.ChoicesAsync(server, "CLIPLoader", "clip_name", ct), await VideoGeneration.ChoicesAsync(server, "VAELoader", "vae_name", ct));
+                if (ltx is (string unet, string encoder, string videoVae, string audioVae))
+                {
+                    Say($"Rendering a {seconds} second video with sound on LTX 2.5…");
+                    var clip = await VideoGeneration.ComfyAsync(server, VideoGeneration.LtxGraph(unet, encoder, videoVae, audioVae, prompts), folder, ct);
+                    return AddGenerated(clip, $"Generated video · ComfyUI · LTX 2.5 (with sound)\n\nPrompt: {prompt}\n\nLength: {seconds} s · {aspect} · Seed: {prompts.Seed}");
+                }
+                var missing = ltx.Unet is null ? "an LTX 2.5 GGUF in models/unet" : ltx.Encoder is null ? "gemma4-12b-with-proj-ltx-2.5 (text_encoders; the plain Gemma file lacks the LTX projection)" : ltx.VideoVae is null ? "ltx-2.5-video-vae (vae)" : "ltx-2.5-audio-vae (vae)";
+                if (model == "ltx") throw new InvalidOperationException($"LTX 2.5 is not complete on this ComfyUI: add {missing} from huggingface.co/Lightricks/LTX-2.5, then ask again. Nothing was sent to a cloud service.");
+                Say($"LTX 2.5 is missing {missing}; using Wan 2.2 (no sound)…");
+            }
+            var wan = VideoGeneration.Pick(unets, session.Goal)
+                ?? throw new InvalidOperationException("ComfyUI has no local video model. Add Wan2.2-TI2V-5B-Q8_0.gguf to its unet folder (with umt5_xxl_fp8_e4m3fn_scaled and Wan2.2_VAE) and the ComfyUI-GGUF node, then ask again. Nothing was sent to a cloud service.");
+            Say($"Rendering a {seconds} second video with Wan 2.2…");
+            var path = await VideoGeneration.ComfyAsync(server, wan, prompts, folder, ct);
+            return AddGenerated(path, $"Generated video · ComfyUI · Wan 2.2\n\nPrompt: {prompt}\n\nLength: {seconds} s · {aspect} · Seed: {prompts.Seed}");
+        }
+        finally { ComposerStatus.Text = ""; }
+    }
+
     private string AddGenerated(string path, string text)
     {
+        if (Media.VideoType(System.IO.Path.GetExtension(path)))
+        {
+            AddEntry(new Entry("AgentDeck", text, [new Attachment(System.IO.Path.GetFileName(path), path, new System.IO.FileInfo(path).Length, 0, 0)]));
+            AgentActivity.Report(ActivityKind.File, path);
+            return JsonSerializer.Serialize(new { path, bytes = new System.IO.FileInfo(path).Length }) + "\nSaved: " + path;
+        }
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
         var attachment = new Attachment(System.IO.Path.GetFileName(path), path, new System.IO.FileInfo(path).Length, image.PixelWidth, image.PixelHeight);
         AddEntry(new Entry("AgentDeck", text, [attachment]));
@@ -203,7 +265,7 @@ public partial class MainWindow
         var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
         await ComfyUi.EnsureAsync(server, ComfyFolder, Say, ct);
         var wanted = ComfyUi.ModelNamed(session.Goal) ?? (model is null or "auto" or "comfyui" or "codex" ? previous?.Model is { Length: > 0 } same ? same : provider.Model : model);
-        var file = ImageGeneration.ComfyPick(wanted, await ComfyUi.ModelsAsync(server, ct));
+        var file = ImageGeneration.ComfyPick(wanted, ImageGeneration.ContentFamily(session.Goal), await ComfyUi.ModelsAsync(server, ct));
         var typed = ComfyUi.Manual(session.Goal);
         ImagePrompts prompts; string? note = null;
         if (typed is { Positive.Length: > 0 }) prompts = typed;
@@ -334,6 +396,7 @@ public partial class MainWindow
             var typed = comfyFolder.Text.Trim().Trim('"');
             if (typed.Length > 0 && ComfyUi.Layout(typed) is null) { comfyState.Text = "That folder has no ComfyUI that can be started. Choose the one that holds python_embeded, or a checkout with a .venv folder."; return; }
             store.Save("comfyui-folder", typed);
+            VideoGeneration.LocalReady = () => ComfyUi.Folder(typed) is not null;
             if (everything.IsChecked == true) store.Save("image-provider", new ImageProvider(true, ComfyUi.Local.ToString(), "auto"));
             else if (ComfyUi.IsServer(image)) store.Save("image-provider", new ImageProvider());
             EditCompute();

@@ -388,6 +388,11 @@ public partial class MainWindow
     private Task<CoreWebView2Environment>? webEnvironment;
     private Task<CoreWebView2Environment> WebEnvironment() => webEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"),
         new CoreWebView2EnvironmentOptions(BrowserDriver.EnvironmentArguments));
+    // Going Dark's Tor browser tabs: their own profile folder, so no cookie or cache from the normal profile rides along.
+    private Task<CoreWebView2Environment>? torEnvironment;
+    private Task<CoreWebView2Environment> BrowserEnvironment() => GoingDark.BrowserTor(settings)
+        ? torEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview-tor"), new CoreWebView2EnvironmentOptions(GoingDark.TorArguments(GoingDark.TorPort(settings))))
+        : WebEnvironment();
 
     // Tool calls from agents (DeckTools): they run in the visible Terminal and Browser tabs.
     private async Task<string> AgentTool(string name, System.Text.Json.Nodes.JsonObject args, CancellationToken ct = default)
@@ -414,9 +419,7 @@ public partial class MainWindow
             case "browser_open":
             {
                 var text = Arg("url").Trim();
-                var url = Uri.TryCreate(text, UriKind.Absolute, out var full) && full.Scheme is "http" or "https" ? full
-                    : !text.Contains(' ') && text.Contains('.') ? new Uri("https://" + text)
-                    : new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
+                var url = BrowserAddress(text);
                 var tab = await AgentTabAsync();
                 var web = tab.Web;
                 var core = web.CoreWebView2;

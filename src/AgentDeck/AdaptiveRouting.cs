@@ -34,7 +34,7 @@ internal static class RouteFailure
             HttpRequestException or SocketException => FailureKind.Network,
             _ when LimitHandoff.IsUsageLimit(text) => FailureKind.UsageLimit,
             _ when Has("does not support tools", "does not report the required capabilities", "outside this task's allowed capabilities", "supports text input") => FailureKind.MissingTool,
-            _ when Has("output limit", "length limit", "context limit", "context length", "context window", "too many tokens") => FailureKind.ContextLimit,
+            _ when Has("output limit", "length limit", "context limit", "context length", "context window", "context budget", "too many tokens") => FailureKind.ContextLimit,
             _ when Has("declined", "permission", "not authorized", "approval") => FailureKind.PermissionDenied,
             IOException => FailureKind.Network,
             _ => FailureKind.Unknown

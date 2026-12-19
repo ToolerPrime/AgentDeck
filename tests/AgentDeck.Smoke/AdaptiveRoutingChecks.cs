@@ -256,6 +256,24 @@ internal static class AdaptiveRoutingChecks
             && CapabilityRouter.Select(on, new Roster(true, false, [tiny, worker]), needs, access, [], now).Model == worker
             && CapabilityRouter.Select(on with { Mode = "Local-first" }, new Roster(true, false, [tiny]), needs, access, [], now).Model == tiny,
             "With Codex on, tool work skips a small local model for a 14B+ one or Codex; Local-first still keeps it local");
+        // The reported failure: "Open Notepad and type Hello" went to LM Studio's Qwen4 35B, whose context filled with screenshots halfway.
+        var screen = TaskNeeds.Analyze("Open Notepad and type Hello", null, false);
+        var eyes = new LocalModel("LM Studio · qwen4-35b-a3b", ["completion", "tools", "vision"], Parameters: 35, ContextTokens: 32768);
+        var desk = access with { Desktop = true };
+        Check(screen.Desktop && CapabilityRouter.Select(on, new Roster(true, false, [eyes]), screen, desk, [], now).Agent == Agent.Codex
+            && CapabilityRouter.Select(on with { Mode = "Local-first" }, new Roster(true, false, [eyes]), screen, desk, [], now).Model == eyes
+            && CapabilityRouter.Select(settings, new Roster(false, false, [eyes]), screen, desk, [], now).Model == eyes,
+            "Screen work goes to Codex or Claude when one is on, not a local model; Local-first, or no cloud agent, still runs it locally");
+        // Going Dark: uncensored first, another local model only when no uncensored one can do the task.
+        var darkScreen = screen with { Explicit = true, PreferUncensored = true };
+        var blindFree = new LocalModel("huihui-qwen3-14b-abliterated", ["completion", "tools"], Parameters: 14, ContextTokens: 32768);
+        var seeingFree = new LocalModel("gemma-4-26b-a4b-it-abliterated", ["completion", "tools", "vision"], Parameters: 26, ContextTokens: 32768);
+        Check(CapabilityRouter.Select(settings, new Roster(false, false, [blindFree, eyes, seeingFree]), darkScreen, desk, [], now).Model == seeingFree
+            && CapabilityRouter.Select(settings, new Roster(false, false, [blindFree, eyes]), darkScreen, desk, [], now).Model == eyes
+,
+            "Going Dark picks an uncensored model that can do the task, and falls back to another local model only when none can");
+        try { CapabilityRouter.Select(settings, new Roster(false, false, [blindFree, eyes]), screen with { Explicit = true }, desk, [], now); Check(false, "explicit never falls back"); }
+        catch (InvalidOperationException ex) { Check(ex.Message.Contains("cannot read images"), "An explicit request never falls back to a filtered model, and the error names the real reason"); }
         try { CapabilityRouter.Select(settings, new Roster(false, false, [qwen]), needs, access, [], now); Check(false, "no eligible route"); }
         catch (InvalidOperationException) { Check(true, "With no capable route the blocker is reported instead of sending the task to an incapable model"); }
         Check(WorkspaceSession.Names(needs, null).Contains("download_file"), "Download tasks are given the verified download tool");
@@ -282,6 +300,8 @@ internal static class AdaptiveRoutingChecks
         Check(RouteFailure.Classify(new HttpRequestException("bad", null, HttpStatusCode.BadRequest)) == FailureKind.MissingTool && Enumerable.Range(0, 5).All(n => RouteFailure.Next(FailureKind.MissingTool, n) == NextStep.SwitchRoute), "A missing capability can never trigger an identical retry");
         Check(RouteFailure.Next(RouteFailure.Classify(new UnauthorizedAccessException("no")), 0) == NextStep.Stop && RouteFailure.Next(FailureKind.Cancelled, 0) == NextStep.Stop, "Permission refusals and cancellations stop; they are never worked around");
         Check(RouteFailure.Classify(new InvalidOperationException("You have hit your usage limit")) == FailureKind.UsageLimit && RouteFailure.Classify(new InvalidOperationException("The local model reached its output limit before finishing this step.")) == FailureKind.ContextLimit, "Usage and context limits are told apart from other errors");
+        Check(RouteFailure.Classify(new InvalidOperationException("This task reached the selected model's context budget. Review its tool progress and continue with a larger-context model.")) == FailureKind.ContextLimit,
+            "A screen task that fills a small model's context is learned as a context limit, not an unknown failure");
 
         // The track record.
         var stats = new RouteStats([]);

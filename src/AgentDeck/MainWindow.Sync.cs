@@ -102,6 +102,7 @@ public partial class MainWindow
         var list = id == project?.Id ? entries : live.TryGetValue(id, out var chat) ? chat.Entries : null;
         if (list is null) return;
         store.Save($"entries:{id}", list);
+        if (project is { Hidden: true }) return; // hidden chats never leave this PC
         if (project is { Team: { } space } && IsCloud(space) && project.Id == id) PushSpace(SpaceId(space), entries);
         else if (project is { Team: { Length: > 0 } folder } && project.Id == id)
         {
@@ -133,7 +134,7 @@ public partial class MainWindow
         ConversationScroll.ScrollToEnd();
     }
 
-    internal void ApplyAppearance() => Appearance.Apply(this, settings.Theme, project?.Background);
+    internal void ApplyAppearance() => Appearance.Apply(this, settings.GoingDark ? GoingDark.Theme : settings.Theme, project?.Background); // Going Dark shows dark; the chosen theme comes back when it is off
 
     private void ShowProjectSettings(object sender, RoutedEventArgs e)
     {

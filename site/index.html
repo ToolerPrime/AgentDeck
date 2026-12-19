@@ -6,25 +6,26 @@
   <meta name="theme-color" content="#141719">
   <meta name="description" content="Orchestrate Codex, Claude Code, and local Ollama models in one Windows workspace. Download the AgentDeck installer for Windows.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="AgentDeck — Your agents. One deck.">
+  <meta property="og:title" content="AgentDeck | Your agents. One deck.">
   <meta property="og:description" content="Codex, Claude Code, and local Ollama models in one Windows workspace.">
   <meta property="og:url" content="https://agentdeck-preview.pages.dev/">
   <meta property="og:image" content="https://agentdeck-preview.pages.dev/assets/deck.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://agentdeck-preview.pages.dev/">
-  <title>AgentDeck — Your agents. One deck.</title>
+  <title>AgentDeck | Your agents. One deck.</title>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="preload" href="assets/space-grotesk-700.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <script defer src="site.js"></script>
   <script defer src="hole.js"></script>
+  <script defer src="features.js"></script>
 </head>
 <body>
   <canvas id="galaxy" aria-hidden="true"></canvas>
   <a class="skip" href="#main">Skip to content</a>
   <header class="shell mast" id="top">
     <a class="wordmark" href="#top" aria-label="AgentDeck home"><img src="assets/mark.svg" alt="" width="27" height="27">AgentDeck</a>
-    <nav aria-label="Main navigation"><a href="#workflow">Workflow</a><a href="#downloads">Downloads</a><a class="source" href="https://github.com/nealcaffery2/AgentDeck/releases/latest">Releases <span aria-hidden="true">↗</span></a></nav>
+    <nav aria-label="Main navigation"><a href="#features">Features</a><a href="#workflow">Workflow</a><a href="#downloads">Downloads</a><a class="source" href="https://github.com/nealcaffery2/AgentDeck/releases/latest">Releases <span aria-hidden="true">↗</span></a></nav>
   </header>
   <main id="main">
     <section class="shell hero" aria-labelledby="intro">
@@ -62,6 +63,77 @@
         <figcaption><span>Fig. 2 <b>/</b> Smart routing</span><button class="hole-toggle" type="button">Pause</button></figcaption>
       </figure>
     </section>
+    <section class="shell features" id="features" aria-labelledby="feat-title">
+      <div class="flow-heading"><h2 id="feat-title">What’s on the deck<span>.</span></h2><p>The router picks the model. Everything around it, from review to voice, lives in the same Windows app.</p></div>
+      <div class="bento">
+        <article class="feat span-7">
+          <div class="feat-copy"><h3>Review every change</h3><p>A colored, line-numbered diff for each file an agent touched. Compare against upstream, then keep the branch or drop it.</p></div>
+          <div class="feat-ui ui-diff" aria-hidden="true">
+            <div class="ui-bar"><span class="ui-file">src/AgentDeck/Routing/Router.cs</span><span class="ui-stat"><b class="add">+4</b> <b class="del">&minus;1</b></span></div>
+            <ol class="diff">
+              <li><i>41</i><code>var eligible = models.Where(m =&gt; m.Supports(task.Needs));</code></li>
+              <li class="del"><i>42</i><code>return eligible.OrderBy(m =&gt; m.Size).First();</code></li>
+              <li class="add"><i>42</i><code>return eligible</code></li>
+              <li class="add"><i>43</i><code>    .OrderBy(m =&gt; m.EstimatedCost(device))</code></li>
+              <li class="add"><i>44</i><code>    .ThenByDescending(m =&gt; m.IsLoaded)</code></li>
+              <li class="add"><i>45</i><code>    .First();</code></li>
+            </ol>
+            <div class="ui-actions"><span class="ui-btn ghost">Discard</span><span class="ui-btn mint">Keep branch</span></div>
+          </div>
+        </article>
+        <article class="feat span-5">
+          <div class="feat-copy"><h3>Set the split</h3><p>Balanced aims for half GPT, half Claude over a rolling week. Favor one and it moves to 75/25. Pause a provider and it drops out.</p></div>
+          <div class="feat-ui ui-split" aria-hidden="true">
+            <div class="seg"><span>Balanced</span><span>Favor GPT</span><span class="on">Favor Claude</span><b></b></div>
+            <div class="share"><img src="assets/icons/claude.svg" alt="" width="22" height="22"><span>Claude</span><div class="meter"><i class="m-claude"></i></div><em>75%</em></div>
+            <div class="share"><img class="ink" src="assets/icons/openai.svg" alt="" width="22" height="22"><span>GPT</span><div class="meter"><i class="m-gpt"></i></div><em>25%</em></div>
+            <div class="share off"><img class="ink" src="assets/icons/ollama.svg" alt="" width="17" height="22"><span>Ollama</span><div class="meter"><i></i></div><em>Local jobs</em></div>
+          </div>
+        </article>
+        <article class="feat span-4">
+          <div class="feat-copy"><h3>Routines on a clock</h3><p>Run a prompt each morning or every six hours, through Smart routing or a saved agent. Pause it, run it once, read its history.</p></div>
+          <ul class="feat-ui ui-routines" aria-hidden="true">
+            <li><b>Inbox triage</b><span>Weekdays 7:00</span><em class="run">Running</em></li>
+            <li><b>Dependency check</b><span>Every 6 h</span><em>Next 13:00</em></li>
+            <li><b>Release notes draft</b><span>Fri 16:00</span><em>Paused</em></li>
+          </ul>
+        </article>
+        <article class="feat span-4">
+          <div class="feat-copy"><h3>Borrow your other PCs</h3><p>Pair a computer over Tailscale and run its models from here. Its owner picks what to share and can revoke the key.</p></div>
+          <div class="feat-ui ui-mesh" aria-hidden="true">
+            <svg viewBox="0 0 320 150" class="mesh-lines"><path d="M160 112 L62 36"/><path d="M160 112 L258 36"/><path class="pulse" d="M160 112 L62 36"/><path class="pulse late" d="M160 112 L258 36"/></svg>
+            <span class="pc n-a">Studio PC<small>24 GB VRAM</small></span>
+            <span class="pc n-b">Laptop<small>16 GB RAM</small></span>
+            <span class="pc n-me"><img class="ink" src="assets/icons/tailscale.svg" alt="" width="16" height="16">This PC</span>
+          </div>
+        </article>
+        <article class="feat span-4">
+          <div class="feat-copy"><h3>Local models that fit</h3><p>Each model is checked against your memory before it loads. New ones download from Hugging Face straight into Ollama.</p></div>
+          <ul class="feat-ui ui-models" aria-hidden="true">
+            <li><img class="ink" src="assets/icons/ollama.svg" alt="" width="14" height="18"><b>qwen 9B</b><em class="fit">Loaded</em></li>
+            <li><img class="ink" src="assets/icons/ollama.svg" alt="" width="14" height="18"><b>gemma 4 creative</b><em class="fit">Fits</em></li>
+            <li class="dl"><img src="assets/icons/hugging-face.svg" alt="" width="19" height="18"><b>qwen 36 coding</b><span class="bar"><i></i></span></li>
+          </ul>
+        </article>
+        <article class="feat span-6">
+          <div class="feat-copy"><h3>Hand jobs down from Claude Code</h3><p>The AgentDeck MCP server lets Claude Code or Codex pass a bounded job to a model on your PC. Results come back marked unverified.</p></div>
+          <div class="feat-ui ui-term" aria-hidden="true">
+            <p><span class="pr">&gt;</span> claude mcp add -s user agentdeck</p>
+            <p class="t2"><span class="ok">&#10003;</span> agentdeck connected <span class="dim">delegate_local, list_local_models</span></p>
+            <p class="t3"><span class="pr">&gt;</span> delegate_local <span class="dim">"summarize 60 log files"</span></p>
+            <p class="t4"><span class="ok">&#10003;</span> qwen9b-agent finished in 14 s <span class="dim">unverified</span></p>
+          </div>
+        </article>
+        <article class="feat span-6">
+          <div class="feat-copy"><h3>Talk to Jarvis</h3><p>Say the task out loud. Speech is transcribed on your PC, and Jarvis answers in a voice that runs locally, with weather and headlines on its HUD.</p></div>
+          <div class="feat-ui ui-voice" aria-hidden="true">
+            <div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <p class="said">&ldquo;What’s still running?&rdquo;</p>
+            <p class="reply">Two routines. Dependency check is next, at one.</p>
+          </div>
+        </article>
+      </div>
+    </section>
     <div class="workflow-band">
       <section class="shell workflow" id="workflow" aria-labelledby="flow-title">
         <div class="flow-heading"><h2 id="flow-title">Inside a run<span>.</span></h2><p>Orchestrate turns a text objective into work that agents can share, check, and resume.</p></div>
@@ -91,6 +163,6 @@
       <div class="release-meta"><p>Built from the latest AgentDeck main. Install Codex, Claude Code, Ollama, and Git separately for the providers you want.</p></div>
     </section>
   </main>
-  <footer class="shell"><a class="wordmark" href="#top"><img src="assets/mark.svg" alt="" width="22" height="22">AgentDeck</a><a class="under" href="https://github.com/nealcaffery2/AgentDeck/releases/latest">Release notes <span aria-hidden="true">↗</span></a></footer>
+  <footer class="shell"><a class="wordmark" href="#top"><img src="assets/mark.svg" alt="" width="22" height="22">AgentDeck</a><small class="tm">Product names and logos are trademarks of their owners.</small><a class="under" href="https://github.com/nealcaffery2/AgentDeck/releases/latest">Release notes <span aria-hidden="true">↗</span></a></footer>
 </body>
 </html>

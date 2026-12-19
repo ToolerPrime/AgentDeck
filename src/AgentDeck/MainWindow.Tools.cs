@@ -116,6 +116,9 @@ public partial class MainWindow
             "files_list" => "Looking through the files",
             "file_read" => Arg("path") is { } path ? "Reading " + System.IO.Path.GetFileName(path) : "Reading a file",
             "image_generate" => "Making the image",
+            "video_generate" => "Rendering video",
+            "seo_harvest" => "Harvesting search data",
+            "document_create" => "Writing the document",
             "speech_generate" => "Recording the voice",
             "routine_create" or "routine_update" or "routine_list" => "Setting up the routine",
             "communications" => "Checking messages",
@@ -137,6 +140,8 @@ public partial class MainWindow
             if (session.Needs.Target == ToolTarget.RemoteComputer && name is "browser_sign_in" or "browser_ask_login") return "Error: saved logins only fill in this PC's own Browser tab, never on another computer.";
             if (session.Needs.Target == ToolTarget.RemoteComputer && name.StartsWith("browser_", StringComparison.Ordinal))
                 return await RemoteWorkspaceTool(name, args, session, ct);
+            if (GoingDark.NetworkRefusal(settings, name, GoingDark.VpnUp) is { } refused) return "Error: " + refused;
+            if (GoingDark.TorBypass(settings, name) is { } bypass) return "Error: " + bypass;
             switch (name)
             {
                 case "communications": return await CommunicationTool(args, session, ct);
@@ -193,7 +198,9 @@ public partial class MainWindow
                 }
                 case "github_status" or "github_sync":
                 {
-                    var link = session.Repository ?? throw new InvalidOperationException("Link this chat to a repository in the GitHub panel first, then start a new task.");
+                    // Nothing linked yet: connect the chat's own folder now instead of sending the user to the GitHub panel.
+                    var link = session.Repository ?? ChatRepository;
+                    if (link is null) { var (found, note) = await ConnectChatGitAsync(ct); link = found ?? throw new InvalidOperationException(note); }
                     if (ChatRepository != link) throw new UnauthorizedAccessException("The repository or account changed. Start a new task before syncing.");
                     if (link.Folder != session.Root) throw new UnauthorizedAccessException("This task is outside the linked repository.");
                     if (name == "github_status") return JsonSerializer.Serialize(await GitHubSync.State(link, ct));
@@ -278,6 +285,13 @@ public partial class MainWindow
                     return outcome.Text;
                 }
                 case "image_generate": return await GenerateImageForTask(args, session, ct);
+                case "video_generate": return await GenerateVideoForTask(args, session, ct);
+                case "seo_harvest":
+                    AgentActivity.Report(ActivityKind.Browser, "SEO " + (args["action"]?.ToString() ?? "harvest"));
+                    try { return await SeoHarvest.RunAsync(args, settings.SeoProxies ?? [], ct); }
+                    catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or InvalidOperationException or System.Net.Sockets.SocketException or TaskCanceledException && !ct.IsCancellationRequested)
+                    { return "Error: " + TextSafety.Clean(ex.Message) + " Use browser_open for pages that need scripts."; }
+                case "document_create": return await CreateDocumentAsync(args, ct);
                 case "speech_generate": return await Task.Run(() => SpeakToFile(args["text"]?.GetValue<string>() ?? ""), ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);
                 case "mesh_list_nodes" or "mesh_find_best_agent": return await MeshTool(name, args);

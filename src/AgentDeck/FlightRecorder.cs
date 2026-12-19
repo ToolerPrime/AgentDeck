@@ -99,8 +99,11 @@ internal sealed partial class FlightRecorder(string folder)
         From = S(e.From), To = S(e.To), HardwareNote = S(e.HardwareNote), Who = S(e.Who),
     };
 
+    internal static bool Off; // Settings > Going Dark > stop the run recorder
+
     public void Record(string runId, FlightEvent e)
     {
+        if (Off) return;
         var path = PathFor(runId);
         var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(Sanitize(e), Json) + "\n");
         lock (Gate)

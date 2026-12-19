@@ -66,12 +66,7 @@ public partial class MainWindow
         {
             var picker = new OpenFolderDialog { Title = "Choose the project directory" };
             if (picker.ShowDialog(dialog) != true) return;
-            var current = projects.First(p => p.Id == selected.Id);
-            var next = current with { Root = picker.FolderName, Repository = current.Root == picker.FolderName ? current.Repository : null };
-            projects[projects.IndexOf(current)] = next;
-            store.Save("projects", projects);
-            ProjectsList.Items.Refresh();
-            ProjectsList.SelectedItem = next;
+            SetChatFolder(picker.FolderName);
             dialog.Close();
         };
         async Task RefreshAsync()

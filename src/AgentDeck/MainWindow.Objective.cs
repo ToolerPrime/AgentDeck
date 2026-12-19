@@ -35,7 +35,8 @@ public partial class MainWindow
     }
 
     // The chat's own local-only switch, or a project set to run on local models only.
-    internal bool IsLocalOnly(string id) => localOnlyChats.Contains(id) || RunSettingsFor(id).Execution == "Local only";
+    internal bool IsLocalOnly(string id) => GoingDark.LocalOnly(settings with { GoingDark = settings.GoingDark && !darkCloudPick && !connectorCloud.ContainsKey(id) }, ChatLocalOnly(id));
+    internal bool ChatLocalOnly(string id) => localOnlyChats.Contains(id) || RunSettingsFor(id).Execution == "Local only";
 
     private async void ResumeObjective(object sender, RoutedEventArgs e)
     {
@@ -202,7 +203,8 @@ public partial class MainWindow
                 var engine = new ObjectiveWorkflow(providers, snapshot.Mode,
                     (agent, prompt, schema, ct) => Coordinator.ExecuteAsync(agent, agent == Agent.Ollama ? model : null,
                         "Objective", prompt, [], schema, Workspace, _ => { }, RecordAssignment, ct),
-                    Save, usage.ToArray(), Math.Clamp(ResourceGovernor.Shared.Limits.MaxParallel, 1, ObjectiveWorkflow.MaxConcurrency),
+                    // Effort Low..Max fixes the team size; Auto takes the user's pick, never more than the resource governor allows at once.
+                    Save, usage.ToArray(), Smart.Agents(snapshot, Math.Clamp(Math.Min(snapshot.ObjectiveConcurrency, ResourceGovernor.Shared.Limits.MaxParallel), 1, ObjectiveWorkflow.MaxConcurrency)),
                     code ? TimeSpan.FromMinutes(15) : null, context is null ? [] : previous?.Events, options);
                 liveObjectives[owner.Id] = engine;
                 liveProviderNames[owner.Id] = providers.Select(p => p.Name).ToArray();

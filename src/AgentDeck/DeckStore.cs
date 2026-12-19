@@ -31,15 +31,25 @@ internal sealed class DeckStore : IDisposable
         }
     }
 
+    /// <summary>Keys whose values are sealed with DPAPI (this Windows user only) when saved: hidden chats' messages.</summary>
+    public Func<string, bool>? Sealed { get; set; }
+    private const string SealMark = "dpapi:";
+
     public T Load<T>(string key, T fallback)
     {
         var result = Run("SELECT value FROM state WHERE key = ?1", key);
-        return result is null ? fallback : JsonSerializer.Deserialize<T>(result) ?? fallback;
+        if (result is null) return fallback;
+        // Sealed values unseal whether or not the key is still sealed; a failure throws rather than read as empty (a save would erase it).
+        if (result.StartsWith("\"" + SealMark, StringComparison.Ordinal)) result = Vault.Unprotect(JsonSerializer.Deserialize<string>(result)![SealMark.Length..]);
+        return JsonSerializer.Deserialize<T>(result) ?? fallback;
     }
 
-    public void Save<T>(string key, T value) =>
-        Run("INSERT INTO state (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            key, JsonSerializer.Serialize(value));
+    public void Save<T>(string key, T value)
+    {
+        var json = JsonSerializer.Serialize(value);
+        if (Sealed?.Invoke(key) == true) json = JsonSerializer.Serialize(SealMark + Vault.Protect(json));
+        Run("INSERT INTO state (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, json);
+    }
 
     /// <summary>Removes every saved value for one chat or agent (keys ending in ":id", such as entries:id).</summary>
     public void DeleteFor(string id) => Run("DELETE FROM state WHERE key LIKE ?1", "%:" + id);

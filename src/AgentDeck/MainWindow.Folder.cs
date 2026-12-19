@@ -12,16 +12,29 @@ public partial class MainWindow
 
     internal bool ChooseFolder()
     {
-        if (project is null || activeRun is not null) return false;
+        if (project is null) return false;
+        if (activeRun is not null) { ComposerStatus.Text = "Stop or finish the running task, then choose a folder."; return false; }
         var picker = new OpenFolderDialog { Title = "Choose the folder this chat works in", InitialDirectory = project.Root };
         if (picker.ShowDialog(this) != true) return false;
+        SetChatFolder(picker.FolderName);
+        return true;
+    }
+
+    /// <summary>Points this chat at a folder and updates the chip at once. It never goes through the list's selection, which a
+    /// grouped or filtered sidebar could drop, so the old folder stayed. A new folder's GitHub checkout connects by itself.</summary>
+    internal void SetChatFolder(string root)
+    {
+        if (project is null) return;
         var current = projects.First(p => p.Id == project.Id);
-        var next = current with { Root = picker.FolderName, Repository = current.Root == picker.FolderName ? current.Repository : null };
+        var next = current with { Root = root, Repository = current.Root == root ? current.Repository : null };
         projects[projects.IndexOf(current)] = next;
         store.Save("projects", projects);
+        project = next;
         ProjectsList.Items.Refresh();
-        ProjectsList.SelectedItem = next;
-        return true;
+        KeepProjectSelected();
+        ProjectDetail.Text = $"{next.Profile}  ·  {next.Root}";
+        RefreshChips(); RefreshOverview();
+        if (next.Repository is null) _ = ConnectChatGitAsync(CancellationToken.None);
     }
 
     private void PickFolder(object sender, RoutedEventArgs e) => ChooseFolder();
@@ -43,7 +56,8 @@ public partial class MainWindow
         void Choice(string label, Action picked)
         {
             var button = new Button { Content = label, Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
-            button.Click += (_, _) => { picked(); dialog.Close(); };
+            // A choice can be refused (a task is running in this chat): say why instead of crashing the dialog.
+            button.Click += (_, _) => { try { picked(); } catch (InvalidOperationException ex) { ComposerStatus.Text = ex.Message; } dialog.Close(); };
             body.Children.Add(button);
         }
         foreach (var link in links) Choice(link.Repo, () => LinkChatRepository(link));

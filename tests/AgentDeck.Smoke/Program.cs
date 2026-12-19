@@ -78,6 +78,12 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--build-info")) { BuildInfoChecks.Run(); return 0; }
         if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
         if (args.Contains("--memory")) { await MemoryChecks.RunAsync(); return 0; }
+        if (args.Contains("--documents")) { await DocumentChecks.RunAsync(); return 0; }
+        if (args.Contains("--grok")) { GrokToolChecks.Run(); return 0; }
+        if (args.Contains("--video")) { await VideoChecks.RunAsync(); return 0; }
+        if (args.Contains("--seo")) { await SeoHarvestChecks.RunAsync(); return 0; }
+        if (args.Contains("--dark")) { await GoingDarkChecks.RunAsync(); return 0; }
+        if (args.Contains("--venice")) { await VeniceChecks.RunAsync(); return 0; }
         if (args.Contains("--runtime")) { RuntimePlanChecks.Run(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
         if (args.Contains("--attest")) { AttestationChecks.Run(); return 0; }
@@ -132,6 +138,7 @@ static async Task<int> RunAsync(string[] args)
         await JevChecks.RunAsync();
         await GovernorChecks.RunAsync();
         await MemoryChecks.RunAsync();
+        await DocumentChecks.RunAsync();
         CapabilityChecks.Run();
         RoutingIntentChecks.Run();
         await DelegationChecks.RunAsync();

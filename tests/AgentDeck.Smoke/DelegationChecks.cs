@@ -30,8 +30,8 @@ internal static class DelegationChecks
             "Runs in a local-only chat mark their child agents, and escalation picks its senior from Effective settings");
         Check(Source("MainWindow.Objective.cs").Contains("var snapshot = Effective();"), "Orchestrate picks providers from Effective settings, so local-only keeps Codex and Claude out");
         Check(Source("MainWindow.Agents.cs").Contains("if (LocalOnly && IsCloudPick(agent.Thinker))"), "Saved agents and Swarm members on a cloud model are refused in a local-only chat");
-        Check(Source("MainWindow.Llm.cs").Contains(".Where(m => !LocalOnly || m.Source == \"local\")") && Source("MainWindow.Cloud.cs").Contains("LocalOnly || !store.Load(\"compute-fit-check\""),
-            "Local-only leaves out other computers and rented GPUs, and never moves a big model off this PC");
+        Check(Source("MainWindow.Llm.cs").Contains(".Where(m => !LocalOnly || m.Source == \"local\" || DarkRental)") && Source("MainWindow.Cloud.cs").Contains("LocalOnly || !store.Load(\"compute-fit-check\""),
+            "Local-only leaves out other computers and rented GPUs (Going Dark lets rentals and Venice in only when allowed), and never moves a big model off this PC");
         var ollama = new HermesOptions(On: true, Model: "qwen3.5:9b", BaseUrl: "http://127.0.0.1:11434/v1");
         var listeners = RuntimeAttestation.ListenersOn;
         RuntimeAttestation.ListenersOn = port => port == 11434 ? [new(77, "ollama")] : []; // scripted: Ollama holds its port (ScopeChecks covers the real lookup)

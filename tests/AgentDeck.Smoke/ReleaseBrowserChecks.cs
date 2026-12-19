@@ -337,7 +337,8 @@ internal static class ReleaseBrowserChecks
                         var frame = System.Windows.Media.Imaging.BitmapFrame.Create(stream, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
                         var pixels = new System.Windows.Media.Imaging.FormatConvertedBitmap(frame, System.Windows.Media.PixelFormats.Bgra32, null, 0);
                         var row = new byte[pixels.PixelWidth * pixels.PixelHeight * 4]; pixels.CopyPixels(row, pixels.PixelWidth * 4, 0);
-                        var green = Enumerable.Range(0, row.Length / 4).Where(i => row[i * 4 + 1] is > 150 and < 190 && row[i * 4] < 20 && row[i * 4 + 2] < 20).Select(i => (X: i % pixels.PixelWidth, Y: i / pixels.PixelWidth)).ToArray();
+                        // Clearly green, not exactly #0a0: a display colour profile renders it as about (73,166,31).
+                        var green = Enumerable.Range(0, row.Length / 4).Where(i => row[i * 4 + 1] is > 140 and < 200 && row[i * 4 + 1] - row[i * 4] > 60 && row[i * 4 + 1] - row[i * 4 + 2] > 60).Select(i => (X: i % pixels.PixelWidth, Y: i / pixels.PixelWidth)).ToArray();
                         if (green.Length > 0) next = ("browser_click", new() { ["x"] = green.Average(p => p.X), ["y"] = green.Average(p => p.Y) });
                     }
                 }
@@ -364,6 +365,9 @@ internal static class ReleaseBrowserChecks
         var downloads = Path.Combine(folder, "downloads");
         using var site = new ReleaseFixture();
         MainWindow.TestDownloads = downloads;
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        // Per-run cap; AGENTDECK_BENCH_MINUTES shortens it to reproduce timeouts quickly.
+        var cap = TimeSpan.FromMinutes(double.TryParse(Environment.GetEnvironmentVariable("AGENTDECK_BENCH_MINUTES"), System.Globalization.CultureInfo.InvariantCulture, out var m) && m > 0 ? m : 8);
         try
         {
             TestWindow.Run(folder, async (window, store) =>
@@ -375,7 +379,7 @@ internal static class ReleaseBrowserChecks
                 using var session = Session(window, ask, after: async (tool, result) => { log.Add($"{tool} {(asked.Length > 200 ? asked[..200] + "…" : asked)} => {(result.Length > 160 ? result[..160] + "…" : result).ReplaceLineEndings(" | ")}"); await redraw(tool, result); }, calling: args => asked = args);
                 WorkspaceSession.Current.Value = session;
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+                using var limit = new CancellationTokenSource(cap);
                 string end; AgentResult? result = null;
                 try { result = await Task.Run(async () => { WorkspaceSession.Current.Value = session; return await LocalWorkspace.RunAsync(found, ask, [], _ => { }, limit.Token); }); end = "answered: " + result.Text[..Math.Min(300, result.Text.Length)].ReplaceLineEndings(" "); }
                 catch (Exception ex) { end = $"stopped ({RouteFailure.Classify(ex)}): {ex.Message}"; }
@@ -389,7 +393,14 @@ internal static class ReleaseBrowserChecks
                     right ? "right" : session.Downloads.Length > 0 ? "wrong" : "none", clock.Elapsed.TotalSeconds, session.Calls, session.SuccessfulCalls,
                     result?.InputTokens, result?.OutputTokens, session.Downloads.FirstOrDefault()?.Sha256, site.Count("/blob/7f3a"), site.Count("/blob/dead") + site.Count("/blob/arm"),
                     log.FirstOrDefault(l => l.Contains("=> Error") || l.Contains("=> No file yet")), end);
-            }, Quiet, show: true, limit: TimeSpan.FromMinutes(9));
+            }, Quiet, show: true, limit: cap + TimeSpan.FromMinutes(1));
+        }
+        catch (InvalidOperationException ex) when (ex.InnerException is TimeoutException && outcome is null)
+        {
+            // The run did not stop within a minute of its own cancel: a failed repeat, recorded, not a crash of the whole benchmark.
+            Console.WriteLine($"LIVE RESULT: HUNG · {started.Elapsed.TotalSeconds:0} s · did not stop after its cancel");
+            outcome = new LiveBench.Case("release-download", found.Name, LiveBench.Runtime(found), LiveBench.Quant(found), found.Bytes, found.ContextTokens,
+                "hung", started.Elapsed.TotalSeconds, 0, 0, null, null, null, site.Count("/blob/7f3a"), site.Count("/blob/dead") + site.Count("/blob/arm"), null, "hung: did not stop after cancel");
         }
         finally { MainWindow.TestDownloads = null; }
         return outcome;

@@ -39,6 +39,7 @@ public partial class MainWindow
         var chat = live[owner.Id] = new LiveChat(stop, chatEntries, locked);
         RunChat.Value = owner.Id;
         DelegationChain.LocalOnlyRun.Value = IsLocalOnly(owner.Id); // child agents and their MCP calls stay local
+        DelegationChain.RentalsAllowed.Value = DarkRental; // Going Dark with rentals allowed: rented GPUs and Venice pass the dispatch check
         SetBusy(true);
         return chat;
     }
@@ -46,6 +47,7 @@ public partial class MainWindow
     private void EndRun(string id)
     {
         live.Remove(id);
+        connectorCloud.TryRemove(id, out _);
         if (project?.Id == id) SetBusy(false);
         else SetBusy(activeRun is not null);
     }
@@ -267,6 +269,14 @@ public partial class MainWindow
         var ask = answerPrompt is null ? prompt : AnswerAsk(entries.LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text, prompt);
         if (!AskForFolder(ask)) return;
         project = this.project ?? project; // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
+        // Like Grok and Jarvis: small talk is answered at once with no model, and every task gets a line the moment you send it.
+        if (answerPrompt is null && !routineRunning && draft.Count == 0 && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName) is { } quick)
+        {
+            AddEntry(new Entry("You", typed, [])); AddEntry(new Entry("AgentDeck", quick, []));
+            Prompt.Clear();
+            return;
+        }
+        ComposerStatus.Text = QuickReplies.Ack(prompt);
         Attachment[] sent = answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(ask, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
@@ -274,9 +284,21 @@ public partial class MainWindow
         routeTrace = new RouteTrace(prompt);
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
-        if (uncensoredChats.Contains(project.Id) && !ModelCatalog.Minor().IsMatch(prompt)) needs = needs with { Explicit = true };
+        // Going Dark routes every chat to the uncensored local model; the minors stop above and below is never relaxed.
+        // Going Dark: uncensored local models first for everything; another local model only when no uncensored one can do the task (an explicit
+        // prompt or an uncensored chat never falls back). Effective() and EffectiveRoster() keep it on this PC. A cloud pick is the person's choice.
+        // Going Dark: connected apps (Gmail, Slack, ...) and Gods Eye run only in Claude or Codex, so this one message goes to them; the chat stays local.
+        connectorCloud.TryRemove(project.Id, out _);
+        if (settings.GoingDark && !darkCloudPick && (needs.Connector || needs.Globe) && !ChatLocalOnly(project.Id))
+        {
+            connectorCloud[project.Id] = true;
+            routeTrace.Ok("Going Dark: connected apps need Claude or Codex, so this one message goes to the cloud");
+            ComposerStatus.Text = "Going Dark: connected apps need Claude or Codex, so this one message goes to the cloud. Everything else stays local.";
+        }
+        if (GoingDark.Uncensored(settings with { GoingDark = settings.GoingDark && !darkCloudPick && !connectorCloud.ContainsKey(project.Id) }, uncensoredChats.Contains(project.Id), prompt))
+            needs = needs with { Explicit = true, PreferUncensored = !uncensoredChats.Contains(project.Id) && !ModelCatalog.Explicit().IsMatch(prompt) };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
-        if (!routineRunning && answerPrompt is null && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
+        if (!routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
         if (needs.Routines && !needs.Edits) mode = "Ask"; // One scheduler operation, including when a multi-agent mode was selected.
         var orchestrate = mode == "Orchestrate";
@@ -311,6 +333,9 @@ public partial class MainWindow
         var alone = TaskNeeds.Analyze(ask, null, images.Length > 0);
         var change = agent is null && answerPrompt is null && images.Length == 0 && !(alone with { ImageGeneration = false }).Tools && !alone.Edits && !alone.CodeRun && !ComfyUi.Asks(ask) ? ComfyUi.FollowUp(ask, entries) : null;
         if (change is not null) needs = alone with { ImageGeneration = true, Tier = Tier.Standard };
+        // Spoken to Jarvis: the screen tools come with every command, as Ultron's own desktop control does, not only when the wording names the screen. Pictures still go straight to the provider.
+        var spokenDesktop = jarvisWorking && speaker != "Ultron" && settings.ComputerUse != "never" && !needs.Desktop && !needs.ImageGeneration;
+        if (spokenDesktop) needs = needs with { Desktop = true };
         var hermesOptions = HermesSettings;
         // uv moved or removed the Python Hermes's environment was built on: rebuild it once (the pinned source and settings stay) instead of failing every run.
         if (hermesOptions.On && File.Exists(hermesOptions.Python) && !HermesClient.BaseInterpreter(hermesOptions.Python))
@@ -357,6 +382,7 @@ public partial class MainWindow
                 }
                 context += "\n\n" + (speaker == "Ultron" ? UltronBrief : JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null));
             }
+            if (GoingDark.BrowserTor(settings)) context += "\n\n" + GoingDark.OnionBrief;
             if (settings.AutoSkills && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
             {
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
@@ -423,6 +449,13 @@ public partial class MainWindow
                     }
                     // Capability routing selects an eligible worker directly; no automatic text-only handoff.
                 }
+                else
+                {
+                    // Not in a Smart mode: still size the model to the task (or to the chosen effort) instead of every chat starting on the largest one.
+                    var (tier, _, mechanical) = Smart.Heuristic(prompt);
+                    var size = Smart.Decide(settings, tier, "rules", mechanical, stageFloor: false);
+                    ClaudeClient.Model.Value ??= size.ClaudeModel; CodexClient.Model.Value ??= size.CodexModel; CodexClient.Effort.Value ??= size.CodexEffort;
+                }
                 Smart.Current.Value = plan;
                 try { route = Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now); }
                 // Ultron can be the only ready agent (say, GPT on a plan that also holds credits): let it take what it leads on below.
@@ -464,10 +497,11 @@ public partial class MainWindow
                     if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
                     route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + (agent.Thinker == "Hermes" ? "" : " · xAI API, billed to your xAI key") + " · task-scoped AgentDeck tools";
                 }
-                else if (agent?.Thinker == "Grok Build" && !strict && CapabilityRouter.ReadOnlyTask(needs))
+                else if (agent?.Thinker == "Grok Build" && !strict && (CapabilityRouter.ReadOnlyTask(needs) || CapabilityRouter.GrokCanTool(settings, needs)))
                 {
                     if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
-                    route = (Agent.Grok, null); routeLine = "Grok Build · your Grok subscription, read-only";
+                    route = (Agent.Grok, null);
+                    routeLine = CapabilityRouter.ReadOnlyTask(needs) ? "Grok Build · your Grok subscription, read-only" : "Grok Build · your Grok subscription · AgentDeck tools, approvals in this window";
                 }
                 // Both Grok choices are a named model: say what they cannot do instead of sending the task to another one.
                 else if (agent is not null && (agent.Thinker == "Grok Build" || agent.Thinker.StartsWith("Grok · ")))
@@ -798,7 +832,8 @@ public partial class MainWindow
                     // A task meant to change something is verified only by a successful call to a tool that is not read-only.
                     // Files are checked again here: a receipt whose file was deleted or changed since does not count, and every expected file needs its own.
                     var missing = completed && needs.Download ? session.MissingArtifacts : Array.Empty<ArtifactExpectation>();
-                    var verified = completed && (needs.Download ? session.Downloads.Length > 0 && missing.Length == 0 : needs.Tools && (WorkspaceSession.ChangesState(needs) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
+                    var judged = spokenDesktop && session.SuccessfulActions == 0 ? needs with { Desktop = false } : needs; // screen tools Jarvis offered but never used do not make a plain answer unverified
+                    var verified = completed && (judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
                     RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, completed, verified, failure, runClock.Elapsed.TotalSeconds, spent);
                     if (completed && needs is { Download: true, ExecutionRequired: true } && missing.Length > 0)
@@ -809,7 +844,7 @@ public partial class MainWindow
                         routeTrace.Fail("Not verified: " + which);
                         AddEntry(new Entry("AgentDeck", $"Heads up: AgentDeck did not verify {which} in this run. If the answer above says a file was saved, check the folder before relying on it.", []));
                     }
-                    else if (completed) routeTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : needs.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
+                    else if (completed) routeTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : judged.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
                     routeTrace.Finish(!completed ? "NOT COMPLETED" : verified ? "COMPLETED and verified" : "COMPLETED, unverified", spent);
                 }
                 else routeTrace.Finish(status.ToUpperInvariant());
@@ -1088,7 +1123,8 @@ public partial class MainWindow
         if (agent is not (Agent.Ollama or Agent.Ultron) || prompt.Trim().Length > 120 && !answer) return context;
         // The question card stays for ordinary messages: it is how any agent asks the user. Given an answer, a small model just asked the
         // same question again (Trevor picked Red, Yellow, Blue and got the color card back each time), so answer turns go without it.
-        foreach (var line in answer ? new[] { ContextLead, AdminFormat, TasksFormat, CardInstructions, VisualInstructions, DeckToolsHint, QuestionFormat } : [ContextLead, AdminFormat, TasksFormat, CardInstructions, VisualInstructions, DeckToolsHint])
+        // The tool hint stays: it is what tells a small model it can browse, so "look online for a song" searches instead of guessing.
+        foreach (var line in answer ? new[] { ContextLead, AdminFormat, TasksFormat, CardInstructions, VisualInstructions, QuestionFormat } : [ContextLead, AdminFormat, TasksFormat, CardInstructions, VisualInstructions])
             context = context.Replace(line + Environment.NewLine, "").Replace(line + "\n", "");
         // Earlier replies in the chat that used those formats would be copied again, so they go too.
         return System.Text.RegularExpressions.Regex.Replace(context, answer ? @"```(tasks|powershell-admin|card|question)[^\n]*\n[\s\S]*?```\s*" : @"```(tasks|powershell-admin|card)[^\n]*\n[\s\S]*?```\s*", "");

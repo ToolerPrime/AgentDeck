@@ -170,6 +170,7 @@ public partial class MainWindow
     {
         if (!await EnsureSignedInAsync()) return;
         var chat = Current(projectId);
+        if (chat.Hidden) { ComposerStatus.Text = "Hidden chats are never shared. Unhide it first."; return; }
         if (IsCloud(chat.Team)) { ComposerStatus.Text = chat.Name + " is already shared. Others find it in Settings > Account > Browse."; return; }
         try
         {
@@ -456,20 +457,23 @@ public partial class MainWindow
     {
         status($"Starting {offer.Gpu} on {offer.Provider}…");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(45));
-        var id = await GpuRental.LaunchAsync(offer, apiKey, timeout.Token);
+        var token = ComputeHost.NewKey(); // the machine answers only requests that carry this (Vast.ai's proxy checks it)
+        var id = await GpuRental.LaunchAsync(offer, apiKey, token, timeout.Token);
         var rental = new RentedGpu(offer.Provider, id, "r" + new string(id.Where(char.IsLetterOrDigit).ToArray()), offer.Gpu, offer.PerHour, DateTimeOffset.Now);
         store.Save("gpu-rentals", Rentals().Append(rental).ToList()); // saved first, so Stop works even if this window closes
-        string? url = null;
-        for (var tries = 0; url is null; tries++)
+        (string Url, string Pin)? address = null;
+        for (var tries = 0; address is null; tries++)
         {
             if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes. Stop it in Settings > Account so billing ends.");
             status($"Waiting for the machine to boot ({tries * 10}s)…");
             await Task.Delay(TimeSpan.FromSeconds(10), timeout.Token);
-            url = await GpuRental.AddressAsync(rental, apiKey, timeout.Token);
+            address = await GpuRental.AddressAsync(rental, apiKey, token, timeout.Token);
         }
-        if (model is { Length: > 0 }) await GpuRental.PullAsync(url, model, status, timeout.Token);
+        var (url, pin) = address.Value;
+        var node = new ComputeNode(rental.NodeId, $"{offer.Gpu} (rented, {offer.Provider})", url, Connectors.Protect(token), true, "ollama", offer.VramGb, pin);
+        if (model is { Length: > 0 }) await GpuRental.PullAsync(node, model, status, timeout.Token);
         store.Save("gpu-rentals", Rentals().Select(r => r.Id == rental.Id ? r with { Url = url } : r).ToList());
-        computeNodes.Add(new ComputeNode(rental.NodeId, $"{offer.Gpu} (rented, {offer.Provider})", url, Connectors.Protect("rented"), true, "ollama", offer.VramGb));
+        computeNodes.Add(node);
         store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
         Notify(NotifyEvent.Notification, $"{offer.Gpu} is ready{(model is null ? "" : " with " + model)}. Send your message again to use it.");
     }

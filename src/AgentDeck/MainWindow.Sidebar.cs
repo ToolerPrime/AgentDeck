@@ -144,9 +144,10 @@ public partial class MainWindow
     private bool keepingSelection;
     internal void KeepProjectSelected()
     {
-        if (project is null || ProjectsList.SelectedItem is Project { } shown && shown.Id == project.Id) return;
+        var record = project is null ? null : projects.FirstOrDefault(p => p.Id == project.Id);
+        if (record is null || ProjectsList.SelectedItem is Project { } shown && shown == record) return; // an older copy of the same chat is re-selected too
         keepingSelection = true;
-        try { ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == project.Id); }
+        try { ProjectsList.SelectedItem = record; }
         finally { keepingSelection = false; }
     }
 
@@ -220,6 +221,19 @@ public partial class MainWindow
         RefreshSidebar();
     }
 
+    // A hidden chat's messages are sealed with DPAPI on disk (DeckStore.Sealed) and it never reaches capture, sharing or team sync.
+    internal void HideProject(string id, bool hidden)
+    {
+        var current = Current(id);
+        var next = current with { Hidden = hidden };
+        projects[projects.IndexOf(current)] = next;
+        store.Save("projects", projects);
+        if (project?.Id == id) project = next;
+        store.Save($"entries:{id}", id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{id}", [])); // re-seal (or unseal) now, not at the next turn
+        if (hidden && !settings.GoingDark && project?.Id == id) LeaveProject(id);
+        RefreshSidebar();
+    }
+
     internal void DeleteProject(string id)
     {
         var doomed = Current(id);
@@ -245,7 +259,7 @@ public partial class MainWindow
         var q = SidebarSearch.Text.Trim();
         var view = CollectionViewSource.GetDefaultView(ProjectsList.ItemsSource);
         if (view.GroupDescriptions.Count == 0) view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Project.Section)));
-        view.Filter = x => x is Project p && (showArchived || !p.Archived)
+        view.Filter = x => x is Project p && GoingDark.Shows(p, settings) && (showArchived || !p.Archived)
             && (q.Length > 0 || !SidebarState.Sessions.Contains(p.Id) || !SidebarState.Collapsed.Contains(p.Parent!)) && (q.Length == 0
             || (q.StartsWith('#') ? (p.Tags ?? []).Any(t => t.StartsWith(q[1..], StringComparison.OrdinalIgnoreCase))
                 : p.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || p.Preview.Contains(q, StringComparison.OrdinalIgnoreCase) || p.AgentList.Contains(q, StringComparison.OrdinalIgnoreCase) || p.TagLine.Contains(q, StringComparison.OrdinalIgnoreCase)));
@@ -297,9 +311,12 @@ public partial class MainWindow
         menu.Items.Add(DeviceMenu(selected.Id));
         var archive = new MenuItem { Header = selected.Archived ? "Restore chat" : "Archive chat" };
         archive.Click += (_, _) => ArchiveProject(selected.Id, !selected.Archived);
+        var hide = new MenuItem { Header = selected.Hidden ? "Unhide chat" : "Hide chat (shows only in Going Dark, stored encrypted)" };
+        hide.Click += (_, _) => HideProject(selected.Id, !selected.Hidden);
         var delete = new MenuItem { Header = "Delete chat…", Foreground = DangerBrush };
         delete.Click += (_, _) => DeleteProject(selected.Id);
         menu.Items.Add(new Separator());
+        menu.Items.Add(hide);
         menu.Items.Add(archive);
         menu.Items.Add(delete);
         ProjectsList.ContextMenu = menu;

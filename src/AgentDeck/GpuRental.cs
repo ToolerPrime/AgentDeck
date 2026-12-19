@@ -13,11 +13,13 @@ internal sealed record GpuOffer(string Provider, string Id, string Gpu, double V
 internal sealed record RentedGpu(string Provider, string Id, string NodeId, string Gpu, double PerHour, DateTimeOffset Started, string Url = "");
 
 // Rent a GPU machine that runs Ollama, with the user's own RunPod or Vast.ai key. Billing runs until Stop; AgentDeck never holds money.
-// ponytail: the pod runs stock Ollama without its own auth. RunPod's proxy URL is HTTPS with an unguessable pod id; Vast.ai is plain HTTP
-// to a public port, which the offer note says. A per-pod auth proxy is the upgrade if that matters.
+// RunPod: stock Ollama behind RunPod's HTTPS proxy with an unguessable pod id. Vast.ai: Vast's own Ollama image, whose Caddy proxy requires
+// a per-rental bearer token and serves HTTPS with a self-signed certificate; AgentDeck pins that certificate on first contact.
 internal static class GpuRental
 {
     public const string Image = "ollama/ollama";
+    // Vast.ai maintains this image (Ollama + Caddy auth proxy). Pinned to a tag so a Vast change cannot silently drop the auth layer.
+    public const string VastImage = "vastai/openwebui:v0.14.0";
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
 
     private static async Task<JsonNode?> Send(HttpMethod method, string url, string key, object? body, CancellationToken ct)
@@ -48,15 +50,15 @@ internal static class GpuRental
         }
         var offers = await Send(HttpMethod.Post, "https://console.vast.ai/api/v0/bundles/", key, new Dictionary<string, object>
         {
-            ["verified"] = new { eq = true }, ["rentable"] = new { eq = true }, ["num_gpus"] = new { eq = 1 }, ["direct_port_count"] = new { gte = 1 },
+            ["verified"] = new { eq = true }, ["rentable"] = new { eq = true }, ["num_gpus"] = new { eq = 1 }, ["direct_port_count"] = new { gte = 1 }, ["cuda_max_good"] = new { gte = 12.4 },
             ["gpu_ram"] = new { gte = minVramGb * 1000 }, ["order"] = new[] { new[] { "dph_total", "asc" } }, ["type"] = "on-demand", ["limit"] = 30
         }, ct);
         return (offers?["offers"] as JsonArray ?? new JsonArray()).Where(o => o is not null).Select(o => new GpuOffer("Vast.ai", o!["id"]!.ToString(), o["gpu_name"]?.ToString() ?? "GPU",
-            (o["gpu_ram"]?.GetValue<double>() ?? 0) / 1024, o["dph_total"]?.GetValue<double>() ?? 0, (o["geolocation"]?.ToString() ?? "") + " · HTTP only, prompts not encrypted")).ToArray();
+            (o["gpu_ram"]?.GetValue<double>() ?? 0) / 1024, o["dph_total"]?.GetValue<double>() ?? 0, (o["geolocation"]?.ToString() ?? "") + " · HTTPS + password")).ToArray();
     }
 
-    /// <summary>Starts the machine and returns its id. Billing starts now.</summary>
-    public static async Task<string> LaunchAsync(GpuOffer offer, string key, CancellationToken ct)
+    /// <summary>Starts the machine and returns its id. Billing starts now. Vast.ai machines only answer requests that carry <paramref name="token"/>.</summary>
+    public static async Task<string> LaunchAsync(GpuOffer offer, string key, string token, CancellationToken ct)
     {
         if (offer.Provider == "RunPod")
         {
@@ -65,35 +67,54 @@ internal static class GpuRental
             return data?["data"]?["podFindAndDeployOnDemand"]?["id"]?.ToString() ?? throw new InvalidOperationException("RunPod has no machine of that type free right now. Pick another.");
         }
         var made = await Send(HttpMethod.Put, $"https://console.vast.ai/api/v0/asks/{Uri.EscapeDataString(offer.Id)}/", key,
-            new { image = Image, disk = 80, runtype = "args", env = new Dictionary<string, string> { ["-p 11434:11434"] = "1", ["OLLAMA_HOST"] = "0.0.0.0" } }, ct);
+            new { image = VastImage, disk = 80, runtype = "args", env = VastEnv(token) }, ct);
         return made?["new_contract"]?.ToString() ?? throw new InvalidOperationException("Vast.ai did not start the machine. Pick another offer.");
     }
 
-    /// <summary>The machine's Ollama address once it answers, or null while it is still starting.</summary>
-    public static async Task<string?> AddressAsync(RentedGpu rental, string key, CancellationToken ct)
+    // Only the Ollama API port is published, and Caddy guards it: no Open WebUI, Jupyter or portal port reaches the internet.
+    internal static Dictionary<string, string> VastEnv(string token) => new()
     {
-        string? url = rental.Provider == "RunPod" ? $"https://{rental.Id}-11434.proxy.runpod.net/" : null;
-        if (url is null)
+        ["-p 11434:11434"] = "1", ["OPEN_BUTTON_TOKEN"] = token, ["OPEN_BUTTON_PORT"] = "11434", ["ENABLE_AUTH"] = "true", ["ENABLE_HTTPS"] = "true",
+        ["PORTAL_CONFIG"] = "localhost:11434:21434:/:Ollama API", ["OLLAMA_MODELS"] = "/workspace/ollama/models"
+    };
+
+    /// <summary>The machine's Ollama address and pinned certificate once it answers, or null while it is still starting.</summary>
+    public static async Task<(string Url, string Pin)?> AddressAsync(RentedGpu rental, string key, string token, CancellationToken ct)
+    {
+        if (rental.Provider == "RunPod")
         {
-            var info = (await Send(HttpMethod.Get, $"https://console.vast.ai/api/v0/instances/{Uri.EscapeDataString(rental.Id)}/", key, null, ct))?["instances"];
-            if (info?["actual_status"]?.ToString() is "exited" or "offline" or "unknown") throw new InvalidOperationException("The Vast.ai machine stopped while starting. Stop it and pick another offer.");
-            if (info?["actual_status"]?.ToString() != "running" || info["public_ipaddr"]?.ToString() is not { Length: > 0 } ip || info["ports"]?["11434/tcp"]?[0]?["HostPort"]?.ToString() is not { Length: > 0 } port) return null;
-            url = $"http://{ip.Trim()}:{port}/";
+            var runpod = $"https://{rental.Id}-11434.proxy.runpod.net/";
+            return await AnswersAsync(new ComputeNode(rental.NodeId, rental.Gpu, runpod, Connectors.Protect(token), true, "ollama"), ct) ? (runpod, "") : null;
         }
+        var info = (await Send(HttpMethod.Get, $"https://console.vast.ai/api/v0/instances/{Uri.EscapeDataString(rental.Id)}/", key, null, ct))?["instances"];
+        if (info?["actual_status"]?.ToString() is "exited" or "offline" or "unknown") throw new InvalidOperationException("The Vast.ai machine stopped while starting. Stop it and pick another offer.");
+        if (info?["actual_status"]?.ToString() != "running" || info["public_ipaddr"]?.ToString() is not { Length: > 0 } ip || info["ports"]?["11434/tcp"]?[0]?["HostPort"]?.ToString() is not { Length: > 0 } port) return null;
+        var url = $"https://{ip.Trim()}:{port}/";
+        // First contact: accept the self-signed certificate, remember it, then require the same one for the life of the rental.
+        var pin = await ComputeDevices.FirstCertificateAsync(new Uri(url), ct);
+        if (pin is null) return null;
+        ComputeDevices.PinCertificate(new Uri(url).Host, pin);
+        return await AnswersAsync(new ComputeNode(rental.NodeId, rental.Gpu, url, Connectors.Protect(token), true, "ollama", Pin: pin), ct) ? (url, pin) : null;
+    }
+
+    private static async Task<bool> AnswersAsync(ComputeNode node, CancellationToken ct)
+    {
         try
         {
+            using var client = ComputeDevices.Client(node);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(8));
-            using var response = await Http.GetAsync(url + "api/tags", timeout.Token);
-            return response.IsSuccessStatusCode ? url : null;
+            using var response = await client.GetAsync("api/tags", timeout.Token);
+            return response.IsSuccessStatusCode;
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested) { return null; }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested) { return false; }
     }
 
     // Streams progress so proxies with request timeouts (RunPod's is about 100 seconds) keep the connection open on big downloads.
-    public static async Task PullAsync(string url, string model, Action<string> progress, CancellationToken ct)
+    public static async Task PullAsync(ComputeNode node, string model, Action<string> progress, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, url + "api/pull") { Content = JsonContent.Create(new { model, stream = true }) };
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var client = ComputeDevices.Client(node);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/pull") { Content = JsonContent.Create(new { model, stream = true }) };
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
         using var reader = new System.IO.StreamReader(await response.Content.ReadAsStreamAsync(ct));
         while (await reader.ReadLineAsync(ct) is { } line)

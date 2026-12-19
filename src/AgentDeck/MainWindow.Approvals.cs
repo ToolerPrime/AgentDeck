@@ -82,7 +82,7 @@ public partial class MainWindow
         var agent = agentOverride ?? agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId);
         var mode = Approvals.Of(agent);
         if (mode == Approvals.ReadOnly) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
-        if (!wouldAsk || mode == Approvals.RunEverything) return (true, "");
+        if (!wouldAsk || mode == Approvals.RunEverything || settings.BypassPermissions) return (true, "");
         var key = Approvals.AlwaysKey(title, detail);
         if (agent?.AllowRules?.Contains(key) == true || session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key)) return (true, "");
         string? note = null;

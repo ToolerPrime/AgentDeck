@@ -61,10 +61,36 @@ internal sealed record CliAgent(string Label, string Command, string Install, st
         : "if (-not (Get-Command grok -ErrorAction SilentlyContinue)) { irm https://x.ai/cli/unified/install.ps1 | iex; $env:Path += ';' + (Join-Path $HOME '.grok\\bin') }; " +
           "Write-Host 'Sign in with your SuperGrok, X Premium or Cursor account.' -ForegroundColor Cyan; grok login";
 
-    public async Task<AgentResult> RunAsync(string workspace, string prompt, Action<string> delta, CancellationToken ct)
+    /// <summary>Settings, Let Grok Build use AgentDeck's tools. Off: Grok stays read-only in plan mode.</summary>
+    public static bool GrokTools { get; set; }
+
+    public Task<AgentResult> RunAsync(string workspace, string prompt, Action<string> delta, CancellationToken ct) => RunCoreAsync(workspace, Args, prompt, delta, ct);
+
+    // Grok Build with AgentDeck's tools: a throwaway folder holds a project .mcp.json (AgentDeck's own MCP server, the same named-pipe
+    // proxy Claude Code gets) and a .grok/config.toml that denies Grok's built-in shell, edit and read tools and allows only AgentDeck's.
+    // Every call still lands in WorkspaceSession.CallAsync, so the approval cards in the window are the real gate. ~/.grok is never touched.
+    public async Task<AgentResult> RunToolsAsync(string prompt, Action<string> delta, CancellationToken ct)
+    {
+        var runDir = Path.Combine(Path.GetTempPath(), $"agentdeck-grok-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(runDir, ".grok"));
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(runDir, ".mcp.json"), BrowserTool.GrokConfig, ct);
+            await File.WriteAllTextAsync(Path.Combine(runDir, ".grok", "config.toml"), GrokPermissions(BrowserTool.AttachChrome, BrowserTool.Globe is not null), ct);
+            // ponytail: flags from xAI's CLI reference (--cwd, --max-turns); text output, since the streaming-json event schema was not captured live.
+            return await RunCoreAsync(runDir, ["-p", "--cwd", runDir, "--max-turns", "40"], prompt, delta, ct);
+        }
+        finally { try { Directory.Delete(runDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    }
+
+    internal static string GrokPermissions(bool chrome, bool globe) =>
+        "[permission]\ndeny = [\"Bash(*)\", \"Edit(**)\", \"Write(**)\", \"Read(**)\", \"Grep(**)\", \"WebFetch(*)\"]\nallow = [\"MCPTool(" + DeckTools.Server + "__*)\""
+        + (chrome ? ", \"MCPTool(" + BrowserTool.Server + "__*)\"" : "") + (globe ? ", \"MCPTool(gods-eye__*)\"" : "") + "]\n";
+
+    private async Task<AgentResult> RunCoreAsync(string workspace, string[] args, string prompt, Action<string> delta, CancellationToken ct)
     {
         if (ToolPath.Find(Command) is null) throw new InvalidOperationException($"{Label} is not installed. {Install}");
-        using var cli = new ProviderProcess(Command, workspace, Args);
+        using var cli = new ProviderProcess(Command, workspace, args);
         await cli.WriteAndCloseAsync(prompt, ct);
         var text = new StringBuilder();
         while (await cli.ReadLineAsync(ct) is string line)

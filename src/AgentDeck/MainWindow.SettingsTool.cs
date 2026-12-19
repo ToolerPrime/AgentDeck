@@ -9,11 +9,12 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     // Folders AgentDeck installs updates or runs programs from stay out of an agent's reach: one approved card would let it run anything.
-    private static readonly string[] HiddenSettings = ["SetupComplete", "UpdateFolder", "GodsEyeDir", "WorldMonitorDir"];
+    // Going Dark is the person's own switch in Settings: an agent never turns it on (it changes routing and capture) or reads the tunnel path.
+    private static readonly string[] HiddenSettings = ["SetupComplete", "UpdateFolder", "GodsEyeDir", "WorldMonitorDir", "GoingDark", "GoingDarkTor", "TorMode", "TorDir", "VpnClient", "WireguardConf", "GoingDarkAllowRental", "TelemetryOff"];
 
     internal static Dictionary<string, string[]> SettingChoices() => new()
     {
-        ["ComputerUse"] = ["ask", "always", "never"],
+        ["ComputerUse"] = ["risky", "ask", "always", "never"],
         ["PermissionMode"] = RunModes,
         ["Mode"] = Coordinator.Modes,
         ["OutputStyle"] = Smart.OutputStyles,
@@ -69,6 +70,7 @@ public partial class MainWindow
             {
                 nameof(Settings.TrustedDownloadSites) => DownloadSite(item.Contains("://") ? item : "https://" + item),
                 nameof(Settings.LocalServers) => LocalServers.Parse(item) is null ? "" : item,
+                nameof(Settings.SeoProxies) => ProxyRotation.Proxy(item) is null ? "" : item,
                 _ => item,
             };
             var items = text.Split([',', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(i => (Raw: i, Clean: Clean(i))).ToArray();
@@ -124,9 +126,10 @@ public partial class MainWindow
         store.Save("settings", settings);
         LocalServers.Urls = settings.LocalServers ?? [];
         ApplyJarvis();
-        if (settings.BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
-        BrowserTool.Enabled = settings.BrowserAccess;
+        if (GoingDark.Effective(settings).BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
+        BrowserTool.Enabled = settings.BrowserAccess && !settings.GoingDark;
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
+        CliAgent.GrokTools = settings.GrokTools;
         ApplyAppearance();
         UpdateHealth();
         Log("An agent changed a setting with approval");

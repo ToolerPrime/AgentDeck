@@ -19,8 +19,9 @@ public partial class MainWindow
     internal static string KokoroModel => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "kokoro-fp16.onnx");
     private const string KokoroUrl = "https://github.com/Lyrcaxis/KokoroSharpBinaries/releases/download/v2.0.0/kokoro-fp16.onnx";
 
-    // ponytail: confidence and loudness are fixed knobs; raise WakeConfidence if Jarvis wakes on TV talk, lower SpeechFloor for a quiet mic.
-    private const float WakeConfidence = 0.72f;
+    // ponytail: confidence and loudness are fixed knobs; raise NameConfidence if Jarvis wakes on TV talk, lower SpeechFloor for a quiet mic.
+    private const float WakeConfidence = 0.72f; // the whole phrase, request words included
+    private const float NameConfidence = 0.85f; // the name itself: at 0.72 TV talk ("James...") woke him
     private const double SpeechFloor = 0.015;
 
     private SpeechRecognitionEngine? wake;
@@ -82,7 +83,11 @@ public partial class MainWindow
         return engine;
     }
 
-    internal static bool IsWake(RecognitionResult result) => result.Grammar.Name == "wake" && result.Confidence >= WakeConfidence;
+    internal static bool IsWake(RecognitionResult result) => result.Grammar.Name == "wake" && result.Confidence >= WakeConfidence
+        && result.Words.Any(w => w.Confidence >= NameConfidence && w.Text.ToLowerInvariant() is "jarvis" or "ultron");
+
+    /// <summary>A request has at least two real words: a name and a mumble ("James...", "um, okay") from background talk is not run.</summary>
+    internal static bool IsRequest(string command) => Regex.Matches(command, @"[\p{L}\p{N}']+").Count(m => !Filler().IsMatch(m.Value)) >= 2;
 
     // The words after "Jarvis" in the same breath, as 16 kHz mono PCM for Whisper. Null when only the name was said.
     internal static byte[]? WakeAudio(RecognizedAudio? audio)
@@ -105,11 +110,13 @@ public partial class MainWindow
         catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException or IOException) { return null; }
     }
 
-    // Stop or resume listening for "Jarvis": closes the Windows recognizer's mic entirely, not just ignoring it.
+    // Stop or resume listening for "Jarvis": closes the Windows recognizer's mic entirely, not just ignoring it. Muting also cuts him off mid-sentence,
+    // and it is saved, so a restart or an update does not turn the mic back on.
     internal void JarvisSleep(bool asleep)
     {
         jarvisAsleep = asleep;
-        if (asleep) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; }
+        store.Save("jarvis-asleep", asleep);
+        if (asleep) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); }
         else ApplyJarvis();
         JarvisButton.Opacity = UltronButton.Opacity = asleep ? 0.45 : 1;
         JarvisButton.ToolTip = asleep
@@ -191,6 +198,7 @@ public partial class MainWindow
             return;
         }
         if (VoiceControl.Parse(command) is { } voice) { await VoiceControlAsync(voice, ui); return; }
+        if (!IsRequest(command)) { ui.State("Standing by"); ui.HideSoon(); return; } // after stop and voice control, so "stop" still works
         await RunJarvisCommandAsync(command, ui);
     }
 
@@ -203,8 +211,29 @@ public partial class MainWindow
     internal static string? VoiceChoice(string speaker, AgentProfile? active) =>
         active is null ? SmartRouting : speaker == "Ultron" && active.Id != "model" && active.Thinker != "Ultron" ? "Ultron" : null;
 
+    /// <summary>"this project", "this repo", "in here": the command is about the chat or project already open, so Jarvis works there.</summary>
+    internal static bool MeansOpenChat(string command) => System.Text.RegularExpressions.Regex.IsMatch(command,
+        @"\b(this|the current|current|my open|the open) (project|repo|repository|folder|codebase|chat|conversation|file|code|page)\b|\bin here\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>Spoken commands go to the speaker's own chat for today (no project folder), not into whatever project happens to be open.</summary>
+    private void OpenJarvisChat(string command)
+    {
+        if (preparing || activeRun is not null || project is not null && MeansOpenChat(command)) return; // a busy chat queues the command where it is
+        var id = $"{speaker.ToLowerInvariant()}-{DateTime.Now:yyyyMMdd}";
+        if (project?.Id == id) return;
+        if (projects.FirstOrDefault(p => p.Id == id) is not { } chat)
+        {
+            chat = new Project(id, $"{speaker} · {DateTime.Now:MMM d}", null, "General");
+            projects.Insert(0, chat);
+            store.Save("projects", projects);
+            RefreshSidebar();
+        }
+        ProjectsList.SelectedItem = chat;
+    }
+
     private async Task RunJarvisCommandAsync(string command, JarvisPanel ui)
     {
+        OpenJarvisChat(command);
         if (project is null) { await SayAsync("Open a chat first, and I'll take it from there."); return; }
         if (preparing || activeRun is not null)
         {
@@ -212,6 +241,13 @@ public partial class MainWindow
             await SubmitAsync(); // queues behind the running task
             Prompt.Text = waiting;
             await SayAsync("Queued. I'll get to it after the current task.");
+            return;
+        }
+        if (QuickReplies.Answer(command, DateTimeOffset.Now, settings.UserName) is { } quick)
+        {
+            // Small talk gets Jarvis's own answer at once; no model, no wait.
+            AddEntry(new Entry("You", command, [])); AddEntry(new Entry("AgentDeck", quick, []));
+            await SayAsync(quick);
             return;
         }
         var log = entries;
@@ -250,8 +286,7 @@ public partial class MainWindow
     internal const string UltronBrief = "This request was spoken to you and your answer is read aloud. Answer in one to four plain spoken sentences: no markdown, lists, links or code. Sound like Ultron: calm, dry and very sure of yourself, with a little menace in the wit. Stay useful and truthful, and never say something is done unless your tool did it.";
 
     // A short spoken "got it" so a long agent run never starts in silence.
-    internal static string Acknowledge(string command) =>
-        Regex.IsMatch(command, @"^(what|who|when|where|why|how|is|are|do|does|can|could|should)\b", RegexOptions.IgnoreCase) ? "One moment, let me check." : "On it.";
+    internal static string Acknowledge(string command) => QuickReplies.Ack(command);
 
     // Reply text to read aloud: no markdown or code, first part only; the full answer stays in the chat.
     internal static string Spoken(string reply)
@@ -428,6 +463,7 @@ public partial class MainWindow
     private JarvisPanel ShowJarvis(string? who = null)
     {
         who ??= speaker;
+        if (jarvisUi is { Gone: true } dead) dead.Close(); // its browser crashed: Closed clears jarvisUi, so a fresh HUD is built below
         if (jarvisUi is { IsLoaded: true }) { jarvisUi.Persona(who); jarvisUi.Reveal(); return jarvisUi; }
         jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null, speaker), () => JarvisSleep(!jarvisAsleep), JarvisMenu,
             () => { Activate(); ShowSettings(this, new RoutedEventArgs()); }, () => { StopVoice(); jarvisUi = null; },
@@ -440,6 +476,7 @@ public partial class MainWindow
 
     [GeneratedRegex(@"^\s*(hey|okay|ok)?[\s,]*(?:jarvis|ultron|altron|all ?tron)\b[\s,.!?]*", RegexOptions.IgnoreCase)] private static partial Regex WakeName(); // Whisper does not always know "Ultron"
     [GeneratedRegex(@"^(stop|cancel|never ?mind|that'?s all|be quiet|shut up)\b", RegexOptions.IgnoreCase)] private static partial Regex JarvisStopWords();
+    [GeneratedRegex(@"^(um+|uh+|e[hr]m?|ah+|hm+|mm+|oh|hey|ok(ay)?|so|yeah|well)$", RegexOptions.IgnoreCase)] private static partial Regex Filler();
     // Anywhere in the sentence: "do you hear me all the time? stop listening" means close the mic.
     [GeneratedRegex(@"\b(stop|quit|no more) listening\b|\bgo to sleep\b|\bmute (yourself|the mic|jarvis|ultron)\b|\bdon'?t listen\b|\bturn (your|the) mic off\b", RegexOptions.IgnoreCase)] internal static partial Regex JarvisSleepWords();
 }

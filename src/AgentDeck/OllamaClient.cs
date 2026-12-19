@@ -277,7 +277,7 @@ internal static class OllamaClient
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
-            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = ContextSize(EstimateTokens(content, tools), model.ContextTokens), num_predict = 4096 }
+            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = PlannedContext(model), num_predict = 4096 }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException("Ollama: " + TextSafety.Clean(MainWindow.Cap(await response.Content.ReadAsStringAsync(ct), 400)), null, response.StatusCode);
@@ -288,6 +288,28 @@ internal static class OllamaClient
         if (body.Str("done_reason") == "length")
             throw new InvalidOperationException("The local model reached its output limit before finishing this step. Ask for a smaller change, or split the task.");
         return (body.Get("message").Clone(), body.Int("prompt_eval_count"), body.Int("eval_count"));
+    }
+
+    // One stable num_ctx per model for the life of the process. Ollama reloads the whole model whenever num_ctx changes, so a size that
+    // follows the message length reloaded it on every step of a tool task and often spilled a small model onto the CPU. This picks once a
+    // window that fits the model in free VRAM, so the model loads once and stays on the GPU. History is trimmed to fit (LocalWorkspace).
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> plannedContext = new();
+    internal static int PlannedContext(LocalModel model) => plannedContext.GetOrAdd(model.Name, _ => PlanContext(model));
+
+    private static int PlanContext(LocalModel model)
+    {
+        var cap = model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192;
+        double freeVramGb = -1;
+        try { freeVramGb = HardwareSampler.Vram().Free; } catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { }
+        if (freeVramGb <= 0) return Math.Min(cap, 16384); // unknown GPU: a safe stable window that never grows
+        // ponytail: flat 160 KB/token fp16 KV estimate (covers up to ~8B); refine from GGUF heads only if it ever mis-sizes.
+        var weightsGb = model.Bytes > 0 ? model.Bytes / 1073741824d : 4;
+        var kvBudgetGb = freeVramGb * 0.9 - weightsGb - 0.4;
+        if (kvBudgetGb <= 0.5) return Math.Min(cap, 8192); // weights nearly fill VRAM: smallest stable window
+        var fits = (int)(kvBudgetGb * 1073741824d / 163840d);
+        var ctx = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Max(8192, Math.Min(fits, 32768)));
+        if (ctx > fits && ctx > 8192) ctx /= 2; // round-up overshot the real fit; step down
+        return Math.Clamp(Math.Min(ctx, cap), 8192, 65536);
     }
 
     /// <summary>The context to ask Ollama for, in steps of 8K, 16K, 32K, 64K. Ollama reloads the whole model whenever num_ctx changes, so a size that follows the message length reloads it on every step of a tool task.</summary>

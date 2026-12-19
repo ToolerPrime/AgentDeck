@@ -1,6 +1,6 @@
 namespace AgentDeck;
 
-internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null, string[]? Tags = null)
+internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null, string[]? Tags = null, bool Hidden = false)
 {
     // Projects are folders: a top-level chat with a folder lists its sessions (chats with Parent set) under it.
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility AvatarVisibility => Agents is { Length: > 0 } ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
@@ -29,7 +29,7 @@ internal sealed record Attachment(string Name, string Path, long Bytes, int Widt
 internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null, string? Route = null, int Rating = 0, bool Answer = false);
 internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = false, string Mode = "Automatic balanced",
     string? LocalModel = null, bool SetupComplete = false, bool LocalPaused = false, Agent ManualAgent = Agent.Codex, bool ClaudeCreditsOff = false, string PermissionMode = "Ask", int ObjectiveConcurrency = 2, bool BrowserAccess = false, string? LibraryPath = null, int SwitchAtPercent = 90, string[]? OffModels = null,
-    bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = false,
+    bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = true,
     string UserName = "", string Theme = "AgentDeck", string UserBubble = "", string AgentBubble = "", bool UpdateNotify = true, string UpdateFolder = "",
     bool CaptureChats = true, bool BrainSearch = true,
     bool AutoEscalation = true, int MaxFailedAttemptsPerAgent = 2, int MaxTotalAttempts = 4, string[]? LocalServers = null,
@@ -39,9 +39,12 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool GodsEye = false, string GodsEyeDir = "",
     // World Monitor: run its dashboard as a loopback sidecar for the HUD's World panel. WorldMonitorDir blank = the default install folder.
     bool WorldMonitor = false, string WorldMonitorDir = "",
-    // Computer use on this PC, like Grok Bot's local tool permission: ask (per app, the default), always, or never.
-    string ComputerUse = "ask",
+    // Computer use on this PC: risky (the default, ask only before sending, buying, deleting, moving or recording, like Opensky), ask (per app), always, or never.
+    string ComputerUse = "risky",
     bool JevPrivacy = false, bool JevScreen = false, bool CodeMode = false,
+    // Effort: Auto sizes the model to the task; Low, Medium, High and Max fix model size, reasoning effort and how many agents work at once.
+    // BypassPermissions: every tool, command, download and connector action runs without an approval card.
+    string Effort = "Auto", bool BypassPermissions = false,
     // Sites whose downloads agents save without asking ("Always allow from" on the download card). A site covers its subdomains.
     string[]? TrustedDownloadSites = null,
     // After a local model answers without acting or goes in circles, one other local model with a verified record for this kind of task tries before a paid route.
@@ -49,7 +52,12 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // Check once per model build that advertised tool calling and vision really work before trusting them (CapabilityProbe). Off by default.
     bool ProbeLocalModels = false,
     // Optional SearXNG instance for web_search (an AGPL service the user runs; never bundled). Unset = no search tool.
-    string? SearxngUrl = null);
+    string? SearxngUrl = null,
+    // Grok Build runs AgentDeck's own tools (browser, files, terminal, documents) under the same approval cards as Claude and Codex.
+    bool GrokTools = false,
+    // seo_harvest's proxies, used in turn: host:port or http://user:pass@host:port. Unset = a direct connection. web_read never uses them.
+    string[]? SeoProxies = null, bool GoingDark = false, bool GoingDarkTor = true, string TorMode = "auto", string TorDir = "", string VpnClient = "",
+    string WireguardConf = "", bool GoingDarkAllowRental = false, bool TelemetryOff = false);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch
