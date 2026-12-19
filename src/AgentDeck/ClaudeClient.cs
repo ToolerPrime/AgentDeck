@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.IO;
 using System.Text.Json;
 
@@ -69,13 +70,59 @@ internal static class ClaudeClient
         double? used = info.Get("utilization") is { ValueKind: JsonValueKind.Number } u
             ? (u.GetDouble() <= 1 ? u.GetDouble() * 100 : u.GetDouble()) : null;
         DateTimeOffset? resets = info.Get("resetsAt") is { ValueKind: JsonValueKind.Number } r ? LimitWindow.FromUnix(r.GetDouble()) : null;
-        Limits[type] = new LimitWindow(type switch
+        Limits[type] = new LimitWindow(LimitLabel(type), used, resets, info.Str("status"));
+    }
+
+    private static string LimitLabel(string type) => type switch
+    {
+        "five_hour" => "5-hour limit",
+        "seven_day" => "Weekly · all models",
+        "seven_day_opus" => "Weekly · Opus",
+        "seven_day_sonnet" => "Weekly · Sonnet",
+        _ => type.Replace('_', ' '),
+    };
+
+    private static readonly HttpClient UsageHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
+
+    // The live plan usage Claude Code's /usage shows, read with the CLI's own sign-in. An expired token is left alone:
+    // Claude Code rotates it on its next run, and AgentDeck reads again after every run.
+    internal static async Task<bool> ReadPlanUsageAsync(CancellationToken ct)
+    {
+        try
         {
-            "five_hour" => "5-hour limit",
-            "seven_day" => "Weekly · all models",
-            "seven_day_opus" => "Weekly · Opus",
-            "seven_day_sonnet" => "Weekly · Sonnet",
-            _ => type.Replace('_', ' '),
-        }, used, resets, info.Str("status"));
+            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", ".credentials.json");
+            using var creds = JsonDocument.Parse(await File.ReadAllTextAsync(path, ct));
+            var oauth = creds.RootElement.Get("claudeAiOauth");
+            if (oauth.Str("accessToken") is not string token
+                || oauth.Get("expiresAt") is { ValueKind: JsonValueKind.Number } exp && LimitWindow.FromUnix(exp.GetDouble()) <= DateTimeOffset.Now)
+                return false;
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.anthropic.com/api/oauth/usage");
+            request.Headers.Authorization = new("Bearer", token);
+            request.Headers.Add("anthropic-beta", "oauth-2025-04-20");
+            using var response = await UsageHttp.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode) return false;
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            return ApplyPlanUsage(doc.RootElement);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
+    }
+
+    // five_hour / seven_day* objects carry utilization in percent; a null window is not running, so it shows as gone, not as an old number.
+    internal static bool ApplyPlanUsage(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("seven_day", out _)) return false;
+        Limits.Clear();
+        foreach (var p in root.EnumerateObject().Where(p => p.Name is "five_hour" || p.Name.StartsWith("seven_day", StringComparison.Ordinal)))
+        {
+            if (p.Value.Get("utilization") is not { ValueKind: JsonValueKind.Number } u) continue;
+            DateTimeOffset? resets = p.Value.Get("resets_at") switch
+            {
+                { ValueKind: JsonValueKind.String } s when DateTimeOffset.TryParse(s.GetString(), out var at) => at,
+                { ValueKind: JsonValueKind.Number } n => LimitWindow.FromUnix(n.GetDouble()),
+                _ => null,
+            };
+            Limits[p.Name] = new LimitWindow(LimitLabel(p.Name), u.GetDouble(), resets);
+        }
+        return true;
     }
 }

@@ -116,6 +116,13 @@ internal static class GeneralWorkspaceChecks
         Check(ImageGeneration.UsesCodex(new ImageProvider(), "make an image of a boat", null) && !ImageGeneration.UsesCodex(own, "make an image of a boat", null)
             && ImageGeneration.UsesCodex(own, "use codex to make an image of a boat", null) && ImageGeneration.UsesCodex(own, "make an image", "codex"), "Codex makes images when asked for by name, or when no image provider is set up");
         LimitWindow Used(double percent) => new("window", percent, null);
+        // Live plan usage (the /usage endpoint): percent values, a null window drops out, an old stored reading is replaced.
+        ClaudeClient.Limits["five_hour"] = new LimitWindow("5-hour limit", 95, DateTimeOffset.Now.AddHours(2));
+        using (var live = System.Text.Json.JsonDocument.Parse("""{"five_hour":null,"seven_day":{"utilization":32.0,"resets_at":"2026-12-25T12:00:00+00:00"},"seven_day_opus":null,"extra_usage":{"utilization":0.0}}"""))
+            Check(ClaudeClient.ApplyPlanUsage(live.RootElement) && ClaudeClient.Limits.Count == 1
+                && ClaudeClient.Limits["seven_day"] is { UsedPercent: 32, ResetsAt: { } r } && r.Year == 2026,
+                "Live Claude usage replaces a stale stored reading, drops windows that are not running and reads percent as percent");
+        ClaudeClient.Limits.Clear();
         Check(CodexClient.PlanHasRoom([Used(40), Used(89)]) && !CodexClient.PlanHasRoom([Used(5), Used(90)]) && !CodexClient.PlanHasRoom([]), "Codex images stop before the plan runs out, so purchased credits are not spent");
         try { await ImageGeneration.SaveAsync("not a picture"u8.ToArray(), folder, CancellationToken.None); Check(false, "bad image"); } catch (InvalidOperationException) { Check(true, "Anything that is not a PNG is refused"); }
         foreach (var ask in new[] { "make an image of a red boat", "use codex's image gen skill to make a mascot", "draw me a cat", "design a poster for my yard sale" })

@@ -10,6 +10,18 @@ public partial class MainWindow
     private (string Plan, LimitWindow[] Windows, DateTimeOffset At)? codexUsage;
     private int? localModelCount;
     private bool claudeLimitsLoaded;
+    private DateTimeOffset claudeLimitsTried, claudeLimitsRead;
+
+    // Live Claude plan usage, at most once a minute: startup, after each run, the Refresh button and opening the limits window.
+    private async Task RefreshClaudeLimitsAsync(bool force = false)
+    {
+        if (settings.ClaudePaused || !force && DateTimeOffset.Now - claudeLimitsTried < TimeSpan.FromMinutes(1)) return;
+        claudeLimitsTried = DateTimeOffset.Now;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        if (!await ClaudeClient.ReadPlanUsageAsync(timeout.Token)) return;
+        claudeLimitsRead = DateTimeOffset.Now;
+        RenderUsage();
+    }
 
     private void ToggleUsage(object sender, RoutedEventArgs e)
     {
@@ -21,6 +33,7 @@ public partial class MainWindow
         UsagePopup.HorizontalOffset = ring ? -350 : -260;
         UsagePopup.VerticalOffset = ring ? -6 : 6;
         UsagePopup.IsOpen = !UsagePopup.IsOpen;
+        if (UsagePopup.IsOpen) _ = RefreshClaudeLimitsAsync();
         if (UsagePopup.IsOpen)
             Dispatcher.BeginInvoke(() => UsageRefresh.Focus(), System.Windows.Threading.DispatcherPriority.Input);
     }
@@ -52,20 +65,22 @@ public partial class MainWindow
         else if (!ClaudeClient.Limits.IsEmpty)
             store.Save("claude-limits", ClaudeClient.Limits.ToDictionary(x => x.Key, x => x.Value));
 
-        var codexWindows = codexUsage?.Windows ?? [];
-        var claudeWindows = ClaudeClient.Limits.Values.OrderBy(x => x.Label).ToArray();
+        // Windows whose reset time has passed are over: they no longer count, whatever they last said.
+        var codexWindows = (codexUsage?.Windows ?? []).Where(Current).ToArray();
+        var claudeWindows = ClaudeClient.Limits.Values.Where(Current).OrderBy(x => x.Label).ToArray();
         var codexMax = codexWindows.Max(x => x.UsedPercent);
         UpdateRing(new[] { codexMax, claudeWindows.Max(x => x.UsedPercent) }.Max());
         UsageButton.Content = codexMax is double m ? $"Usage · Codex {m:0}%" : "Usage";
 
         UsageRows.Children.Clear();
         AddSection(Agent.Claude, settings.ClaudePaused ? "Claude · Paused" : "Claude", claudeWindows,
-            "No limit data yet. Claude Code reports its 5-hour and weekly limits during a Claude run.");
+            "No limit data yet. AgentDeck reads Claude's 5-hour and weekly limits with your Claude Code sign-in.");
         AddSection(Agent.Codex, codexUsage is { } c ? $"Codex · {System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(c.Plan)}" : "Codex", codexWindows,
             settings.CodexPaused ? "Codex is paused in Settings." : "No limit data yet. Select Refresh to read the ChatGPT plan limits.");
         AddSection(Agent.Ollama, localModelCount is int n ? $"Local models · {n} installed" : "Local models", [],
             "No plan limit. Local models run on this PC.", placeholder: false);
-        UsageUpdated.Text = codexUsage is { } u ? $"Codex limits read {u.At:t}" : "Limits not read yet";
+        UsageUpdated.Text = string.Join(" · ", new[] { claudeLimitsRead == default ? null : $"Claude read {claudeLimitsRead:t}",
+            codexUsage is { } u ? $"Codex read {u.At:t}" : null }.Where(x => x is not null).DefaultIfEmpty("Limits not read yet"));
     }
 
     private void AddSection(Agent agent, string title, LimitWindow[] windows, string empty, bool placeholder = true)
