@@ -337,7 +337,8 @@ internal static class ReleaseBrowserChecks
                         var frame = System.Windows.Media.Imaging.BitmapFrame.Create(stream, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
                         var pixels = new System.Windows.Media.Imaging.FormatConvertedBitmap(frame, System.Windows.Media.PixelFormats.Bgra32, null, 0);
                         var row = new byte[pixels.PixelWidth * pixels.PixelHeight * 4]; pixels.CopyPixels(row, pixels.PixelWidth * 4, 0);
-                        var green = Enumerable.Range(0, row.Length / 4).Where(i => row[i * 4 + 1] is > 150 and < 190 && row[i * 4] < 20 && row[i * 4 + 2] < 20).Select(i => (X: i % pixels.PixelWidth, Y: i / pixels.PixelWidth)).ToArray();
+                        // Clearly green, not exactly #0a0: a display colour profile renders it as about (73,166,31).
+                        var green = Enumerable.Range(0, row.Length / 4).Where(i => row[i * 4 + 1] is > 140 and < 200 && row[i * 4 + 1] - row[i * 4] > 60 && row[i * 4 + 1] - row[i * 4 + 2] > 60).Select(i => (X: i % pixels.PixelWidth, Y: i / pixels.PixelWidth)).ToArray();
                         if (green.Length > 0) next = ("browser_click", new() { ["x"] = green.Average(p => p.X), ["y"] = green.Average(p => p.Y) });
                     }
                 }

@@ -75,7 +75,7 @@ internal static class LocalServerChecks
 
             LocalServers.Urls = [url];
             var all = await LocalInference.DiscoverAsync(CancellationToken.None);
-            Check(all.Count(m => m.Server is not null) == 2, "With the setting on, discovery includes the server's models next to Ollama and GGUF");
+            Check(all.Count(m => m.Server is { Key: null }) == 2, "With the setting on, discovery includes the server's models next to Ollama and GGUF");
         }
         finally { LocalServers.Urls = []; server.Stop(); }
     }
