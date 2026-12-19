@@ -345,6 +345,19 @@ public partial class MainWindow
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException) { Log("Ended locally; the account did not update: " + ShortError(ex)); }
     }
 
+    // Rough: a Q4_K_M model plus its context needs about 0.7 GB per billion params, so VRAM maps to a friendly max model size.
+    private static string ModelTier(double vramGb) => vramGb switch
+    {
+        >= 140 => "180B+", >= 78 => "~120B", >= 44 => "~70B", >= 30 => "~34B", >= 20 => "~27B", >= 14 => "~13B", >= 8 => "~8B", _ => "small"
+    };
+    private static string GpuCapability(double vramGb, double biggestGb, string? biggestName)
+    {
+        var fits = biggestGb > 0 && biggestName is { Length: > 0 }
+            ? vramGb >= biggestGb + 1.5 ? $" \u00B7 runs your {biggestName} fully on GPU" : $" \u00B7 still too small for your {biggestName} ({biggestGb:0} GB)"
+            : "";
+        return $"Runs models up to {ModelTier(vramGb)}, fast on the GPU{fits}";
+    }
+
     /// <summary>Friends' public computers and rentable GPUs in one place. Task and model prefill the request when routing sent the user here.</summary>
     internal void FindCompute(string task = "", LocalModel? model = null)
     {
@@ -379,11 +392,24 @@ public partial class MainWindow
         body.Children.Add(provider);
         body.Children.Add(new TextBlock { Text = "API key (saved encrypted for your Windows account; leave empty to reuse)", Margin = new Thickness(0, 6, 0, 0) }); body.Children.Add(key);
         body.Children.Add(new TextBlock { Text = "Minimum GPU memory (GB)" }); body.Children.Add(vram);
+        Window dialog = null!; GpuOffer[] lastOffers = []; // forward-declared: the preset chips below call DoPrices, which captures these
+        var pcVram = (hardware ??= DetectHardware()).VramGb;
+        body.Children.Add(Muted(pcVram > 0
+            ? $"This PC's GPU: {pcVram:0} GB, runs up to {ModelTier(pcVram)} locally now. A rented GPU runs bigger models on its own memory, not this PC's."
+            : "No CUDA GPU detected here, so local models run on CPU (slow). A rented GPU runs them fast on its own memory."));
+        var presets = new WrapPanel { Margin = new Thickness(0, 2, 0, 6) };
+        presets.Children.Add(new TextBlock { Text = "Size for:", Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 2, 0) });
+        foreach (var (gb, label) in new[] { (24, "24 GB · ~34B"), (48, "48 GB · ~70B"), (80, "80 GB · ~120B"), (141, "141 GB · 180B+") })
+        {
+            var chip = Quiet(label); chip.Click += async (_, _) => { vram.Text = gb.ToString(); await DoPrices(); };
+            presets.Children.Add(chip);
+        }
+        body.Children.Add(presets);
         body.Children.Add(new TextBlock { Text = "Ollama model to put on it (any name from ollama.com, for example huihui_ai/gemma-4-abliterated:26b)", Margin = new Thickness(0, 6, 0, 0) }); body.Children.Add(rentModel);
         body.Children.Add(pin);
         var rentRow = new WrapPanel(); rentRow.Children.Add(prices); rentRow.Children.Add(cheapest);
         body.Children.Add(rentRow); body.Children.Add(rentState); body.Children.Add(offers);
-        var dialog = Dialog("Find compute", body, 680);
+        dialog = Dialog("Find compute", body, 680);
 
         string ProviderKey()
         {
@@ -391,7 +417,6 @@ public partial class MainWindow
             if (key.Password.Length > 0) { store.Save($"gpu-key:{name}", Connectors.Protect(key.Password)); return key.Password; }
             return saved.Length > 0 ? Connectors.Unprotect(saved) : throw new InvalidOperationException($"Paste your {name} API key first.");
         }
-        GpuOffer[] lastOffers = [];
         async Task RentOffer(GpuOffer offer)
         {
             if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (the GPU button up top, or Settings > Devices and sharing).",
@@ -412,11 +437,15 @@ public partial class MainWindow
                 rentState.Text = lastOffers.Length == 0 ? "No machines with that much memory are free right now." : "Cheapest first. Prices are per hour, live from the provider.";
                 foreach (var offer in lastOffers)
                 {
-                    var rent = Quiet("Rent");
-                    var row = new DockPanel(); DockPanel.SetDock(rent, Dock.Right); row.Children.Add(rent);
-                    row.Children.Add(new TextBlock { Text = offer.ToString(), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                    var rent = Quiet("Rent"); rent.VerticalAlignment = VerticalAlignment.Center;
+                    var dock = new DockPanel(); DockPanel.SetDock(rent, Dock.Right); dock.Children.Add(rent);
+                    var info = new StackPanel();
+                    info.Children.Add(new TextBlock { Text = $"{offer.Gpu} \u00B7 {offer.VramGb:0} GB \u00B7 ${offer.PerHour:0.00}/hr", FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+                    info.Children.Add(new TextBlock { Text = GpuCapability(offer.VramGb, needGb, biggest?.Name), Foreground = (Brush)FindResource("Blue"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) });
+                    info.Children.Add(new TextBlock { Text = offer.Note, Foreground = (Brush)FindResource("Muted"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) });
+                    dock.Children.Add(info);
                     rent.Click += async (_, _) => await RentOffer(offer);
-                    offers.Children.Add(row);
+                    offers.Children.Add(new Border { Background = (Brush)FindResource("Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 0, 0, 8), Child = dock });
                 }
             }
             catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException or System.Security.Cryptography.CryptographicException) { rentState.Text = ShortError(ex); }
