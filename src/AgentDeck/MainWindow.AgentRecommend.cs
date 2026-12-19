@@ -6,7 +6,10 @@ namespace AgentDeck;
 // instead of leaving the agent on Auto (which decides per message and never picks an uncensored model).
 internal static class AgentStack
 {
-    private static readonly Regex NeedsToolsRe = new(@"\b(brows\w*|internet|online|web|connector|connect|apps?|gmail|slack|notion|hubspot|github|push|commit|pull request|terminal|command|deploy|ship|email|e-?mail|sms|text|call|phone|apply|automat\w*|scrap\w*|crawl|post|publish|outreach)\b", RegexOptions.IgnoreCase);
+    // Only a cloud agent can do these: hosted connectors (Composio apps, AgentMail/Phone, Higgsfield, Postiz), your own signed-in browser, vision and desktop control.
+    private static readonly Regex CloudOnlyRe = new(@"\b(connector|apps?|gmail|slack|notion|hubspot|salesforce|calendar|google drive|crm|higgsfield|postiz|composio|e-?mails?|inbox|sms|texts?|calls?|phone|my (?:browser|chrome|brave)|personal browser|desktop|screenshot|vision)\b", RegexOptions.IgnoreCase);
+    // Hermes runs these on a local model: terminal, git, files, the app's own browser, scraping and SEO.
+    private static readonly Regex EmbeddedToolsRe = new(@"\b(brows\w*|internet|online|web|github|push|commit|pull request|terminal|command|shell|deploy|ship|git|repo|scrap\w*|crawl|files?|search console|harvest)\b", RegexOptions.IgnoreCase);
     private static readonly Regex CodingRe = new(@"\b(cod\w*|program\w*|refactor|debug|repo|git|pull request|bug|typescript|python|react|backend|frontend|sql)\b", RegexOptions.IgnoreCase);
     private static readonly Regex RestrictedRe = new(@"\b(uncensor\w*|abliterat\w*|unrestrict\w*|no refus\w*|restricted|black ?hat|jailbroke\w*|nsfw)\b", RegexOptions.IgnoreCase);
 
@@ -17,7 +20,11 @@ internal static class AgentStack
         LocalModel? Best(Func<LocalModel, bool> ok) => models.Where(m => m.Completion && ok(m)).OrderByDescending(ModelCatalog.Score).FirstOrDefault();
         var bestUncensored = Best(m => ModelCatalog.Uncensored(m.Name));
         var bestCoder = Best(m => m.Name.Contains("coder", StringComparison.OrdinalIgnoreCase));
+        // Hermes drives tools only through an Ollama model that advertises tool use.
+        var bestTool = Best(m => m.ViaOllama && m.Capabilities.Contains("tools"));
+        var bestUncensoredTool = Best(m => m.ViaOllama && m.Capabilities.Contains("tools") && ModelCatalog.Uncensored(m.Name));
         var cloudWorker = hasCodex ? "Codex" : hasClaude ? "Claude" : AgentKit.Auto;
+        var cloudThinker = hasClaude ? "Claude" : hasCodex ? "Codex" : AgentKit.Auto;
 
         var restricted = RestrictedRe.IsMatch(role);
         var connections = new List<string>();
@@ -26,14 +33,23 @@ internal static class AgentStack
         if (Regex.IsMatch(role, @"\b(connector|apps?|gmail|slack|notion|hubspot|calendar|drive|crm)\b", RegexOptions.IgnoreCase)) connections.Add("composio");
         var add = connections.Distinct().ToArray();
 
-        // Tool-driven agents must have a cloud worker: hosted connectors, GitHub push and the terminal only run on Codex or Claude.
-        if (NeedsToolsRe.IsMatch(role))
+        // Hosted connectors, your own signed-in browser, vision or desktop: only a cloud agent can do these.
+        if (CloudOnlyRe.IsMatch(role))
         {
-            var think = restricted && bestUncensored is { } u ? Stored(u) : hasClaude ? "Claude" : cloudWorker;
+            var think = restricted && bestUncensored is { } u ? Stored(u) : cloudThinker;
             var why = restricted && bestUncensored is not null
-                ? $"Uncensored thinking on {bestUncensored!.Label}, with {cloudWorker} doing the browsing, connectors and GitHub (only cloud workers can use those)."
-                : $"{think} plans and {cloudWorker} does the browsing, connectors, terminal and GitHub.";
+                ? $"Uncensored thinking on {bestUncensored!.Label}; {cloudWorker} runs the hosted connectors and your own browser (only a cloud agent can)."
+                : $"{think} plans and {cloudWorker} runs the hosted connectors, your own browser and anything vision or desktop.";
             return (think, cloudWorker, add, why);
+        }
+        // Terminal, git, files, the app's own browser and SEO run on a local model through Hermes, no cloud needed.
+        if (EmbeddedToolsRe.IsMatch(role))
+        {
+            var local = restricted ? bestUncensoredTool ?? bestTool : bestTool ?? bestUncensoredTool;
+            if (local is { } lt)
+                return (Stored(lt), null, add, $"Runs locally on {lt.Label} through Hermes: terminal, git, the app's own browser and SEO, no cloud. Turn on Hermes if it is off.");
+            return (restricted && bestUncensored is { } u2 ? Stored(u2) : cloudThinker, cloudWorker, add,
+                $"No local tools-capable Ollama model yet, so {cloudWorker} runs the terminal, git and browser. Pull a tools model into Ollama to run it locally through Hermes.");
         }
         if (CodingRe.IsMatch(role))
         {

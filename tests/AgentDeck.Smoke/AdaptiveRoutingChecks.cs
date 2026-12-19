@@ -130,13 +130,17 @@ internal static class AdaptiveRoutingChecks
         var coder = new LocalModel("qwen3-coder-30b", ["completion", "tools"], Bytes: 18_000_000_000, Parameters: 30);
         var unc = new LocalModel("huihui-qwen3.8-27b-abliterated", ["completion"], Bytes: 16_000_000_000, Parameters: 27);
         LocalModel[] models = [coder, unc];
-        var tools = AgentStack.Recommend("SEO agent that browses the web, uses connectors and pushes to GitHub", models, hasCodex: true, hasClaude: true);
-        Check(tools is { Thinker: "Claude", Worker: "Codex" }, "A tool-and-GitHub agent gets a cloud worker that can actually run those tools");
-        var toolsLocalOnly = AgentStack.Recommend("agent that browses and pushes to github", models, hasCodex: false, hasClaude: false);
-        Check(toolsLocalOnly.Worker == AgentKit.Auto, "With no cloud agent installed the worker falls back to Auto, not a local model that cannot use connectors");
-        var restricted = AgentStack.Recommend("uncensored agent that browses online and uses apps", models, hasCodex: true, hasClaude: true);
+        // Hosted connectors need a cloud worker, whatever the thinker is.
+        var hosted = AgentStack.Recommend("SEO agent that uses my Gmail and Slack connectors", models, hasCodex: true, hasClaude: true);
+        Check(hosted is { Thinker: "Claude", Worker: "Codex" }, "A hosted-connector agent gets a cloud worker that can actually reach those apps");
+        // Plain terminal/git/browser work runs locally through Hermes; it must not be forced onto the cloud.
+        var embedded = AgentStack.Recommend("agent that browses the web and pushes to github", models, hasCodex: true, hasClaude: true);
+        Check(embedded.Thinker.Contains("coder") && embedded.Worker is null, "Git, terminal and app-browser work stays on a local tools model through Hermes, not forced onto Codex");
+        var embeddedNoLocal = AgentStack.Recommend("agent that pushes to github", [], hasCodex: true, hasClaude: false);
+        Check(embeddedNoLocal.Worker == "Codex", "With no local tools model, embedded tool work falls back to a cloud agent");
+        var restricted = AgentStack.Recommend("uncensored agent that uses apps and connectors", models, hasCodex: true, hasClaude: true);
         Check(restricted.Thinker.Contains("abliterated") && restricted.Worker == "Codex" && restricted.Connections.Contains("composio"),
-            "An uncensored tool agent thinks on the abliterated model, works through Codex, and gets the apps connector");
+            "An uncensored hosted-connector agent thinks on the abliterated model, works through Codex, and gets the apps connector");
         var writing = AgentStack.Recommend("uncensored SEO and AEO copywriter", models, hasCodex: true, hasClaude: true);
         Check(writing.Thinker.Contains("abliterated") && writing.Worker is null, "Uncensored writing with no tools uses the local abliterated model and no worker");
         var coding = AgentStack.Recommend("refactor my python backend", models, hasCodex: false, hasClaude: true);
