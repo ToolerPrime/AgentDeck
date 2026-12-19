@@ -24,6 +24,9 @@ internal static class CapabilityChecks
             "put on a justin bieber song", "use our agentdeck browser to put on a justin bieber song", "throw on some lofi music",
             "can you open up Facebook in your browser", "open facebook.com", "pull up YouTube" })
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
+        foreach (var prompt in new[] { "put on a justin bieber song", "throw on some lofi music", "play the Joe Rogan podcast" })
+            Check(TaskNeeds.Analyze(prompt, null, false) is { Target: ToolTarget.PersonalBrowser } play && !HermesClient.Supports(play),
+                "Playing music or a podcast targets the real browser, so a local text model never takes it: " + prompt);
         Check(TaskNeeds.Analyze("try to show me a justin bieber song on my browser", null, false) is { Target: ToolTarget.PersonalBrowser } mine
             && WorkspaceSession.Names(mine, null) is var tools && tools.Contains("browser_open") && tools.Contains("browser_click") && !tools.Contains("browser_sign_in"),
             "\"On my browser\" keeps AgentDeck's Browser tab as the fallback when the person's Chrome is unreachable (Brave, no debugging port)");
