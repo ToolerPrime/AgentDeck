@@ -170,6 +170,7 @@ public partial class MainWindow
     {
         if (!await EnsureSignedInAsync()) return;
         var chat = Current(projectId);
+        if (chat.Hidden) { ComposerStatus.Text = "Hidden chats are never shared. Unhide it first."; return; }
         if (IsCloud(chat.Team)) { ComposerStatus.Text = chat.Name + " is already shared. Others find it in Settings > Account > Browse."; return; }
         try
         {

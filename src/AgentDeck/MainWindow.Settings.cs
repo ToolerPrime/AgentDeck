@@ -155,6 +155,15 @@ public partial class MainWindow
             if (dialog.ShowDialog(this) == true) library.Text = dialog.FolderName;
         };
 
+        var dark = new CheckBox { Content = Wrapped(GoingDark.Summary), IsChecked = settings.GoingDark };
+        var darkTor = new CheckBox { Content = Wrapped("Send the AgentDeck browser through Tor (Tor Browser running on this PC, or tor.exe in the folder below)"), IsChecked = settings.GoingDarkTor };
+        var torMode = new ComboBox { ItemsSource = new[] { "browser", "daemon" }, SelectedItem = settings.TorMode == "daemon" ? "daemon" : "browser", Margin = new Thickness(0, 4, 0, 6),
+            ToolTip = "browser: Tor Browser's port 9150. daemon: AgentDeck starts tor.exe from the folder below on port 9050." };
+        var torDir = new TextBox { Text = settings.TorDir, Margin = new Thickness(0, 4, 0, 6), ToolTip = "Folder holding tor.exe from the Tor Expert Bundle (daemon mode). Blank uses " + GoingDark.DefaultTorDir };
+        var vpn = new ComboBox { ItemsSource = GoingDark.VpnClients.Prepend("none").ToArray(), SelectedItem = GoingDark.VpnClients.Contains(settings.VpnClient) ? settings.VpnClient : "none", Margin = new Thickness(0, 4, 0, 6) };
+        var wgConf = new TextBox { Text = settings.WireguardConf, Margin = new Thickness(0, 4, 0, 6), ToolTip = "WireGuard tunnel .conf path (wireguard only). AgentDeck passes the path to WireGuard and never reads the file." };
+        var darkRental = new CheckBox { Content = Wrapped("Allow rented and borrowed GPUs in Going Dark. Warning: your prompts then leave this PC for the rental provider."), IsChecked = settings.GoingDarkAllowRental };
+        var telemetryOff = new CheckBox { Content = Wrapped("Stop AgentDeck's run recorder from writing flight logs"), IsChecked = settings.TelemetryOff };
         var captureChats = new CheckBox { Content = Wrapped("Save chats to the second brain's raw/ folder (agents turn them into wiki notes when asked)"), IsChecked = settings.CaptureChats };
         var brainSearch = new CheckBox { Content = Wrapped("Second brain search: run qmd on this PC so agents can search the wiki (free, no key)"), IsChecked = settings.BrainSearch };
 
@@ -249,7 +258,9 @@ public partial class MainWindow
         void Save()
         {
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
-                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true, ComputerUse = computerChoices[Math.Max(0, computer.SelectedIndex)].Item1, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
+                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
+                GoingDark = dark.IsChecked == true, GoingDarkTor = darkTor.IsChecked == true, TorMode = (string)torMode.SelectedItem, TorDir = torDir.Text.Trim(),
+                VpnClient = vpn.SelectedItem is "none" or null ? "" : (string)vpn.SelectedItem, WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true, TelemetryOff = telemetryOff.IsChecked == true, ComputerUse = computerChoices[Math.Max(0, computer.SelectedIndex)].Item1, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 AutoEscalation = escalate.IsChecked == true,
                 MaxFailedAttemptsPerAgent = perAgent.SelectedItem is int each ? each : settings.MaxFailedAttemptsPerAgent,
@@ -276,7 +287,8 @@ public partial class MainWindow
             store.Save("notify", this.notify);
             store.Save("settings", settings);
             ApplyJarvis();
-            if (settings.BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
+            ApplyGoingDark();
+            if (GoingDark.Effective(settings).BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
             BrowserTool.Enabled = settings.BrowserAccess;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             CliAgent.GrokTools = settings.GrokTools;
@@ -348,8 +360,9 @@ public partial class MainWindow
         {
             keyList.Children.Clear();
             var saved = Vault.LoadKeys(store).Select(k => k.Name).ToList();
-            const string jevKey = "TYPESAFE_API_KEY"; // the one key AgentDeck reads by name, so it is listed even before it is set
-            foreach (var name in saved.Contains(jevKey, StringComparer.OrdinalIgnoreCase) ? saved : [jevKey, .. saved])
+            // Keys AgentDeck reads by name are listed even before they are set: Jev, and Venice (its models join the model list once saved).
+            string[] named = ["TYPESAFE_API_KEY", Venice.KeyName];
+            foreach (var name in named.Where(k => !saved.Contains(k, StringComparer.OrdinalIgnoreCase)).Concat(saved))
             {
                 var stored = saved.Contains(name, StringComparer.OrdinalIgnoreCase);
                 var value = new PasswordBox { Margin = new Thickness(0, 0, 0, 8) };
@@ -362,7 +375,7 @@ public partial class MainWindow
                 };
                 var remove = new Button { Content = "Remove", Style = quiet, Visibility = stored ? Visibility.Visible : Visibility.Collapsed };
                 remove.Click += (_, _) => { Vault.RemoveKey(store, name); keyNote.Text = name + " removed."; RefreshKeys(); };
-                keyList.Children.Add(Fold(name, name.Equals(jevKey, StringComparison.OrdinalIgnoreCase) ? "Jev task difficulty routing" : "Custom key", Vault.Key(name) is null ? "Not set" : "Set",
+                keyList.Children.Add(Fold(name, name.Equals(named[0], StringComparison.OrdinalIgnoreCase) ? "Jev task difficulty routing" : name.Equals(Venice.KeyName, StringComparison.OrdinalIgnoreCase) ? "Venice models (venice.ai API)" : "Custom key", Vault.Key(name) is null ? "Not set" : "Set",
                     Note(stored ? "Enter a new value to replace the stored one." : Vault.Key(name) is null ? "Paste the key value." : "Set by an environment variable. Save a value here to use that instead."),
                     value, new StackPanel { Orientation = Orientation.Horizontal, Children = { set, remove } }));
             }
@@ -454,6 +467,10 @@ public partial class MainWindow
         Section(Page("Notifications", "", () => readNotify() is { Sounds: true } n ? $"Sounds on, volume {n.Volume:P0}" : "Sounds off"), "Sounds and alerts", notifyUi);
 
         Section(Page("Devices and tools", "", () => $"Chrome access {OnOff(browser)}, browser control {OnOff(control)}, computer use {computerChoices[Math.Max(0, computer.SelectedIndex)].Item1}"), "Browser and devices", browser, control, grokTools, trustedNote, trusted, searxNote, searx, computer, devices, probe, localFirst);
+
+        Section(Page("Going Dark", "\uE72E", () => dark.IsChecked == true ? "On" : "Off"), "Privacy", dark, darkTor, new TextBlock { Text = "Tor" }, torMode, torDir,
+            new TextBlock { Text = "VPN client (AgentDeck starts it and blocks its own network tools until the tunnel is up)" }, vpn, wgConf, darkRental, telemetryOff,
+            Note(GoingDarkStatus()), Note(GoingDark.Guidance));
 
         BuildAccountPage(Page("Account and sharing", "\uE77B", AccountSummary));
 

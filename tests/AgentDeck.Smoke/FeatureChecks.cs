@@ -234,7 +234,8 @@ internal static class FeatureChecks
         foreach (var (ask, kind) in new[] { ("generate a video of a house tour", "video"), ("compose a jingle for our brand", "music") })
         {
             string? why = null; try { CapabilityRouter.CheckAccess(N(ask), new WorkspaceAccess(true, true, true)); } catch (InvalidOperationException ex) { why = ex.Message; }
-            Check(why?.Contains(kind + " generation") == true, $"A {kind} request without a {kind} tool says what to connect instead of pretending");
+            // On a PC with ComfyUI and a local video model the request gets video_generate instead; either way it is never a silent no-op.
+            Check(why?.Contains(kind + " generation") == true || kind == "video" && N(ask).VideoGeneration, $"A {kind} request without a {kind} tool says what to connect instead of pretending");
         }
         Check(N("write a poem about the sea").Tier != Tier.Heavy && !N("write a poem about the sea").Tools, "Plain writing stays a cheap text task");
 
@@ -333,7 +334,7 @@ internal static class FeatureChecks
         }
 
         TaskNeeds N(string p) => TaskNeeds.Analyze(p, null, false);
-        Check(N("generate a video of a house tour").NoExecutor == "video generation", "Without a video app, video requests still say what to connect");
+        Check(N("generate a video of a house tour") is { NoExecutor: "video generation" } or { VideoGeneration: true }, "Without a video app, video requests still say what to connect (or render on this PC's ComfyUI)");
         Connectors.Apply([new ConnectorState("runway", true, null, "https://mcp.runwayml.com/mcp", null, false, "Runway")]);
         var video = N("generate a video of a house tour");
         Connectors.Apply([]);

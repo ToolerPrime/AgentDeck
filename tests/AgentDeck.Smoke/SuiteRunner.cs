@@ -40,6 +40,8 @@ internal static class SuiteRunner
         new("--grok", "unit", ["GrokToolChecks"]),
         new("--video", "unit", ["VideoChecks"]),
         new("--seo", "unit", ["SeoHarvestChecks"]),
+        new("--dark", "unit", ["GoingDarkChecks"]),
+        new("--venice", "unit", ["VeniceChecks"]),
     ];
 
     /// <summary>Classes that hold no checks of their own.</summary>

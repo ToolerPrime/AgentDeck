@@ -282,7 +282,8 @@ public partial class MainWindow
         routeTrace = new RouteTrace(prompt);
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
-        if (uncensoredChats.Contains(project.Id) && !ModelCatalog.Minor().IsMatch(prompt)) needs = needs with { Explicit = true };
+        // Going Dark routes every chat to the uncensored local model; the minors stop above and below is never relaxed.
+        if (GoingDark.Uncensored(settings, uncensoredChats.Contains(project.Id), prompt)) needs = needs with { Explicit = true };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!routineRunning && answerPrompt is null && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);

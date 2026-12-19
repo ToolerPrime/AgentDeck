@@ -5,7 +5,8 @@ using System.Text.Json;
 namespace AgentDeck;
 
 /// <summary>A model served by an OpenAI-compatible server on this PC (LM Studio, Lemonade, llama.cpp's llama-server).</summary>
-internal sealed record OpenAiServer(string Profile, Uri Base, string Model);
+// Key is set only for a hosted API (Venice); local servers never carry one.
+internal sealed record OpenAiServer(string Profile, Uri Base, string Model, string? Key = null);
 
 /// <summary>Local OpenAI-compatible servers, off until the user lists one in Settings. Idea and default ports from OpenJarvis
 /// (engine/openai_compat_engines.py at 5d8352a, Apache-2.0); this is a fresh C# implementation. Only loopback addresses are accepted
@@ -90,10 +91,10 @@ internal static class LocalServers
     public static async Task<(JsonElement, int?, int?)> ToolChatAsync(LocalModel model, IEnumerable<object> messages, object[] tools, CancellationToken ct)
     {
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
-        if (Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
+        if (!Venice.Hosted(server) && Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
         var history = OpenAiHistory(messages);
-        using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct, "server");
-        using var http = Client(server.Base, Timeout.InfiniteTimeSpan);
+        using var slot = Venice.Hosted(server) ? null : await OllamaClient.AcquireInferenceSlotAsync(ct, "server");
+        using var http = Venice.Hosted(server) ? Venice.Client(server.Key!, Timeout.InfiniteTimeSpan) : Client(server.Base, Timeout.InfiniteTimeSpan);
         await EnsureContextAsync(server, http, ct);
         using var response = await http.PostAsJsonAsync("chat/completions", new { model = server.Model, messages = history, tools, temperature = 0.2, stream = false }, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
@@ -183,9 +184,9 @@ internal static class LocalServers
     {
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
         if (images.Length != 0) throw new InvalidOperationException("This local server route supports text input.");
-        if (Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
-        using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct, "server"); // one GPU: never two local generations or resident models at once
-        using var http = Client(server.Base, Timeout.InfiniteTimeSpan);
+        if (!Venice.Hosted(server) && Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
+        using var slot = Venice.Hosted(server) ? null : await OllamaClient.AcquireInferenceSlotAsync(ct, "server"); // one GPU: never two local generations or resident models at once
+        using var http = Venice.Hosted(server) ? Venice.Client(server.Key!, Timeout.InfiniteTimeSpan) : Client(server.Base, Timeout.InfiniteTimeSpan);
         await EnsureContextAsync(server, http, ct);
         using var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
         {

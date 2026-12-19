@@ -1,6 +1,6 @@
 namespace AgentDeck;
 
-internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null, string[]? Tags = null)
+internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null, string[]? Tags = null, bool Hidden = false)
 {
     // Projects are folders: a top-level chat with a folder lists its sessions (chats with Parent set) under it.
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility AvatarVisibility => Agents is { Length: > 0 } ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
@@ -56,7 +56,8 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // Grok Build runs AgentDeck's own tools (browser, files, terminal, documents) under the same approval cards as Claude and Codex.
     bool GrokTools = false,
     // seo_harvest's proxies, used in turn: host:port or http://user:pass@host:port. Unset = a direct connection. web_read never uses them.
-    string[]? SeoProxies = null);
+    string[]? SeoProxies = null, bool GoingDark = false, bool GoingDarkTor = false, string TorMode = "browser", string TorDir = "", string VpnClient = "",
+    string WireguardConf = "", bool GoingDarkAllowRental = false, bool TelemetryOff = false);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

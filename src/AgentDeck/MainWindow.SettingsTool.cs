@@ -9,7 +9,8 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     // Folders AgentDeck installs updates or runs programs from stay out of an agent's reach: one approved card would let it run anything.
-    private static readonly string[] HiddenSettings = ["SetupComplete", "UpdateFolder", "GodsEyeDir", "WorldMonitorDir"];
+    // Going Dark is the person's own switch in Settings: an agent never turns it on (it changes routing and capture) or reads the tunnel path.
+    private static readonly string[] HiddenSettings = ["SetupComplete", "UpdateFolder", "GodsEyeDir", "WorldMonitorDir", "GoingDark", "GoingDarkTor", "TorMode", "TorDir", "VpnClient", "WireguardConf", "GoingDarkAllowRental", "TelemetryOff"];
 
     internal static Dictionary<string, string[]> SettingChoices() => new()
     {
@@ -125,7 +126,7 @@ public partial class MainWindow
         store.Save("settings", settings);
         LocalServers.Urls = settings.LocalServers ?? [];
         ApplyJarvis();
-        if (settings.BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
+        if (GoingDark.Effective(settings).BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
         BrowserTool.Enabled = settings.BrowserAccess;
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
         CliAgent.GrokTools = settings.GrokTools;

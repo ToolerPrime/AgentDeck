@@ -366,6 +366,7 @@ public partial class MainWindow
             var typed = comfyFolder.Text.Trim().Trim('"');
             if (typed.Length > 0 && ComfyUi.Layout(typed) is null) { comfyState.Text = "That folder has no ComfyUI that can be started. Choose the one that holds python_embeded, or a checkout with a .venv folder."; return; }
             store.Save("comfyui-folder", typed);
+            VideoGeneration.LocalReady = () => ComfyUi.Folder(typed) is not null;
             if (everything.IsChecked == true) store.Save("image-provider", new ImageProvider(true, ComfyUi.Local.ToString(), "auto"));
             else if (ComfyUi.IsServer(image)) store.Save("image-provider", new ImageProvider());
             EditCompute();

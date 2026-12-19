@@ -23,7 +23,10 @@ public partial class MainWindow
 
     // Local-only keeps work on this PC: other computers, borrowed devices and rented GPUs are left out too.
     internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Where(OnPreferredDevice)
-        .Where(m => !LocalOnly || m.Source == "local").ToArray(), Gemini = roster.Gemini && !LocalOnly, Grok = roster.Grok && !LocalOnly };
+        .Where(m => !LocalOnly || m.Source == "local" || DarkRental && m.Server?.Key is null).ToArray(), Gemini = roster.Gemini && !LocalOnly, Grok = roster.Grok && !LocalOnly };
+
+    // Going Dark with rentals allowed: rented and borrowed GPUs count, unless this chat itself is set to local only. Cloud agents stay out.
+    private bool DarkRental => settings is { GoingDark: true, GoingDarkAllowRental: true } && !(project is { } p && ChatLocalOnly(p.Id));
 
     /// <summary>Says which providers are out and why, in place of a bare "no available agent".</summary>
     internal string NoAgentReason()

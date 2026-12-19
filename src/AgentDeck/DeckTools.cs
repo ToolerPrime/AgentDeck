@@ -113,6 +113,7 @@ internal static class DeckTools
     internal static bool IsReadOnly(JsonObject? tool) => tool?["annotations"]?["readOnlyHint"] is JsonValue hint && hint.TryGetValue<bool>(out var only) && only;
     internal static bool IsReadOnly(string name) => IsReadOnly(Tools.OfType<JsonObject>().FirstOrDefault(t => t["name"]?.GetValue<string>() == name));
     /// <summary>What a read-only agent may still call: read-only tools, plus opening a page and asking the person for help, which Approvals.ReadOnly has always allowed.</summary>
+    internal static bool IsOpenWorld(string name) => Tools.OfType<JsonObject>().FirstOrDefault(t => t["name"]?.GetValue<string>() == name)?["annotations"]?["openWorldHint"] is JsonValue open && open.TryGetValue<bool>(out var world) && world;
     internal static bool AllowedWhenReadOnly(string name) => IsReadOnly(name) || name is "browser_open" or "browser_hand_off" or "browser_ask_login";
 
     private static JsonObject Tool(string name, string description, string schema)

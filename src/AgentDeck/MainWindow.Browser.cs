@@ -247,7 +247,7 @@ public partial class MainWindow
     {
         try
         {
-            var environment = await WebEnvironment();
+            var environment = await BrowserEnvironment();
             if (!browserTabs.Contains(tab)) return false;
             await tab.Web.EnsureCoreWebView2Async(environment);
             if (!browserTabs.Contains(tab)) return false;

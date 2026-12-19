@@ -140,6 +140,7 @@ public partial class MainWindow
             if (session.Needs.Target == ToolTarget.RemoteComputer && name is "browser_sign_in" or "browser_ask_login") return "Error: saved logins only fill in this PC's own Browser tab, never on another computer.";
             if (session.Needs.Target == ToolTarget.RemoteComputer && name.StartsWith("browser_", StringComparison.Ordinal))
                 return await RemoteWorkspaceTool(name, args, session, ct);
+            if (GoingDark.NetworkRefusal(settings, name, GoingDark.VpnUp) is { } refused) return "Error: " + refused;
             switch (name)
             {
                 case "communications": return await CommunicationTool(args, session, ct);

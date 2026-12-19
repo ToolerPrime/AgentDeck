@@ -36,7 +36,11 @@ public partial class MainWindow : Window
         BrowserTool.Enabled = settings.BrowserAccess;
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
         CliAgent.GrokTools = settings.GrokTools;
-        VideoGeneration.LocalReady = () => ComfyFolder is not null;
+        Dispatcher.BeginInvoke(ApplyGoingDark, System.Windows.Threading.DispatcherPriority.Loaded);
+        store.Sealed = key => key.StartsWith("entries:", StringComparison.Ordinal) && projects?.Any(p => p.Hidden && p.Id == key[8..]) == true;
+        // A copy of the saved folder, not a read of this window's store: routing runs on any thread and may outlive the window.
+        var comfySetting = store.Load("comfyui-folder", "");
+        VideoGeneration.LocalReady = () => ComfyUi.Folder(comfySetting) is not null;
         BrowserDriver.Open = () => OpenBrowserForAgentAsync();
         BrowserDriver.Agent = async (name, args, ct) => Vault.Scrub(await AgentTool(name, args, ct), Vault.Secrets(store));
         BrowserDriver.Hide = text => Vault.Scrub(text, Vault.Secrets(store));

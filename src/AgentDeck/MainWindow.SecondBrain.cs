@@ -42,7 +42,7 @@ public partial class MainWindow
                     { UseShellExecute = false, CreateNoWindow = true });
                 if (winget is not null) await winget.WaitForExitAsync();
             }
-            if (settings.BrainSearch) await StartBrainSearch(vault);
+            if (GoingDark.Effective(settings).BrainSearch) await StartBrainSearch(vault);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException) { App.LogError(ex); }
     }
@@ -153,7 +153,7 @@ public partial class MainWindow
     {
         vault = Library;
         var mode = new Dictionary<string, bool>(store.Load("brain-mode", new Dictionary<string, bool>()), StringComparer.OrdinalIgnoreCase);
-        return CaptureAllowed(settings.CaptureChats, vault, mode);
+        return CaptureAllowed(GoingDark.Effective(settings).CaptureChats, vault, mode);
     }
 
     internal static bool CaptureAllowed(bool on, string vault, IReadOnlyDictionary<string, bool> mode) =>
@@ -162,7 +162,7 @@ public partial class MainWindow
     /// <summary>Writes this chat's new messages to raw/agentdeck, once each: a per-chat marker remembers the last one captured.</summary>
     internal void CaptureChat(Project chat, IReadOnlyList<Entry> list)
     {
-        if (!CaptureReady(out var vault)) return;
+        if (chat.Hidden || !CaptureReady(out var vault)) return;
         try
         {
             var since = store.Load<DateTimeOffset?>($"captured:{chat.Id}", null);

@@ -34,7 +34,7 @@ public partial class MainWindow
     private static readonly HttpClient voiceHttp = new() { Timeout = TimeSpan.FromSeconds(90) };
 
     /// <summary>The voice server this PC talks to: the one typed in Settings, else the one AgentDeck runs here.</summary>
-    private string VoiceServerUrl => settings.JarvisServer.Trim() is { Length: > 0 } url ? url.TrimEnd('/') : $"http://{(settings.JarvisShare ? TailscaleAddress() ?? "127.0.0.1" : "127.0.0.1")}:{VoicePort}";
+    private string VoiceServerUrl => settings.JarvisServer.Trim() is { Length: > 0 } url ? url.TrimEnd('/') : $"http://{(GoingDark.Effective(settings).JarvisShare ? TailscaleAddress() ?? "127.0.0.1" : "127.0.0.1")}:{VoicePort}";
 
     /// <summary>This PC's Tailscale address (100.64.0.0/10), so a shared server is reachable from the tailnet and nowhere else.</summary>
     internal static string? TailscaleAddress() => NetworkInterface.GetAllNetworkInterfaces()
@@ -48,8 +48,9 @@ public partial class MainWindow
     {
         var engine = settings.JarvisEngine;
         voiceDownUntil = default; // a changed setting gets a fresh try
-        var wanted = engine != "kokoro" && settings.JarvisServer.Trim().Length == 0 && VoiceInstalled(engine) && (settings.Jarvis || settings.JarvisShare);
-        var host = settings.JarvisShare ? TailscaleAddress() ?? "127.0.0.1" : "127.0.0.1";
+        var share = GoingDark.Effective(settings).JarvisShare; // Going Dark keeps the voice server off the tailnet
+        var wanted = engine != "kokoro" && settings.JarvisServer.Trim().Length == 0 && VoiceInstalled(engine) && (settings.Jarvis || share);
+        var host = share ? TailscaleAddress() ?? "127.0.0.1" : "127.0.0.1";
         if (voiceServer is { HasExited: false } && (!wanted || voiceServerEngine != engine + "@" + host)) StopVoiceServer();
         if (!wanted || voiceServer is { HasExited: false }) return;
         var python = Path.Combine(VoiceRoot, engine + "-python", "Scripts", "python.exe");
