@@ -130,13 +130,13 @@ internal static class CapabilityRouter
     internal static void CheckAccess(TaskNeeds needs, WorkspaceAccess access)
     {
         if (needs.NoExecutor is { } kind) throw new InvalidOperationException($"No {kind} tool is connected yet. Open the Store (bag icon, top bar) and connect a {kind} app such as Runway or fal.ai, then ask again. Images, voice audio, research, data analysis and documents work now.");
-        if (needs.Desktop && !access.Desktop) throw new InvalidOperationException("Computer use is off. Turn it on in Settings, Devices and tools, to let agents use apps on this PC.");
+        if (needs.Desktop && !access.Desktop) throw new InvalidOperationException("Computer use is off. Turn it on in Settings, Computer and browser, to let agents use apps on this PC.");
         if (needs.Browser && !access.Browser) throw new InvalidOperationException("Enable browser tools in Settings to perform this live research task.");
         if (needs.Target == ToolTarget.PersonalBrowser && !access.PersonalBrowser) throw new InvalidOperationException("Enable access to your browser in Settings. Your browser will ask before connecting.");
         if (needs.Target == ToolTarget.RemoteComputer && !access.RemoteComputer) throw new InvalidOperationException("Pair a remote device and obtain its browser/computer-control permission in Settings.");
         if (needs.Files && !access.Files) throw new InvalidOperationException("Choose a project folder before reading or editing its files.");
         if (needs.Terminal && !access.Terminal) throw new InvalidOperationException("Terminal tools are not enabled for this task.");
-        if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Sign in to Codex to make images on your ChatGPT plan, or set up an image provider in Settings, Devices and generation. A chat set to local models only needs a provider on this PC.");
+        if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Sign in to Codex to make images on your ChatGPT plan, or set up an image provider in Settings, Devices and sharing. A chat set to local models only needs a provider on this PC.");
         if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
         // Signed in to AgentDeck: the agent raises a Connect card (app_connect) instead of failing.
         if (needs.App is { } app && !Connectors.Covers(app) && Cloud.Session is null && !Connectors.Personal)

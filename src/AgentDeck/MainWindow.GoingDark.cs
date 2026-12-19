@@ -25,11 +25,17 @@ public partial class MainWindow
         ComposerStatus.Text = settings.GoingDark ? GoingDark.Summary + " Pick Claude, Codex or Grok in the agent menu to send one chat to the cloud." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
     }
 
+    private void DarkRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        EditSettings("Going Dark");
+    }
+
     private void ShowDarkButton()
     {
         var on = settings.GoingDark;
         DarkGlyph.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, on ? "Mint" : "Text");
-        DarkButton.ToolTip = on ? "Going Dark is on: local uncensored models, Tor and the dark theme. Click to turn it off." : "Going Dark is off. Click for local uncensored models, Tor and the dark theme.";
+        DarkButton.ToolTip = (on ? "Going Dark is on: local uncensored models, Tor and the dark theme. Click to turn it off." : "Going Dark is off. Click for local uncensored models, Tor and the dark theme.") + " Right-click for its settings.";
         AutomationProperties.SetItemStatus(DarkButton, on ? "On" : "Off");
     }
 

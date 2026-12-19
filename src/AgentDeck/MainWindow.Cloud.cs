@@ -171,7 +171,7 @@ public partial class MainWindow
         if (!await EnsureSignedInAsync()) return;
         var chat = Current(projectId);
         if (chat.Hidden) { ComposerStatus.Text = "Hidden chats are never shared. Unhide it first."; return; }
-        if (IsCloud(chat.Team)) { ComposerStatus.Text = chat.Name + " is already shared. Others find it in Settings > Account > Browse."; return; }
+        if (IsCloud(chat.Team)) { ComposerStatus.Text = chat.Name + " is already shared. Others find it in Settings > Devices and sharing > Browse."; return; }
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -179,7 +179,7 @@ public partial class MainWindow
             var made = (await Cloud.SendAsync(HttpMethod.Post, "rest/v1/spaces", body, timeout.Token, "return=representation") as JsonArray)?[0] ?? throw new InvalidOperationException("The share was not created.");
             ReplaceProject(chat with { Team = "cloud:" + made["id"] });
             if (project?.Id == chat.Id) { entries = entries.Select(x => Stamp(x)).ToList(); SaveEntries(); }
-            ComposerStatus.Text = $"{chat.Name} is public. Anyone signed in to AgentDeck can join it from Settings > Account > Browse shared chats and agents.";
+            ComposerStatus.Text = $"{chat.Name} is public. Anyone signed in to AgentDeck can join it from Settings > Devices and sharing > Browse shared chats and agents.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException) { ComposerStatus.Text = ShortError(ex); }
     }
@@ -319,11 +319,11 @@ public partial class MainWindow
         var id = row["id"]!.ToString(); var who = row["profiles"]?["github_login"]?.ToString() ?? "Someone"; var model = row["model"]?.ToString() ?? "";
         Notify(NotifyEvent.Question, $"{who} wants to use this computer.");
         var answer = DeckBox.Show(this, $"{who} wants to use this computer ({row["devices"]?["name"]}).\n\nTask: {row["task"]}\nModel: {(model.Length > 0 ? model : "any model you share")}\n\n" +
-            "Approve gives them a key for this request only. You can end it any time in Settings > Account.", "Compute request", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            "Approve gives them a key for this request only. You can end it any time in Settings > Devices and sharing.", "Compute request", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
         if (answer == MessageBoxResult.Cancel) return;
         if (answer == MessageBoxResult.No) { await Cloud.RpcAsync("decide_borrow", new { request = id, approve = false }, ct); return; }
         var url = store.Load("compute-public-url", "");
-        if (url.Length == 0) { DeckBox.Show(this, "Add this computer's Tailscale Serve address in Settings > Account first, then approve again from the next request.", "Compute request"); return; }
+        if (url.Length == 0) { DeckBox.Show(this, "Add this computer's Tailscale Serve address in Settings > Devices and sharing first, then approve again from the next request.", "Compute request"); return; }
         var share = store.Load("compute-share", new ComputeShare());
         var local = roster.Models.Where(m => m.Source == "local").Select(m => m.Name).ToHashSet();
         var models = (share.Models ?? []).Concat(local.Contains(model) ? new[] { model } : []).Distinct().ToArray();
@@ -401,7 +401,7 @@ public partial class MainWindow
                     row.Children.Add(new TextBlock { Text = offer.ToString(), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
                     rent.Click += async (_, _) =>
                     {
-                        if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (here or in Settings > Account).",
+                        if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (here or in Settings > Devices and sharing).",
                             "Rent a GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
                         offers.IsEnabled = false;
                         try { await RentAsync(offer, apiKey, rentModel.Text.Trim() is { Length: > 0 } name ? name : null, text => rentState.Text = text); dialog.Close(); }
@@ -464,7 +464,7 @@ public partial class MainWindow
         (string Url, string Pin)? address = null;
         for (var tries = 0; address is null; tries++)
         {
-            if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes. Stop it in Settings > Account so billing ends.");
+            if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes. Stop it in Settings > Devices and sharing so billing ends.");
             status($"Waiting for the machine to boot ({tries * 10}s)…");
             await Task.Delay(TimeSpan.FromSeconds(10), timeout.Token);
             address = await GpuRental.AddressAsync(rental, apiKey, token, timeout.Token);
@@ -510,7 +510,7 @@ public partial class MainWindow
         {
             var button = Quiet(label); button.Click += (_, _) => { choice = pick; dialog.Close(); }; buttons.Children.Add(button);
         }
-        var never = new CheckBox { Content = "Stop checking (turn back on in Settings > Account)", Margin = new Thickness(0, 10, 0, 0) };
+        var never = new CheckBox { Content = "Stop checking (turn back on in Settings > Devices and sharing)", Margin = new Thickness(0, 10, 0, 0) };
         body.Children.Add(buttons); body.Children.Add(never);
         dialog.ShowDialog();
         if (never.IsChecked == true) store.Save("compute-fit-check", false);

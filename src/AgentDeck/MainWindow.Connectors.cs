@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace AgentDeck;
 
-// Connectors panel: Composio, AgentMail, Obsidian, AgentPhone as MCP servers for every agent; Orgo through Composio;
+// Connectors panel: Composio, Obsidian, AgentPhone and Orgo as MCP servers for every agent (AgentMail's key lives in Email and phone);
 // phone-harness as a CLI agents can run in the Terminal.
 public partial class MainWindow
 {
@@ -14,14 +14,12 @@ public partial class MainWindow
     private void LoadConnectors()
     {
         connectors = store.Load<List<ConnectorState>>("connectors", []);
-        // Second brain search ships on; it only reaches agents once qmd is running (Connectors.BrainUp).
-        if (connectors.All(c => c.Id != "brain")) connectors.Add(new ConnectorState("brain", true, null));
         foreach (var legacy in connectors.Where(c => c.Id is "agentmail" or "agentphone" && c.Secret is not null))
         {
             var service = legacy.Id == "agentmail" ? "email" : "phone";
             if (store.Load<CommunicationAccount?>("communication:" + service, null) is null) store.Save("communication:" + service, new CommunicationAccount(legacy.On, legacy.Secret));
         }
-        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        FollowBrainSwitch();
         if (Cloud.Session is not null || Connectors.Personal) _ = RefreshAppsAsync();
         remoteOwner = store.Load<string?>("remote-owner", null);
         if (store.Load("remote", false))
@@ -31,6 +29,13 @@ public partial class MainWindow
             if (RemoteOwner is null) // turned on before owner checks existed: learn the account, and refuse everyone until then
                 _ = Task.Run(async () => { try { var owner = (await TailscaleServeAsync(null)).Owner; await Dispatcher.InvokeAsync(() => RemoteOwner = owner); } catch (Exception ex) { Log("Phone access could not read your Tailscale account: " + ex.Message); } });
         }
+    }
+
+    // Second brain search has one switch, the BrainSearch setting; the "brain" connector follows it. It reaches agents only once qmd runs (Connectors.BrainUp).
+    private void FollowBrainSwitch()
+    {
+        connectors = connectors.Where(c => c.Id != "brain").Append(new ConnectorState("brain", settings.BrainSearch, null)).ToList();
+        Connectors.Apply(Connectors.ForAgents(connectors));
     }
 
     internal string ConnectorHint()
@@ -72,7 +77,7 @@ public partial class MainWindow
         var providers = (saved?.OAuthProviders ?? (saved?.SignedIn == true ? new[] { "Codex", "Claude" } : [])).Append(provider).Distinct().ToArray();
         connectors = connectors.Where(c => c.Id != id).Append((saved ?? new ConnectorState(id, true, null, url)) with { On = true, SignedIn = true, OAuthProviders = providers }).ToList();
         store.Save("connectors", connectors);
-        Connectors.Apply(connectors);
+        Connectors.Apply(Connectors.ForAgents(connectors));
         RefreshOverview();
         return providers;
     }
@@ -90,7 +95,7 @@ public partial class MainWindow
             {
                 connectors = connectors.Where(c => c.Id != id).ToList();
                 store.Save("connectors", connectors);
-                Connectors.Apply(connectors);
+                Connectors.Apply(Connectors.ForAgents(connectors));
                 RefreshOverview();
                 ShowConnectors(this, new RoutedEventArgs());
             };
@@ -130,7 +135,7 @@ public partial class MainWindow
             var headers = header.Text.Trim().Length > 0 && key.Password.Length > 0 ? new Dictionary<string, string> { [header.Text.Trim()] = Connectors.Protect(key.Password) } : null;
             connectors = connectors.Where(c => c.Id != id).Append(new ConnectorState(id, true, null, uri.ToString(), headers, false, label)).ToList();
             store.Save("connectors", connectors);
-            Connectors.Apply(connectors);
+            Connectors.Apply(Connectors.ForAgents(connectors));
             if (headers is null) await SignInConnector(id, uri.ToString(), add, status, null); // OAuth servers ask in the browser; open servers just work
             else status.Text = "Added. Saved automatically.";
             RefreshOverview();
@@ -154,26 +159,26 @@ public partial class MainWindow
         }
         body.Children.Add(Muted("Codex and Claude receive the services you turn on. Sign in separately for each (no key) or paste an API key. Local models do not use these hosted MCP servers. Keys stay encrypted for your Windows account."));
         var rows = new List<(ConnectorDef Def, CheckBox On, PasswordBox Key)>();
-        var github = new Button { Content = "GitHub accounts and sync…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 12) };
-        github.Click += ShowGitHub; body.Children.Add(github);
         var native = new WrapPanel();
         var emailPhone = new Button { Content = "Email and phone setup", Margin = new Thickness(0, 0, 6, 8) }; emailPhone.Click += ShowCommunications; native.Children.Add(emailPhone);
         body.Children.Add(native);
         foreach (var def in Connectors.All)
         {
-            if (def.Id is "agentmail" or "agentphone") continue; // Native account setup works across all task adapters.
+            if (def.Id is "agentmail") continue; // its key and inboxes live in Email and phone, which works across all task adapters
             var saved = connectors.FirstOrDefault(c => c.Id == def.Id);
+            if (def.Keyless)
+            {
+                var brain = new Button { Content = "Second brain settings", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 4, 8, 4) };
+                brain.Click += (_, _) => EditSettings("Second brain");
+                Section(body, def.Name, Muted(def.What), Muted(def.Cost),
+                    Muted(!settings.BrainSearch ? "Off. Turn it on in Settings, Second brain." : Connectors.BrainUp ? "On. Running on this PC." : "On. Starts with your second brain. Needs Node.js 22; AgentDeck installs it the first time."), brain);
+                continue;
+            }
             var on = new CheckBox { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Brand.Badge(def.Name, 22), new TextBlock { Text = def.Name, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } }, IsChecked = saved?.On == true };
             var key = new PasswordBox { Margin = new Thickness(0, 4, 0, 4), MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = def.KeyLabel };
             System.Windows.Automation.AutomationProperties.SetName(key, def.KeyLabel);
             rows.Add((def, on, key));
             var items = new List<UIElement> { on, Muted(def.What), Muted(def.Cost) };
-            if (def.Keyless)
-            {
-                items.Add(Muted(Connectors.BrainUp ? "Running on this PC." : "Starts with your second brain. Needs Node.js 22; AgentDeck installs it the first time."));
-                Section(body, def.Name, items.ToArray());
-                continue;
-            }
             if (def.SignIn is { } signInUrl)
             {
                 var status = Muted(saved?.SignedIn == true ? $"Connected for {string.Join(" and ", saved.OAuthProviders ?? ["Codex", "Claude"])}." : "Sign in separately for each agent. Each login is saved immediately.");
@@ -208,6 +213,13 @@ public partial class MainWindow
                 }
                 items.Add(status);
             }
+            if (def.Id == "agentphone")
+            {
+                // An AgentPhone key powers the built-in phone tool instead; it is entered in Email and phone.
+                items.Add(Muted("Or use an AgentPhone key: Email and phone setup above."));
+                Section(body, def.Name, items.ToArray());
+                continue;
+            }
             items.Add(new TextBlock { Text = (def.SignIn is null ? "" : "Or paste an API key: ") + (saved?.Secret is null ? def.KeyLabel : def.KeyLabel + " (saved; leave empty to keep it)"), FontSize = 12, TextWrapping = TextWrapping.Wrap });
             items.Add(key);
             items.Add(Link("Get a key", def.Signup));
@@ -239,12 +251,7 @@ public partial class MainWindow
             finally { remoteButton.IsEnabled = true; }
         };
         Section(body, "Phone access (Tailscale)", Muted("Chat with your agents from your phone over Tailscale serve: private to your tailnet, never public."), remoteState, remoteButton);
-        var apps = new Button { Content = "Connect apps (1,000+)…", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 0, 8) };
-        apps.Click += ShowApps;
-        Section(body, "Apps", Muted("Gmail, Slack, Notion, HubSpot, PandaDoc and 1,000+ more. Sign in on the app's own page; nothing to paste."), apps);
         body.Children.Add(CustomServers());
-        Section(body, "Orgo",Muted("Cloud computers agents can see and click. Turn on Composio, then ask an agent to use the Orgo toolkit; Composio sends you the connect link."),
-            Muted("Paid after $3 credit."), Link("orgo.ai", "https://www.orgo.ai"));
         var phone = new CheckBox { Content = new TextBlock { Text = "Let agents use phone-harness", FontWeight = FontWeights.SemiBold }, IsChecked = store.Load("phone-harness", false) };
         Section(body, "Phone (phone-harness)", phone,
             Muted("Agents drive your own Android phone over adb (iPhone needs a Mac). Install it once, then run `phone-harness doctor` in the Terminal tab."),
@@ -274,10 +281,11 @@ public partial class MainWindow
                     }
                     next.Add(state);
                 }
-                connectors = next.Concat(connectors.Where(c => c.Name is not null)).ToList();
+                // Custom servers, AgentMail (kept for Email and phone) and the second brain switch are not rows here: keep them as saved.
+                connectors = next.Concat(connectors.Where(c => c.Name is not null || c.Id is "agentmail" or "brain")).ToList();
                 store.Save("connectors", connectors);
                 store.Save("phone-harness", phone.IsChecked == true);
-                Connectors.Apply(connectors);
+                Connectors.Apply(Connectors.ForAgents(connectors));
                 RefreshOverview();
                 Log($"Connectors: {(Connectors.Active.Count == 0 ? "none" : string.Join(", ", Connectors.Active.Select(a => a.Id)))}");
                 CloseSettings(this, new RoutedEventArgs());

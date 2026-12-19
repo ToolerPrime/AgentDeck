@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace AgentDeck;
 
-/// <summary>One client for every Jev decision: TypeSafe's own API (api.typesafe.ai/v1/systemone), the key from Settings > API keys or
+/// <summary>One client for every Jev decision: TypeSafe's own API (api.typesafe.ai/v1/systemone), the key from Settings > Keys and logins or
 /// TYPESAFE_API_KEY. Each feature that calls it has its own Settings switch, all off by default, and every failure answers null so the
 /// caller falls back to what AgentDeck did before Jev (rules, or asking the user). Jev classifies; it never authorizes on its own.</summary>
 internal static class Jev

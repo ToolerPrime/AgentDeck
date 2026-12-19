@@ -44,6 +44,12 @@ public partial class MainWindow
             UsagePopup.IsOpen = false;
     }
 
+    private void UsageSettings(object sender, RoutedEventArgs e)
+    {
+        UsagePopup.IsOpen = false;
+        EditSettings("Providers");
+    }
+
     private void DismissUsageOnDeactivate(object? sender, EventArgs e) => UsagePopup.IsOpen = false;
 
     private void UsageKeyDown(object sender, System.Windows.Input.KeyEventArgs e)

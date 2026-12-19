@@ -237,7 +237,7 @@ public partial class MainWindow
                     var mod = args["mod"]?.GetValue<string>();
                     if (string.IsNullOrWhiteSpace(mod)) return "Error: give mod, a Nexus mod id or mod page URL.";
                     var key = Vault.Key("NEXUS_API_KEY");
-                    if (string.IsNullOrWhiteSpace(key)) return "Error: no NEXUS_API_KEY saved. Add the user's Nexus API key in Settings, Devices and tools, API keys (name it NEXUS_API_KEY); get it at nexusmods.com/users/myaccount?tab=api.";
+                    if (string.IsNullOrWhiteSpace(key)) return "Error: no NEXUS_API_KEY saved. Add the user's Nexus API key in Settings, Keys and logins (name it NEXUS_API_KEY); get it at nexusmods.com/users/myaccount?tab=api.";
                     NexusApi.NexusFile resolved;
                     var into = args["folder"]?.GetValue<string>() ?? "";
                     if (into.Length > 0 && !AssetRequest.SafeFolder(into)) return "Error: folder must be a plain folder name inside the download folder.";

@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace AgentDeck;
 
 /// <summary>Higgsfield (api.higgsfield.ai): cloud video for video_generate, used only when the call names it. Paid per clip, so it is
-/// never picked by itself, and local-only chats and Going Dark refuse it. Keys HF_API_KEY_ID and HF_API_KEY_SECRET from Settings > API keys.</summary>
+/// never picked by itself, and local-only chats and Going Dark refuse it. Keys HF_API_KEY_ID and HF_API_KEY_SECRET from Settings > Keys and logins.</summary>
 internal static class Higgsfield
 {
     internal const string KeyIdName = "HF_API_KEY_ID", SecretName = "HF_API_KEY_SECRET";
@@ -62,7 +62,7 @@ internal static class Higgsfield
 
     private static string Failure(int code) => code switch
     {
-        401 => "Higgsfield refused the key. Check HF_API_KEY_ID and HF_API_KEY_SECRET under Settings > API keys.",
+        401 => "Higgsfield refused the key. Check HF_API_KEY_ID and HF_API_KEY_SECRET under Settings > Keys and logins.",
         402 => "Higgsfield says the account is out of credits.",
         404 or 423 or 503 => "This Higgsfield account cannot use Kling 4.5 Preview right now.",
         429 => "Higgsfield is rate limiting this account. Try again shortly.",

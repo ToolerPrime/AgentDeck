@@ -11,14 +11,9 @@ public partial class MainWindow
 {
     internal UltronOptions UltronSettings => store.Load("ultron-runtime", new UltronOptions());
     private string UltronHome => Path.Combine(data, "ultron");
-    private Button? ultronRow;
     private string UltronSummary() { var o = UltronSettings; return !UltronClient.Installed(o) ? "Not set up" : !o.On ? "Off" : (o.Primary ? "Primary agent · " : "On · ") + o.Model; }
 
-    private void ShowUltron(object sender, RoutedEventArgs e)
-    {
-        EditSettings(false);
-        ultronRow?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    }
+    private void ShowUltron(object sender, RoutedEventArgs e) => EditSettings("Ultron");
 
     /// <summary>The approval gate for an engine's own tools. The session is set here because the call comes from the engine's reader, not the chat's flow.</summary>
     private async Task<(bool Ok, string Why)> ApproveForAsync(WorkspaceSession session, string title, string detail, bool ask)

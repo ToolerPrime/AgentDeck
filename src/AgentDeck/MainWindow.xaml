@@ -8,14 +8,13 @@
     <Border DockPanel.Dock="Top" Background="{DynamicResource GlassCanvas}" Padding="12,0,0,0" Height="52">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
-          <StackPanel x:Name="MenuHeads" Visibility="Collapsed"/>
           <Button x:Name="CompactMenu" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="OpenCompactMenu" ToolTip="Menu" AutomationProperties.Name="Menu"><TextBlock Text="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleProjects" ToolTip="Projects" AutomationProperties.Name="Projects"><TextBlock Text="&#xE8F1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleMonitor" ToolTip="Monitor" AutomationProperties.Name="Monitor"><TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowStore" ToolTip="Store: skills, connectors and packs" AutomationProperties.Name="Store" x:Name="StoreButton"><TextBlock Text="&#xE719;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowSkills" ToolTip="Skills" AutomationProperties.Name="Skills" x:Name="SkillsButton"><TextBlock Text="&#xE781;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
-          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleGoingDark" ToolTip="Going Dark is off. Click for local uncensored models, Tor and the dark theme." AutomationProperties.Name="Going Dark" x:Name="DarkButton"><TextBlock x:Name="DarkGlyph" Text="&#xE708;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
-          <Button x:Name="JarvisButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="JarvisClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Jarvis: click, or say &#x201C;Jarvis&#x201D;. Right-click to stop listening. Shift+click for full screen." AutomationProperties.Name="Jarvis">
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleGoingDark" MouseRightButtonUp="DarkRightClick" ToolTip="Going Dark is off. Click for local uncensored models, Tor and the dark theme. Right-click for its settings." AutomationProperties.Name="Going Dark" x:Name="DarkButton"><TextBlock x:Name="DarkGlyph" Text="&#xE708;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Button x:Name="JarvisButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="JarvisClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Jarvis: click, or say &#x201C;Jarvis&#x201D;. Right-click to stop listening or open his settings. Shift+click for full screen." AutomationProperties.Name="Jarvis">
             <Grid Width="24" Height="24">
               <Ellipse Fill="#5CE1FF" Opacity="0.18"><Ellipse.Effect><BlurEffect Radius="6"/></Ellipse.Effect></Ellipse>
               <Ellipse Stroke="#7FE9FF" StrokeThickness="1.2" StrokeDashArray="5 2.2" Opacity="0.9" RenderTransformOrigin="0.5,0.5">
@@ -26,7 +25,7 @@
               <Ellipse Width="9" Height="9"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#7FE9FF" Offset="0.5"/><GradientStop Color="#005CE1FF" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
             </Grid>
           </Button>
-          <Button x:Name="UltronButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="UltronClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Ultron: click, or say &#x201C;Ultron&#x201D;. Right-click to stop listening." AutomationProperties.Name="Talk to Ultron">
+          <Button x:Name="UltronButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="UltronClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Ultron: click, or say &#x201C;Ultron&#x201D;. Right-click to stop listening or open his settings." AutomationProperties.Name="Talk to Ultron">
             <Grid Width="24" Height="24">
               <Ellipse Fill="#FF4438" Opacity="0.18"><Ellipse.Effect><BlurEffect Radius="6"/></Ellipse.Effect></Ellipse>
               <Ellipse Stroke="#FF6A5E" StrokeThickness="1.2" StrokeDashArray="5 2.2" Opacity="0.9"/>
@@ -42,6 +41,7 @@
               <StackPanel>
                 <DockPanel Margin="0,0,0,16">
                   <Button x:Name="UsageRefresh" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="8,4" Content="Refresh" Click="RefreshHealth" ToolTip="Read Codex limits and local models again"/>
+                  <Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="8,4" Margin="0,0,4,0" Content="Settings" Click="UsageSettings" ToolTip="Pause providers, confirm Claude credits, set the auto-switch limit" AutomationProperties.Name="Provider settings"/>
                   <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="Plan usage limits" FontSize="13" FontWeight="SemiBold"/>
                     <TextBlock x:Name="UsageUpdated" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,2,0,0"/>
@@ -52,11 +52,7 @@
               </StackPanel>
             </Border>
           </Popup>
-          <Button x:Name="AppsButton" Style="{StaticResource QuietButton}" Click="ShowApps" AutomationProperties.Name="Connect apps" ToolTip="Connect Gmail, Slack, Notion and 1,000+ more apps" Margin="0,0,6,0" Padding="10,6">
-            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE71B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Margin="0,1,7,0" VerticalAlignment="Center"/><TextBlock Text="Apps" VerticalAlignment="Center"/></StackPanel>
-          </Button>
-          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleToolbarPanel" Tag="Connectors" ToolTip="Connectors" AutomationProperties.Name="Connectors"><TextBlock Text="&#xE71B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
-          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleToolbarPanel" Tag="GitHub" ToolTip="GitHub" AutomationProperties.Name="GitHub"><Path Data="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Stretch="Uniform" Width="16" Height="16"/></Button>
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleToolbarPanel" Tag="Connections" ToolTip="Connections: connectors, apps, email and phone, GitHub, keys" AutomationProperties.Name="Connections"><TextBlock Text="&#xE71B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleToolbarPanel" Tag="Settings" ToolTip="Settings" AutomationProperties.Name="Settings"><TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Border Width="1" Margin="6,16,6,16" Background="{DynamicResource GlassRim}"/>
           <Button Style="{StaticResource CaptionButton}" Width="46" Height="52" Click="MinimizeWindow" AutomationProperties.Name="Minimize"><TextBlock Text="&#xE921;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>

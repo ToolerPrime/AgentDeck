@@ -384,7 +384,7 @@ public partial class MainWindow
         var senior = agent.Thinker.StartsWith("Codex") ? Agent.Codex : Agent.Claude;
         if (senior == Agent.Codex && settings.CodexPaused) throw new InvalidOperationException("Codex is paused in Settings.");
         if (senior == Agent.Claude && (settings.ClaudePaused || !settings.ClaudeCreditsOff))
-            throw new InvalidOperationException($"{agent.Name} thinks with Claude, which is paused or over its usage limit. Check Settings, LLMs.");
+            throw new InvalidOperationException($"{agent.Name} thinks with Claude, which is paused or over its usage limit. Check Settings, Providers.");
         worker ??= delegated || worktree ? roster.Models.FirstOrDefault(m => (m.Id == settings.LocalModel || m.Name == settings.LocalModel)) ?? roster.Models.FirstOrDefault(m => m.Completion) : null;
         if ((delegated || worktree) && worker is null)
             throw new InvalidOperationException($"Give {agent.Name} a worker model, or start Ollama.");

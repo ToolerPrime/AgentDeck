@@ -120,13 +120,23 @@ public partial class MainWindow
         else ApplyJarvis();
         JarvisButton.Opacity = UltronButton.Opacity = asleep ? 0.45 : 1;
         JarvisButton.ToolTip = asleep
-            ? "Jarvis isn't listening. Click to talk once; right-click to have him listen for his name again."
-            : "Jarvis: click, or say \u201CJarvis\u201D. Right-click to stop listening. Shift+click for full screen.";
+            ? "Jarvis isn't listening. Click to talk once; right-click to have him listen for his name again or open his settings."
+            : "Jarvis: click, or say \u201CJarvis\u201D. Right-click to stop listening or open his settings. Shift+click for full screen.";
         ComposerStatus.Text = asleep ? $"{speaker} stopped listening for his name. Right-click his button to turn it back on." : $"{speaker} is listening for his name.";
         jarvisUi?.Asleep(asleep);
     }
 
-    private void JarvisRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e) { e.Handled = true; JarvisSleep(!jarvisAsleep); }
+    // Right-click: turn listening off or on, or open the settings page behind the button.
+    private void JarvisRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        var page = sender == UltronButton ? "Ultron" : "Jarvis";
+        var listen = new System.Windows.Controls.MenuItem { Header = jarvisAsleep ? "Listen for his name again" : "Stop listening" };
+        listen.Click += (_, _) => JarvisSleep(!jarvisAsleep);
+        var open = new System.Windows.Controls.MenuItem { Header = page + " settings\u2026" };
+        open.Click += (_, _) => EditSettings(page);
+        _ = new System.Windows.Controls.ContextMenu { PlacementTarget = (UIElement)sender, Items = { listen, open }, IsOpen = true };
+    }
 
     private void JarvisClick(object sender, RoutedEventArgs e)
     {
@@ -461,7 +471,7 @@ public partial class MainWindow
         if (jarvisUi is { Gone: true } dead) dead.Close(); // its browser crashed: Closed clears jarvisUi, so a fresh HUD is built below
         if (jarvisUi is { IsLoaded: true }) { jarvisUi.Persona(who); jarvisUi.Reveal(); return jarvisUi; }
         jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null, speaker), () => JarvisSleep(!jarvisAsleep), JarvisMenu,
-            () => { Activate(); ShowSettings(this, new RoutedEventArgs()); }, () => { StopVoice(); jarvisUi = null; },
+            () => { Activate(); EditSettings("Jarvis"); }, () => { StopVoice(); jarvisUi = null; },
             text => AddEntry(new Entry("AgentDeck · Voice", "Voice call transcript:\n\n" + text, [])));
         jarvisUi.Persona(who);
         jarvisUi.Asleep(jarvisAsleep);

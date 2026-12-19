@@ -51,20 +51,29 @@ internal static class WorkspaceUiChecks
         Require(LimitHandoff.IsUsageLimit("You have hit your usage limit") && !LimitHandoff.IsUsageLimit("file not found") && ModelBadges.Find("Claude Opus") is null && Brand.Slug("Claude Opus") == "claude" && ModelBadges.Find("Codex") is null && new LocalModel("GGUF · x", ["completion"]) { GgufPath = "x.gguf" }.GgufPath is not null, "Usage-limit handoff, real Claude/Codex marks and GGUF models are wired in");
         Require(MainWindow.RankSkills([new Capability("video-editing", "Cut and caption videos", "Claude", "skill", "Portable", "a", "", ""), new Capability("seo-audit", "Audit a site", "Claude", "skill", "Portable", "b", "", "")], "edit my video")[0].Name == "video-editing" && SkillStack.All.Length >= 8, "Skill search ranks by what you want to do and stacks are defined");
         {
-            // Tour: every missing engine has a clickable Get it button (Hermes, optional, opens AgentDeck's own installer) and the last step offers every theme.
+            // Setup: six steps; every engine and app row is Ready or a clickable button; the local models step is the one gated step; choices save at once.
             var tour = window.TourSteps();
-            var preflight = (Panel)tour[1].Extra!()!;
-            var states = preflight.Children.OfType<DockPanel>().Select(row => row.Children[0]).ToList();
-            Require(states.Count == 7 && states.All(state => state is Button { Content: "Get it" or "Set up" } or TextBlock { Text: "Ready" }), "Tour engine rows are Ready or a clickable button");
-            Require(tour[1].Ready is not null && tour.Count(step => step.Ready is not null) == 1 && states[^1] is Button { Content: "Set up" } or TextBlock, "The engines tour step is the one gated step (any engine unlocks it) and Hermes sets up in place");
-            Require(preflight.Children.OfType<DockPanel>().All(row => row.MinHeight == 36 && row.Children[0] is not Button { Margin.Bottom: > 0 } && (row.Children[0] is not TextBlock label || label.Foreground == ((System.Windows.Shapes.Ellipse)row.Children[1]).Fill)), "Tour engine rows stand the same height and every Ready label matches its dot");
-            var themes = (WrapPanel)((ScrollViewer)tour[^1].Extra!()!).Content;
-            Require(themes.Children.Count == Appearance.Themes.Length, "Tour offers every theme");
+            Require(tour.Select(step => step.Kicker).SequenceEqual(["SIGN IN", "LOCAL MODELS", "CONNECT APPS", "CONTROL AND PRIVACY", "JARVIS", "YOU"]), "Setup is six steps: sign in, local models, apps, privacy, Jarvis, you");
+            var signIn = (Panel)tour[0].Extra!()!;
+            var rows = new[] { signIn, (Panel)tour[1].Extra!()!, (Panel)tour[2].Extra!()! }.SelectMany(step => step.Children.OfType<DockPanel>()).ToList();
+            var states = rows.Select(row => row.Children[0]).ToList();
+            Require(states.Count == 12 && states.All(state => state is Button { Content: "Get it" or "Set up" or "Sign in" or "Find" } or TextBlock { Text: "Ready" }), "Setup rows are Ready or a clickable button");
+            Require(tour[1].Ready is not null && tour.Count(step => step.Ready is not null) == 1, "The local models step is the one gated step (any engine unlocks it)");
+            Require(rows.All(row => row.MinHeight == 36 && row.Children[0] is not Button { Margin.Bottom: > 0 } && (row.Children[0] is not TextBlock label || label.Foreground == ((System.Windows.Shapes.Ellipse)row.Children[1]).Fill)), "Setup rows stand the same height and every Ready label matches its dot");
+            Require(signIn.Children.OfType<CheckBox>().Count() == 1, "The Claude sign-in row carries the usage credits box");
+            var computer = ((Panel)tour[3].Extra!()!).Children.OfType<ComboBox>().First();
+            var computerBefore = computer.SelectedIndex;
+            computer.SelectedIndex = 3;
+            Require(store.Load("settings", new Settings()).ComputerUse == "never", "A setup choice saves the moment it changes");
+            computer.SelectedIndex = computerBefore;
+            var you = (Panel)tour[^1].Extra!()!;
+            var themes = (WrapPanel)you.Children.OfType<ScrollViewer>().Single().Content;
+            Require(themes.Children.Count == Appearance.Themes.Length && you.Children.OfType<TextBox>().Any(), "The last setup step asks your name and offers every theme");
             var pick = themes.Children.OfType<Button>().First(chip => (string)chip.Tag != "AgentDeck");
             pick.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            Require(store.Load("settings", new Settings()).Theme == (string)pick.Tag, "Picking a theme in the tour saves it");
+            Require(store.Load("settings", new Settings()).Theme == (string)pick.Tag, "Picking a theme in setup saves it");
             if (Environment.GetEnvironmentVariable("AGENTDECK_TOUR_PNG") is { Length: > 0 } png)
-                foreach (var (part, name) in new[] { ((FrameworkElement)preflight, "preflight"), ((FrameworkElement)themes.Parent, "themes") })
+                foreach (var (part, name) in new[] { ((FrameworkElement)signIn, "signin"), ((FrameworkElement)you, "you") })
                 {
                     var panel = new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0E, 0x22)), Padding = new Thickness(20), Width = 700, Child = part };
                     panel.Measure(new Size(700, 600)); panel.Arrange(new Rect(panel.DesiredSize)); panel.UpdateLayout();
@@ -231,13 +240,16 @@ internal static class WorkspaceUiChecks
 
         var drawer = (FrameworkElement)window.FindName("SettingsPanel");
         var heading = (TextBlock)window.FindName("SettingsTitle");
-        Click("Connectors");
-        Require(drawer.Visibility == Visibility.Visible && heading.Text == "Connectors", "Connectors opens its drawer");
-        Click("GitHub");
-        Require(drawer.Visibility == Visibility.Visible && heading.Text == "GitHub", "GitHub switches the open drawer");
-        Click("GitHub");
-        Require(drawer.Visibility == Visibility.Collapsed, "Clicking GitHub again closes its drawer");
-        foreach (var title in new[] { "Settings", "Connectors" })
+        // One Connections entry in the top bar opens a hub; each row opens its own panel.
+        Click("Connections");
+        var hub = Descendants((DependencyObject)window.FindName("SettingsBody")).OfType<Button>().Select(System.Windows.Automation.AutomationProperties.GetName).ToArray();
+        Require(drawer.Visibility == Visibility.Visible && heading.Text == "Connections" && new[] { "Connectors", "Connect apps", "Email and phone", "GitHub", "Keys and logins" }.All(hub.Contains),
+            "Connections opens a hub with connectors, apps, email and phone, GitHub, and keys");
+        Descendants((DependencyObject)window.FindName("SettingsBody")).OfType<Button>().First(b => System.Windows.Automation.AutomationProperties.GetName(b) == "GitHub").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(drawer.Visibility == Visibility.Visible && heading.Text == "GitHub", "A hub row switches the open drawer to its panel");
+        Click("Connections");
+        Require(drawer.Visibility == Visibility.Visible && heading.Text == "Connections", "Connections switches back from another drawer");
+        foreach (var title in new[] { "Settings", "Connections" })
         {
             Click(title);
             Require(drawer.Visibility == Visibility.Visible && heading.Text == title, $"{title} opens its drawer");
@@ -552,6 +564,11 @@ internal static class WorkspaceUiChecks
         window.SaveConnectorLogin("composio", "https://connect.composio.dev/mcp", "Claude");
         Require(Connectors.ClaudeServers.Contains("composio") && store.Load<List<ConnectorState>>("connectors", []).Single(c => c.Id == "composio").OAuthProviders!.Length == 2,
             "Signing in the second provider preserves the first login");
+        // AgentPhone signed in through the browser (no key) reaches agents like Orgo does, and still does after the connectors load again.
+        window.SaveConnectorLogin("agentphone", "https://mcp.agentphone.ai/mcp", "Codex");
+        typeof(MainWindow).GetMethod("LoadConnectors", flags)!.Invoke(window, []);
+        Require(Connectors.CodexServers.Contains("agentphone") && store.Load<List<ConnectorState>>("connectors", []).Single(c => c.Id == "agentphone").SignedIn,
+            "An AgentPhone browser sign-in persists and stays connected after the connectors reload");
         typeof(MainWindow).GetMethod("ShowConnectors", flags)!.Invoke(window, [window, new RoutedEventArgs()]);
         Layout(960);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
@@ -847,8 +864,7 @@ internal static class WorkspaceUiChecks
         window.ShowTool("Browser", false);
         Require(ReferenceEquals(window.BrowserWeb, web) && web!.Visibility == Visibility.Visible, "Browser control is kept across tab switches and hiding the workspace");
         // Title bar: File, Edit, View and Help sit in the right-hand cluster with Alt access keys; only the logo and name stay left.
-        var heads = (StackPanel)window.FindName("MenuHeads");
-        var cluster = (StackPanel)heads.Parent;
+        var cluster = (StackPanel)((FrameworkElement)window.FindName("CompactMenu")).Parent;
         var names = cluster.Children.OfType<Button>().Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).ToArray();
         Require(DockPanel.GetDock(cluster) == Dock.Right && names.Contains("Menu") && names.Contains("Projects") && names.Contains("Monitor") && names.Contains("Skills"),
             "Menu, Projects, Monitor and Skills sit as icon buttons in the slim header");
@@ -903,9 +919,34 @@ internal static class WorkspaceUiChecks
         Require(((StackPanel)((StackPanel)rows[0]).Children[1]).Children[1] is StackPanel { Opacity: 0 } && System.Windows.Controls.ToolTipService.GetToolTip(((StackPanel)((StackPanel)rows[1]).Children[1]).Children[0]) is null or string,
             "Your own messages get the same strip under the bubble, and a bubble hover shows when it was sent");
         Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
-        window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
+        var edit = window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var settingsBody = (StackPanel)window.FindName("SettingsBody");
+        edit.Invoke(window, [null]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)((StackPanel)window.FindName("SettingsBody")).Children[0]).Children.OfType<Button>().Count(b => b.Content is DockPanel) == 14, "Settings opens to fourteen category rows (account, sharing, Jarvis and Going Dark included), devices and tools among them");
+        var categories = (StackPanel)settingsBody.Children[0];
+        Require(panel.Visibility == Visibility.Visible && categories.Children.OfType<Button>().Count(b => b.Content is DockPanel) == 18
+            && categories.Children.OfType<TextBlock>().Select(t => t.Text).SequenceEqual(["Agents and models", "Routing", "Connections", "Privacy and control", "Jarvis and HUD", "You and this PC"]),
+            "Settings opens to six groups: fourteen pages and four connection rows");
+        // Deep links: the moon, usage window, effort chip and Jarvis menus open their page directly.
+        string Shown() => ((TextBlock)((StackPanel)((Button)settingsBody.Children.OfType<StackPanel>().Single(p => p.Visibility == Visibility.Visible).Children[0]).Content).Children[1]).Text;
+        var linked = new[] { "Going Dark", "Providers", "Routing", "Jarvis", "Devices and sharing", "Keys and logins" }.Select(page => { edit.Invoke(window, [page]); return Shown() == page; }).ToArray();
+        Require(linked.All(ok => ok), "Settings opens straight to a page by its title");
+        // Going Dark is one switch: its page button flips it at once and Save never writes it back (it used to undo a moon click).
+        var settingsField = typeof(MainWindow).GetField("settings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var beforeDark = (Settings)settingsField.GetValue(window)!;
+        settingsField.SetValue(window, beforeDark with { GoingDark = false, GoingDarkTor = false }); // no Tor download in a test
+        edit.Invoke(window, ["Going Dark"]);
+        Descendants(settingsBody).OfType<Button>().First(b => Equals(b.Content, "Turn on Going Dark")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        // Save refreshes provider health asynchronously: give it the UI context so its continuation never lands on a pool thread.
+        var saveContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+        window.GetType().GetMethod("SaveSettingsClick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [window, new RoutedEventArgs()]);
+        SynchronizationContext.SetSynchronizationContext(saveContext);
+        Require(((Settings)settingsField.GetValue(window)!).GoingDark && store.Load("settings", new Settings()).GoingDark, "Saving Settings keeps a Going Dark switch made on its page");
+        window.GetType().GetMethod("ToggleGoingDark", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [window, new RoutedEventArgs()]);
+        settingsField.SetValue(window, (Settings)settingsField.GetValue(window)! with { GoingDarkTor = beforeDark.GoingDarkTor });
+        store.Save("settings", (Settings)settingsField.GetValue(window)!);
+        edit.Invoke(window, [null]);
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

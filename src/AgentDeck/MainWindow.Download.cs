@@ -21,7 +21,7 @@ public partial class MainWindow
         settings = settings with { TrustedDownloadSites = [.. (settings.TrustedDownloadSites ?? []).Append(site).Distinct().Order()] };
         store.Save("settings", settings);
         Log("Downloads from " + site + " are trusted");
-        return $"Allowed. Downloads from {site} no longer ask (Settings, Devices and tools)";
+        return $"Allowed. Downloads from {site} no longer ask (Settings, Computer and browser)";
     }
 
     internal static string DownloadFolder => TestDownloads ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "AgentDeck");

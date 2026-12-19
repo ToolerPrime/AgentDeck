@@ -77,11 +77,10 @@ public partial class MainWindow : Window
         _ = Task.Run(() => { try { recorder.Prune(TimeSpan.FromDays(30), 500); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } });
         UpdateHealth();
         StartSync();
-        // Tour first, then setup, so setup starts from the theme picked in the tour. Skip setup this launch if the tour opened another drawer (Hermes).
+        // First run: the setup window. Older installs that finished the tour but never setup see it once too.
         Dispatcher.BeginInvoke(() =>
         {
-            if (!store.Load("tour-done", false)) ShowTour();
-            if (!settings.SetupComplete && SettingsPanel.Visibility != Visibility.Visible) EditSettings(true);
+            if (!store.Load("tour-done", false) || !settings.SetupComplete) ShowSetup();
         }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
@@ -184,8 +183,7 @@ public partial class MainWindow : Window
         }
         switch (title)
         {
-            case "Connectors": ShowConnectors(sender, e); break;
-            case "GitHub": ShowGitHub(sender, e); break;
+            case "Connections": ShowConnections(); break;
             case "Settings": ShowSettings(sender, e); break;
         }
     }

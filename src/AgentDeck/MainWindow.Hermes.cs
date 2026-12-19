@@ -13,14 +13,9 @@ public partial class MainWindow
     private HermesOptions HermesFor(string? xaiModel) => xaiModel is null ? HermesSettings
         : HermesSettings with { On = true, Model = xaiModel, BaseUrl = Thinker.XaiUrl, Secret = store.Load<string?>("xai-key", null) };
     private string HermesProfile(string? agentId, string chatId) => Path.Combine(data, "hermes-profiles", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(agentId ?? "chat:" + chatId)))[..24]);
-    private Button? hermesRow;
     private string HermesSummary() { var saved = HermesSettings; return !HermesClient.Installed(saved) ? "Not set up" : saved.On ? "On · " + saved.Model : "Off"; }
     /// <summary>Hermes is part of AgentDeck, so it lives in Settings; every older entry point lands on that page.</summary>
-    private void ShowHermes(object sender, RoutedEventArgs e)
-    {
-        EditSettings(false);
-        hermesRow?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    }
+    private void ShowHermes(object sender, RoutedEventArgs e) => EditSettings("Hermes");
 
     private async Task CheckHermesAsync(HermesOptions options, CancellationToken ct)
     {

@@ -285,7 +285,7 @@ internal static partial class Leadership
     public static string Recommend(IReadOnlyList<ModelCandidate> catalog, ProjectLeadership policy, bool complex)
     {
         var leads = Eligible(LeadRole.Lead, catalog, policy);
-        if (leads.Length == 0) return "No model can take work right now: check Settings, LLMs and the local model list.";
+        if (leads.Length == 0) return "No model can take work right now: check Settings, Providers and the local model list.";
         var lead = leads[0];
         if (!complex) return $"For a single request, {lead.Label} is the strongest eligible model; a smaller local model is enough for quick, simple work. Say \"have {lead.Label} lead this\" to pin it.";
         var workers = Eligible(LeadRole.Worker, catalog, policy).Where(c => c.Choice != lead.Choice).Take(2).ToArray();

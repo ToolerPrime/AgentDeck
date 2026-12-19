@@ -101,6 +101,10 @@ public partial class MainWindow
         var bypass = new MenuItem { Header = "Bypass permissions", InputGestureText = "No approval cards", IsCheckable = true, IsChecked = settings.BypassPermissions };
         bypass.Click += (_, _) => SaveComposerSetting(settings with { BypassPermissions = bypass.IsChecked });
         menu.Items.Add(bypass);
+        menu.Items.Add(new Separator());
+        var routing = new MenuItem { Header = "Routing settings\u2026" };
+        routing.Click += (_, _) => EditSettings("Routing");
+        menu.Items.Add(routing);
         menu.IsOpen = true;
     }
 
