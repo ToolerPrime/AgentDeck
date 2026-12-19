@@ -93,7 +93,7 @@ internal static partial class ModelCatalog
         var size = m?.Parameters ?? 0;
         if (size == 0 && Regex.Match(n, @"(\d+(?:\.\d+)?)b\b") is { Success: true } b) size = double.Parse(b.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
         if (Measured.TryGetValue(name, out var run) && run.Passed == run.Of) good.Insert(0, $"Best local all-rounder (passed all {run.Of} checks here)");
-        else if (good.Count < 2 && size >= 27) good.Add("Strongest local all-rounder" + (Has(@"a\db") ? ", fast for its size" : ""));
+        else if (good.Count < 2 && size >= 24) good.Add("Strongest local all-rounder" + (Has(@"a\db") ? ", fast for its size" : ""));
         else if (good.Count == 0 && size is > 0 and <= 4) good.Add("Fast short answers and simple tasks");
         else if (good.Count == 0 && Has("gemma")) good.Add("Writing and summaries");
         else if (good.Count == 0 && Has("mistral|mixtral|llama|dolphin")) good.Add("General chat and writing");
