@@ -39,6 +39,8 @@ public partial class MainWindow
     private void Track(string id, ToolProgress step)
     {
         if (!live.TryGetValue(id, out var chat)) return;
+        if (step.Label != "Waiting for approval" && chat.Checklist.Update(step.Brand, step.Label == "Permission declined" ? "blocked" : "active")
+            && project?.Id == id) DrawChecklist(chat);
         if (chat.Steps.LastOrDefault() == step)
         {
             if (project?.Id == id) ThinkingLabel.Text = step.Label;

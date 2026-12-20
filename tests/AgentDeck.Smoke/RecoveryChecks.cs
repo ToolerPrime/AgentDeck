@@ -85,10 +85,29 @@ internal static class RecoveryChecks
             "Quota handoff preserves device, memory, vision and document constraints");
     }
 
+    internal static void ChecklistChecks()
+    {
+        var checklist = new WorkChecklist();
+        checklist.Start(TaskNeeds.Analyze("Hi", null, false));
+        Check(checklist.Items.Length == 0, "No work plan on a greeting");
+        checklist.Start(TaskNeeds.Analyze("Search my Gmail for the offer and verify the linked photos", null, false) with { Vision = true });
+        Check(checklist.Update("gmail_lookup", "active") && checklist.Snapshot()![0].State == "unconfirmed" &&
+            checklist.Update("gmail_lookup", "done") && checklist.Update("web_image", "blocked") &&
+            checklist.Items[0].State == "done" && checklist.Items[1].State == "blocked", "Only successful tool calls check off a step");
+        checklist.SetPlan(WorkChecklist.Parse(JsonSerializer.SerializeToElement(new[] {
+            new {step="Set up worktree",status="completed"}, new {step="Load skills",status="inProgress"}, new {step="Test",status="pending"} })));
+        Check(checklist.Items is [{State:"done"}, {State:"active"}, {State:"pending"}] && !checklist.Update("gmail_lookup","done"), "Codex plan takes precedence over tool hints");
+        Check(WorkChecklist.Parse(JsonSerializer.SerializeToElement(new[] { new {content="Run tests",status="in_progress"} })) is [{State:"active"}],
+            "Claude todo status uses the same checklist");
+        checklist.SetTasks([new("a", "Prepare worktree", "", "", [], "Done"), new("b", "Build view", "", "", ["a"], "Running")]);
+        Check(checklist.Items is [{ State: "done" }, { State: "active" }], "Worktree task updates drive the live plan");
+    }
+
     public static async Task RunAsync()
     {
         var defaults = new Settings();
         var plans = defaults with { PreferSubscriptions = true };
+        ChecklistChecks();
         const string searchBatch = """{"session_id":"same","sync_response_to_workbench":false,"tools":[{"tool_slug":"GMAIL_FETCH_EMAILS","arguments":{"query":"from:example","max_results":20,"verbose":true}}]}""";
         const string threadBatch = """{"session_id":"same","sync_response_to_workbench":false,"tools":[{"tool_slug":"GMAIL_FETCH_MESSAGE_BY_THREAD_ID","arguments":{"thread_id":"id"}},{"tool_slug":"GMAIL_FETCH_EMAILS","arguments":{"query":"subject:offer"}}]}""";
         static GmailRead? ParseBatch(string json) => GmailRead.Parse("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", JsonSerializer.Deserialize<JsonElement>(json));

@@ -931,6 +931,7 @@ public partial class MainWindow : Window
             row.Children.Add(HumanHeader(entry, mine));
         else
             row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
+        if (!human && entry.Checklist is { Length: > 1 } checklist) row.Children.Add(ChecklistCard(checklist));
         if (!human && entry.Steps is { Length: > 0 } steps) row.Children.Add(StepSummary(steps));
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatSize,

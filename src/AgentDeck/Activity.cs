@@ -40,6 +40,11 @@ internal static class AgentActivity
         foreach (var block in blocks.EnumerateArray())
         {
             if (block.Str("type") != "tool_use" || block.Str("name") is not { } name) continue;
+            if (name == "TodoWrite")
+            {
+                WorkChecklist.Updates.Value?.Invoke(WorkChecklist.Parse(block.Get("input").Get("todos")));
+                continue;
+            }
             if (!name.StartsWith("mcp__"))
             {
                 ToolProgress.Current.Value?.Invoke(name switch

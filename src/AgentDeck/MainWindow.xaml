@@ -195,6 +195,7 @@
             <StackPanel.LayoutTransform><ScaleTransform x:Name="ChatScale"/></StackPanel.LayoutTransform>
             <StackPanel x:Name="Conversation"/>
             <StackPanel x:Name="ThinkingRow" Orientation="Vertical" Visibility="Collapsed" Margin="14,2,0,16" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="Agent is working">
+              <ContentControl x:Name="ChecklistSlot" HorizontalContentAlignment="Stretch"/>
               <ToggleButton x:Name="ProgressToggle" HorizontalAlignment="Left" Cursor="Hand" Focusable="True" AutomationProperties.Name="Show task steps" IsChecked="False">
                 <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent" Padding="0,4"><ContentPresenter/></Border></ControlTemplate></ToggleButton.Template>
                 <StackPanel Orientation="Horizontal">

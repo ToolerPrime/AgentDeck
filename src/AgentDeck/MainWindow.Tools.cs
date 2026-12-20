@@ -111,7 +111,19 @@ public partial class MainWindow
     {
         // The shimmering status line says what the agent is doing right now, not just that it is busy.
         Track(session.ProjectId, NativeProgress(name, args));
-        var result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
+        void Mark(string state)
+        {
+            if (live.GetValueOrDefault(session.ProjectId) is { } run && run.Session == session &&
+                run.Checklist.Update(name, state) && project?.Id == session.ProjectId) DrawChecklist(run);
+        }
+        Mark("active");
+        string result;
+        try
+        {
+            result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
+            Mark(result.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) ? "blocked" : "done");
+        }
+        catch { Mark("blocked"); throw; }
         // Local browser_read screens its page text before AgentDeck's own sign-in hint; a remote PC's page is screened here.
         return name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
     }

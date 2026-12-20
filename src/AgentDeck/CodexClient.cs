@@ -178,6 +178,9 @@ internal sealed class CodexClient : IDisposable
                 continue;
             switch (message.Str("method"))
             {
+                case "turn/plan/updated":
+                    WorkChecklist.Updates.Value?.Invoke(WorkChecklist.Parse(p.Get("plan")));
+                    break;
                 case "item/agentMessage/delta":
                     if (p.Str("delta") is string chunk)
                     {
@@ -198,6 +201,13 @@ internal sealed class CodexClient : IDisposable
                 case "item/completed":
                     var item = p.Get("item");
                     AgentActivity.FromCodex(item);
+                    if (item.Str("type") == "mcpToolCall" && item.Str("server") is { } source && source != DeckTools.Server &&
+                        item.Str("status") is "completed" or "failed")
+                    {
+                        var service = ToolProgress.Connector(source, item.Str("tool") ?? "", item.Get("arguments"));
+                        WorkChecklist.ConnectorFinished.Value?.Invoke(service.Brand, item.Str("status") == "completed" &&
+                            !item.Get("result").True("isError") && item.Get("error").ValueKind is JsonValueKind.Undefined or JsonValueKind.Null);
+                    }
                     if (item.Str("type") == "commandExecution")
                         ActivityFeed.Current.Value?.Invoke(new ActivityItem(item.Str("id") ?? "", TextSafety.Clean(item.Str("command") ?? ""),
                             TextSafety.Clean((item.Str("aggregatedOutput") ?? "")[..Math.Min((item.Str("aggregatedOutput") ?? "").Length, 6000)]), item.Int("exitCode"), true));

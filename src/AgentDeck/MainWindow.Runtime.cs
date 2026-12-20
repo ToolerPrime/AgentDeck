@@ -29,6 +29,7 @@ public partial class MainWindow
         public UIElement? Row { get; set; } // the streaming reply, re-attached when you come back to the chat
         public long Tokens;
         public int Reports;
+        public WorkChecklist Checklist { get; } = new();
         public List<ToolProgress> Steps { get; } = [];
         public List<UIElement> PendingCards { get; } = [];
     }
@@ -806,6 +807,8 @@ public partial class MainWindow
                 if (needs.Tools || route.Agent is Agent.Ollama or Agent.Hermes or Agent.Ultron || strict) delegated = false;
                 if (settings.CodeMode && Smart.Current.Value?.Script == true && WorkspaceSession.Names(needs, project.Root).Length >= 2)
                     context += "\nThis looks like a batch of similar steps: the run_code tool can make the repeated tool calls in one script.";
+                if (route.Agent is Agent.Codex or Agent.Claude && (needs.Tools || ask.Length > 160))
+                    context += "\nFor multi-step work use the native plan or todo tool if available. Keep the current step updated, mark only finished steps complete and skip it for simple questions. Do not print the tool data in chat.";
                 context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n" + Intents.Hints(prompt);
             }
             if (SwitchNotice() is { } notice) Log(notice);
@@ -869,6 +872,19 @@ public partial class MainWindow
         var failure = FailureKind.None;
         var runClock = System.Diagnostics.Stopwatch.StartNew();
         var runStart = DateTimeOffset.Now;
+        chat.Checklist.Start(needs);
+        if (Visible()) DrawChecklist(chat);
+        WorkChecklist.ConnectorFinished.Value = (brand, ok) => Dispatcher.InvokeAsync(() =>
+        {
+            if (session.Active && live.GetValueOrDefault(project.Id) == chat &&
+                chat.Checklist.Update(brand, ok ? "done" : "blocked") && Visible()) DrawChecklist(chat);
+        });
+        WorkChecklist.Updates.Value = items => Dispatcher.InvokeAsync(() =>
+        {
+            if (!session.Active || live.GetValueOrDefault(project.Id) != chat) return;
+            chat.Checklist.SetPlan(items);
+            if (Visible()) DrawChecklist(chat);
+        });
         ToolProgress.Current.Value = step => Dispatcher.InvokeAsync(() => { if (session.Active) Track(project.Id, step); });
         ActivityFeed.Current.Value = item => Dispatcher.InvokeAsync(() => { if (!item.Done && session.Active) Track(project.Id, ToolProgress.Command(item.Command)); if (Visible()) ShowActivity(item); }); // ponytail: a background chat's command log is not kept
         try
@@ -1196,6 +1212,8 @@ public partial class MainWindow
             }
             finally
             {
+                WorkChecklist.ConnectorFinished.Value = null;
+                WorkChecklist.Updates.Value = null;
                 ToolProgress.Current.Value = null; session.Dispose(); if (workspaceSession == session) workspaceSession = null; Smart.Current.Value = null; CodexClient.UserInput.Value = null; CodexClient.McpApproval.Value = null;
                 EndRun(project.Id);
                 SavePonyUsage(project.Id, DateTimeOffset.Now - runStart, chat.Tokens, chat.Reports);
@@ -1243,7 +1261,9 @@ public partial class MainWindow
             // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
             var history = chat.Steps.Count == 0 ? null : chat.Steps.ToArray();
             if (history is not null && chat.Row is StackPanel reply) reply.Children.Insert(1, StepSummary(history));
-            entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary, Steps: history)));
+            var planSnapshot = chat.Checklist.Snapshot();
+            if (planSnapshot is not null && chat.Row is StackPanel planned) planned.Children.Insert(1, ChecklistCard(planSnapshot));
+            entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary, Steps: history, Checklist: planSnapshot)));
             chat.Steps.Clear();
             if (Visible())
             {
@@ -1375,6 +1395,11 @@ public partial class MainWindow
 
     private void SavePlan(WorkPlan plan)
     {
+        if (live.TryGetValue(plan.Project, out var running))
+        {
+            running.Checklist.SetTasks(plan.Tasks);
+            if (project?.Id == plan.Project) DrawChecklist(running);
+        }
         plans.RemoveAll(x => x.RunId == plan.RunId);
         plans.Add(plan);
         if (plans.Count > 50) plans.RemoveRange(0, plans.Count - 50);
@@ -1616,6 +1641,7 @@ public partial class MainWindow
         StepLogo.Visibility = Visibility.Collapsed;
         ThinkingDots.Visibility = Visibility.Visible;
         ThinkingRow.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        DrawChecklist(busy && project is { } viewed ? live.GetValueOrDefault(viewed.Id) : null);
         SetShimmer(busy);
         if (busy) activities.Clear();
         if (!busy)
