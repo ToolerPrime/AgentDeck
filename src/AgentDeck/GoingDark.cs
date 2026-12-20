@@ -73,7 +73,7 @@ internal static partial class GoingDark
     internal static bool BrowserTor(Settings s) => s.GoingDark && s.GoingDarkTor;
 
     /// <summary>With the browser on Tor, tools that would fetch the web directly (and show this PC's real address) point to the Tor browser instead.</summary>
-    internal static string? TorBypass(Settings s, string tool) => BrowserTor(s) && tool is "web_search" or "web_read" or "download_file"
+    internal static string? TorBypass(Settings s, string tool) => BrowserTor(s) && tool is "web_search" or "web_image" or "web_read" or "download_file"
         ? $"Going Dark: {tool} would skip Tor. Use browser_open (it searches DuckDuckGo's onion and loads pages through Tor){(tool == "download_file" ? " and browser_download" : "")}." : null;
 
     /// <summary>The installed VPN client's launcher and arguments (ArgumentList, never a command string). Null when unknown or not installed.</summary>

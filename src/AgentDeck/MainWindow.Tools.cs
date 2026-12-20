@@ -115,6 +115,7 @@ public partial class MainWindow
             "browser_open" => host is null ? "Searching the web" : host.EndsWith("google.com") || host.EndsWith("bing.com") ? "Searching the web" : "Opening " + host,
             "browser_read" => "Reading the page",
             "web_search" => "Searching the web",
+            "web_image" => "Inspecting the linked photo",
             "web_read" => host is null ? "Reading a page" : "Reading " + host,
             "browser_run_js" => "Working on the page",
             "browser_elements" => "Looking at the page's buttons",
@@ -191,6 +192,10 @@ public partial class MainWindow
                     AgentActivity.Report(ActivityKind.File, Path.GetRelativePath(root, path)); ShowTool("Files"); OpenFile(path);
                     return await File.ReadAllTextAsync(path, ct);
                 }
+                case "web_image":
+                    try { return await WebSearch.ReadImageAsync(args["url"]?.ToString() ?? "", ct); }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or IOException or TaskCanceledException && !ct.IsCancellationRequested)
+                    { return "Error: Could not view this link as a public HTTPS JPEG or PNG up to 2 MB. Report unverified."; }
                 case "browser_screenshot":
                 {
                     return await CaptureBrowserToolAsync(false);

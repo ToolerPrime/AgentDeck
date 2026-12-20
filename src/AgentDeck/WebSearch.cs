@@ -55,6 +55,30 @@ internal static partial class WebSearch
     /// <summary>Fetches one public page. Every connection, redirects included, is checked at connect time, so DNS cannot point it at this PC or the LAN.</summary>
     public static async Task<PageText> ReadAsync(string address, CancellationToken ct, Func<IPAddress, bool>? blocked = null)
     {
+        var (url, type, charset, bytes) = await FetchAsync(address, false, ct, blocked);
+        if (type is not ("text/html" or "application/xhtml+xml" or "text/plain"))
+            throw new InvalidOperationException($"The address returned {type}, not a web page. Use a download tool for files.");
+        Encoding encoding;
+        try { encoding = charset is { Length: > 0 } ? Encoding.GetEncoding(charset) : Encoding.UTF8; } catch (ArgumentException) { encoding = Encoding.UTF8; }
+        var body = encoding.GetString(bytes);
+        return type == "text/plain"
+            ? new(url.AbsoluteUri, "", Cap(body), [], DateTimeOffset.UtcNow)
+            : Extract(body, url);
+    }
+
+    internal static async Task<string> ReadImageAsync(string address, CancellationToken ct)
+    {
+        var (_, type, _, bytes) = await FetchAsync(address, true, ct, null);
+        if (!ImageSignature(type, bytes)) throw new InvalidOperationException("Expected a direct JPEG or PNG image.");
+        return type + ":" + Convert.ToBase64String(bytes);
+    }
+
+    internal static bool ImageSignature(string type, byte[] bytes) =>
+        type == "image/jpeg" && bytes is [255, 216, 255, ..] ||
+        type == "image/png" && bytes is [137, 80, 78, 71, 13, 10, 26, 10, ..];
+
+    private static async Task<(Uri, string, string?, byte[])> FetchAsync(string address, bool image, CancellationToken ct, Func<IPAddress, bool>? blocked)
+    {
         blocked ??= ip => NotPublic(ip) || OnThisNetwork(ip);
         if (!Uri.TryCreate(address?.Trim(), UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0)
             throw new InvalidOperationException("Give a public http or https address.");
@@ -75,6 +99,7 @@ internal static partial class WebSearch
         http.DefaultRequestHeaders.UserAgent.ParseAdd("AgentDeck/1.0 (+page reader)");
         for (var hop = 0; ; hop++)
         {
+            if (image && (url.Scheme != "https" || url.UserInfo.Length != 0)) throw new InvalidOperationException("Only public HTTPS image links are supported.");
             using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
             if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } next)
             {
@@ -85,16 +110,9 @@ internal static partial class WebSearch
             }
             response.EnsureSuccessStatusCode();
             var type = response.Content.Headers.ContentType?.MediaType ?? "text/html";
-            if (type is not ("text/html" or "application/xhtml+xml" or "text/plain"))
-                throw new InvalidOperationException($"The address returned {type}, not a web page. Use a download tool for files.");
-            var bytes = await ReadCappedAsync(response, ct);
-            var charset = response.Content.Headers.ContentType?.CharSet?.Trim('"');
-            Encoding encoding;
-            try { encoding = charset is { Length: > 0 } ? Encoding.GetEncoding(charset) : Encoding.UTF8; } catch (ArgumentException) { encoding = Encoding.UTF8; }
-            var body = encoding.GetString(bytes);
-            return type == "text/plain"
-                ? new(url.AbsoluteUri, "", Cap(body), [], DateTimeOffset.UtcNow)
-                : Extract(body, url);
+            if (image ? type is not ("image/png" or "image/jpeg") : type is not ("text/html" or "application/xhtml+xml" or "text/plain"))
+                throw new InvalidOperationException(image ? "Expected a direct JPEG or PNG image." : $"The address returned {type}, not a web page. Use a download tool for files.");
+            return (url, type, response.Content.Headers.ContentType?.CharSet?.Trim('"'), await ReadCappedAsync(response, ct));
         }
     }
 

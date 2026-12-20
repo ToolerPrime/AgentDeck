@@ -90,6 +90,10 @@ internal static class RecoveryChecks
         var defaults = new Settings();
         var plans = defaults with { PreferSubscriptions = true };
         var inspect = TaskNeeds.Analyze("Search my Gmail for an offer. Open the linked photos to verify actual property pictures.", null, false);
+        Check(WorkspaceSession.Names(inspect, null).Contains("web_image") && !WorkspaceSession.Names(inspect with { Vision = false }, null).Contains("web_image")
+            && DeckTools.IsReadOnly("web_image") && DeckTools.IsOpenWorld("web_image") &&
+            WebSearch.ImageSignature("image/jpeg", [255,216,255,1]) && !WebSearch.ImageSignature("image/jpeg", [60, 62]),
+            "Direct photo verification has a scoped read-only image tool with signature checks");
         Check(inspect.Connector && inspect.Vision && !TaskNeeds.Analyze("Search my Gmail for photos, count only.", null, false).Vision,
             "Visual connector verification needs vision while metadata stays lightweight");
         Check(QuickReplies.WordTranslation("Translate the word sunrise into Spanish. Reply with one word.") &&
