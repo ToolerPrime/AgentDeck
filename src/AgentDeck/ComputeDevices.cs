@@ -81,8 +81,20 @@ internal static class ComputeDevices
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException or FormatException or System.Security.Cryptography.CryptographicException)
         { return new(node, null, ex is OperationCanceledException ? "Offline or timed out" : TextSafety.Clean(ex.Message)[..Math.Min(160, TextSafety.Clean(ex.Message).Length)], clock.Elapsed.TotalMilliseconds); }
     }
-    public static LocalModel[] Models(IEnumerable<ComputeProbe> probes) => probes.Where(p => p.Manifest is { Busy: false }).SelectMany(p => p.Manifest!.Models
-        .Where(m => m.Loaded || m.Bytes == 0 || m.Bytes / 1073741824d + 1.5 <= p.Manifest.AvailableRamGb * 0.8)
+    // Keep the existing 20% reserve and 1.5 GiB for runtime/context. Rentals report
+    // installed VRAM in Gb. Paired AgentDeck hosts report free system RAM instead.
+    internal static double RequiredGb(long bytes) => bytes > 0 ? (bytes / 1073741824d + 1.5) / 0.8 : 0;
+    private static bool Fits(ComputeNode node, ComputeManifest manifest, LocalModel model)
+    {
+        if (node.Kind != "ollama")
+            return model.Loaded || model.Bytes == 0 || RequiredGb(model.Bytes) <= manifest.AvailableRamGb;
+        // A model resident on a rental may be partly on CPU. Require a known fit before routing.
+        var capacity = Math.Min(node.Gb, manifest.AvailableRamGb);
+        return model.Bytes > 0 && double.IsFinite(capacity) && RequiredGb(model.Bytes) <= capacity;
+    }
+
+    public static LocalModel[] Models(IEnumerable<ComputeProbe> probes) => probes.Where(p => p.Node.On && p.Manifest is { Busy: false }).SelectMany(p => p.Manifest!.Models
+        .Where(m => Fits(p.Node, p.Manifest, m))
         .Select(m => m with { Source = p.Node.Id, Device = p.Node.Name, ContextTokens = Math.Min(m.ContextTokens == 0 ? p.Manifest.ContextTokens : m.ContextTokens, p.Manifest.ContextTokens), LatencyMs = p.LatencyMs })).ToArray();
 
     private static async Task<ComputeManifest> OllamaManifestAsync(HttpClient client, ComputeNode node, CancellationToken ct)
@@ -92,9 +104,11 @@ internal static class ComputeDevices
         foreach (var model in tags.Get("models").Items().Take(32))
         {
             if (model.Str("name") is not { Length: > 0 and <= 180 } name) continue;
+            if (model.Get("size") is not { ValueKind: JsonValueKind.Number } size || !size.TryGetInt64(out var bytes) ||
+                bytes <= 0 || !double.IsFinite(node.Gb) || RequiredGb(bytes) > node.Gb) continue;
             using var shown = await client.PostAsJsonAsync("api/show", new { model = name }, ct);
             var capabilities = shown.IsSuccessStatusCode ? (await shown.Content.ReadFromJsonAsync<JsonElement>(ct)).Get("capabilities").Items().Select(c => c.GetString() ?? "").Where(c => c.Length > 0).Take(32).ToArray() : ["completion"];
-            models.Add(new LocalModel(name, capabilities, Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } size && size.TryGetInt64(out var bytes) ? bytes : 0,
+            models.Add(new LocalModel(name, capabilities, Bytes: bytes,
                 Parameters: LocalServers.Size(model.Get("details").Str("parameter_size") ?? name)));
         }
         return new ComputeManifest(1, node.Name, node.Gb, node.Gb, false, 65536, false, false, models.ToArray()); // 64K, the ceiling local models get too

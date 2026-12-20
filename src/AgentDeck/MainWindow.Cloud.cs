@@ -353,7 +353,7 @@ public partial class MainWindow
     private static string GpuCapability(double vramGb, double biggestGb, string? biggestName)
     {
         var fits = biggestGb > 0 && biggestName is { Length: > 0 }
-            ? vramGb >= biggestGb + 1.5 ? $" \u00B7 runs your {biggestName} fully on GPU" : $" \u00B7 still too small for your {biggestName} ({biggestGb:0} GB)"
+            ? vramGb >= biggestGb ? $" \u00B7 runs your {biggestName} fully on GPU" : $" \u00B7 still too small for your {biggestName} ({biggestGb:0} GB)"
             : "";
         return $"Runs models up to {ModelTier(vramGb)}, fast on the GPU{fits}";
     }
@@ -380,7 +380,7 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(key, "Provider API key");
         // Default to the biggest local model so VRAM and prices match what the user actually runs; fall back to an uncensored one if there are no local models.
         var biggest = model ?? roster.Models.Where(m => m.Source == "local" && m.Bytes > 0).OrderByDescending(m => m.Bytes).FirstOrDefault();
-        var needGb = biggest is { Bytes: > 0 } ? biggest.Bytes / 1073741824d + 1.5 : 0;
+        var needGb = ComputeDevices.RequiredGb(biggest?.Bytes ?? 0);
         var vram = new TextBox { Text = (needGb > 0 ? Math.Max(8, Math.Ceiling(needGb)) : 32).ToString("0"), Width = 80, HorizontalAlignment = HorizontalAlignment.Left };
         var rentModel = new TextBox { Text = biggest?.Name ?? "huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M", MinHeight = 30, Margin = new Thickness(0, 4, 0, 6) };
         System.Windows.Automation.AutomationProperties.SetName(rentModel, "Ollama model to put on it");
@@ -417,8 +417,21 @@ public partial class MainWindow
             if (key.Password.Length > 0) { store.Save($"gpu-key:{name}", Connectors.Protect(key.Password)); return key.Password; }
             return saved.Length > 0 ? Connectors.Unprotect(saved) : throw new InvalidOperationException($"Paste your {name} API key first.");
         }
+        double RentalMinimum()
+        {
+            var name = rentModel.Text.Trim();
+            var known = string.Equals(name, biggest?.Name, StringComparison.OrdinalIgnoreCase) ? biggest :
+                roster.Models.FirstOrDefault(m => m.Source == "local" && m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            var minimum = double.TryParse(vram.Text, out var gb) && double.IsFinite(gb) && gb > 0 ? gb : 8;
+            return Math.Max(minimum, ComputeDevices.RequiredGb(known?.Bytes ?? 0));
+        }
         async Task RentOffer(GpuOffer offer)
         {
+            if (!double.IsFinite(offer.VramGb) || offer.VramGb < RentalMinimum())
+            {
+                rentState.Text = $"Choose a GPU with at least {Math.Ceiling(RentalMinimum())} GB including runtime headroom. Refresh prices to see matching offers.";
+                return;
+            }
             if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (the GPU button up top, or Settings > Devices and sharing).",
                 "Rent a GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
             offers.IsEnabled = false;
@@ -428,12 +441,14 @@ public partial class MainWindow
         }
         async Task DoPrices()
         {
-            prices.IsEnabled = false; cheapest.IsEnabled = false; offers.Children.Clear(); rentState.Text = "Checking live prices…";
+            lastOffers = []; prices.IsEnabled = false; cheapest.IsEnabled = false; offers.Children.Clear(); rentState.Text = "Checking live prices…";
             try
             {
                 var apiKey = ProviderKey();
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-                lastOffers = await GpuRental.OffersAsync((string)provider.SelectedItem, apiKey, double.TryParse(vram.Text, out var gb) ? gb : 8, timeout.Token);
+                var minimum = RentalMinimum();
+                lastOffers = (await GpuRental.OffersAsync((string)provider.SelectedItem, apiKey, minimum, timeout.Token))
+                    .Where(o => double.IsFinite(o.VramGb) && o.VramGb >= minimum).OrderBy(o => o.PerHour).ToArray();
                 rentState.Text = lastOffers.Length == 0 ? "No machines with that much memory are free right now." : "Cheapest first. Prices are per hour, live from the provider.";
                 foreach (var offer in lastOffers)
                 {
@@ -533,28 +548,42 @@ public partial class MainWindow
     }
 
     // Compute routing: a local model that does not fit this PC runs on a connected device that has it, or the user picks where.
-    private LocalModel? PlaceModel(LocalModel model, string task)
+    private LocalModel? PlaceModel(LocalModel model, string task, Roster? eligible = null, Hardware? currentHardware = null)
     {
-        if (model.Source != "local" || model.Bytes <= 0 || LocalOnly || !store.Load("compute-fit-check", true)) return model; // local-only never moves work off this PC
-        var pc = (hardware ??= DetectHardware()) with { AvailableRam = ComputeHost.Memory().Available };
-        // With a graphics card in the PC a model has to fit on it: one that spills into RAM runs many times slower (20 GB on a 12 GB card took minutes a reply).
-        // It is never loaded silently, even when already loaded that way; it goes to a rented or paired GPU, or the person says to run it here.
-        var tooBigForGpu = pc.VramGb > 0 && model.Bytes / 1073741824d + 1.5 > pc.VramGb;
-        if (model.Loaded && !tooBigForGpu) return model;
-        if (!tooBigForGpu && Fit(model.Bytes, pc) is "Runs on your GPU" or "Fits in RAM (slower, CPU)") return model;
-        if (roster.Models.FirstOrDefault(m => m.Source != "local" && m.Name == model.Name) is { } elsewhere)
-        {
-            Log($"{model.Name} is too big for this PC; running it on {elsewhere.Device}.");
-            return elsewhere;
-        }
+        if (model.Source != "local" || model.Bytes <= 0 || !store.Load("compute-fit-check", true)) return model;
+        // Reuse only the sample for this dispatch. The Devices page can be hours out of date.
+        var pc = currentHardware ?? DetectHardware();
         var need = model.Bytes / 1073741824d + 1.5;
+        var exceedsCapacity = pc.VramGb > 0 && need > pc.VramGb;
+        // Resident weights already count against reported free VRAM. Do not charge for them twice.
+        if (model.Loaded && !exceedsCapacity) return model;
+        var fit = Fit(model.Bytes, pc);
+        if (fit == "Runs on your GPU" || pc.VramGb <= 0 && fit == "Fits in RAM (slower, CPU)") return model;
+
+        // A busy GPU must not silently turn a local request into a network request.
+        // Only offer matching connected devices from this turn's filtered inventory.
+        var local = LocalOnly || PreferredDevice() == "local";
+        var elsewhere = local ? null : eligible?.Models.FirstOrDefault(m =>
+            m.Source != "local" && m.Name == model.Name && model.Capabilities.All(c => m.Capabilities.Contains(c))
+            && computeNodes.Any(n => n.On && n.Id == m.Source && (n.Gb <= 0 || n.Gb >= need)));
         var body = new StackPanel { Margin = new Thickness(22) };
-        body.Children.Add(new TextBlock { Text = $"{model.Name} is too big for this PC", FontSize = 17, FontWeight = FontWeights.SemiBold });
-        body.Children.Add(Muted($"It needs about {need:0.0} GB. This PC has {pc.AvailableRam:0.0} GB of RAM free{(pc.VramGb > 0 ? $" and a {pc.VramGb:0} GB GPU" : "")}. Running it here would be very slow or fail."));
+        body.Children.Add(new TextBlock { Text = $"Not enough free memory for {model.Name}", TextWrapping = TextWrapping.Wrap, FontSize = 17, FontWeight = FontWeights.SemiBold });
+        var gpu = pc.AvailableVram >= 0 ? $" and {pc.AvailableVram:0.0} of {pc.VramGb:0.0} GB of GPU memory free"
+            : pc.VramGb > 0 ? $" and a {pc.VramGb:0.0} GB GPU" : "";
+        body.Children.Add(Muted($"It needs about {need:0.0} GB. This PC has {pc.AvailableRam:0.0} GB of RAM free{gpu}. Running it here could use the CPU, slow down other apps or fail."));
         var choice = "";
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        var dialog = Dialog("Model too big for this PC", body, 560);
-        foreach (var (label, pick) in new[] { ("Use a friend's computer", "friend"), ("Rent a GPU", "rent"), ("Run here anyway (slow)", "here"), ("Cancel", "") })
+        var dialog = Dialog("Not enough free memory", body, 560);
+        var options = new List<(string Label, string Pick)>();
+        if (elsewhere is not null) options.Add(($"Send to {elsewhere.Device}", "connected"));
+        if (!local)
+        {
+            options.Add(("Use a friend's computer", "friend"));
+            options.Add(("Rent a GPU", "rent"));
+        }
+        options.Add(("Run here anyway (slow)", "here"));
+        options.Add(("Cancel", ""));
+        foreach (var (label, pick) in options)
         {
             var button = Quiet(label); button.Click += (_, _) => { choice = pick; dialog.Close(); }; buttons.Children.Add(button);
         }
@@ -563,6 +592,7 @@ public partial class MainWindow
         dialog.ShowDialog();
         if (never.IsChecked == true) store.Save("compute-fit-check", false);
         if (choice is "friend" or "rent") { FindCompute(task, model); ComposerStatus.Text = "Send again once the computer or GPU is connected."; }
+        if (choice == "connected" && !LocalOnly && PreferredDevice() != "local") return elsewhere;
         return choice == "here" ? model : null;
     }
 

@@ -44,10 +44,13 @@ internal static class TaskFit
         var reliability = RouteStats.Score(wins.Length, losses, stats.Policy.Prior) - .5;
         var latency = wins.Length >= 3 ? Math.Clamp(wins[wins.Length / 2] / 5, 0, 5) : 0;
         var gb = m.Bytes > 0 ? m.Bytes / 1073741824d : m.Parameters > 0 ? m.Parameters * .6 : 10;
+        // After capacity and tool checks, favor capability on substantive work.
+        // Simple lookups still prioritize a warm, small model.
         var demanding = quality || n.Tier == Tier.Heavy;
+        var standard = n.Tier == Tier.Standard;
         return fit + (n.Tools && Tested(m) ? 4 : 0) + reliability * 28 + (stats.Score(m.Id, n.Primary, now) - .5) * 8
-            + (demanding ? .55 : .04) * ModelCatalog.Score(m) + (m.Loaded ? 3 : 0)
-            - (m.Source != "local" && quality ? 0 : gb * (demanding || m.Loaded ? .15 : .9))
+            + (demanding ? .55 : standard ? .36 : .04) * ModelCatalog.Score(m) + (m.Loaded ? 3 : 0)
+            - (m.Source != "local" && quality ? 0 : gb * (demanding || m.Loaded ? .15 : standard ? .25 : .9))
             - Math.Clamp(m.LatencyMs / 500, 0, 6) - latency;
     }
 }

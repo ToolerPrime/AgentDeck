@@ -26,6 +26,16 @@ internal static class ComputeChecks
         var key = ComputeHost.NewKey(); var backend = new Backend(); var policy = new ComputeShare(true, ["fixture"], 4096, Browser: true);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)); var ct = timeout.Token;
         var node = new ComputeNode("home", "Home PC", $"http://127.0.0.1:{port}", Connectors.Protect(key));
+        var rental = node with { Kind = "ollama", Gb = 24 };
+        var tiny = new LocalModel("small", ["completion"], Bytes: 16L << 30);
+        var large = tiny with { Name = "large", Bytes = 18L << 30, Loaded = true };
+        var remote = new ComputeManifest(1, "rental", 80, 80, false, 65536, false, false, [tiny, large, tiny with { Bytes = 0 }]);
+        ComputeProbe Rental(ComputeNode device) => new(device, remote, "ready", 1);
+        Check(ComputeDevices.Models([Rental(rental)]).Single().Name == "small" && ComputeDevices.RequiredGb(tiny.Bytes) == 21.875,
+            "Rental VRAM including headroom limits even resident models and excludes unknown sizes");
+        Check(ComputeDevices.Models([Rental(rental with { Gb = 0 }), Rental(rental with { On = false }),
+            Rental(rental) with { Manifest = remote with { AvailableRamGb = 12 } }]).Length == 0,
+            "Missing capacity, disabled nodes and insufficient free rental memory exclude models");
         // Size 0 (unknown) so the check does not depend on this PC's free memory: a sized model is hidden when the device is short on RAM.
         LocalModel[] inventory = [new("fixture", ["completion", "tools"], Bytes: 0)];
         using (var host = new ComputeHost(policy, key, port, requireIdentity: false, backend, _ => Task.FromResult(inventory), _ => Task.FromResult<IDisposable?>(null)) { Tools = (name, _, _) => Task.FromResult("owner tool: " + name) })

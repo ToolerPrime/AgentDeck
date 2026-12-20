@@ -71,6 +71,11 @@ internal static class CapabilityChecks
             && !TaskNeeds.Analyze("Create a video game trailer", null, false).Edits, "A game build needs a project while a trailer is media");
         Check(TaskNeeds.Analyze("List my Gmail messages", null, false) is { Connector: true, Tier: Tier.Light }
             && TaskNeeds.Analyze("Can you sign into my drive and see the videos I uploaded for the VSL?", null, false) is { Connector: true, Tier: Tier.Standard, VideoGeneration: false }, "Inbox lists and authorized Drive searches get distinct effort without rendering");
+        var prior = TaskNeeds.PreviousTask([new("You", "List my Gmail messages", []), new("You", "try again", []), new("You", "retry", [])]);
+        Check(TaskNeeds.Analyze("try again", prior, false) is { Connector: true, Tier: Tier.Light }
+            && !TaskNeeds.Analyze("Start a new blog about dogs", prior, false).Connector
+            && TaskNeeds.Analyze("continue", "Build a video game", false).Tier == Tier.Heavy,
+            "Session retries retain the task and effort while a new topic drops old connector requirements");
         var writing = TaskNeeds.Analyze("Write an SEO blog about dogs", null, false);
         Check(writing.Work == "writing" && writing.Tier == Tier.Standard, "A blog draft gets medium effort and writing history");
         Check(TaskNeeds.Analyze("Explain this Python code", null, false).Work == "coding", "Code explanations stay separate from writing");
@@ -84,6 +89,12 @@ internal static class CapabilityChecks
         var cold = tool with { Name = "qwen4", Parameters = 35, Bytes = 33000000000 };
         Check(CapabilityRouter.Select(new Settings(), new Roster(true, true, [cold]), writing, available, [], DateTimeOffset.Now).Model is null, "A simple draft cannot wake a cold 35B when subscriptions are available");
         var clock = DateTimeOffset.Now;
+        var mid = tool with { Name = "mid-local", Bytes = 7L << 30, Parameters = 12 };
+        var lite = tool with { Name = "lite-local", Bytes = 2L << 30, Parameters = 3 };
+        var varying = new Roster(false, false, [lite, mid, cold]);
+        LocalModel? OnGpu(double free, TaskNeeds task) => CapabilityRouter.Select(settings, CapabilityRouter.FitsGpu(varying, free, false), task, available, [], clock).Model;
+        Check(OnGpu(10, writing) == mid && OnGpu(8, writing) == lite && OnGpu(10, TaskNeeds.Analyze("Translate hello", null, false)) == lite,
+            "Standard work prefers the strongest fitting local model while low memory and simple requests favor a smaller one");
         var author = tool with { Name = "qwen3-14b" };
         var stats = new RouteStats([]);
         double Rank(LocalModel m) => TaskFit.Score(m, writing, stats, clock, false);

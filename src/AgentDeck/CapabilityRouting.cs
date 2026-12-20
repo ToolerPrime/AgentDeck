@@ -55,10 +55,19 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         return [.. result];
     }
 
+    // Only a standalone continuation inherits work. "Start a new blog" is a new task.
+    internal static bool Continuation(string text) => Regex.IsMatch(text.Trim(),
+        @"^(?:please\s+)?(?:try (?:it |that )?again|retry|continue|do it|go ahead|start|yes|pause it|resume it|change that|update it)(?: please)?[.!?]*$", RegexOptions.IgnoreCase);
+
+    internal static string? PreviousTask(IEnumerable<Entry> conversation) =>
+        conversation.Reverse().Where(e => e.Author == "You" && !e.Answer).Take(12)
+            .FirstOrDefault(e => !Continuation(e.Text))?.Text;
+
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
     {
         var text = prompt.Trim();
-        if (goal is not null && Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|start|yes|pause it|resume it|change that|update it)\b", RegexOptions.IgnoreCase)) text += "\n" + goal;
+        if (goal is not null && Continuation(text)) text = goal.Trim();
+        else if (goal is not null && Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|resume it|change that|update it)\b", RegexOptions.IgnoreCase)) text += "\n" + goal;
         // A picture from ComfyUI is one job with words about anything in it ("a boy reading files"), so no other tool is read into them.
         var comfy = ComfyUi.Asks(text);
         // A request for research and illustrated articles still needs the agent and its sources.
@@ -115,7 +124,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         // Playing music or a podcast needs the user's real, logged-in browser (Spotify, YouTube Music), not the in-app tab, so it routes to a capable agent instead of a local text model.
         var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
             : intents.Any(i => i.Name == "listen") || Has(@"\b(my browser|my chrome|my brave|existing browser|personal browser)\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
-        var tier = Smart.Heuristic(prompt).Item1;
+        var tier = Smart.Heuristic(text).Item1;
         if (browser || files || terminal || routines || generate || connector || download || document) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
         var management = Has(@"\b(add|attach|learn|change|update|rename|connect|call yourself)\b.{0,70}\b(skill|skills|connection|connections|your name|your role|yourself)\b");
         // The wider agent toolkit (what ChatGPT, Claude, Grok, Gemini, Venice and Manus offer), mapped onto what AgentDeck can run.
@@ -294,7 +303,7 @@ internal static class CapabilityRouter
     internal static Roster FitsGpu(Roster roster, double freeVramGb, bool cloud)
     {
         if (freeVramGb < 0) return roster; // no reading (CPU-only or non-NVIDIA): leave the choice alone
-        var fits = roster.Models.Where(m => !UsesThisGpu(m) || m.Loaded || m.Bytes == 0 || m.Bytes / 1073741824d + 1 <= freeVramGb).ToArray();
+        var fits = roster.Models.Where(m => !UsesThisGpu(m) || m.Loaded || m.Bytes == 0 || m.Bytes / 1073741824d + 1.5 <= freeVramGb).ToArray();
         return cloud || fits.Any(m => m.Completion) ? roster with { Models = fits } : roster;
     }
 

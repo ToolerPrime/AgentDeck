@@ -400,7 +400,7 @@ public partial class MainWindow
         ComposerStatus.Text = QuickReplies.Ack(prompt);
         Attachment[] sent = answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
-        var needs = TaskNeeds.Analyze(ask, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
+        var needs = TaskNeeds.Analyze(ask, routineRunning || freshContext ? null : Goal?.EndGoal ?? TaskNeeds.PreviousTask(entries), images.Length > 0);
         if (answerPrompt is not null && needs.Tools) prompt = prompt.Replace(AnswerBrief, AnswerFinish); // a brief reply would leave the task undone
         routeTrace = new RouteTrace(prompt);
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
@@ -496,7 +496,7 @@ public partial class MainWindow
                 .Where(s => agent?.Skills?.Contains(s.Path, StringComparer.OrdinalIgnoreCase) != true).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             await TranscribeAttachments(sent, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
-            context = BuildContext(prompt, [.. sent], needs);
+            context = ConnectorReplyHint(needs) + BuildContext(prompt, [.. sent]);
             if (largePdf) needs = needs with { Pdf = true };
             freshContext = false;
             if (needs.Browser || BrowserTool.Active && BrowserTool.VaultEntries > 0)
@@ -621,9 +621,16 @@ public partial class MainWindow
                 access = WorkspaceAccessFor(project.Root);
                 CapabilityRouter.CheckAccess(needs, access);
                 var inventory = EffectiveRoster();
+                var beforeFit = inventory;
+                Hardware? currentHardware = null;
                 // Other apps can hold the GPU: a model that cannot fit in the memory free right now is skipped up front instead of failing to load.
                 if (inventory.Models.Any(m => CapabilityRouter.UsesThisGpu(m) && !m.Loaded && m.Bytes > 0))
-                    inventory = CapabilityRouter.FitsGpu(inventory, (await Task.Run(DetectHardware)).AvailableVram, inventory.Codex && !Effective().CodexPaused || inventory.Claude && !Effective().ClaudePaused);
+                {
+                    currentHardware = await Task.Run(DetectHardware);
+                    inventory = CapabilityRouter.FitsGpu(inventory, currentHardware.AvailableVram, inventory.Codex && !Effective().CodexPaused || inventory.Claude && !Effective().ClaudePaused);
+                    if (currentHardware.AvailableVram >= 0)
+                        routeTrace.Ok($"GPU: {currentHardware.AvailableVram:0.0} GiB free on this PC · {beforeFit.Models.Length - inventory.Models.Length} cold models excluded");
+                }
                 if (needs.Connector)
                 {
                     bool Ready(string provider) => needs.RequiredApps.Length == 0
@@ -655,8 +662,8 @@ public partial class MainWindow
                     if (LocalOnly && !HermesClient.OnThisPc(hermesOptions)) throw new InvalidOperationException("This chat is set to local models only, and Hermes is set to a model that may run off this PC. Type /routing auto to allow it.");
                     if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
                     // Hermes's own local model gets the same size check as any other: too big for this PC's GPU moves to a device that has it, or is not sent.
-                    if (HermesClient.OnThisPc(hermesOptions) && inventory.Models.FirstOrDefault(m => m.Source == "local" && m.Name == hermesOptions.Model) is { } hermesModel
-                        && PlaceModel(hermesModel, prompt) is var hermesPlace && !ReferenceEquals(hermesPlace, hermesModel))
+                    if (HermesClient.OnThisPc(hermesOptions) && beforeFit.Models.FirstOrDefault(m => m.Source == "local" && m.Name == hermesOptions.Model) is { } hermesModel
+                        && PlaceModel(hermesModel, prompt, inventory, currentHardware) is var hermesPlace && !ReferenceEquals(hermesPlace, hermesModel))
                     {
                         if (hermesPlace is null) { ComposerStatus.Text = "Not sent: Hermes's model is too big for this PC. Pick a smaller one in Settings, Hermes, or rent a GPU. " + ComposerStatus.Text; return; }
                         route = (Agent.Ollama, hermesPlace); routeLine = $"{hermesPlace.Label} · Hermes's model is too big for this PC, running on {hermesPlace.Device}";
@@ -703,7 +710,7 @@ public partial class MainWindow
                     }
                 }
                 // Compute routing: a local model too big for this PC moves to a device that has it, or the user picks a friend's computer or a rented GPU.
-                if (route is (Agent.Ollama, { } heavy) && PlaceModel(heavy, prompt) is var placed && !ReferenceEquals(placed, heavy))
+                if (route is (Agent.Ollama, { } heavy) && PlaceModel(heavy, prompt, inventory, currentHardware) is var placed && !ReferenceEquals(placed, heavy))
                 {
                     if (placed is null) { ComposerStatus.Text = "Not sent: the model is too big for this PC. " + ComposerStatus.Text; return; }
                     route = (Agent.Ollama, placed); routeLine = $"{placed.Label} · too big for this PC, running on {placed.Device}";
@@ -1403,7 +1410,7 @@ public partial class MainWindow
     internal static string? AnswerOf(string text) => text.IndexOf(AnswerMark, StringComparison.Ordinal) is var mark and > 0 ? text[..mark]
         : text.IndexOf("\": ", StringComparison.Ordinal) is var at and >= 0 ? text[(at + 3)..] : null; // chats saved before the change
 
-    private string BuildContext(string prompt, List<Attachment> attachments, TaskNeeds needs)
+    private string BuildContext(string prompt, List<Attachment> attachments)
     {
         var context = new StringBuilder(ContextLead + "\n");
         context.AppendLine(QuestionFormat);
@@ -1419,7 +1426,7 @@ public partial class MainWindow
         context.Append(MainContext());
         contextParts.Add(("Library, field guide, decisions", context.Length - mark));
         mark = context.Length;
-        context.Append(ConnectorHint()).Append(ConnectorReplyHint(needs));
+        context.Append(ConnectorHint());
         if (ChatRepository is { } repository) context.Append($"\nThis chat is linked to GitHub repository {repository.Repo}, account {repository.Account}, checkout {repository.Folder}. Use this checkout for the task. Credentials are managed by AgentDeck; never request or print them. GitHub sync is available in the GitHub panel.\n");
         contextParts.Add(("Connectors", context.Length - mark));
         mark = context.Length;
