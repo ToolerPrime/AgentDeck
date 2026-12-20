@@ -16,6 +16,8 @@ internal sealed class WorkspaceSession : IDisposable
     public string[]? ConnectionIds { get; init; }
     public GitHubLink? Repository { get; init; }
     public HermesOptions? Hermes { get; init; }
+    // Tool callbacks arrive on a different thread while the Hermes process owns Ollama.
+    internal volatile bool HermesHoldsInference;
     public string? HermesHome { get; init; }
     public UltronOptions? Ultron { get; init; }
     public string? UltronHome { get; init; }

@@ -270,7 +270,10 @@ public partial class MainWindow
         var typed = ComfyUi.Manual(session.Goal);
         ImagePrompts prompts; string? note = null;
         if (typed is { Positive.Length: > 0 }) prompts = typed;
-        else if (negative is { Length: > 0 }) prompts = new(asked.Trim(), negative.Trim(), ComfyUi.ShapeOf(session.Goal));
+        // Hermes waits for this tool while holding the inference slot. A second Ollama call here
+        // would wait for Hermes forever. Its tool argument already contains the image prompt.
+        else if (negative is { Length: > 0 } || session.HermesHoldsInference)
+            prompts = new(asked.Trim(), negative?.Trim() ?? "", ComfyUi.ShapeOf(session.Goal));
         else if (previous is not null && ComfyUi.WantsAnother(session.Goal)) prompts = previous with { Seed = 0 };
         else
         {

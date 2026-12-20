@@ -42,14 +42,21 @@ internal static class LiveToolChecks
                 Console.WriteLine("PASS: terminal marker");
                 return;
             }
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+            if (task == "image")
+            {
+                if (engine != "hermes") throw new ArgumentException("Image callback probe requires Hermes.");
+                store.Save("image-provider", new ImageProvider(true, "http://127.0.0.1:8188/", "sdxl"));
+            }
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(task == "image" ? 600 : 180));
             var ct = timeout.Token;
             var model = (await OllamaClient.DiscoverAsync(ct)).First(m => m.Name == modelName);
             if (model.Source != "local" || !model.ViaOllama) throw new InvalidOperationException("Local Ollama only.");
             var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "runtimes", "hermes");
             var hermes = new HermesOptions(true, Path.Combine(home,"source"), Path.Combine(home,"python","Scripts","python.exe"),model.Name);
+            const string scene = "A red brick ranch house with a new roof and a white garage in Texas";
             var (tool, goal, expected) = task switch
             {
+                "image" => ("image_generate", $"Generate an image using local ComfyUI. Call image_generate once with only this exact prompt and no other arguments: {scene}. Return the PNG filename with extension.", ".png"),
                 "github" => ("github_status", "Use github_status once to check the current GitHub branch. Return only the branch name.", marker),
                 "terminal" => ("terminal_run", "Use terminal_run exactly once. Run this exact PowerShell command: Get-Content probe.txt . Omit the trailing period. Return the file content.", marker),
                 "browser" => ("browser_open", "Use browser_open once with url https://example.com/ then return the page title.", "Example Domain"),
@@ -90,9 +97,23 @@ internal static class LiveToolChecks
                         || name == "browser_open" && args["url"]?.ToString().TrimEnd('/') != "https://example.com"
                         || name == "brain_search" && args["query"]?.ToString().Trim().ToLowerInvariant() != (engine == "jarvis" ? "marketing" : "agentdeck"))
                         return "Error: only the exact fixture input is permitted.";
+                    if (name == "image_generate")
+                    {
+                        if (!active!.HermesHoldsInference || args["prompt"]?.ToString().Trim().TrimEnd('.') != scene)
+                            return "Error: use the exact fixture prompt while running local Hermes.";
+                        args.Remove("negative_prompt"); // exercise a call with no negative prompt
+                        args["model"] = "sdxl";
+                    }
                     if (name == "terminal_run") args["timeout_seconds"] = 15;
                     var value = await window.Dispatcher.InvokeAsync(() => window.ToolForTests(name,args,active!,token)).Task.Unwrap();
                     if (value.StartsWith("Error:")) Console.WriteLine(value[..Math.Min(value.Length,160)]);
+                    if (task == "image" && !value.StartsWith("Error:"))
+                    {
+                        var path = System.Text.Json.JsonDocument.Parse(value).RootElement.GetProperty("path").GetString()!;
+                        if (!File.Exists(path) || new FileInfo(path).Length < 100000) throw new InvalidOperationException("Missing rendered image");
+                        expected = Path.GetFileName(path);
+                        Console.WriteLine($"Local image: {path}");
+                    }
                     if (task == "brain")
                     {
                         if (!value.StartsWith("qmd://", StringComparison.Ordinal)) return value;

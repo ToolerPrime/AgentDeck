@@ -87,7 +87,19 @@ internal static class HermesClient
         using var lease = await LocalLease.AcquireAsync(Path.Combine(home, "agentdeck-runtime.lock"), ct);
         var localOllama = new Uri(options.BaseUrl).IsLoopback && new Uri(options.BaseUrl).Port == 11434;
         using var inference = localOllama ? await OllamaClient.AcquireInferenceSlotAsync(ct) : null;
+        session.HermesHoldsInference = localOllama;
+        try { return await RunBridgeAsync(session, options, home, localOllama, prompt, delta, ct); }
+        finally { session.HermesHoldsInference = false; }
+    }
+
+    private static async Task<AgentResult> RunBridgeAsync(WorkspaceSession session, HermesOptions options, string home,
+        bool localOllama, string prompt, Action<string> delta, CancellationToken ct)
+    {
         var runtimeModel = localOllama ? await OllamaClient.PrepareHermesModelAsync(options.Model, ct) : options.Model;
+        // The private per-model alias is created for this bridge, never an arbitrary user model.
+        // ComfyUI can reclaim its VRAM while Hermes is waiting on an image tool call.
+        if (localOllama && runtimeModel.StartsWith("agentdeck-hermes-", StringComparison.Ordinal))
+            OllamaClient.Owned.TryAdd(runtimeModel, 0);
         // JSON is a YAML subset. The profile contains only this task's expiring AgentDeck bridge.
         await File.WriteAllTextAsync(Path.Combine(home, "config.yaml"), Config(localOllama).ToJsonString(), ct);
         var env = new Dictionary<string, string> { ["HERMES_HOME"] = home, ["PYTHONUTF8"] = "1", ["PYTHONIOENCODING"] = "utf-8", ["HERMES_YOLO_MODE"] = "0", ["HERMES_SAFE_MODE"] = "0", ["HERMES_IGNORE_USER_CONFIG"] = "0" };
