@@ -85,8 +85,9 @@ function Copy-Backup([string]$From, [string]$To, [bool]$Filter) {
       if (($relative.Contains('\') -and $skipDirs -contains $top.ToLowerInvariant()) -or $skipExt -contains $file.Extension.ToLowerInvariant() -or $file.Length -gt $skipOver) { $skipped.Add($relative); continue }
     }
     $destination = Join-Path $To $relative
-    New-Item -ItemType Directory -Force (Split-Path $destination -Parent) | Out-Null
-    Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
+    # Avoid PowerShell provider lookups for every file in large Hermes profiles.
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
+    [IO.File]::Copy($file.FullName, $destination, $true)
     $count++
   }
   return $count
