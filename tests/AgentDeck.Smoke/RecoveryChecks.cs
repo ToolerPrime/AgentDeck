@@ -25,7 +25,8 @@ internal static class RecoveryChecks
         var at = 0;
         try
         {
-            var result = await LocalWorkspace.RunAsync(Model, "go", [], _ => { }, CancellationToken.None, (_, _, _, _) =>
+            // A scripted provider has a fixed window independent of free GPU memory.
+            var result = await LocalWorkspace.RunAsync(Model with { Source = "scripted" }, "go", [], _ => { }, CancellationToken.None, (_, _, _, _) =>
             {
                 var call = at < calls.Length ? calls[at] : null; at++;
                 if (call == "!") throw new InvalidOperationException("The local model reached its output limit before finishing this step."); // Ollama's own words for it

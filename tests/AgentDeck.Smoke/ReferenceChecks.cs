@@ -3,7 +3,7 @@ using System.IO;
 
 internal static class ReferenceChecks
 {
-    public static async Task RunAsync()
+    public static async Task RunAsync(bool includeLive = true)
     {
         static void Check(bool result, string name)
         {
@@ -26,6 +26,7 @@ internal static class ReferenceChecks
         var needs = TaskNeeds.Analyze("break down this reference", null, false);
         using var empty = new WorkspaceSession { Needs = needs, Invoke = (_,_,_) => throw new Exception() };
         Check(!empty.Allowed.Contains("video_analyze"), "No unbound access");
+        if (!includeLive) return;
         if (Environment.GetEnvironmentVariable("AD_STUDIO_SMOKE") == "1")
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
