@@ -57,19 +57,33 @@ internal static partial class QuickReplies
     }
 
     /// <summary>A whole answer for small talk, or null when the prompt needs a model.</summary>
-    public static string? Answer(string prompt, DateTimeOffset now, string name = "")
+    public static string? Answer(string prompt, DateTimeOffset now, string name = "", string? agentName = null)
     {
-        var text = Regex.Replace(prompt.Trim().ToLowerInvariant(), @"[!?.,]+$", "").Trim();
-        if (text.Length > 40) return null; // anything longer is a real task
-        text = Regex.Replace(text, @"^(hey|hi|hello|yo|ok|okay)?[\s,]*(jarvis|agentdeck)?[\s,]*", "").Trim(); // "hey jarvis, how are you"
+        if (prompt.Length > 96) return null;
+        var text = Regex.Replace(prompt.Trim().ToLowerInvariant().Replace('’', '\''), @"\s+", " ").TrimEnd('!', '?', '.', ',', ' ');
+        if (text.Length == 0) return null;
+        // Remove only whole greeting words. "history" and "hi, review this" are tasks.
+        var addressed = "jarvis|agentdeck|buddy|bud|bro|man|mate|dude|friend|there";
+        if (!string.IsNullOrWhiteSpace(agentName))
+            addressed += "|" + Regex.Escape(agentName.Trim().ToLowerInvariant());
+        var rest = Regex.Replace(text, @"^(?:hey|hi|hello|yo|ok|okay)\b[\s,!]*", "");
+        if (rest.Length < text.Length)
+            rest = Regex.Replace(rest, $@"^(?:{addressed})(?:[\s,!]+|$)", "");
+        else
+            rest = Regex.Replace(rest, @"^(?:jarvis|agentdeck)\b[\s,!]*", "");
+        var casual = Regex.Replace(rest, $@"[\s,!?]+(?:{addressed})$", "").TrimEnd('!', '?', '.', ',', ' ');
+        if (casual is "how are you" or "how are ya" or "how you doing" or "how are you doing" or "how's it going" or "hows it going"
+            or "what's up" or "whats up" or "sup" or "thanks" or "thank you" or "good morning" or "good evening" or "good afternoon")
+            rest = casual;
+        text = rest;
         var you = name.Length > 0 ? name : "sir";
         string One(params string[] options) => options[rng.Next(options.Length)];
         return text switch
         {
             "" or "hi" or "hello" or "hey" or "yo" or "sup" or "what's up" or "whats up" =>
                 One($"Hello, {you}. What can I do for you?", $"At your service, {you}.", "Here and ready. What do you need?", $"Good to hear from you, {you}. What's next?"),
-            "how are you" or "how are you doing" or "how's it going" or "hows it going" or "how you doing" =>
-                One($"All systems running, {you}. What can I do for you?", "Running smoothly and ready to work. What do you need?", $"Never better, {you}. What's on the list?"),
+            "how are you" or "how are ya" or "how are you doing" or "how's it going" or "hows it going" or "how you doing" =>
+                One("Doing well! How about you?", "Pretty good. How’s it going?", "I’m good! How are you doing?"),
             "good morning" => One($"Good morning, {you}. What are we working on?", $"Morning, {you}. Ready when you are."),
             "good afternoon" => $"Good afternoon, {you}. What do you need?",
             "good evening" => $"Good evening, {you}. What can I do for you?",

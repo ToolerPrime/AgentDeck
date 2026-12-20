@@ -343,8 +343,11 @@ public partial class MainWindow
         if (!AskForFolder(ask)) return;
         project = this.project ?? project; // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
         // Like Grok and Jarvis: small talk is answered at once with no model, and every task gets a line the moment you send it.
-        if (answerPrompt is null && !routineRunning && draft.Count == 0 && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName) is { } quick)
+        if (answerPrompt is null && !routineRunning && draft.Count == 0 && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName, ActiveAgent?.Name) is { } quick)
         {
+            routeTrace = new RouteTrace(prompt);
+            routeTrace.Ok("Instant reply · no model or tools needed");
+            ComposerStatus.Text = "";
             AddEntry(new Entry("You", typed, [])); AddEntry(new Entry("AgentDeck", quick, []));
             Prompt.Clear();
             return;
