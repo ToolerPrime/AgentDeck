@@ -161,7 +161,9 @@ internal static class FeatureChecks
         Check(qwenOptions.Any(o => o.Label == "qwen3:8b" && o.Unavailable is null && o.Tags.Contains("Tools")) && qwenOptions.Any(o => o.Label == open.Name && o.Tags.Contains("Uncensored"))
             && qwenOptions.Any(o => o.Label == "qwen3:32b" && o.Unavailable!.StartsWith("not installed")), "The Qwen model list shows installed models with tags and greys out missing ones with the pull command");
         Check(window.ModelOptions("Claude").All(o => o.Unavailable is { Length: > 0 }) && window.ModelOptions("Claude").Any(o => o.Label == "Opus 5.5"), "Claude models stay visible but greyed out, with the reason, when Claude cannot run");
-        Check(window.LlmProviders().Take(6).SequenceEqual(ModelCatalog.Providers) && window.LlmProviders().Contains("Llama"), "The LLM picker lists ChatGPT, Claude, Gemini, Grok, Qwen, DeepSeek, then other installed families");
+        Check(window.LlmProviders().Take(8).SequenceEqual(new[] { "ChatGPT", "Claude", "Gemini", "Grok", "Qwen", "DeepSeek", "NVIDIA", "Mistral" }) && window.LlmProviders().Contains("Llama"), "The LLM picker lists ChatGPT, Claude, Gemini, Grok, Qwen, DeepSeek, NVIDIA, Mistral, then other installed families");
+        Check(window.ModelOptions("NVIDIA").Any(o => o.Label == "nemotron-3-nano:4b") &&
+            window.ModelOptions("Mistral").Any(o => o.Label == "mistral-5-nano:latest" && o.Unavailable?.StartsWith("Rental only") == true), "NVIDIA offers small Nemotron while large Mistral requires rental");
         window.PickProvider("Qwen");
         var modelChip = (Button)window.FindName("ModelChip");
         Check((window.FindName("AgentPick") as ComboBox)?.SelectedItem as string == "Ollama · " + open.Name || (window.FindName("AgentPick") as ComboBox)?.SelectedItem as string == "Ollama · qwen3:8b", "Picking an LLM selects one of its usable models");
