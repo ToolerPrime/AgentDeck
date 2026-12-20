@@ -102,14 +102,16 @@ public partial class MainWindow
         menu.IsOpen = true;
     }
 
-    /// <summary>Choosing an LLM keeps the model last used with it, or its first usable model.</summary>
+    /// <summary>Choosing an LLM keeps the model last used with it, or its first usable model. A model too big for this PC's graphics card is only a last resort; it can still be picked by name.</summary>
     internal void PickProvider(string provider)
     {
         if (provider == SmartRouting) { SelectChoice(SmartRouting); return; }
         store.Save("llm-provider", provider);
         var options = ModelOptions(provider);
         var last = store.Load<string?>("llm-model:" + provider, null);
-        var choice = options.FirstOrDefault(o => o.Choice == last && o.Unavailable is null) ?? options.FirstOrDefault(o => o.Unavailable is null && o.Choice.Length > 0);
+        var tooBig = EffectiveRoster().Models.Except(FittingRoster().Models).Select(m => m.ViaOllama ? "Ollama · " + m.Label : m.Label).ToHashSet();
+        var fitting = options.Where(o => o.Unavailable is null && o.Choice.Length > 0 && !tooBig.Contains(o.Choice)).ToArray();
+        var choice = fitting.FirstOrDefault(o => o.Choice == last) ?? fitting.FirstOrDefault() ?? options.FirstOrDefault(o => o.Unavailable is null && o.Choice.Length > 0);
         if (choice is not null) SelectChoice(choice.Choice);
         else { ComposerStatus.Text = $"{provider}: no usable model yet. Open the model picker to see why."; RefreshChips(); PickModel(this, new RoutedEventArgs()); }
     }

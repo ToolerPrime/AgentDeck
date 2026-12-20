@@ -26,7 +26,10 @@ internal static class DesktopControl
     /// </summary>
     internal sealed record Target(long Handle, int Pid, DateTime Started, Int32Rect Bounds, uint Dpi);
     /// <summary>A control listed by computer_elements, by its UI Automation RuntimeId. Valid only in the window and frame that listed it.</summary>
-    internal sealed record ElementRef(int Number, int[] RuntimeId, string Name, string Type, bool Password, int X = 0, int Y = 0);
+    internal sealed record ElementRef(int Number, int[] RuntimeId, string Name, string Type, bool Password, int X = 0, int Y = 0, HostedControl? Host = null);
+
+    // A hosted control can belong to a different process, but that process must own a native child of the approved window.
+    internal sealed record HostedControl(long ChildWindow, int Pid, DateTime Started);
     /// <summary>
     /// Where the last screenshot came from: its screen origin and how much it was shrunk, so its pixels map back to the screen. Id is the frame's
     /// generation (each capture gets a new one), Width and Height its size in pixels, Target the window it showed (null for the whole screen).
@@ -126,11 +129,34 @@ internal static class DesktopControl
         if (h == 0 || !IsWindow(h)) return null;
         GetWindowThreadProcessId(h, out var pid);
         if (pid == 0 || pid == Environment.ProcessId || !GetWindowRect(h, out var r)) return null;
-        DateTime started;
-        try { using var p = Process.GetProcessById((int)pid); started = p.StartTime.ToUniversalTime(); }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { started = DateTime.MinValue; }
-        return new(handle, (int)pid, started, new Int32Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top), GetDpiForWindow(h));
+        return new(handle, (int)pid, ProcessStarted((int)pid) ?? DateTime.MinValue, new Int32Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top), GetDpiForWindow(h));
     }
+
+    private static DateTime? ProcessStarted(int pid)
+    {
+        try { using var process = Process.GetProcessById(pid); return process.StartTime.ToUniversalTime(); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    private static HostedControl? FindHostedControl(long window, int pid)
+    {
+        if (pid <= 0 || pid == Environment.ProcessId || ProcessStarted(pid) is not { } started) return null;
+        HostedControl? host = null;
+        EnumChildWindows((nint)window, (child, _) =>
+        {
+            GetWindowThreadProcessId(child, out var owner);
+            if (owner != pid) return true;
+            host = new(child, pid, started);
+            return false;
+        }, 0);
+        return host;
+    }
+
+    private static bool StillHosted(long window, HostedControl host) =>
+        host.Pid != Environment.ProcessId &&
+        IsChild((nint)window, (nint)host.ChildWindow) &&
+        GetWindowThreadProcessId((nint)host.ChildWindow, out var owner) != 0 &&
+        owner == host.Pid && ProcessStarted(host.Pid) == host.Started;
 
     /// <summary>The foreground window. Replaceable so tests can switch "the window in front" without taking the person's focus.</summary>
     internal static Func<nint> ForegroundWindow { get; set; } = GetForegroundWindow;
@@ -142,7 +168,7 @@ internal static class DesktopControl
     internal static string Elements(long window, Frame frame, int max = 150) => ElementList(window, frame, max).Text;
 
     /// <summary>The same list with a number per control, so an action can name the control (its RuntimeId) instead of a pixel.</summary>
-    internal static (string Text, ElementRef[] Refs) ElementList(long window, Frame frame, int max = 150)
+    internal static (string Text, ElementRef[] Refs) ElementList(long window, Frame frame, int max = 150, bool includeText = false)
     {
         var refs = new List<ElementRef>();
         var root = AutomationElement.FromHandle((nint)window);
@@ -153,6 +179,8 @@ internal static class DesktopControl
             new PropertyCondition(AutomationElement.IsSelectionItemPatternAvailableProperty, true),
             new PropertyCondition(AutomationElement.IsExpandCollapsePatternAvailableProperty, true));
         var lines = new List<string>();
+        var hosts = new Dictionary<int, HostedControl?>();
+        var windowPid = root.Current.ProcessId;
         var stopwatch = Stopwatch.StartNew();
         foreach (AutomationElement e in root.FindAll(TreeScope.Descendants, interesting))
         {
@@ -161,16 +189,41 @@ internal static class DesktopControl
             {
                 var c = e.Current;
                 if (c.IsOffscreen || c.BoundingRectangle.IsEmpty) continue;
+                HostedControl? host = null;
+                var provider = c.ProcessId;
+                if (provider != windowPid)
+                {
+                    if (!hosts.TryGetValue(provider, out host))
+                        hosts[provider] = host = FindHostedControl(window, provider);
+                    if (host is null) continue;
+                }
                 var (x, y) = ToShot(frame, (int)(c.BoundingRectangle.Left + c.BoundingRectangle.Width / 2), (int)(c.BoundingRectangle.Top + c.BoundingRectangle.Height / 2));
                 var name = (c.Name ?? "").Replace('\n', ' ').Trim();
                 if (name.Length > 80) name = name[..80] + "…";
                 var type = c.ControlType.ProgrammaticName.Replace("ControlType.", "");
                 var number = refs.Count + 1;
-                refs.Add(new(number, e.GetRuntimeId(), name, type, c.IsPassword, x, y));
+                refs.Add(new(number, e.GetRuntimeId(), name, type, c.IsPassword, x, y, host));
                 // A password box's value is never read.
                 lines.Add($"[{number}] {type} \"{name}\" at ({x}, {y}){(c.IsPassword ? " [password field]" : "")}{(c.IsEnabled ? "" : " [disabled]")}");
             }
             catch (ElementNotAvailableException) { }
+        }
+        if (includeText)
+        {
+            var visible = new HashSet<string>(StringComparer.Ordinal);
+            var labels = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
+            foreach (AutomationElement label in labels)
+            {
+                if (visible.Count >= 30 || stopwatch.ElapsedMilliseconds > 4000) break;
+                try
+                {
+                    var current = label.Current;
+                    if (!current.IsOffscreen && !current.IsPassword && !current.BoundingRectangle.IsEmpty && current.Name is { Length: > 0 } text)
+                        visible.Add(TextSafety.Clean(text[..Math.Min(text.Length, 200)]).ReplaceLineEndings(" "));
+                }
+                catch (ElementNotAvailableException) { }
+            }
+            if (visible.Count > 0) { lines.Add("Visible text:"); lines.AddRange(visible); }
         }
         return (lines.Count == 0 ? "This window exposes no named controls; use the screenshot to find where to click." : string.Join("\n", lines), [.. refs]);
     }
@@ -271,14 +324,14 @@ internal static class DesktopControl
             }
         }
         if (target is null) return OwnText;
-        if (await approveApp(AppName(target.Pid)) is { } refused) return refused;
-        if (approveRisk is not null && await Task.Run(() => RiskOf(action, args, element, point)) is { } risk && await approveRisk(AppName(target.Pid), risk) is { } declined) return declined;
+        var app = AppName(element?.Host?.Pid ?? target.Pid);
+        if (await approveApp(app) is { } refused) return refused;
+        if (approveRisk is not null && await Task.Run(() => RiskOf(action, args, element, point)) is { } risk && await approveRisk(app, risk) is { } declined) return declined;
 
         // Immediately before input: nothing about the target may have changed while the approval card waited.
         if (Stopped(scope)) return StoppedText;
         if (!ReferenceEquals(scope.Frame, frame) && action != "focus" && !keyboard) return "Error: a newer screenshot replaced the one this action was planned on. Nothing was sent.";
         if (Identify(target.Handle) != target) return ChangedText;
-        var app = AppName(target.Pid);
         if (element is not null)
         {
             if (frame is not null) { var (ex, ey) = ToScreen(frame, element.X, element.Y); Pointer?.Invoke(ex, ey, target.Dpi); } // UI Automation acts without the mouse; the pointer still shows where
@@ -353,7 +406,10 @@ internal static class DesktopControl
             var e = AutomationElement.FromHandle((nint)target.Handle).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.RuntimeIdProperty, element.RuntimeId));
             if (e is null) return (false, $"Error: control {element.Number} is gone from the window. Call computer_elements again.", default);
             var c = e.Current;
-            if (c.ProcessId != target.Pid) return (false, ChangedText, default);
+            if (Identify(target.Handle) != target) return (false, ChangedText, default);
+            if (c.ProcessId != (element.Host?.Pid ?? target.Pid) ||
+                (element.Host is { } host && !StillHosted(target.Handle, host)))
+                return (false, "Error: the numbered control no longer belongs to the approved window. Show numbers again.", default);
             if (!c.IsEnabled) return (false, $"Error: control {element.Number} ({c.Name}) is disabled.", default);
             if (action == "set_value")
             {
@@ -463,6 +519,7 @@ internal static class DesktopControl
     private delegate bool EnumProc(nint h, nint l);
 
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, nint l);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint parent, EnumProc proc, nint l);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint h);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint h, StringBuilder text, int max);
@@ -470,6 +527,7 @@ internal static class DesktopControl
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint h, out uint pid);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint h, out RECT r);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] private static extern bool IsChild(nint parent, nint child);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint h, uint flags);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();

@@ -315,6 +315,10 @@ class Host:
             "When no tool is needed, answer directly from what you know. Use web_search for anything current and get_weather for weather. "
             "The tools offered to you now are the ones you have. If earlier replies in this chat said a tool was missing or something could not be "
             "done, that is out of date: never repeat it, try again with your tools. "
+            + ("For screen work, use computer_windows to find the app and computer_elements to read its controls and visible text. "
+               "Use computer_action with the listed element ID; the user does not need to say a number. "
+               "Read the app again to verify the result before reporting success. "
+               if "computer_elements" in names else "")
             + ("To work on a website: browser_open (it opens in AgentDeck's Browser tab), browser_read for the text, then browser_elements for its "
                "buttons, links and fields with ref numbers (it sees inside web components and frames). Act with browser_click ref and browser_type ref; "
                "call browser_elements again after the page changes. Only use browser_run_js when those cannot do it, and never to hunt for buttons. "
@@ -445,6 +449,8 @@ class Host:
         self.deck = {t["name"]: t for t in task.get("tools") or []}
         drop = DROP | set(self.deck) | set(task.get("drop") or [])
         upstream = [*self.brain.TOOLS, *(t for m in self.modules()[1:] for t in m.TOOLS)]
+        if task.get("screen_only"):
+            upstream = [t for t in upstream if t["function"]["name"] == "open_app"]
         self.offered = [t for t in upstream if t["function"]["name"] not in drop] + [
             {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}
             for t in self.deck.values()

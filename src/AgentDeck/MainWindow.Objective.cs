@@ -344,7 +344,7 @@ public partial class MainWindow
         session = new WorkspaceSession
         {
             ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = IsLocalOnly(owner.Id) && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Goal = goal,
-            Needs = needs ?? TextOnly, Permission = settings.PermissionMode, CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
+            Needs = needs ?? TextOnly, ToolNeeds = WithComputer(code, agent, settings.ComputerUse, provider.Agent, needs), Permission = settings.PermissionMode, CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
             Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(ScopedAgentId(agent?.Id, owner.Id), owner.Id + (step is null ? "" : ":" + step.Task.Id)) : null,
             Ultron = ultron, UltronHome = ultron is null ? null : UltronHome, UltronPicks = ultron is null ? null : UltronClient.Picks(ultron, settings, (needs ?? TextOnly).Tier),
             Approve = text ? (_, _, _) => Task.FromResult((false, "Error: this step only writes text, so it may not act.")) : (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session, title, detail, ask)).Task.Unwrap(),
@@ -368,6 +368,13 @@ public partial class MainWindow
         }
         return needs.Tools ? needs : null;
     }
+
+    /// <summary>An agent switched to use the mouse and keyboard gets the screen tools on top of a task's own tools, to click what the browser
+    /// tools cannot; the task is still routed and checked on its own needs. Never for code work (worktrees stay isolated), a remote PC,
+    /// Hermes or Ultron (their own switches), or with computer use off.</summary>
+    internal static TaskNeeds? WithComputer(bool code, AgentProfile? agent, string computerUse, Agent provider, TaskNeeds? needs) =>
+        !code && agent is { UseComputer: true } && computerUse != "never" && provider is Agent.Codex or Agent.Claude or Agent.Ollama
+        && needs is { Tools: true, Edits: false, Desktop: false, Target: not ToolTarget.RemoteComputer } ? needs with { Desktop = true } : null;
 
     /// <summary>Whether the task itself says to fetch a file ("Download the installer"), and not only talks about one ("find the download link").</summary>
     internal static bool Fetches(ObjectiveStep step) => FetchOrder().IsMatch($"{step.Task.Title}\n{step.Task.Objective}");
@@ -409,7 +416,7 @@ public partial class MainWindow
 
     private ObjectiveProvider[] RunPool(Settings snapshot, bool localOnly)
     {
-        var pool = SelectObjectiveProviders(snapshot, EffectiveRoster(), !localOnly && ToolPath.Find("gemini") is not null, !localOnly && ToolPath.Find("grok") is not null,
+        var pool = SelectObjectiveProviders(snapshot, FittingRoster(), !localOnly && ToolPath.Find("gemini") is not null, !localOnly && ToolPath.Find("grok") is not null,
             UltronSettings.On && UltronClient.Blocker(UltronSettings, snapshot, localOnly) is null).Providers;
         return localOnly ? pool.Where(p => LocalBlocker(p) is null).ToArray() : pool;
     }

@@ -369,6 +369,13 @@ internal static class AdaptiveRoutingChecks
         Check(CapabilityRouter.FitsGpu(gpu, 4, false).Models.Select(m => m.Name).SequenceEqual(["small", "warm"]) && CapabilityRouter.FitsGpu(gpu, -1, false).Models.Length == 3
             && CapabilityRouter.FitsGpu(gpu, 0.5, false).Models.Length == 1 && CapabilityRouter.FitsGpu(gpu with { Models = gpu.Models[..1] }, 4, false).Models.Length == 1 && CapabilityRouter.FitsGpu(gpu with { Models = gpu.Models[..1] }, 4, true).Models.Length == 0,
             "A local model that cannot fit in the free GPU memory is skipped when a loaded model, a smaller one or a cloud agent can take the task");
+        // An AMD card reports its total but no free figure: a 27 GB model must not win browser work on a 16 GB card.
+        var amd = new Hardware(31, 15.9, "AMD");
+        Check(amd.UsableVram == 15.9 && (amd with { AvailableVram = 3 }).UsableVram == 3 && new Hardware(31, 0, "none").UsableVram == -1, "Usable GPU memory is the free figure, else the card's total, else unknown");
+        var huge = new LocalModel("qwen-35b", ["completion", "tools"], Bytes: 27L << 30, Parameters: 35); var nine = new LocalModel("qwen-9b", ["completion", "tools"], Bytes: 6L << 30, Parameters: 9);
+        var pair = new Roster(false, false, [huge, nine]); var localFirst = settings with { Mode = "Local-first" }; var browse = needs with { Browser = true };
+        Check(CapabilityRouter.Select(localFirst, pair, browse, access, [], now).Model == huge && CapabilityRouter.Select(localFirst, CapabilityRouter.FitsGpu(pair, amd.UsableVram, false), browse, access, [], now).Model == nine,
+            "On an AMD card, browser work goes to the model that fits, not the bigger one that does not");
         Check(RouteFailure.Classify(new HttpRequestException("bad", null, HttpStatusCode.BadRequest)) == FailureKind.MissingTool && Enumerable.Range(0, 5).All(n => RouteFailure.Next(FailureKind.MissingTool, n) == NextStep.SwitchRoute), "A missing capability can never trigger an identical retry");
         Check(RouteFailure.Next(RouteFailure.Classify(new UnauthorizedAccessException("no")), 0) == NextStep.Stop && RouteFailure.Next(FailureKind.Cancelled, 0) == NextStep.Stop, "Permission refusals and cancellations stop; they are never worked around");
         Check(RouteFailure.Classify(new InvalidOperationException("You have hit your usage limit")) == FailureKind.UsageLimit && RouteFailure.Classify(new InvalidOperationException("The local model reached its output limit before finishing this step.")) == FailureKind.ContextLimit, "Usage and context limits are told apart from other errors");

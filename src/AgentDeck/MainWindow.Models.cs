@@ -9,7 +9,11 @@ using System.Windows.Media;
 
 namespace AgentDeck;
 
-internal sealed record Hardware(double RamGb, double VramGb, string Gpu, double AvailableRam = -1, double AvailableVram = -1);
+internal sealed record Hardware(double RamGb, double VramGb, string Gpu, double AvailableRam = -1, double AvailableVram = -1)
+{
+    /// <summary>GPU memory a model may use: what is free now, else the card's total (AMD and Intel report no free figure here), else -1 for unknown.</summary>
+    public double UsableVram => AvailableVram >= 0 ? AvailableVram : VramGb > 0 ? VramGb : -1;
+}
 internal sealed record Quant(string Tag, long Bytes, string? File = null, string? RepoPath = null);
 internal sealed record ModelPick(string Repo, long Downloads, int Likes, Quant? Quant, string Fit, bool Media = false);
 

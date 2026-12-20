@@ -13,7 +13,6 @@
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleMonitor" ToolTip="Monitor" AutomationProperties.Name="Monitor"><TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowStore" ToolTip="Store: skills, connectors and packs" AutomationProperties.Name="Store" x:Name="StoreButton"><TextBlock Text="&#xE719;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowSkills" ToolTip="Skills" AutomationProperties.Name="Skills" x:Name="SkillsButton"><TextBlock Text="&#xE781;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
-          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="StartComputerUse" ToolTip="Use my computer: AgentDeck steps aside and a bar opens over your apps. Tell it what to do; it asks before anything that sends, buys, deletes, moves or records. Ctrl+Alt+Space opens the same bar from anywhere." AutomationProperties.Name="Use my computer"><TextBlock Text="&#xE7C9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleGoingDark" MouseRightButtonUp="DarkRightClick" ToolTip="Going Dark is off. Click for local uncensored models, Tor and the dark theme. Right-click for its settings." AutomationProperties.Name="Going Dark" x:Name="DarkButton"><TextBlock x:Name="DarkGlyph" Text="&#xE708;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button x:Name="JarvisButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="JarvisClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Jarvis: click, or say &#x201C;Jarvis&#x201D;. Right-click to stop listening or open his settings. Shift+click for full screen." AutomationProperties.Name="Jarvis">
             <Grid Width="24" Height="24">
@@ -73,7 +72,20 @@
         </StackPanel>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <Viewbox Width="24" Height="24" Margin="0,0,12,0" AutomationProperties.Name="AgentDeck logo"><Canvas Width="32" Height="32"><Path Data="M 2,9 L 30,2 30,7 2,14 Z M 2,17 L 30,10 30,15 2,22 Z M 2,25 L 30,18 30,23 2,30 Z" Fill="{DynamicResource Mint}"/></Canvas></Viewbox>
-          <TextBlock Text="AgentDeck" FontWeight="SemiBold" FontSize="21"/>
+          <TextBlock Text="AgentDeck" FontWeight="SemiBold" FontSize="21" VerticalAlignment="Center"/>
+          <Button x:Name="ScreenControlButton" Content="Screen Control" Style="{StaticResource QuietButton}"
+                  Margin="24,0,0,0" Padding="10,6" WindowChrome.IsHitTestVisibleInChrome="True"
+                  Click="StartScreenControl" ToolTip="Speak to Ultron. Right-click to type a screen request."
+                  AutomationProperties.Name="Screen Control">
+            <Button.ContextMenu>
+              <ContextMenu>
+                <MenuItem Header="Type a screen request" Click="StartComputerUse"/>
+              </ContextMenu>
+            </Button.ContextMenu>
+          </Button>
+          <Button x:Name="StopScreenControlButton" Content="Stop" Style="{StaticResource QuietButton}"
+                  Visibility="Collapsed" Margin="4,0,0,0" Padding="10,6" WindowChrome.IsHitTestVisibleInChrome="True"
+                  Click="StopScreenControl" ToolTip="Stop Ultron's screen control" AutomationProperties.Name="Stop screen control"/>
         </StackPanel>
       </DockPanel>
     </Border>

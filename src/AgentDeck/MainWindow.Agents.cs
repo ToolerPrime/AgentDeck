@@ -13,7 +13,7 @@ namespace AgentDeck;
 // Thinker is shown as stored: "Claude Opus", "Claude Sonnet", "Claude", "Codex" or "Ollama · <model>".
 internal sealed record AgentProfile(string Id, string Name, string Thinker, string? Worker = null, string Role = "", string[]? Skills = null, string[]? Files = null,
     string[]? Connections = null, bool Onboarding = false, string? Repository = null, string? EmailInbox = null, string? PhoneNumber = null, bool Archived = false, string Approvals = AgentDeck.Approvals.Ask,
-    string[]? AllowRules = null, string[]? BlockRules = null, bool Zephyr = false, string? Starter = null);
+    string[]? AllowRules = null, string[]? BlockRules = null, bool Zephyr = false, string? Starter = null, bool UseComputer = false);
 
 // Agents, in the Grok Bot sense: a named persona with its own avatar, SOUL.md, MEMORY.md and a model stack
 // (a thinker that plans and answers, plus an optional local worker that does the routine writing).
@@ -264,9 +264,12 @@ public partial class MainWindow
         allowRules.MinHeight = blockRules.MinHeight = 70;
         System.Windows.Automation.AutomationProperties.SetName(allowRules, "Always allow rules");
         System.Windows.Automation.AutomationProperties.SetName(blockRules, "Never allow rules");
+        var useComputer = new CheckBox { Content = new TextBlock { Text = "Let this agent use the mouse and keyboard on this PC", TextWrapping = TextWrapping.Wrap }, IsChecked = draftAgent.UseComputer, Margin = new Thickness(0, 6, 0, 2) };
+        System.Windows.Automation.AutomationProperties.SetName(useComputer, "Let this agent use the mouse and keyboard");
         Section(more, "Approvals", approvals, approvalHint,
             Label("Always allow"), allowRules, Hint("One rule per line, up to 20. \"Always allow\" on an approval card adds one here. Auto review also reads these."),
-            Label("Never allow"), blockRules, Hint("One rule per line. Auto review refuses anything that matches and asks you instead."));
+            Label("Never allow"), blockRules, Hint("One rule per line. Auto review refuses anything that matches and asks you instead."),
+            useComputer, Hint("Its chats and project tasks that use tools also get the screen tools, to click what the browser tools cannot. Settings, Computer and browser, still decides what it asks first. Not in Git projects, and not for Hermes or Ultron, which have their own switches."));
         var importedSkills = new List<string>();
         var importStatus = Hint("Drop .md files here, or choose files. SOUL.md and MEMORY.md fill their fields; other documents become agent notes or skills.");
         var import = new Button { Content = "Import Markdown or skills…", Style = (Style)FindResource("QuietButton") };
@@ -335,7 +338,7 @@ public partial class MainWindow
                 Worker = worker.Tag as string is "None" or null ? null : (string)worker.Tag,
                 Skills = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), Files = Chosen(files), Connections = Chosen(connections), Repository = (repository.SelectedItem as GitHubLink)?.Id,
                 Approvals = Approvals.Modes[Math.Max(0, approvals.SelectedIndex)].Key,
-                AllowRules = Approvals.Rules(allowRules.Text), BlockRules = Approvals.Rules(blockRules.Text) };
+                AllowRules = Approvals.Rules(allowRules.Text), BlockRules = Approvals.Rules(blockRules.Text), UseComputer = useComputer.IsChecked == true };
             Directory.CreateDirectory(folder);
             File.WriteAllText(System.IO.Path.Combine(folder, "SOUL.md"), soul.Text);
             File.WriteAllText(System.IO.Path.Combine(folder, "MEMORY.md"), onProjectSave == null ? memory.Text : "");

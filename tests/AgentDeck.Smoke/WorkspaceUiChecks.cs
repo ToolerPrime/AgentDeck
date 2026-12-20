@@ -154,7 +154,7 @@ internal static class WorkspaceUiChecks
     {
         using var store = new DeckStore(Path.Combine(folder, "objective-tools.db"));
         store.Save("settings", new Settings(SetupComplete: true));
-        store.Save("agents", new List<AgentProfile> { new("reader", "Reader", "Ollama · fixture", Approvals: Approvals.ReadOnly), new("worker", "Worker", "Ollama · fixture") });
+        store.Save("agents", new List<AgentProfile> { new("reader", "Reader", "Ollama · fixture", Approvals: Approvals.ReadOnly), new("worker", "Worker", "Ollama · fixture"), new("driver", "Driver", "Ollama · fixture", UseComputer: true) });
         var window = new MainWindow(store, folder);
         var owner = new Project("team", "Team", folder, "");
         ObjectiveStep Step(string title, string objective) => new(new WorkTask("t1", title, objective, "Done", []), ObjectiveRole.Routine);
@@ -177,6 +177,19 @@ internal static class WorkspaceUiChecks
         ObjectiveStep As(ObjectiveRole role, string title, string objective) => Step(title, objective) with { Role = role };
         Require(NoTools(Open(Local("worker"), download, schema: "{}")) && NoTools(Open(new(Agent.Ollama, "chat", new LocalModel("chat", ["completion"])), download)) && NoTools(Open(new(Agent.Gemini, "Gemini CLI"), download)),
             "Structured replies, models without tools and read-only CLIs get no tool session");
+        // An agent switched to use the mouse and keyboard gets the screen tools on its tool tasks; routing and checks still go by the task.
+        string[] screen = ["computer_windows", "computer_screenshot", "computer_elements", "computer_action"];
+        using (var session = Open(Local("driver"), download))
+            Require(session is { Needs.Desktop: false } && screen.All(session.Allowed.Contains) && session.Allowed.Contains("nexus_download"), "An agent allowed the mouse and keyboard gets the screen tools beside its download tools");
+        using (var session = Open(Local("worker"), download))
+            Require(session is not null && !session.Allowed.Intersect(screen).Any(), "An agent without the switch gets no screen tools");
+        Require(NoTools(Open(Local("driver"), Step("Summarize", "List the three main points in a short paragraph"))), "A text task stays text for an agent allowed the mouse and keyboard");
+        var driver = new AgentProfile("d", "D", "Claude", UseComputer: true);
+        var fetchNeeds = MainWindow.StepNeeds(false, download);
+        Require(MainWindow.WithComputer(false, driver, "risky", Agent.Claude, fetchNeeds) is { Desktop: true } && MainWindow.WithComputer(false, driver, "never", Agent.Claude, fetchNeeds) is null
+            && MainWindow.WithComputer(true, driver, "risky", Agent.Claude, fetchNeeds) is null && MainWindow.WithComputer(false, driver, "risky", Agent.Hermes, fetchNeeds) is null
+            && MainWindow.WithComputer(false, driver, "risky", Agent.Ultron, fetchNeeds) is null && MainWindow.WithComputer(false, driver with { UseComputer = false }, "risky", Agent.Claude, fetchNeeds) is null,
+            "Screen tools need the agent's switch and computer use on, and never go to Git projects, Hermes or Ultron");
         // A Git project: fetching and research work, code changes stay in the isolated worktree.
         string[] changes = ["terminal_run", "settings_update", "computer_action", "github_sync", "skill_install", "agent_update", "image_generate"];
         using (var session = Open(Local("worker"), download, code: true))
@@ -626,6 +639,31 @@ internal static class WorkspaceUiChecks
         Require(password.Background == Application.Current.FindResource("Control") && password.Template.FindName("PART_ContentHost", password) is ScrollViewer,
             "Connector keys use the dark theme and retain the native password content host");
         Capture("connectors-960", 960);
+        var obsidianKey = Descendants(panel).OfType<PasswordBox>().Single(p => System.Windows.Automation.AutomationProperties.GetName(p) == "Local REST API key");
+        var saveObsidian = Descendants(panel).OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Save and enable Obsidian");
+        Require(!saveObsidian.IsEnabled, "Obsidian has its own Save and enable button under the key field");
+        const string fixtureKey = "obsidian-fixture-key";
+        var statusCache = "connector:obsidian:" + fixtureKey.GetHashCode();
+        LiveCheck.Run(statusCache, () => Task.FromResult(new ConnStatus(ConnState.Connected, "Connected"))).GetAwaiter().GetResult();
+        try
+        {
+            obsidianKey.Password = fixtureKey;
+            Require(saveObsidian.IsEnabled, "Entering an Obsidian key enables the inline save");
+            saveObsidian.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            var savedRows = store.Load<List<ConnectorState>>("connectors", []);
+            var obsidian = savedRows.Single(c => c.Id == "obsidian");
+            Require(obsidian is { On: true, Secret: { } encrypted } && encrypted != fixtureKey && Connectors.Unprotect(encrypted) == fixtureKey,
+                "Inline save encrypts and enables Obsidian");
+            Require(savedRows.Single(c => c.Id == "agentphone").SignedIn && obsidianKey.Password.Length == 0 && panel.Visibility == Visibility.Visible,
+                "Saving preserves other connectors, clears the key field and keeps the panel open");
+            var row = (Panel)obsidianKey.Parent;
+            var disconnectObsidian = Descendants(row).OfType<Button>().Single(b => b.Content as string == "Disconnect");
+            disconnectObsidian.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Require(store.Load<List<ConnectorState>>("connectors", []).All(c => c.Id != "obsidian") &&
+                Descendants(row).OfType<TextBlock>().All(t => t.Text != "Key saved and Obsidian enabled."),
+                "Disconnect removes the saved key and clears the inline confirmation");
+        }
+        finally { LiveCheck.Forget(statusCache); }
         store.Save("connectors", new List<ConnectorState>());
         Connectors.Apply([]);
         window.Close();

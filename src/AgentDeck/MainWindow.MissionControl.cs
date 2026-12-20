@@ -117,7 +117,7 @@ public partial class MainWindow
             RefreshMission(dynamicOnly: true);
         }) } });
 
-        missionProviders = SelectObjectiveProviders(Effective(), EffectiveRoster(), !IsLocalOnly(owner.Id) && ToolPath.Find("gemini") is not null,
+        missionProviders = SelectObjectiveProviders(Effective(), FittingRoster(), !IsLocalOnly(owner.Id) && ToolPath.Find("gemini") is not null,
             !IsLocalOnly(owner.Id) && ToolPath.Find("grok") is not null, UltronSettings.On).Providers.Select(p => p.Name).ToArray();
         missionCatalog = LeadershipCatalog();
     }

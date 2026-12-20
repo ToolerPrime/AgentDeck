@@ -44,6 +44,9 @@ public partial class MainWindow
     private bool DarkRental => settings is { GoingDark: true, GoingDarkAllowRental: true } &&
         GoingDark.Turn.Owner is { } id && !ChatLocalOnly(id) && GoingDark.Turn.Device(id) is { } device && device != OpenRouter.Source;
 
+    /// <summary>The roster without local models bigger than this PC's graphics card, for automatic choices. If none fit, all stay. A model the user picks by name is not limited.</summary>
+    internal Roster FittingRoster() => CapabilityRouter.FitsGpu(EffectiveRoster(), (hardware ??= DetectHardware()) is { VramGb: > 0 } pc ? pc.VramGb : -1, false);
+
     /// <summary>Says which providers are out and why, in place of a bare "no available agent".</summary>
     internal string NoAgentReason()
     {
