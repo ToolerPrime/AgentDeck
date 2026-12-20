@@ -578,6 +578,31 @@ internal static class WorkspaceUiChecks
         Require(password.Background == Application.Current.FindResource("Control") && password.Template.FindName("PART_ContentHost", password) is ScrollViewer,
             "Connector keys use the dark theme and retain the native password content host");
         Capture("connectors-960", 960);
+        var obsidianKey = Descendants(panel).OfType<PasswordBox>().Single(p => System.Windows.Automation.AutomationProperties.GetName(p) == "Local REST API key");
+        var saveObsidian = Descendants(panel).OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Save and enable Obsidian");
+        Require(!saveObsidian.IsEnabled, "Obsidian has its own Save and enable button under the key field");
+        const string fixtureKey = "obsidian-fixture-key";
+        var statusCache = "connector:obsidian:" + fixtureKey.GetHashCode();
+        LiveCheck.Run(statusCache, () => Task.FromResult(new ConnStatus(ConnState.Connected, "Connected"))).GetAwaiter().GetResult();
+        try
+        {
+            obsidianKey.Password = fixtureKey;
+            Require(saveObsidian.IsEnabled, "Entering an Obsidian key enables the inline save");
+            saveObsidian.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            var savedRows = store.Load<List<ConnectorState>>("connectors", []);
+            var obsidian = savedRows.Single(c => c.Id == "obsidian");
+            Require(obsidian is { On: true, Secret: { } encrypted } && encrypted != fixtureKey && Connectors.Unprotect(encrypted) == fixtureKey,
+                "Inline save encrypts and enables Obsidian");
+            Require(savedRows.Single(c => c.Id == "agentphone").SignedIn && obsidianKey.Password.Length == 0 && panel.Visibility == Visibility.Visible,
+                "Saving preserves other connectors, clears the key field and keeps the panel open");
+            var row = (Panel)obsidianKey.Parent;
+            var disconnectObsidian = Descendants(row).OfType<Button>().Single(b => b.Content as string == "Disconnect");
+            disconnectObsidian.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Require(store.Load<List<ConnectorState>>("connectors", []).All(c => c.Id != "obsidian") &&
+                Descendants(row).OfType<TextBlock>().All(t => t.Text != "Key saved and Obsidian enabled."),
+                "Disconnect removes the saved key and clears the inline confirmation");
+        }
+        finally { LiveCheck.Forget(statusCache); }
         store.Save("connectors", new List<ConnectorState>());
         Connectors.Apply([]);
         window.Close();

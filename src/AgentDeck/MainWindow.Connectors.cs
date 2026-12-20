@@ -289,9 +289,52 @@ public partial class MainWindow
                 Section(body, def.Name, items.ToArray());
                 continue;
             }
-            items.Add(new TextBlock { Text = (def.SignIn is null ? "" : "Or paste an API key: ") + (saved?.Secret is null ? def.KeyLabel : def.KeyLabel + " (saved; leave empty to keep it)"), FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            var keyLabel = new TextBlock { Text = (def.SignIn is null ? "" : "Or paste an API key: ") + (saved?.Secret is null ? def.KeyLabel : def.KeyLabel + " (saved; leave empty to keep it)"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            items.Add(keyLabel);
             items.Add(key);
-            items.Add(Link("Get a key", def.Signup));
+            if (def.Id == "obsidian")
+            {
+                var savedNote = Muted("");
+                var saveKey = Pill("Save and enable", true);
+                System.Windows.Automation.AutomationProperties.SetName(saveKey, "Save and enable Obsidian");
+                saveKey.IsEnabled = false;
+                key.PasswordChanged += (_, _) => saveKey.IsEnabled = !string.IsNullOrWhiteSpace(key.Password);
+                saveKey.Click += (_, _) =>
+                {
+                    var typed = key.Password.Trim();
+                    if (typed.Length == 0) return;
+                    try
+                    {
+                        var (next, _) = PlanConnectorSave(connectors, [(def, true, typed)]);
+                        var updated = connectors.Where(c => c.Id != def.Id).Concat(next).ToList();
+                        store.Save("connectors", updated);
+                        connectors = updated;
+                        Connectors.Apply(Connectors.ForAgents(connectors));
+                        connectorProblems.Remove(def.Id);
+                        on.IsChecked = true;
+                        key.Clear();
+                        keyLabel.Text = def.KeyLabel + " (saved; leave empty to keep it)";
+                        problem.Visibility = Visibility.Collapsed;
+                        savedNote.Text = "Key saved and Obsidian enabled.";
+                        Paint();
+                        RefreshOverview();
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException or FormatException)
+                    {
+                        savedNote.Text = "";
+                        problem.Text = ShortError(ex);
+                        problem.Visibility = Visibility.Visible;
+                    }
+                };
+                disconnect.Click += (_, _) =>
+                {
+                    keyLabel.Text = def.KeyLabel;
+                    savedNote.Text = "";
+                };
+                items.Add(new WrapPanel { Children = { saveKey, Link("Get a key", def.Signup) } });
+                items.Add(savedNote);
+            }
+            else items.Add(Link("Get a key", def.Signup));
             Section(body, def.Name, items.ToArray());
         }
         var remoteOn = store.Load("remote", false);
