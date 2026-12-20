@@ -153,7 +153,8 @@ internal sealed class WorkspaceSession : IDisposable
             return await CodeRunner.RunAsync(code, inner, (tool, args, token) => tool == CodeRunner.Tool
                 ? Task.FromResult("Error: run_code cannot call itself.") : CallAsync(tool, args, token), linked.Token);
         }
-        Calls++;
+        // Connecting an account is setup, never proof that the requested work ran.
+        if (name != "app_connect") Calls++;
         // The floor under every per-tool approval prompt: a read-only agent cannot reach a tool that is not read-only, whichever path called it.
         if (IsReadOnly?.Invoke() == true && !DeckTools.AllowedWhenReadOnly(name))
         {
@@ -175,7 +176,7 @@ internal sealed class WorkspaceSession : IDisposable
                 if (name == "image_generate") result += drafts.Summary();
             }
             if (ok) lock (steps) steps.Add(Step(name, result));
-            if (ok) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
+            if (ok && name != "app_connect") { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
             return result;
         }
         finally { ToolAudit.Record(name, true, ok, clock.ElapsedMilliseconds); }

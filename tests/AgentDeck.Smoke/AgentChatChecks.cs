@@ -16,6 +16,38 @@ internal static class AgentChatChecks
                 || TaskNeeds.Analyze("how full is my drive?", null, false).Connector)
                 throw new Exception("Drive routing failed");
             Console.WriteLine("PASS Drive connector intent and local disk distinction");
+            foreach (var (request, expected) in new[] {
+                ("Count my unread Gmail threads", "Gmail"), ("Count events on my primary Google Calendar tomorrow", "Google Calendar"),
+                ("Count my accessible Notion workspaces", "Notion"), ("Find VSL videos in Google Drive", "Google Drive"),
+                ("Check the public homepage at https://thecompr.com", (string?)null) })
+            {
+                var intent = TaskNeeds.Analyze(request, null, false);
+                if (intent.App != expected || (expected != null && !intent.Connector)) throw new Exception("App mismatch for " + request);
+            }
+            Console.WriteLine("PASS five connector and web intents");
+            foreach (var outcome in new[] { "is connected.", "is already connected.", "declined", "cancelled" })
+            {
+                using var stop = new CancellationTokenSource();
+                var gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                int calls = 0;
+                using var session = new WorkspaceSession { Needs = drive, Invoke = (name, args, ct) =>
+                {
+                    if (name != "app_connect" || args["app"]?.ToString() != drive.App) throw new Exception("Wrong app");
+                    calls++;
+                    return gate.Task.WaitAsync(ct);
+                }};
+                var ready = MainWindow.EnsureTaskAppAsync(session, "Google Drive", stop.Token);
+                if (ready.IsCompleted || calls != 1) throw new Exception("Did not wait for authorization");
+                if (outcome == "cancelled") stop.Cancel();
+                gate.TrySetResult("Google Drive " + outcome);
+                try
+                {
+                    if (await ready != outcome.StartsWith("is ") || outcome == "cancelled") throw new Exception("Wrong continuation");
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                if (calls != 1 || session.SuccessfulCalls != 0 || session.SuccessfulActions != 0) throw new Exception("Duplicate or false success");
+            }
+            Console.WriteLine("PASS connection wait, resume, active account, decline, cancellation and verification");
             var events = new List<RunEvent>();
             var previous = Coordinator.Transport;
             try

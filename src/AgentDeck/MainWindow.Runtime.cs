@@ -760,6 +760,22 @@ public partial class MainWindow
                 selectedSkills = [];
                 RefreshSkillsLabel();
             }
+            if (!planOnly && !routineRunning && needs is { Connector: true, App: { } requiredApp } &&
+                (Connectors.Personal || Cloud.Session is not null) && !Connectors.Dedicated(requiredApp, session.ConnectionIds))
+            {
+                if (session.ConnectionIds is { } allowed && !allowed.Contains(Connectors.AppsServer))
+                    throw new InvalidOperationException($"Allow {Connectors.NameOf(Connectors.AppsServer)} for this agent to use {requiredApp}.");
+                cancellation.CancelAfter(TimeSpan.FromMinutes(10));
+                if (!await EnsureTaskAppAsync(session, requiredApp, cancellation.Token))
+                {
+                    status = "Cancelled or timed out";
+                    AddEntry(new Entry("AgentDeck", $"{requiredApp} wasn't connected. I stopped before running the task.", []));
+                    return;
+                }
+                cancellation.CancelAfter(RunLimit(worktreeRun, needs));
+                runClock.Restart();
+                context += $"\n{requiredApp} is connected through {Connectors.AppsServer}. Use its tools now for the original request. Verify results before reporting success.";
+            }
             if (planOnly)
             {
                 var files = await GitWorkspace.ListFilesAsync(project.Root!, cancellation.Token);

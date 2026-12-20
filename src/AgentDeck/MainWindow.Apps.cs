@@ -125,7 +125,7 @@ public partial class MainWindow
     }
 
     // Consent, then the app's own sign-in page; done once the backend sees the connection (5 minutes at most).
-    private async Task<bool> ConnectAppAsync(AppInfo app, Window owner)
+    private async Task<bool> ConnectAppAsync(AppInfo app, Window owner, CancellationToken stop = default)
     {
         if (!AskConsent(app, owner)) return false;
         try
@@ -134,10 +134,14 @@ public partial class MainWindow
             int before;
             using (var t = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
             {
+                stop.ThrowIfCancellationRequested();
                 before = (await Connectors.AccountsAsync(app.Slug, t.Token)).Active; // another account counts as done only once the count goes up
-                Process.Start(new ProcessStartInfo(await Connectors.AppLinkAsync(app.Slug, t.Token)) { UseShellExecute = true });
+                var link = await Connectors.AppLinkAsync(app.Slug, t.Token);
+                stop.ThrowIfCancellationRequested();
+                Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
             }
-            using var wait = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            wait.CancelAfter(TimeSpan.FromMinutes(5));
             while (true)
             {
                 await Task.Delay(3000, wait.Token);
@@ -148,6 +152,7 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
+            if (stop.IsCancellationRequested) return false;
             DeckBox.Show(owner, $"Composio still shows {app.Name} as waiting for sign-in, so nothing was connected. Finish every page of the sign-in in your browser (including Allow), then click Connect again.", "Connect " + app.Name, MessageBoxButton.OK, MessageBoxImage.Information);
             return false;
         }
@@ -413,6 +418,19 @@ public partial class MainWindow
         if (Prompt.Text.Trim() == text.Trim() && text.Trim().Length > 0 && activeRun is null && !preparing) await SubmitAsync();
     }
 
+    // Run before starting a provider. A new MCP session sees the newly authorized tools.
+    internal static async Task<bool> EnsureTaskAppAsync(WorkspaceSession session, string app, CancellationToken ct)
+    {
+        var reply = await session.CallAsync("app_connect", new JsonObject
+        {
+            ["app"] = app, ["reason"] = $"Connect {app} to continue this task automatically."
+        }, ct);
+        ct.ThrowIfCancellationRequested();
+        if (reply.StartsWith("Error:", StringComparison.Ordinal)) throw new InvalidOperationException(reply[6..].Trim());
+        return reply.StartsWith($"{app} is connected.", StringComparison.OrdinalIgnoreCase)
+            || reply.StartsWith($"{app} is already connected.", StringComparison.OrdinalIgnoreCase);
+    }
+
     // app_connect: the Connect card in chat. It waits for the person (10 minutes at most) and tells the agent what happened.
     private async Task<string> AppConnectToolAsync(JsonObject args, CancellationToken ct)
     {
@@ -420,12 +438,12 @@ public partial class MainWindow
         if (asked.Length == 0) return "Error: say which app to connect.";
         if (!Connectors.Personal && !await EnsureSignedInAsync()) return "Error: no Composio key is saved yet. Ask the person to open Connect apps (the Apps button in the top bar) and paste their Composio key, then try again.";
         List<AppInfo> catalog;
-        try { catalog = await Connectors.CatalogAsync(ct); await Connectors.RefreshConnectedAsync(ct); }
+        try { catalog = await Connectors.CatalogAsync(ct); }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException) { return "Error: " + ShortError(ex); }
         var app = catalog.FirstOrDefault(a => a.Slug.Equals(asked, StringComparison.OrdinalIgnoreCase) || a.Name.Equals(asked, StringComparison.OrdinalIgnoreCase))
             ?? catalog.FirstOrDefault(a => a.Name.Contains(asked, StringComparison.OrdinalIgnoreCase));
         if (app is null) return $"Error: no app called {asked} in the catalog. Ask the person which app they mean.";
-        if (Connectors.Connected.Contains(app.Slug)) return $"{app.Name} is already connected. Use it through the {Connectors.AppsServer} server's tools.";
+        if ((await Connectors.AccountsAsync(app.Slug, ct)).Active > 0) return $"{app.Name} is already connected. Use it through the {Connectors.AppsServer} server's tools.";
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var card = new Border { Background = Res("Control"), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 14, 16, 12), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 16) };
         var stack = new StackPanel();
@@ -448,7 +466,7 @@ public partial class MainWindow
         connect.Click += async (_, _) =>
         {
             connect.IsEnabled = later.IsEnabled = false; connect.Content = "Waiting…";
-            if (await ConnectAppAsync(app, this)) { Settle(true, "✓ Connected"); return; }
+            if (await ConnectAppAsync(app, this, ct)) { Settle(true, "✓ Connected"); return; }
             connect.IsEnabled = later.IsEnabled = true; connect.Content = "Connect";
         };
         Conversation.Children.Add(card);
@@ -461,6 +479,7 @@ public partial class MainWindow
                 ? $"{app.Name} is connected. Use it now through the {Connectors.AppsServer} server's tools."
                 : $"The person chose not to connect {app.Name} now. Continue without it, and do not ask again unless they bring it up.";
         }
+        catch (OperationCanceledException) { Settle(false, "Stopped"); throw; }
         catch (TimeoutException) { Settle(false, "Timed out"); return $"The person did not connect {app.Name} yet. Tell them they can connect it any time from Connect apps."; }
     }
 

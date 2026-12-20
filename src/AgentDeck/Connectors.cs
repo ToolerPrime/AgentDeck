@@ -127,8 +127,11 @@ internal static class Connectors
     internal static bool AvailableTo(string provider, string[]? ids = null) => Active.Any(a => (ids is null || ids.Contains(a.Id)) && Available(a.Id, provider));
     private static IEnumerable<(string Id, string Url, (string Name, string Env)[] Headers)> ForTask => Active.Where(a => WorkspaceSession.Current.Value?.ConnectionIds is not { } ids || ids.Contains(a.Id));
 
-    /// <summary>True when this app is connected in Connect apps, a signed-in Composio covers it, or a server is named or addressed for it.</summary>
-    public static bool Covers(string app) => ConnectedNames.Any(n => n.Equals(app, StringComparison.OrdinalIgnoreCase)) || Active.Any(a => a.Id == "composio" || NameOf(a.Id).Contains(app, StringComparison.OrdinalIgnoreCase) || a.Url.Contains(app, StringComparison.OrdinalIgnoreCase));
+    // An MCP gateway is not proof of a live account for any particular app.
+    internal static bool Dedicated(string app, string[]? ids) => Active.Any(a =>
+        a.Id is not ("composio" or AppsId) && (ids is null || ids.Contains(a.Id)) &&
+        (NameOf(a.Id).Contains(app, StringComparison.OrdinalIgnoreCase) || a.Url.Contains(app, StringComparison.OrdinalIgnoreCase)));
+    public static bool Covers(string app) => Dedicated(app, null) || ConnectedNames.Any(n => n.Equals(app, StringComparison.OrdinalIgnoreCase));
 
     public static string NameOf(string id) => All.FirstOrDefault(d => d.Id == id)?.Name ?? Custom.GetValueOrDefault(id) ?? id;
 
@@ -275,7 +278,8 @@ internal static class Connectors
         var r = (await Connections([new { name = slug, action = "list" }], ct))?["results"]?[slug];
         var accounts = (r?["accounts"] as JsonArray ?? []).Select(a => a?["status"]?.ToString() ?? "").ToArray();
         var active = accounts.Count(s => s.Equals("active", StringComparison.OrdinalIgnoreCase));
-        if (active > 0) Connected.Add(slug);
+        if (active == 0 && IsActive(r)) active = 1;
+        if (active > 0) Connected.Add(slug); else Connected.Remove(slug);
         return (active, accounts.Any(s => s.Equals("failed", StringComparison.OrdinalIgnoreCase)) || string.Equals(r?["status"]?.ToString(), "failed", StringComparison.OrdinalIgnoreCase));
     }
 

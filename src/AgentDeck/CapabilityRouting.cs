@@ -94,7 +94,12 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var github = Has(@"\b(github|git (status|fetch|pull|push)|(?:sync|pull|push|fetch) (?:the |this |my )?(?:repo|repository|commits|changes))\b");
         // "my email", "my inbox": the person's own mailbox, which needs an app connector (AgentMail is the agent's own inbox).
         var personalMail = !routines && !Has(@"\bagentmail\b") && Has(@"\b(my|our)\s+(e-?mails?|gmail|inbox|outlook|mail)\b");
-        if (personalMail) connector = true;
+        var service = !explains && !management && !routines &&
+            Has(@"\b(count|find|list|search|show|check|open|read|send|update|add|look|access|connect|fetch|see|schedule)\b")
+            ? Has(@"\bgmail\b") ? "Gmail" : Has(@"\b(?:google|my|our) calendar\b") ? "Google Calendar"
+            : Has(@"\bnotion\b") ? "Notion" : Has(@"\bslack\b") ? "Slack" : Has(@"\bsalesforce\b") ? "Salesforce" : null
+            : null;
+        if (personalMail || service is not null) connector = true;
         var communications = !personalMail && !drive && !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
         // A category with a clear leader in the 2026-12 model study (ModelCatalog.Leaders). Coding, browsing and general chat have none.
         string? lead = reasoning ? "math"
@@ -104,7 +109,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         return new(browser || target != ToolTarget.Embedded, images || desktop, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !explains, desktop,
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
-            personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : drive && connector && !management ? "Google Drive" : null, lead)
+            personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : drive && connector && !management ? "Google Drive" : service, lead)
             // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
             { VideoGeneration = video, Seo = seo, Brain = brain && !routines,
               // Only starting or closing one app: no screen or mouse needed.
