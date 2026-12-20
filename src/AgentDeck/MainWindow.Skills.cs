@@ -101,7 +101,11 @@ public partial class MainWindow
         var results = new StackPanel();
         var findView = new DockPanel();
         DockPanel.SetDock(searchHost, Dock.Top); DockPanel.SetDock(status, Dock.Top);
-        findView.Children.Add(searchHost); findView.Children.Add(status);
+        var copies = new CheckBox { Content = "Show duplicate sources", Foreground = B("Muted"), Margin = new Thickness(8, 0, 0, 8) };
+        var summary = new DockPanel();
+        DockPanel.SetDock(summary, Dock.Top); DockPanel.SetDock(copies, Dock.Right);
+        summary.Children.Add(copies); summary.Children.Add(status);
+        findView.Children.Add(searchHost); findView.Children.Add(summary);
         findView.Children.Add(new ScrollViewer { Content = results, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
 
         var stacksList = new StackPanel();
@@ -216,8 +220,13 @@ public partial class MainWindow
         {
             var shown = Visible();
             var pool = view == "hidden" ? items.Except(shown).ToArray() : shown;
-            var ranked = RankSkills(pool, search.Text);
             var on = GlobalSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            copies.Visibility = view == "hidden" ? Visibility.Collapsed : Visibility.Visible;
+            if (view != "hidden" && copies.IsChecked != true)
+                pool = pool.GroupBy(s => (s.Kind, s.Name)).Select(group => group
+                    .OrderByDescending(s => on.Contains(s.Path) || selectedSkills.Any(a => a.Path == s.Path))
+                    .ThenByDescending(s => s.Portable).ThenByDescending(s => s.Ecosystem == "Second Brain").First()).ToArray();
+            var ranked = RankSkills(pool, search.Text);
             if (search.Text.Trim().Length == 0) ranked = ranked.OrderByDescending(s => on.Contains(s.Path)).ToArray();
             results.Children.Clear();
             foreach (var skill in ranked.Take(60)) results.Children.Add(SkillCard(skill));
@@ -227,6 +236,7 @@ public partial class MainWindow
                 ? $"{on.Count} on everywhere · showing {Math.Min(60, ranked.Length)} of {pool.Length}. Type what you want to do to find the right ones."
                 : ranked.Length == 0 ? "No skills match. Try other words, or open Stacks for ready-made kits." : $"{ranked.Length} match · best first";
         }
+        copies.Click += (_, _) => RefreshList();
         search.TextChanged += (_, _) => RefreshList();
 
         void RenderStacks()

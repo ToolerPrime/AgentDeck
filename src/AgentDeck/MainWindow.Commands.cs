@@ -38,13 +38,22 @@ public partial class MainWindow
 
     // ---------- "/" and "@" suggestions ----------
 
-    private void PromptChanged(object sender, TextChangedEventArgs e)
+    private async void PromptChanged(object sender, TextChangedEventArgs e)
     {
         if (PackChip is not null) PackChip.Content = StoreCatalog.SuggestPack(Prompt.Text) is { } kit ? $"{kit} pack" : "Packs";
         var token = CurrentToken();
-        var items = token.StartsWith('/') && Prompt.Text.TrimStart().StartsWith(token)
+        var slash = token.StartsWith('/') && Prompt.Text.TrimStart().StartsWith(token);
+        Capability[] shortcuts = [];
+        if (slash)
+        {
+            var root = Root;
+            try { shortcuts = await AutoSkills.CatalogAsync(root, SkillVault); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ComposerStatus.Text = ShortError(ex); }
+            if (root != Root || token != CurrentToken() || !Prompt.Text.TrimStart().StartsWith(token)) return;
+        }
+        var items = slash
             ? Commands.Where(c => c.Name.StartsWith(token, StringComparison.OrdinalIgnoreCase)).Select(c => (Key: c.Name, Title: c.Name, Detail: c.What, Glyph: "/", On: true))
-                .Concat(AttachableSkills().Where(s => s.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(12)
+                .Concat(shortcuts.Where(s => s.Portable && s.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(12)
                     .Select(s => (Key: "skill:" + s.Path, Title: s.Name, Detail: "Skill · " + (s.Description.Length > 70 ? s.Description[..70] + "…" : s.Description), Glyph: "S", On: true))).ToList()
             : token.StartsWith('@')
                 ? Connectors.All.Where(c => c.Name.StartsWith(token[1..], StringComparison.OrdinalIgnoreCase))

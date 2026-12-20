@@ -402,7 +402,8 @@ public partial class MainWindow
             var everywhere = GlobalSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var prelude = agent is null ? "" : AgentPrelude(agent);
             var attached = (agent?.Skills ?? []).Concat(everywhere).Concat(selectedSkills.Select(s => s.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path) && selectedSkills.All(x => x.Path != s.Path)))
+            var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path)))
+                .Where(s => agent?.Skills?.Contains(s.Path, StringComparer.OrdinalIgnoreCase) != true).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             await TranscribeAttachments(draft, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
             context = BuildContext(prompt, answerPrompt is null ? draft : []);
@@ -427,7 +428,9 @@ public partial class MainWindow
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
                 var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);
                 var hiddenSkills = HiddenSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var matched = AutoSkills.Pick(prompt, (await AutoSkills.CatalogAsync(project.Root, SkillVault)).Where(s => !hiddenSkills.Contains(s.Path) && !attached.Contains(s.Path)), selectedSkills, room);
+                var catalog = await AutoSkills.CatalogAsync(project.Root, SkillVault);
+                var already = catalog.Where(s => attached.Contains(s.Path)).Concat(selectedSkills);
+                var matched = AutoSkills.Pick(prompt, catalog.Where(s => !hiddenSkills.Contains(s.Path)), already, room);
                 var used = new List<string>();
                 foreach (var skill in matched)
                     try
@@ -461,7 +464,7 @@ public partial class MainWindow
                 await RunObjectiveAsync(project, context);
                 return;
             }
-            var turnSettings = Smart.ForTurn(settings, ask);
+            var turnSettings = Smart.ForTurn(LocalOnly ? settings with { JevRouting = false } : settings, ask);
             if (agent is not null)
             {
                 route = !worktreeRun && !planOnly && (needs.Tools || needs.Vision) && agent.Id != "model" ? default : AgentRoute(agent, worktreeRun || planOnly, ref delegated);
@@ -478,7 +481,7 @@ public partial class MainWindow
                 if (Smart.Active(settings))
                 {
                     using var judging = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-                    plan = await Smart.PlanAsync(LocalOnly ? turnSettings with { JevRouting = false } : turnSettings, prompt, images.Length > 0, judging.Token); // a local-only chat never goes to TypeSafe
+                    plan = await Smart.PlanAsync(turnSettings, prompt, images.Length > 0, judging.Token); // a local-only chat never goes to TypeSafe
                     ComposerStatus.Text = plan.Describe();
                     // Jev thinks the task holds private data: the user decides, once per chat, whether it stays on this PC.
                     if (plan.Private && !LocalOnly && privacyAnswered.Add(project.Id) && await AskInChatAsync("Keep this chat on local models?",

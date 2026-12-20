@@ -314,6 +314,9 @@ public partial class MainWindow
             var hidden = HiddenSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var catalog = await AutoSkills.CatalogAsync(Root, SkillVault);
             var local = StoreCatalog.PackSkills(pack, catalog.Where(s => !hidden.Contains(s.Path)).ToArray());
+            var title = pack.Name;
+            for (var n = 2; agentProfiles.Any(a => a.Name.Equals(title, StringComparison.OrdinalIgnoreCase)); n++)
+                title = $"{pack.Name} {n}";
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             var picks = new List<StoreItem>();
             if (!offline)
@@ -332,7 +335,7 @@ public partial class MainWindow
             var links = StoreCatalog.Create.Where(c => !offline && pack.Connectors.Contains(c.Id)).ToArray();
             var builtins = pack.Connectors.Where(c => !offline && Connectors.All.Any(d => d.Id == c)).ToArray();
             var names = links.Select(l => l.Name).Concat(builtins.Select(Connectors.NameOf)).ToArray();
-            var ask = DeckBox.Show(owner, $"Create {pack.Name}?\n\nInstalled skills: {(local.Length == 0 ? "none, use the role and built-in tools" : string.Join(", ", local.Select(s => s.Name)))}\n\nDownloads from ClawHub: {(picks.Count == 0 ? "none" : string.Join("\n", picks.Select(p => $"{p.Name} by {p.Publisher}")))}\n\nConnections to add: {(names.Length == 0 ? "none" : string.Join(", ", names))}\n\nSign-in may be required. Review third-party skills before relying on them.",
+            var ask = DeckBox.Show(owner, $"Create {title}?\n\nInstalled skills: {(local.Length == 0 ? "none, use the role and built-in tools" : string.Join(", ", local.Select(s => s.Name)))}\n\nDownloads from ClawHub: {(picks.Count == 0 ? "none" : string.Join("\n", picks.Select(p => $"{p.Name} by {p.Publisher}")))}\n\nConnections to add: {(names.Length == 0 ? "none" : string.Join(", ", names))}\n\nSign-in may be required. Review third-party skills before relying on them.",
                 "Get pack", MessageBoxButton.OKCancel, MessageBoxImage.Question);
             if (ask != MessageBoxResult.OK) { note.Text = ""; return; }
             var roots = StoreCatalog.SkillRoots();
@@ -353,10 +356,10 @@ public partial class MainWindow
                 catch (InvalidOperationException ex) { App.LogError(ex); }
             }
             var ids = links.Select(l => AddStoreConnector(l, l.McpUrl!)).Concat(builtins).Distinct().ToArray();
-            var agent = new AgentProfile(Guid.NewGuid().ToString("N")[..12], pack.Name, AgentKit.Auto, Role: pack.Role, Skills: paths.ToArray(), Connections: ids);
+            var agent = new AgentProfile(Guid.NewGuid().ToString("N")[..12], title, AgentKit.Auto, Role: pack.Role, Skills: paths.ToArray(), Connections: ids);
             SaveAgent(agent);
             var skipped = local.Length + picks.Count - paths.Count;
-            note.Text = $"{pack.Name} created · {paths.Count} skills attached" + (skipped > 0 ? $" · {skipped} skipped or need adaptation" : "")
+            note.Text = $"{title} created · {paths.Count} skills attached" + (skipped > 0 ? $" · {skipped} skipped or need adaptation" : "")
                 + (ids.Length > 0 ? $" · Check {ids.Length} sign-ins in Connections." : " · No new connections.");
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidDataException)

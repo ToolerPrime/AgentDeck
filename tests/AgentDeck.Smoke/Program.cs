@@ -42,6 +42,23 @@ static async Task<int> RunAsync(string[] args)
         }
         if (Array.IndexOf(args, "--comfy") is var at and >= 0) { await ComfyChecks.RunAsync(args.ElementAtOrDefault(at + 1)?.Split(',')); return 0; }
         if (args.Contains("--github")) { await GitHubChecks.RunAsync(); await ModelInstallChecks.RunAsync(); return 0; }
+        if (args.Contains("--dictation-check"))
+        {
+            using var fixtureAudio = new MemoryStream();
+            using (var voice = new System.Speech.Synthesis.SpeechSynthesizer())
+            {
+                voice.SetOutputToAudioStream(fixtureAudio, new System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,
+                    System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono));
+                voice.Speak("Show numbers on the screen.");
+            }
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                var transcript = await Task.Run(() => MainWindow.Transcribe(fixtureAudio.ToArray()));
+                Require(transcript.Contains("numbers", StringComparison.OrdinalIgnoreCase), $"Whisper pass {pass + 1} recognized the fixture in {elapsed.ElapsedMilliseconds} ms");
+            }
+            return 0;
+        }
         if (Array.IndexOf(args, "--vault-skills") is var vi && vi >= 0)
         {
             var vaultSkills = CapabilityRegistry.VaultSkills(args[vi + 1]);
