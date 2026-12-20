@@ -298,6 +298,10 @@ public partial class MainWindow
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(source.Trim());
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
+        // "Disengage safety protocols", typed or spoken by the person, passes this one command's approvals. Never a routine, and never a
+        // question card's answer, whose words the model wrote. Set every time, so the next command starts with safety on again.
+        var safetyOff = WorkspaceSession.SafetyTrigger(prompt, routineRunning, answerPrompt is not null);
+        WorkspaceSession.SafetyOffCommand.Value = safetyOff;
         // "Have Opus orchestrate this", "use Codex to review", "don't spend more Claude usage": the project's leadership policy.
         var led = screen ? (Stop: false, Prompt: prompt, Orchestrate: false) : ApplyOrchestrationIntent(prompt);
         if (led.Stop) return;
@@ -322,12 +326,13 @@ public partial class MainWindow
             Prompt.Clear();
             return;
         }
-        ComposerStatus.Text = QuickReplies.Ack(prompt);
+        ComposerStatus.Text = safetyOff ? "Safety protocols disengaged for this command." : QuickReplies.Ack(prompt);
         Attachment[] sent = !screen && answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(ask, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
         if (answerPrompt is not null && needs.Tools) prompt = prompt.Replace(AnswerBrief, AnswerFinish); // a brief reply would leave the task undone
         routeTrace = new RouteTrace(prompt);
+        if (safetyOff) routeTrace.Ok("Safety protocols disengaged: this command's approvals pass without asking, except settings, skill and connector changes");
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         // Going Dark routes every chat to the uncensored local model; the minors stop above and below is never relaxed.

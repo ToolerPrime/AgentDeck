@@ -116,7 +116,7 @@ public partial class MainWindow
         var (_, change, warning, error) = ChangeSetting(settings, Arg("name"), Arg("value"), Arg("change"));
         if (error is not null) return "Error: " + error;
         if (change.Length == 0) return "No change: that setting already has that value.";
-        var (ok, why) = await ApproveAsync("Change an AgentDeck setting?", change + (warning is null ? "" : "\n" + warning), true);
+        var (ok, why) = await ApproveAsync("Change an AgentDeck setting?", change + (warning is null ? "" : "\n" + warning), true, persistent: true);
         if (!ok) return why;
         // Applied to the settings as they are now: they may have changed while the card waited.
         var (next, done, _, again) = ChangeSetting(settings, Arg("name"), Arg("value"), Arg("change"));

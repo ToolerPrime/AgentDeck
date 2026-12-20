@@ -33,6 +33,16 @@ internal sealed class WorkspaceSession : IDisposable
     public Dictionary<string, string> OutboundAttempts { get; } = [];
     public string[]? RestrictTools { get; init; }
     public bool ScreenControl { get; init; }
+    /// <summary>"Disengage safety protocols" in the person's own message: this command's approvals pass as with Bypass permissions, except
+    /// changes that would outlast it (settings, skills, connectors). Taken from the command when the session is made, so the team tasks
+    /// and research sessions that command starts carry it too; never set from a model, a routine or page text.</summary>
+    public bool SafetyOff { get; init; } = SafetyOffCommand.Value;
+    /// <summary>Set by the person's message for the one command it starts; an async local, so it ends with that command.</summary>
+    public static readonly AsyncLocal<bool> SafetyOffCommand = new();
+    /// <summary>Whether the person's own words turn safety off: never a routine's stored prompt or a question card's answer, which a model may have written.</summary>
+    public static bool SafetyTrigger(string text, bool routine = false, bool cardAnswer = false) => !routine && !cardAnswer && System.Text.RegularExpressions.Regex.IsMatch(text, @"\bdisengage\s+(?:the\s+|all\s+)?safety\s+protocols?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    /// <summary>Whether an approval passes because safety is off for this command. A change that would outlast the command still asks.</summary>
+    public static bool SafetyDisengaged(WorkspaceSession? session, bool persistent) => !persistent && session?.SafetyOff == true;
     public Attachment[] Attachments { get; init; } = [];
     public string Goal { get; init; } = "";
     public required TaskNeeds Needs { get; init; }

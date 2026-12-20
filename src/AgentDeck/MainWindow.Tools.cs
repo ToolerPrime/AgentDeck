@@ -179,7 +179,7 @@ public partial class MainWindow
                     if (query.Length < 2) throw new InvalidOperationException("Say what the skill should do.");
                     var found = (await StoreCatalog.SkillsAsync("All time", "All", query, ct, 10)).OrderByDescending(s => s.Name.Equals(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Count).FirstOrDefault()
                         ?? throw new InvalidOperationException("No skill on ClawHub matches " + query + ".");
-                    if (session.Permission != "Full" && !ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct))
+                    if (session.Permission != "Full" && !ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct, persistent: true))
                         return "Error: the user declined installing " + found.Name + ".";
                     var installed = await StoreCatalog.InstallSkillAsync(found, StoreCatalog.SkillRoots(), ct);
                     AgentActivity.Report(ActivityKind.Skill, found.Name);
@@ -192,7 +192,7 @@ public partial class MainWindow
                     var found = (await StoreCatalog.ConnectorsAsync("All time", query, ct, 10)).OrderByDescending(c => c.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(c => c.Official).ThenByDescending(c => c.Count).FirstOrDefault()
                         ?? throw new InvalidOperationException("No hosted MCP server in the Store matches " + query + ". Try one or two words, or browse for its setup page.");
                     var url = await StoreCatalog.McpUrlAsync(found, ct);
-                    if (session.Permission != "Full" && !ReviewToolAction("Add a connector", $"Add the connector {found.Name} ({found.Publisher}) at {new Uri(url).Host}? Your agents can then call its tools.", args, ct))
+                    if (session.Permission != "Full" && !ReviewToolAction("Add a connector", $"Add the connector {found.Name} ({found.Publisher}) at {new Uri(url).Host}? Your agents can then call its tools.", args, ct, persistent: true))
                         return "Error: the user declined adding " + found.Name + ".";
                     var id = AddStoreConnector(found, url);
                     AgentActivity.Report(ActivityKind.Skill, found.Name);

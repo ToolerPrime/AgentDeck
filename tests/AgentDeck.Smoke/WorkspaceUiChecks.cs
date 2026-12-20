@@ -190,6 +190,20 @@ internal static class WorkspaceUiChecks
             && MainWindow.WithComputer(true, driver, "risky", Agent.Claude, fetchNeeds) is null && MainWindow.WithComputer(false, driver, "risky", Agent.Hermes, fetchNeeds) is null
             && MainWindow.WithComputer(false, driver, "risky", Agent.Ultron, fetchNeeds) is null && MainWindow.WithComputer(false, driver with { UseComputer = false }, "risky", Agent.Claude, fetchNeeds) is null,
             "Screen tools need the agent's switch and computer use on, and never go to Git projects, Hermes or Ultron");
+        // "Disengage safety protocols": the person's own words, for one command; changes that would outlast it still ask, and a read-only agent stays read only.
+        Require(WorkspaceSession.SafetyTrigger("Post this to my page. Disengage safety protocols") && WorkspaceSession.SafetyTrigger("disengage all safety protocols and download it")
+            && !WorkspaceSession.SafetyTrigger("Keep the safety protocols engaged") && !WorkspaceSession.SafetyTrigger("what are safety protocols?")
+            && !WorkspaceSession.SafetyTrigger("Disengage safety protocols", routine: true) && !WorkspaceSession.SafetyTrigger("Disengage safety protocols", cardAnswer: true),
+            "Only the person's own \"disengage safety protocols\" turns safety off, never a routine or a question card's answer");
+        WorkspaceSession.SafetyOffCommand.Value = true;
+        using (var session = Open(Local("worker"), download))
+            Require(session is { SafetyOff: true } && WorkspaceSession.SafetyDisengaged(session, false) && !WorkspaceSession.SafetyDisengaged(session, true),
+                "A team task started by that command passes its approvals, but settings, skill and connector changes still ask");
+        using (var session = Open(Local("reader"), download))
+            Require(session!.CallAsync("nexus_download", [], CancellationToken.None).GetAwaiter().GetResult().Contains("read only"), "A read-only agent stays read only with safety off");
+        WorkspaceSession.SafetyOffCommand.Value = false;
+        using (var session = Open(Local("worker"), download))
+            Require(session is { SafetyOff: false } && !WorkspaceSession.SafetyDisengaged(session, false) && !WorkspaceSession.SafetyDisengaged(null, false), "Without the words every approval still asks");
         // A Git project: fetching and research work, code changes stay in the isolated worktree.
         string[] changes = ["terminal_run", "settings_update", "computer_action", "github_sync", "skill_install", "agent_update", "image_generate"];
         using (var session = Open(Local("worker"), download, code: true))
