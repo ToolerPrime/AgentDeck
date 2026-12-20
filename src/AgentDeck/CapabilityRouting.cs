@@ -32,7 +32,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             || Has(@"\b(search|shop|buy|order|find|look)\b.{0,40}\bon\b\W{0,3}(www\.)?(amazon|ebay|walmart|target|best ?buy|etsy|youtube|reddit|zillow|redfin|craigslist|google|wikipedia|linkedin|indeed|costco|home depot|lowe'?s|newegg|aliexpress)\b")
             || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
         // SEO and AEO work: keyword ideas, SERPs, rank checks, AI Overviews and citations. seo_harvest, and the browser for what it cannot reach.
-        var seo = Has(@"\b(seo|serps?|keyword research|keyword ideas|rank(ing)? check|check (my |our |the )?rank(ing)?s?|backlinks?|competitors?'? (seo|rankings?|keywords?)|aeo|geo audit|answer engine|ai overviews?|share of voice|ai citations?|people also ask|on-?page (audit|seo|check))\b");
+        var seo = !Smart.DraftOnly(text) && Has(@"\b(seo|serps?|keyword research|keyword ideas|rank(ing)? check|check (my |our |the )?rank(ing)?s?|backlinks?|competitors?'? (seo|rankings?|keywords?)|aeo|geo audit|answer engine|ai overviews?|share of voice|ai citations?|people also ask|on-?page (audit|seo|check))\b");
         if (seo) browser = true;
         var explains = Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b");
         // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.
@@ -60,7 +60,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (browser || files || terminal || routines || generate || connector || download || document) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
         var management = Has(@"\b(add|attach|learn|change|update|rename|connect|call yourself)\b.{0,70}\b(skill|skills|connection|connections|your name|your role|yourself)\b");
         // The wider agent toolkit (what ChatGPT, Claude, Grok, Gemini, Venice and Manus offer), mapped onto what AgentDeck can run.
-        var research = !routines && Has(@"\b(deep research|research report|in-depth (report|analysis|research)|comprehensive (report|overview|analysis)|literature review|market research|due diligence|compare .{0,40}sources|find everything)\b");
+        var research = !routines && Has(@"\b(deep research|research report|in[- ]depth (report|analysis|research)|comprehensive (report|overview|analysis)|literature review|market research|due diligence|compare .{0,40}sources|find everything)\b");
         var codeRun = !routines && (Has(@"\b(analy[sz]e|chart|graph|plot|visuali[sz]e|pivot|regression|statistics|summari[sz]e)\b.{0,60}\b(data|dataset|csv|spreadsheet|excel|xlsx|table|numbers|sales|metrics)\b")
             || Has(@"\b(create|make|build|generate|export|convert)\b.{0,60}\b(powerpoint|pptx|slide deck|slides)\b"));
         var reasoning = Has(@"\b(prove|proof|derive|derivation|solve (this|the|for)|integral|equation|step.by.step|optimi[sz]e|big.o|complexity|puzzle|logic problem)\b");
@@ -71,7 +71,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             : makeMedia && Has(@"\b(generate|make|create|compose|produce|write and produce)\b.{0,60}\b(song|music|beat|jingle|soundtrack|instrumental)\b") && !Has(@"\b(lyrics|playlist)\b") ? "music generation"
             : makeMedia && Has(@"\b(generate|make|create)\b.{0,40}\b(3d model|3d asset|mesh)\b") ? "3D generation" : null;
         // A creative app added from the Store makes the job possible: route it to the agents that carry connectors.
-        if (noExecutor is not null && StoreCatalog.Connected(noExecutor)) { connector = true; noExecutor = null; }
+        var localVideo = noExecutor == "video generation" && !Has(@"\b(higgsfield|runway|fal|cloud)\b") && AgentDeck.VideoGeneration.LocalReady();
+        if (!localVideo && noExecutor is not null && StoreCatalog.Connected(noExecutor)) { connector = true; noExecutor = null; }
         // No cloud video app, but ComfyUI is on this PC (or Higgsfield keys are saved): video_generate renders it.
         var video = makeMedia && (noExecutor == "video generation" || noExecutor is null && !connector && AgentDeck.VideoGeneration.Asks(text)) && (AgentDeck.VideoGeneration.LocalReady() || AgentDeck.Higgsfield.Ready);
         if (video) { noExecutor = null; tier = (Tier)Math.Max((int)tier, (int)Tier.Standard); }

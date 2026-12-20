@@ -546,11 +546,11 @@ public partial class MainWindow
 
         Group("Routing");
         Section(Page("Routing", "\uE8AB", () => $"{mode.SelectedItem} mode"), "How work is assigned", new TextBlock { Text = "Routing mode" }, mode, manualLabel, manual,
-            styleLabel, style, jev, jevPrivacy,
+            styleLabel, style, autoSkills, jev, jevPrivacy,
             Fold("When a model fails", "Hand off automatically, tries per model and per task", "", escalate,
                 new TextBlock { Text = "Tries per model" }, perAgent, new TextBlock { Text = "Tries per task, all models together" }, totalTries),
-            Fold("Advanced", "Parallel tasks, injection screen, code mode, auto skills", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
-                jevScreen, codeMode, autoSkills));
+            Fold("Advanced", "Parallel tasks, injection screen, code mode", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
+                jevScreen, codeMode));
 
         Group("Connections");
         var keysPage = Page("Keys and logins", "\uE8D7", () => $"{Vault.LoadKeys(store).Count} key{(Vault.LoadKeys(store).Count == 1 ? "" : "s")}, {Vault.Load(store).Count} login{(Vault.Load(store).Count == 1 ? "" : "s")} saved");

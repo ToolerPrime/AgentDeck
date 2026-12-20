@@ -60,6 +60,7 @@ internal static class Smart
                 source += ", Jev unavailable"; // network, quota or shape change: the local rules above still decide
                 privateData = s.JevPrivacy;     // privacy fails closed: with no answer, the user is asked
             }
+        if (!vision && DeepWork(prompt)) { tier = Tier.Heavy; mechanical = false; source = "in-depth request"; }
         return Decide(s, tier, source, mechanical, stageFloor: false) with { Private = privateData, Script = script };
     }
 
@@ -87,10 +88,30 @@ internal static class Smart
     {
         var text = prompt.TrimStart();
         var lower = text.ToLowerInvariant();
+        // Copy alone does not need live ranking checks. Specific research or engineering still wins.
+        if (DeepWork(lower)) return (Tier.Heavy, "in-depth request", false);
+        if (DraftOnly(lower) && text.Length <= 4000) return (Tier.Standard, "content draft", false);
         var heavy = text.Length > 4000 || HeavyWords.Any(lower.Contains);
         var tier = Coordinator.IsSimple(prompt) ? Tier.Light : heavy ? Tier.Heavy : text.Length < 300 ? Tier.Light : Tier.Standard;
         return (tier, "rules", false);
     }
+
+    // A request for a particular effort applies to this turn, without rewriting Settings.
+    internal static Settings ForTurn(Settings settings, string prompt)
+    {
+        if (settings.Effort != "Auto") return settings;
+        var match = Regex.Match(prompt, @"(?:^|[.!?]\s+)(?:please\s+)?(?:use|set|run (?:this )?(?:at|with))\s+(low|medium|high|max(?:imum)?)\s+effort\b", RegexOptions.IgnoreCase);
+        return match.Success ? settings with { Effort = match.Groups[1].Value.ToLowerInvariant() switch
+            { "low" => "Low", "medium" => "Medium", "high" => "High", _ => "Max" } } : settings;
+    }
+
+    internal static bool DeepWork(string text) => Regex.IsMatch(text,
+        @"\b(deep research|in[- ]depth (analysis|report|research)|comprehensive (analysis|report)|research thoroughly|work (really )?hard on|use (high|maximum|max) effort)\b", RegexOptions.IgnoreCase);
+
+    internal static bool DraftOnly(string text) =>
+        Regex.IsMatch(text, @"\b(write|draft|compose|rewrite|create)\b.{0,90}\b(blog( post)?|article|copy|newsletter|meta description)\b", RegexOptions.IgnoreCase)
+        && !Regex.IsMatch(text, @"\b(research|audit|rankings?|check|sources?|citations?|verify|competitors?|serps?|live|publish|crawl|look up|analy[sz]e|investigate|debug|refactor)\b|https?://", RegexOptions.IgnoreCase)
+        && !DeepWork(text);
 
     static async Task<JsonElement> JevAsync(string prompt, Settings s, CancellationToken ct)
     {

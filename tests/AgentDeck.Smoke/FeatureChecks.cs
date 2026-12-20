@@ -336,8 +336,17 @@ internal static class FeatureChecks
         TaskNeeds N(string p) => TaskNeeds.Analyze(p, null, false);
         Check(N("generate a video of a house tour") is { NoExecutor: "video generation" } or { VideoGeneration: true }, "Without a video app, video requests still say what to connect (or render on this PC's ComfyUI)");
         Connectors.Apply([new ConnectorState("runway", true, null, "https://mcp.runwayml.com/mcp", null, false, "Runway")]);
-        var video = N("generate a video of a house tour");
-        Connectors.Apply([]);
+        var localReady = VideoGeneration.LocalReady;
+        TaskNeeds video;
+        try
+        {
+            VideoGeneration.LocalReady = () => true;
+            Check(N("generate a video of a house tour") is { VideoGeneration: true, Connector: false }, "Local ComfyUI wins over an idle Runway connection");
+            Check(N("generate a video of a house tour using Runway").Connector, "Explicit Runway still uses its connector");
+            VideoGeneration.LocalReady = () => false;
+            video = N("generate a video of a house tour");
+        }
+        finally { VideoGeneration.LocalReady = localReady; Connectors.Apply([]); }
         Check(video.NoExecutor is null && video.Connector, "Once Runway is connected from the Store, video requests route to an agent that can use it");
         var mesh = N("which model should handle downloading the installer?");
         Check(mesh.Mesh && WorkspaceSession.Names(mesh, null).Contains("mesh_find_best_agent"), "Routing questions get the read-only mesh tools");
@@ -678,7 +687,8 @@ internal static class FeatureChecks
         setup.Invoke(window, ["Call you Searchlight"]);
         Check(window.ActiveAgent is { Name: "Searchlight", Onboarding: true, Role: "" }, "A name-only onboarding reply asks for the agent's role next");
         setup.Invoke(window, ["My SEO and AEO agent for evidence-based search optimization"]);
-        Check(window.ActiveAgent is { Onboarding: false, Thinker: "Auto", Worker: "Auto", Skills.Length: >= 4 } ready && window.AgentKnowledge(ready).Contains("Use routine_create"), "Conversational agent setup saves the role, Auto model choices and actual baseline instructions");
+        var suggested = window.RecommendAgentStack("My SEO and AEO agent for evidence-based search optimization");
+        Check(window.ActiveAgent is { Onboarding: false, Skills.Length: >= 4 } ready && ready.Thinker == suggested.Thinker && ready.Worker == suggested.Worker && window.AgentKnowledge(ready).Contains("Use routine_create"), "Conversational setup saves the recommended stack and baseline instructions");
         window.EditAgent(window.ActiveAgent);
         var importedNote = Path.Combine(folder, "agent-role-note.md"); File.WriteAllText(importedNote, "Remember to cite search evidence.");
         Check((bool)typeof(MainWindow).GetMethod("ImportAgentDrop", Flags)!.Invoke(window, [new[] { importedNote }])!, "Markdown drops are handled by the open agent editor");

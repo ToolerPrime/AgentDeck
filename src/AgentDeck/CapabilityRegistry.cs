@@ -8,13 +8,26 @@ namespace AgentDeck;
 internal sealed record Capability(string Name, string Description, string Ecosystem, string Kind,
     string Compatibility, string Path, string Dependencies, string Tools)
 {
-    public bool Portable => Compatibility == "Portable";
+    public bool Portable => Compatibility is "Portable" or "Instructions only";
     public string Label => $"{Name}   ·   {Ecosystem}   ·   {Compatibility}";
 }
 
 internal static partial class CapabilityRegistry
 {
-    public static Capability[] Discover(string? root)
+    internal const int InstructionChars = 60000, SkillFileBytes = 128000, ChatChars = 96000;
+    internal static string SkillSourceFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "skill-vault.txt");
+    internal static string? SkillVault => ReadSmall(SkillSourceFile, 4096)?.Trim() is { Length: > 0 } path
+        && Path.IsPathFullyQualified(path) && !path.StartsWith(@"\\") ? path : null;
+
+    internal static Capability[] VaultSkills(string? vault)
+    {
+        if (string.IsNullOrWhiteSpace(vault)) return [];
+        var found = new List<Capability>();
+        ScanSkills(Path.Combine(vault, ".claude", "skills"), "Second Brain", found);
+        return found.ToArray();
+    }
+
+    public static Capability[] Discover(string? root, string? vault = null)
     {
         var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var codex = Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(user, ".codex");
@@ -24,6 +37,7 @@ internal static partial class CapabilityRegistry
             new("concise-review", "Write a compact review with Finding and Next step headings.", "AgentDeck", "Skill",
                 "Portable", "", "None", "None")
         };
+        found.AddRange(VaultSkills(vault));
         ScanSkills(Path.Combine(codex, "skills"), "Codex user", found, true);
         ScanSkills(Path.Combine(user, ".agents", "skills"), "Shared user", found);
         ScanSkills(Path.Combine(claude, "skills"), "Claude user", found);
@@ -54,11 +68,13 @@ internal static partial class CapabilityRegistry
         var current = ReadSkill(selected.Path, selected.Ecosystem);
         if (current is null || !current.Portable || current.Name != selected.Name)
             throw new InvalidOperationException($"Review {selected.Name} again. Its source or requirements changed.");
-        var text = ReadSmall(selected.Path, 45000) ?? throw new InvalidOperationException("The selected skill cannot be read.");
+        var text = ReadSmall(selected.Path, SkillFileBytes) ?? throw new InvalidOperationException("The selected skill cannot be read.");
         var body = Split(text).Body;
-        if (body.Length > 10000 || TextSafety.Clean(body) != body)
+        if (body.Length > InstructionChars || TextSafety.Clean(body) != body)
             throw new InvalidOperationException($"The selected skill {selected.Name} exceeds the context limit or contains credential-like text.");
-        return $"## {selected.Name}\n{body}";
+        var scope = current.Compatibility == "Instructions only"
+            ? "Instructions only. External resources are not attached. Use only available, authorized tools and report missing dependencies.\n" : "";
+        return $"## {selected.Name}\n{scope}{body}";
     }
 
     private static void ScanSkills(string folder, string ecosystem, List<Capability> found, bool includeSystem = false)
@@ -73,12 +89,15 @@ internal static partial class CapabilityRegistry
             var skill = ReadSkill(Path.Combine(sub, "SKILL.md"), ecosystem);
             if (skill is not null)
                 found.Add(skill);
+            else if (ecosystem == "Second Brain" && File.Exists(Path.Combine(sub, "SKILL.md")))
+                found.Add(new(Path.GetFileName(sub), "File too large or unavailable.", ecosystem, "Skill", "Unsupported",
+                    Path.Combine(sub, "SKILL.md"), "Unknown", "Unknown"));
         }
     }
 
     internal static Capability? ReadSkill(string file, string ecosystem)
     {
-        var text = ReadSmall(file, 45000);
+        var text = ReadSmall(file, SkillFileBytes);
         if (text is null) return null;
         var (header, body) = Split(text);
         var name = Header(header, "name");
@@ -95,6 +114,12 @@ internal static partial class CapabilityRegistry
         var dependencies = string.Join(", ", resources.Concat(compatibility.Length == 0 ? [] : new[] { compatibility }));
         var classification = native ? "Native" : tools.Length > 0 || resources.Length > 0 || compatibility.Length > 0
             ? "Requires adaptation" : "Portable";
+        // The chosen vault can contribute the markdown of a resource-backed skill.
+        // No script, hook, provider directive or tool grant is imported with it.
+        if (ecosystem == "Second Brain" && !native && tools.Length == 0 && compatibility.Length == 0 && resources.Length > 0)
+            classification = "Instructions only";
+        if (classification is "Portable" or "Instructions only" && (body.Length > InstructionChars || TextSafety.Clean(body) != body))
+            classification = "Requires adaptation";
         return new Capability(name, description, ecosystem, "Skill", classification, file,
             dependencies.Length == 0 ? "None declared" : dependencies, tools.Length == 0 ? "None declared" : tools);
     }
@@ -105,7 +130,7 @@ internal static partial class CapabilityRegistry
         var description = skill.Description.Trim();
         var vague = description.Length < 12 || description.StartsWith("Missing or unsupported", StringComparison.Ordinal) ||
                     description.Equals(skill.Name, StringComparison.OrdinalIgnoreCase);
-        if (skill.Kind != "Skill" || !vague || ReadSmall(skill.Path, 45000) is not { } text) return skill.Description;
+        if (skill.Kind != "Skill" || !vague || ReadSmall(skill.Path, SkillFileBytes) is not { } text) return skill.Description;
         return FirstLines(text) is { Length: > 0 } lines ? lines : skill.Description;
     }
 

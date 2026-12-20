@@ -288,7 +288,7 @@ public partial class MainWindow
         if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(source))
             return;
         if (!jarvisWorking && !routineRunning) StopVoice(); // a new typed message ends an answer still being read out
-        Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
+        Smart.Current.Value = null; ClaudeClient.Model.Value = null; ClaudeClient.Effort.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(source.Trim());
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
         // "Have Opus orchestrate this", "use Codex to review", "don't spend more Claude usage": the project's leadership policy.
@@ -400,6 +400,8 @@ public partial class MainWindow
             if (images.Any(x => Path.GetExtension(x.Path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg")))
                 throw new InvalidOperationException("Model input supports PNG and JPEG. You can preview other image formats in AgentDeck.");
             var everywhere = GlobalSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var prelude = agent is null ? "" : AgentPrelude(agent);
+            var attached = (agent?.Skills ?? []).Concat(everywhere).Concat(selectedSkills.Select(s => s.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path) && selectedSkills.All(x => x.Path != s.Path)))
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             await TranscribeAttachments(draft, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
@@ -410,12 +412,11 @@ public partial class MainWindow
                 context += Vault.Prompt(Vault.Load(store));
             if (skillText.Length > 0)
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
-            // A spoken command: no auto-attached skills (a style skill like caveman would be read aloud), the strongest Claude unless one was picked, and the HUD's readings.
+            // A spoken command: no auto-attached skills (a style skill like caveman would be read aloud), normal task sizing, and the HUD's readings.
             if (jarvisWorking)
             {
                 if (speaker != "Ultron")
                 {
-                    ClaudeClient.Model.Value ??= "opus";
                     if (JarvisFeeds.Last is null) await JarvisFeeds.SampleAsync();
                 }
                 context += "\n\n" + (speaker == "Ultron" ? UltronBrief : JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null));
@@ -426,13 +427,13 @@ public partial class MainWindow
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
                 var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);
                 var hiddenSkills = HiddenSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var matched = AutoSkills.Pick(prompt, (await AutoSkills.CatalogAsync(project.Root)).Where(s => !hiddenSkills.Contains(s.Path)), selectedSkills, room);
+                var matched = AutoSkills.Pick(prompt, (await AutoSkills.CatalogAsync(project.Root, SkillVault)).Where(s => !hiddenSkills.Contains(s.Path) && !attached.Contains(s.Path)), selectedSkills, room);
                 var used = new List<string>();
                 foreach (var skill in matched)
                     try
                     {
                         var text = CapabilityRegistry.Instructions(skill);
-                        if (context.Length + text.Length > 28000) continue;
+                        if (context.Length + prelude.Length + text.Length + 64 > CapabilityRegistry.ChatChars) continue;
                         context += (used.Count == 0 ? "\n\nSkills matched to this task:\n" : "\n\n") + text;
                         used.Add(skill.Name);
                     }
@@ -440,10 +441,10 @@ public partial class MainWindow
                 if (used.Count > 0) ComposerStatus.Text = "Skills: " + string.Join(", ", used);
             }
             contextParts.Add(("Skills", skillText.Sum(s => s.Length)));
-            if (agent is not null) contextParts.Add(("Agent profile and memory", AgentPrelude(agent).Length));
+            if (agent is not null) contextParts.Add(("Agent profile and memory", prelude.Length));
             RefreshOverview();
-            if (context.Length > 30000)
-                throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
+            if (context.Length + prelude.Length > CapabilityRegistry.ChatChars)
+                throw new InvalidOperationException($"Skills, memory and prompt total {context.Length + prelude.Length:N0} characters. Remove a skill to fit {CapabilityRegistry.ChatChars:N0}.");
             if (swarm && (SwarmMembers().Length < 2 || images.Length > 0))
                 throw new InvalidOperationException("Swarm needs at least two saved agents (use + under the chat) and text only.");
             if (autoSwarm && context.Length > 20000)
@@ -460,12 +461,13 @@ public partial class MainWindow
                 await RunObjectiveAsync(project, context);
                 return;
             }
+            var turnSettings = Smart.ForTurn(settings, ask);
             if (agent is not null)
             {
                 route = !worktreeRun && !planOnly && (needs.Tools || needs.Vision) && agent.Id != "model" ? default : AgentRoute(agent, worktreeRun || planOnly, ref delegated);
                 ClaudeClient.Model.Value = ClaudeModel(agent);
                 CodexClient.Model.Value = agent.Thinker.StartsWith("Codex · ") ? agent.Thinker[8..] : null;
-                context = AgentPrelude(agent) + context;
+                context = prelude + context;
             }
             else if (worktreeRun || planOnly)
                 route = Coordinator.RouteWorktree(Effective(), EffectiveRoster(), usage, images.Length > 0, DateTimeOffset.Now);
@@ -476,7 +478,7 @@ public partial class MainWindow
                 if (Smart.Active(settings))
                 {
                     using var judging = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-                    plan = await Smart.PlanAsync(LocalOnly ? settings with { JevRouting = false } : settings, prompt, images.Length > 0, judging.Token); // a local-only chat never goes to TypeSafe
+                    plan = await Smart.PlanAsync(LocalOnly ? turnSettings with { JevRouting = false } : turnSettings, prompt, images.Length > 0, judging.Token); // a local-only chat never goes to TypeSafe
                     ComposerStatus.Text = plan.Describe();
                     // Jev thinks the task holds private data: the user decides, once per chat, whether it stays on this PC.
                     if (plan.Private && !LocalOnly && privacyAnswered.Add(project.Id) && await AskInChatAsync("Keep this chat on local models?",
@@ -491,16 +493,29 @@ public partial class MainWindow
                 {
                     // Not in a Smart mode: still size the model to the task (or to the chosen effort) instead of every chat starting on the largest one.
                     var (tier, _, mechanical) = Smart.Heuristic(prompt);
-                    var size = Smart.Decide(settings, tier, "rules", mechanical, stageFloor: false);
+                    var size = Smart.Decide(turnSettings, needs.Research ? Tier.Heavy : tier, "rules", mechanical, stageFloor: false);
                     ClaudeClient.Model.Value ??= size.ClaudeModel; CodexClient.Model.Value ??= size.CodexModel; CodexClient.Effort.Value ??= size.CodexEffort;
+                    ClaudeClient.Effort.Value = size.CodexEffort;
                 }
+                if (plan is not null && turnSettings.Effort == "Auto" && needs.Research && plan.Tier != Tier.Heavy)
+                    plan = Smart.Decide(turnSettings, Tier.Heavy, "research", false, false) with { Private = plan.Private, Script = plan.Script };
                 Smart.Current.Value = plan;
                 try { route = Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now); }
                 // Ultron can be the only ready agent (say, GPT on a plan that also holds credits): let it take what it leads on below.
                 catch (InvalidOperationException ex) when (ex.Message.StartsWith("No available agent", StringComparison.Ordinal) && !delegated && (!jarvisWorking || speaker == "Ultron")
                     && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly)) { route = default; }
             }
-            needs = needs with { ContextTokens = (context.Length + 3) / 4 };
+            if (agent is not null && !worktreeRun && !planOnly)
+            {
+                // Saved profiles and tool handoffs otherwise inherit the CLI's most expensive default.
+                var size = Smart.Decide(turnSettings, needs.Tier, "agent task", false, false);
+                ClaudeClient.Model.Value ??= size.ClaudeModel;
+                CodexClient.Model.Value ??= size.CodexModel;
+                ClaudeClient.Effort.Value = CodexClient.Effort.Value = size.CodexEffort;
+            }
+            if (turnSettings.Effort != "Auto")
+                needs = needs with { Tier = turnSettings.Effort switch { "Low" => Tier.Light, "Medium" => Tier.Standard, _ => Tier.Heavy } };
+            needs = needs with { ContextTokens = context.Length > 30000 ? (context.Length + 2) / 3 : (context.Length + 3) / 4 };
             if (!worktreeRun && !planOnly && !swarm)
             {
                 access = WorkspaceAccessFor(project.Root);
@@ -551,12 +566,18 @@ public partial class MainWindow
                     // A model picked in the composer keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
                     var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && !needs.Explicit || route.Agent == Agent.Claude && !needs.Explicit && !needs.Vision && !needs.Pdf
                         || route is (Agent.Ollama, { } picked) && CapabilityRouter.Exclusion(picked, Effective(), needs) is null);
-                    // A model the user named in this message is never swapped silently: say why it cannot take the task.
-                    if (routed.Pick is not null && route is (Agent.Ollama, { } named) && CapabilityRouter.Exclusion(named, Effective(), needs) is { } cannot)
-                        throw new InvalidOperationException($"{routed.Pick} cannot take this task ({cannot}). Name another model, or send it without one so Smart routing picks a model that can.");
+                    // Only delegate tool gaps. A model pin never overrides a capability or privacy check.
+                    string? handoff = null;
+                    if (route is (Agent.Ollama, { } named) && CapabilityRouter.Exclusion(named, Effective(), needs) is { } cannot)
+                    {
+                        if (!strict && needs.Tools && cannot is "missing execution tools" or "connected apps need Codex or Claude")
+                            handoff = $"{named.Label} · {cannot}. Tool worker: ";
+                        else if (routed.Pick is not null)
+                            throw new InvalidOperationException($"{routed.Pick} cannot take this task ({cannot}). Name another model, or send it without one so Smart routing picks a model that can.");
+                    }
                     if (!keepPick && ((agent is null && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
                     autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
-                    routeLine = (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
+                    routeLine = handoff + (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
                     if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, (hardware ??= DetectHardware()).VramGb))
                     {
                         hermesOptions = hermesOptions with { Model = localHermes.Name, BaseUrl = "http://127.0.0.1:11434/v1", Secret = null }; route = (Agent.Hermes, localHermes); routeLine = "Hermes · " + localHermes.Name + " · Auto selected local model and scoped tools";
@@ -568,6 +589,10 @@ public partial class MainWindow
                     if (placed is null) { ComposerStatus.Text = "Not sent: the model is too big for this PC. " + ComposerStatus.Text; return; }
                     route = (Agent.Ollama, placed); routeLine = $"{placed.Label} · too big for this PC, running on {placed.Device}";
                 }
+                if (route.Agent == Agent.Codex && (CodexClient.Effort.Value ?? Smart.Current.Value?.CodexEffort) is { } effort)
+                    routeLine += $" · {effort} effort";
+                if (route.Agent == Agent.Claude && (ClaudeClient.Model.Value ?? Smart.Current.Value?.ClaudeModel) is { } claudeSize)
+                    routeLine += $" · {claudeSize}" + (ClaudeClient.EffortArgs(claudeSize, ClaudeClient.Effort.Value ?? Smart.Current.Value?.CodexEffort) is [_, var level] ? $" · {level} effort" : "");
                 ComposerStatus.Text = routeLine;
                 foreach (var (name, excluded) in CapabilityRouter.Consider(Effective(), inventory, needs, DateTimeOffset.Now))
                     if (excluded is not null) routeTrace.Skip($"{name} excluded: {excluded}");

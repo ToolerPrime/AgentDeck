@@ -12,6 +12,17 @@ internal static class AdaptiveRoutingChecks
 
     public static async Task RunAsync()
     {
+        var draft = TaskNeeds.Analyze("Write an SEO blog post about home design", null, false);
+        Check(draft.Tier == Tier.Standard && !draft.Browser && !draft.Seo, "SEO copy alone skips live search and premium effort");
+        var study = TaskNeeds.Analyze("Do in depth analysis and research, then write an SEO blog", null, false);
+        Check(study.Research && study.Browser && study.Tier == Tier.Heavy, "Deep SEO research keeps tools and higher effort");
+        Check(TaskNeeds.Analyze("Write an SEO article with competitor rankings", null, false).Seo, "Ranking evidence still needs SEO tools");
+        Check(Smart.Decide(new Settings(Effort: "Medium"), study.Tier, "rules", false, false).CodexEffort == "medium", "Explicit effort still wins");
+        Check(ClaudeClient.EffortArgs("sonnet", "medium") is ["--effort", "medium"] && ClaudeClient.EffortArgs("haiku", "low").Length == 0, "Claude gets supported effort for the selected model");
+        Check(StoreCatalog.SuggestPack("Audit my SEO") == "Searchlight" && StoreCatalog.SuggestPack("make a Compr video") == "Compr content" && StoreCatalog.SuggestPack("voice agent") == "Voice studio", "Draft suggestions match specialist packs");
+        Check(ImageGeneration.UsesComfy(new(), "draw a cat", null, false, true, true, true) && !ImageGeneration.UsesComfy(new(), "use Codex", null, false, true, true, true), "Local image preference respects explicit Codex");
+        Check(Smart.ForTurn(new Settings(), "Use medium effort for this SEO blog").Effort == "Medium"
+            && Smart.ForTurn(new Settings(Effort: "Low"), "Use maximum effort").Effort == "Low", "Spoken effort applies to Auto for one turn and respects fixed settings");
         var before = RouteStats.Current;
         try { Routing(); Verification(); LearningGate(); ModelAdvice(); AgentStackAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }

@@ -18,11 +18,11 @@ internal static class ImageGeneration
 
     /// <summary>ComfyUI draws when the user names it, types their own prompts or changes a picture it made, when it is the saved provider,
     /// and when nothing else may or can (a chat limited to local models, or Codex signed out).</summary>
-    internal static bool UsesComfy(ImageProvider provider, string goal, string? model, bool continuing, bool installed, bool codexAllowed)
+    internal static bool UsesComfy(ImageProvider provider, string goal, string? model, bool continuing, bool installed, bool codexAllowed, bool preferLocal = false)
     {
         if (ComfyUi.Asks(goal) || ComfyUi.Named(goal)) return true;
         if (model == "codex" || NamesCodex(goal)) return false;
-        return continuing || ComfyUi.IsServer(provider) || installed && (ComfyChoices.Contains(model) || !provider.On && !codexAllowed);
+        return continuing || ComfyUi.IsServer(provider) || installed && (ComfyChoices.Contains(model) || !provider.On && (!codexAllowed || preferLocal && model is null or "auto"));
     }
 
     public static async Task<string> GenerateAsync(ImageProvider provider, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler = null)

@@ -15,7 +15,9 @@ public partial class MainWindow
     private static readonly (string Label, string Glyph, string Search)[] CreateTiles =
         [("Music", "", "music"), ("Video", "", "video"), ("3D", "", "3d"), ("Image editing", "", "image editing"), ("Transcription", "", "transcription")];
 
-    private void ShowStore(object sender, RoutedEventArgs e)
+    private void ShowStore(object sender, RoutedEventArgs e) => OpenStore(false);
+    private void ShowPacks(object sender, RoutedEventArgs e) => OpenStore(true);
+    private void OpenStore(bool packsFirst)
     {
         Brush B(string key) => TryFindResource(key) as Brush ?? Appearance.Brush(key);
         var dialog = new Window { Owner = LiveOwner(this), Title = "Store", Width = 1040, Height = 760, MinWidth = 680, MinHeight = 480,
@@ -154,19 +156,33 @@ public partial class MainWindow
         void Packs()
         {
             list.Children.Clear();
-            status.Text = "Each pack installs the top matching skills from ClawHub, adds its connectors, and makes an agent with the right role.";
-            foreach (var pack in StoreCatalog.Packs)
+            var recommended = StoreCatalog.SuggestPack(Prompt.Text);
+            status.Text = "Use installed skills offline, or review extra downloads and optional connections. Each pack creates an agent.";
+            foreach (var pack in StoreCatalog.Packs.OrderByDescending(p => p.Name == recommended))
             {
                 var card = new DockPanel();
                 var add = new Button { Content = "Get pack", Padding = new Thickness(14, 5, 14, 5), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 0, 0, 0),
                     BorderBrush = B("Mint"), Foreground = B("Mint"), Background = Brushes.Transparent };
                 var note = new TextBlock { FontSize = 11.5, Foreground = B("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
-                add.Click += async (_, _) => { add.IsEnabled = false; await InstallPack(pack, note, dialog); add.IsEnabled = true; };
-                DockPanel.SetDock(add, Dock.Right); card.Children.Add(add);
+                var actions = new StackPanel();
+                var local = new Button { Content = "Use installed", Style = (Style)FindResource("QuietButton"), ToolTip = "Create an agent from your skills without downloads or new connectors" };
+                var connect = new Button { Content = "Connections", Style = (Style)FindResource("QuietButton") };
+                connect.Click += (_, _) => { dialog.Close(); ShowConnectors(this, new RoutedEventArgs()); };
+                async Task Setup(bool offline)
+                {
+                    local.IsEnabled = add.IsEnabled = false;
+                    try { await InstallPack(pack, note, dialog, offline); }
+                    finally { local.IsEnabled = add.IsEnabled = true; }
+                }
+                add.Click += async (_, _) => await Setup(false);
+                local.Click += async (_, _) => await Setup(true);
+                actions.Children.Add(add); actions.Children.Add(local);
+                if (pack.Connectors.Length > 0) actions.Children.Add(connect);
+                DockPanel.SetDock(actions, Dock.Right); card.Children.Add(actions);
                 var badge = Brand.Badge(pack.Industry, 36); badge.Margin = new Thickness(0, 2, 12, 0); badge.VerticalAlignment = VerticalAlignment.Top;
                 DockPanel.SetDock(badge, Dock.Left); card.Children.Add(badge);
                 var text = new StackPanel();
-                text.Children.Add(new TextBlock { Text = pack.Name, FontSize = 15, FontWeight = FontWeights.SemiBold });
+                text.Children.Add(new TextBlock { Text = pack.Name == recommended ? pack.Name + " · Suggested for your draft" : pack.Name, FontSize = 15, FontWeight = FontWeights.SemiBold });
                 text.Children.Add(new TextBlock { Text = pack.Industry + "  ·  " + pack.Blurb, FontSize = 12.5, Foreground = B("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
                 var chips = new WrapPanel();
                 foreach (var s in pack.SkillSearches) chips.Children.Add(Chip("Skill · " + s));
@@ -249,7 +265,7 @@ public partial class MainWindow
         period.SelectionChanged += (_, _) => { if (period.SelectedIndex >= 0 && period.IsLoaded) _ = Load(); };
         category.SelectionChanged += (_, _) => { if (category.IsLoaded) _ = Load(); };
         dialog.Closed += (_, _) => Stop();
-        Show("skills");
+        Show(packsFirst ? "packs" : "skills");
         dialog.Show();
     }
 
@@ -290,36 +306,58 @@ public partial class MainWindow
         return id;
     }
 
-    private async Task InstallPack(StorePack pack, TextBlock note, Window owner)
+    private async Task InstallPack(StorePack pack, TextBlock note, Window owner, bool offline)
     {
         try
         {
-            note.Text = "Finding the top skills for this pack…";
+            note.Text = "Checking installed skills…";
+            var hidden = HiddenSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var catalog = await AutoSkills.CatalogAsync(Root, SkillVault);
+            var local = StoreCatalog.PackSkills(pack, catalog.Where(s => !hidden.Contains(s.Path)).ToArray());
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             var picks = new List<StoreItem>();
-            foreach (var query in pack.SkillSearches)
-                if ((await StoreCatalog.SkillsAsync("All time", "All", query, cts.Token, 10)).Where(s => !picks.Any(p => p.Id == s.Id)).OrderByDescending(s => s.Count).FirstOrDefault() is { } best)
-                    picks.Add(best);
-            var links = StoreCatalog.Create.Where(c => pack.Connectors.Contains(c.Id)).ToArray();
-            var ask = DeckBox.Show(owner, $"Set up the {pack.Name} pack?\n\nSkills from ClawHub:\n{string.Join("\n", picks.Select(p => $"  {p.Name} by {p.Publisher} ({Count(p.Count, "downloads")})"))}\n\nConnectors (sign in later in Connectors):\n{(links.Length == 0 ? "  none" : string.Join("\n", links.Select(l => "  " + l.Name)))}\n\nThen an agent named \"{pack.Name}\" is made with these. Skills are written by other people; read what they do before relying on them.",
+            if (!offline)
+            {
+                note.Text = "Checking ClawHub for missing skills…";
+                foreach (var query in pack.SkillSearches)
+                {
+                    if (query == "compr-content" || local.Any(s => s.Name.Equals(query.Replace(' ', '-'), StringComparison.OrdinalIgnoreCase))) continue;
+                    var matches = await StoreCatalog.SkillsAsync("All time", "All", query, cts.Token, 10);
+                    var match = matches.Where(s => !picks.Any(p => p.Id == s.Id))
+                        .OrderByDescending(s => s.Name.Equals(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Count).FirstOrDefault();
+                    if (match is not null) picks.Add(match);
+                }
+            }
+            if (!owner.IsVisible) return;
+            var links = StoreCatalog.Create.Where(c => !offline && pack.Connectors.Contains(c.Id)).ToArray();
+            var builtins = pack.Connectors.Where(c => !offline && Connectors.All.Any(d => d.Id == c)).ToArray();
+            var names = links.Select(l => l.Name).Concat(builtins.Select(Connectors.NameOf)).ToArray();
+            var ask = DeckBox.Show(owner, $"Create {pack.Name}?\n\nInstalled skills: {(local.Length == 0 ? "none, use the role and built-in tools" : string.Join(", ", local.Select(s => s.Name)))}\n\nDownloads from ClawHub: {(picks.Count == 0 ? "none" : string.Join("\n", picks.Select(p => $"{p.Name} by {p.Publisher}")))}\n\nConnections to add: {(names.Length == 0 ? "none" : string.Join(", ", names))}\n\nSign-in may be required. Review third-party skills before relying on them.",
                 "Get pack", MessageBoxButton.OKCancel, MessageBoxImage.Question);
             if (ask != MessageBoxResult.OK) { note.Text = ""; return; }
             var roots = StoreCatalog.SkillRoots();
-            var paths = new List<string>();
+            var paths = local.Select(s => s.Path).ToList();
             foreach (var skill in picks)
             {
                 note.Text = $"Installing {skill.Name}…";
                 try
                 {
                     if (!Directory.Exists(StoreCatalog.SkillFolder(roots[0], skill))) await StoreCatalog.InstallSkillAsync(skill, roots, cts.Token);
-                    paths.Add(Path.Combine(StoreCatalog.SkillFolder(roots[0], skill), "SKILL.md"));
+                    var file = Path.Combine(StoreCatalog.SkillFolder(roots[0], skill), "SKILL.md");
+                    if (CapabilityRegistry.ReadSkill(file, "Shared user") is { Portable: true } installed)
+                    {
+                        _ = CapabilityRegistry.Instructions(installed);
+                        paths.Add(file);
+                    }
                 }
                 catch (InvalidOperationException ex) { App.LogError(ex); }
             }
-            var ids = links.Select(l => AddStoreConnector(l, l.McpUrl!)).Concat(pack.Connectors.Where(c => Connectors.All.Any(d => d.Id == c))).ToArray();
+            var ids = links.Select(l => AddStoreConnector(l, l.McpUrl!)).Concat(builtins).Distinct().ToArray();
             var agent = new AgentProfile(Guid.NewGuid().ToString("N")[..12], pack.Name, AgentKit.Auto, Role: pack.Role, Skills: paths.ToArray(), Connections: ids);
             SaveAgent(agent);
-            note.Text = $"Done: {paths.Count} skills, {ids.Length} connectors and the {pack.Name} agent. Sign in to the connectors in Connectors.";
+            var skipped = local.Length + picks.Count - paths.Count;
+            note.Text = $"{pack.Name} created · {paths.Count} skills attached" + (skipped > 0 ? $" · {skipped} skipped or need adaptation" : "")
+                + (ids.Length > 0 ? $" · Check {ids.Length} sign-ins in Connections." : " · No new connections.");
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidDataException)
         {

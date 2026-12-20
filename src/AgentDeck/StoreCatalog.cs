@@ -37,8 +37,38 @@ internal static partial class StoreCatalog
         new("connector", "photoroom", "Photoroom", "usefulapi (third party)", "Remove backgrounds and edit product photos.", 0, "creative", ["Image editing"], null, "https://photoroom.usefulapi.io/mcp", Page: "https://usefulapi.io/photoroom/"),
     ];
 
+    // Composer suggestions are local. Never send a draft or a private skill name to the marketplace.
+    internal static string? SuggestPack(string prompt)
+    {
+        if (prompt.Length < 3) return null;
+        var text = prompt[..Math.Min(prompt.Length, 500)];
+        bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (Has(@"\b(compr|home pros|clozr|buyr)\b") && Has(@"\b(video|reel|demo|content|ad|thumbnail|explainer)s?\b")) return "Compr content";
+        if (Has(@"\b(seo|aeo|serp|backlinks?|search console|ai citations?)\b")) return "Searchlight";
+        if (Has(@"\b(elevenlabs|voice agents?|voiceovers?|text.to.speech|transcrib\w*)\b")) return "Voice studio";
+        if (Has(@"\b(video|thumbnail|reel|comfyui)s?\b")) return "Content creator";
+        if (Has(@"\b(marketing|campaign|advertising|social media)\b")) return "Marketing agency";
+        if (Has(@"\b(comps|underwrite|real estate)\b")) return "Real estate investor";
+        if (Has(@"\b(pull request|refactor|debug|github)\b")) return "Software team";
+        return Has(@"\b(deep research|literature review)\b") ? "Research analyst" : null;
+    }
+
+    internal static Capability[] PackSkills(StorePack pack, IEnumerable<Capability> skills) =>
+        pack.SkillSearches.Select(q => q.Replace(' ', '-')).Select(q => skills.Where(s => s.Portable && s.Path.Length > 0 &&
+            (s.Name.Equals(q, StringComparison.OrdinalIgnoreCase) || s.Name.StartsWith(q + "-", StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(s => s.Name.Equals(q, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Ecosystem == "Second Brain")
+            .FirstOrDefault()).OfType<Capability>().DistinctBy(s => s.Name).ToArray();
+
     internal static readonly StorePack[] Packs =
     [
+        new("Searchlight", "SEO and AEO", "Audit rankings, citations and schema. DataForSEO is optional and billed per request.",
+            ["seo-audit", "aeo", "schema"], ["dataforseo", "composio"], SkillStack.All.First(s => s.Name == "SEO and search").Role),
+        new("Voice studio", "Voice", "Local speech and transcription first. Connect ElevenLabs for hosted voice agents.",
+            ["text-to-speech", "transcription", "voice agent"], ["elevenlabs"],
+            "Use local speech and transcription tools first. Use ElevenLabs only when requested or approved for a hosted voice task."),
+        new("Compr content", "Media", "Product demos, reels and explainers. Use local ComfyUI and speech first.",
+            ["compr-content", "remotion-video-creation", "video-editing"], ["elevenlabs", "higgsfield"],
+            "Create Compr and Home Pros content. Use local speech and ComfyUI for images and video first. Ask before using a paid service."),
         new("Real estate investor", "Real estate", "Comps, deal analysis, seller outreach, contracts and follow-ups.", ["real estate", "property", "contract", "crm", "lead"], ["composio"],
             "Acquisitions assistant. Pulls comps, runs the numbers, drafts seller messages and keeps every lead followed up."),
         new("Marketing agency", "Marketing", "Campaigns, ads, social posts, SEO and reporting.", ["marketing", "seo", "social media", "copywriting", "ads"], ["runway", "elevenlabs", "dataforseo", "higgsfield", "composio"],

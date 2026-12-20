@@ -40,6 +40,7 @@ public partial class MainWindow
 
     private void PromptChanged(object sender, TextChangedEventArgs e)
     {
+        if (PackChip is not null) PackChip.Content = StoreCatalog.SuggestPack(Prompt.Text) is { } kit ? $"{kit} pack" : "Packs";
         var token = CurrentToken();
         var items = token.StartsWith('/') && Prompt.Text.TrimStart().StartsWith(token)
             ? Commands.Where(c => c.Name.StartsWith(token, StringComparison.OrdinalIgnoreCase)).Select(c => (Key: c.Name, Title: c.Name, Detail: c.What, Glyph: "/", On: true))

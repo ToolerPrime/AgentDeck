@@ -42,6 +42,16 @@ static async Task<int> RunAsync(string[] args)
         }
         if (Array.IndexOf(args, "--comfy") is var at and >= 0) { await ComfyChecks.RunAsync(args.ElementAtOrDefault(at + 1)?.Split(',')); return 0; }
         if (args.Contains("--github")) { await GitHubChecks.RunAsync(); await ModelInstallChecks.RunAsync(); return 0; }
+        if (Array.IndexOf(args, "--vault-skills") is var vi && vi >= 0)
+        {
+            var vaultSkills = CapabilityRegistry.VaultSkills(args[vi + 1]);
+            foreach (var group in vaultSkills.GroupBy(s => s.Compatibility)) Console.WriteLine($"{group.Key}: {group.Count()}");
+            foreach (var vaultSkill in vaultSkills.Where(s => s.Portable)) _ = CapabilityRegistry.Instructions(vaultSkill);
+            foreach (var vaultSkill in vaultSkills.Where(s => s.Name is "compr-content" or "seo-audit" || s.Name.Contains("video")))
+                Console.WriteLine($"{vaultSkill.Name}: {vaultSkill.Compatibility}");
+            Require(vaultSkills.Length > 0 && vaultSkills.Any(s => s.Portable), "Vault skills read and portable instructions validated");
+            return 0;
+        }
         if (args.Contains("--routing"))
         {
             CapabilityChecks.Run();
@@ -176,6 +186,15 @@ static async Task<int> RunAsync(string[] args)
         await File.WriteAllTextAsync(Path.Combine(skill, "SKILL.md"), "---\nname: sample\ndescription: Example portable skill.\n---\nUse a compact answer.\n", ct);
         Directory.CreateDirectory(Path.Combine(repo, ".claude", "skills", "invalid"));
         await File.WriteAllTextAsync(Path.Combine(repo, ".claude", "skills", "invalid", "SKILL.md"), "Invalid", ct);
+        var longSkill = Path.Combine(repo, ".claude", "skills", "long-form");
+        Directory.CreateDirectory(Path.Combine(longSkill, "references"));
+        var longPath = Path.Combine(longSkill, "SKILL.md");
+        var header = "---\nname: long-form\ndescription: Full instructions\n---\n";
+        await File.WriteAllTextAsync(longPath, header + new string('x', 18000) + "END_OF_SKILL", ct);
+        var adapted = CapabilityRegistry.VaultSkills(repo).Single(s => s.Name == "long-form");
+        Require(adapted.Compatibility == "Instructions only" && CapabilityRegistry.Instructions(adapted).EndsWith("END_OF_SKILL"), "Long vault instructions keep their last line without granting scripts");
+        await File.WriteAllTextAsync(longPath, header + new string('x', CapabilityRegistry.InstructionChars + 1), ct);
+        Require(!CapabilityRegistry.VaultSkills(repo).Single(s => s.Name == "long-form").Portable, "Over-budget skills are reported, not truncated");
         var skills = CapabilityRegistry.Discover(repo);
         Require(skills.Any(s => s.Ecosystem.EndsWith(" user") && s.Kind == "Skill"), "Installed skills discovered");
         Require(skills.Any(s => s.Name == "invalid" && s.Compatibility == "Unsupported"), "Invalid skill identified");

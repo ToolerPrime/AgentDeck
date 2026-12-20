@@ -541,7 +541,7 @@ internal static class WorkspaceUiChecks
             Layout(width);
             var monitor = (FrameworkElement)window.FindName("MonitorPanel");
             Require(monitor.TranslatePoint(new Point(monitor.ActualWidth, 0), root).X <= width + 1, $"Opening Files keeps the workspace inside {width} DIP");
-            foreach (var name in new[] { "RunButton", "ModeChip", "EffortChip", "FolderChip", "MoreChip" })
+            foreach (var name in new[] { "RunButton", "ModeChip", "EffortChip", "FolderChip", "PackChip", "MoreChip" })
             {
                 var control = (FrameworkElement)window.FindName(name);
                 Require(control.TranslatePoint(new Point(control.ActualWidth, 0), root).X <= monitor.TranslatePoint(new Point(), root).X,

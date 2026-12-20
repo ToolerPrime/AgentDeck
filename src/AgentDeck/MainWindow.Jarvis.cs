@@ -59,7 +59,7 @@ public partial class MainWindow
                 if (!IsWake(e.Result)) return;
                 var said = WakeAudio(e.Result.Audio);
                 var who = Called(e.Result.Text);
-                Dispatcher.BeginInvoke(() => Wake(said, who));
+                Dispatcher.BeginInvoke(() => { if (wake == engine && !jarvisAsleep) Wake(said, who); });
             };
             engine.RecognizeAsync(RecognizeMode.Multiple);
             wake = engine;
@@ -112,15 +112,16 @@ public partial class MainWindow
 
     // Stop or resume listening for "Jarvis": closes the Windows recognizer's mic entirely, not just ignoring it. Muting also cuts him off mid-sentence,
     // and it is saved, so a restart or an update does not turn the mic back on.
+    private int muteGeneration;
     internal void JarvisSleep(bool asleep)
     {
         jarvisAsleep = asleep;
         store.Save("jarvis-asleep", asleep);
-        if (asleep) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); stopListening?.Invoke(); }
+        if (asleep) { muteGeneration++; StopVoiceControl(); wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); stopListening?.Invoke(); }
         else ApplyJarvis();
         JarvisButton.Opacity = UltronButton.Opacity = asleep ? 0.45 : 1;
         JarvisButton.ToolTip = asleep
-            ? "Jarvis isn't listening. Click to talk once; right-click to have him listen for his name again or open his settings."
+            ? "Jarvis is muted. Right-click to unmute or open settings."
             : "Jarvis: click, or say \u201CJarvis\u201D. Right-click to stop listening or open his settings. Shift+click for full screen.";
         ComposerStatus.Text = asleep ? $"{speaker} stopped listening for his name. Right-click his button to turn it back on." : $"{speaker} is listening for his name.";
         jarvisUi?.Asleep(asleep);
@@ -180,27 +181,32 @@ public partial class MainWindow
         StopVoice(); // talking over Jarvis interrupts him
         RememberVoiceTarget(); // before the ring shows: the window in front is the one "show numbers" means
         var ui = ShowJarvis();
+        var generation = muteGeneration;
+        jarvisListening = true;
         var command = "";
-        if (said is not null) command = SpokenCommand(await TranscribeAsync(said));
-        if (command.Length == 0)
+        try
         {
-            jarvisListening = true;
-            ui.State("Listening");
-            Chime();
-            byte[] audio;
-            try { audio = await ListenForCommandAsync(ui); }
-            finally { jarvisListening = false; }
-            if (audio.Length == 0) { ui.State("Standing by"); ui.HideSoon(); return; }
-            ui.State("Thinking", "Transcribing…");
-            command = SpokenCommand(await TranscribeAsync(audio));
+            if (said is not null) command = SpokenCommand(await TranscribeAsync(said));
+            if (generation != muteGeneration || jarvisAsleep) return;
+            if (command.Length == 0)
+            {
+                ui.State("Listening");
+                Chime();
+                var audio = await ListenForCommandAsync(ui);
+                if (audio.Length == 0) { ui.State("Standing by"); ui.HideSoon(); return; }
+                ui.State("Thinking", "Transcribing…");
+                command = SpokenCommand(await TranscribeAsync(audio));
+            }
+            if (generation != muteGeneration || jarvisAsleep) return;
         }
+        finally { jarvisListening = false; }
         if (ComposerStatus.Text == "Transcribing…") ComposerStatus.Text = "";
         if (command.Length == 0) { await SayAsync("Sorry, I didn't catch that."); return; }
         ui.Heard(command);
         if (JarvisSleepWords().IsMatch(command))
         {
             JarvisSleep(true);
-            await SayAsync("Okay, I've stopped listening. Click my button when you need me, or right-click it to have me listen for my name again.");
+            await SayAsync("Okay, I've stopped listening. Right-click my button to unmute me.");
             return;
         }
         if (JarvisStopWords().IsMatch(command))

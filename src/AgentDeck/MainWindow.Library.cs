@@ -80,20 +80,23 @@ public partial class MainWindow
         .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(p => p.StartsWith('.')) && f != "MAIN.md")
         .Order(StringComparer.OrdinalIgnoreCase).Take(300).ToArray();
 
+    private string? SkillVault => CapabilityRegistry.SkillVault ?? settings.LibraryPath;
+
     internal Capability[] AttachableSkills()
     {
-        try { return CapabilityRegistry.Discover(Root).Where(c => c.Kind == "Skill" && c.Portable).OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToArray(); }
+        try { return CapabilityRegistry.Discover(Root, SkillVault).Where(c => c.Kind == "Skill" && c.Portable).OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToArray(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
 
     // Attached library files, attached skills and any extra notes in the agent's folder.
     internal string AgentKnowledge(AgentProfile agent)
     {
+        var instructions = new List<string>();
         var parts = new List<string>();
         if (agent.Skills is { Length: > 0 } wanted)
             foreach (var skill in AgentSkills(agent).Where(s => wanted.Contains(s.Path, StringComparer.OrdinalIgnoreCase)))
             {
-                try { parts.Add($"Your skill {skill.Name}:\n{Cap(CapabilityRegistry.Instructions(skill), 6000)}"); }
+                try { instructions.Add(CapabilityRegistry.Instructions(skill)); }
                 catch (InvalidOperationException) { }
             }
         foreach (var file in agent.Files ?? [])
@@ -107,7 +110,8 @@ public partial class MainWindow
         if (Directory.Exists(folder))
             foreach (var note in Directory.EnumerateFiles(folder, "*.md").Concat(Directory.Exists(Path.Combine(folder, "notes")) ? Directory.EnumerateFiles(Path.Combine(folder, "notes"), "*.md") : []).Where(CapabilityRegistry.SafePath).Where(f => Path.GetFileName(f) is not ("SOUL.md" or "MEMORY.md")).Order())
                 parts.Add($"Your note {Path.GetFileName(note)}:\n{Cap(File.ReadAllText(note).Trim(), 6000)}");
-        return parts.Count == 0 ? "" : Cap(string.Join("\n\n", parts), 16000) + "\n\n";
+        if (parts.Count > 0) instructions.Add(Cap(string.Join("\n\n", parts), 16000));
+        return instructions.Count == 0 ? "" : string.Join("\n\n", instructions) + "\n\n";
     }
 
     private void OpenLibrary() => Process.Start("explorer.exe", $"\"{Library}\"");

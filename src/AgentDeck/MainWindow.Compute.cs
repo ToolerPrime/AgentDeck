@@ -170,7 +170,7 @@ public partial class MainWindow
         var prompt = args["prompt"]?.GetValue<string>() ?? ""; var model = args["model"]?.GetValue<string>(); var folder = System.IO.Path.Combine(data, "generated");
         var localOnly = session.ProjectId is { } here && IsLocalOnly(here);
         var previous = args["previous"] is JsonObject last ? last.Deserialize<ImagePrompts>() : null;
-        if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(entries), ComfyFolder is not null, CodexImages && !localOnly))
+        if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(entries), ComfyFolder is not null, CodexImages && !localOnly, preferLocal: !session.Attachments.Any(a => a.Width > 0)))
             try { return await ComfyImageAsync(provider, prompt, args["negative_prompt"]?.GetValue<string>(), model, previous, session, folder, ct); }
             finally { ComposerStatus.Text = ""; } // "Rendering" must not outlive a stopped or failed picture
         var codex = ImageGeneration.UsesCodex(provider, session.Goal, model);

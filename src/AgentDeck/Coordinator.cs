@@ -310,6 +310,7 @@ internal static class Coordinator
             // Planning, handoff and review stages never use the smallest model; Response stages follow the task tier.
             var floor = stage != "Response" && smart.Tier == Tier.Light;
             if (floor) smart = Smart.Floor(smart);
+            if (agent == Agent.Claude) ClaudeClient.Effort.Value = smart.CodexEffort;
             if (agent == Agent.Claude && ClaudeClient.Model.Value is null) ClaudeClient.Model.Value = smart.ClaudeModel;
             if (agent == Agent.Codex) { CodexClient.Effort.Value = smart.CodexEffort; CodexClient.Model.Value ??= smart.CodexModel; }
         }

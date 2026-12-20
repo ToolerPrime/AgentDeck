@@ -49,7 +49,7 @@ public partial class MainWindow
         // Scanning the skill folders and reading files for missing descriptions stays off the UI thread.
         try
         {
-            items = await Task.Run(() => CapabilityRegistry.Discover(root).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
+            items = await Task.Run(() => CapabilityRegistry.Discover(root, SkillVault).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(s => s with { Description = CapabilityRegistry.Summary(s) }).ToArray());
         }
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); return; }
@@ -67,9 +67,30 @@ public partial class MainWindow
         DockPanel.SetDock(head, Dock.Top); page.Children.Add(head);
         var tabs = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(tabs, Dock.Right); head.Children.Add(tabs);
+        var source = new Button { Content = "Skill folder", Style = (Style)FindResource("QuietButton"),
+            ToolTip = SkillVault ?? "Choose a vault containing .claude/skills" };
+        source.Click += (_, _) =>
+        {
+            var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a Second Brain vault containing .claude/skills" };
+            if (picker.ShowDialog(dialog) != true) return;
+            if (picker.FolderName.StartsWith(@"\\") || !System.IO.Directory.Exists(System.IO.Path.Combine(picker.FolderName, ".claude", "skills")))
+            {
+                DeckBox.Show(dialog, "Choose a local folder containing .claude/skills.");
+                return;
+            }
+            try
+            {
+                System.IO.File.WriteAllText(CapabilityRegistry.SkillSourceFile, picker.FolderName);
+                dialog.Close();
+                ShowSkills(this, new RoutedEventArgs());
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { DeckBox.Show(dialog, ShortError(ex)); }
+        };
+        tabs.Children.Add(source);
+        var brain = items.Where(s => s.Ecosystem == "Second Brain").ToArray();
         head.Children.Add(new StackPanel { Children = {
             new TextBlock { Text = "Skills", FontSize = 22, FontWeight = FontWeights.SemiBold },
-            new TextBlock { Text = $"{items.Length} on this PC. Search for what you want done, then turn a skill on everywhere, attach it to an agent, or use it in this chat.",
+            new TextBlock { Text = $"{items.Length} available · Second Brain {brain.Length} found, {brain.Count(s => s.Portable)} ready for chat",
                 Foreground = B("Muted"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) } } });
 
         // The shared TextBox template applies Padding twice (template margin plus the box itself), so keep it small.
@@ -183,7 +204,7 @@ public partial class MainWindow
             var title = new WrapPanel();
             title.Children.Add(new TextBlock { Text = skill.Name, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
             title.Children.Add(Chip(skill.Ecosystem));
-            if (!skill.Portable) title.Children.Add(Chip("needs its own app"));
+            if (skill.Compatibility != "Portable") title.Children.Add(Chip(skill.Compatibility));
             text.Children.Add(title);
             text.Children.Add(new TextBlock { Text = skill.Description.Length > 0 ? skill.Description : "No description.", TextWrapping = TextWrapping.Wrap, MaxHeight = 40,
                 TextTrimming = TextTrimming.CharacterEllipsis, Foreground = B("Muted"), FontSize = 12.5, Margin = new Thickness(0, 6, 0, 0), ToolTip = skill.Description });

@@ -214,15 +214,29 @@ public partial class MainWindow
         if (name == "Browser" && browserWindow is { } popped) { popped.WindowState = WindowState.Normal; popped.Activate(); name = tool = "Activity"; ActivityView.Visibility = Visibility.Visible; }
         if (animate) Motion.Fade(name == "Activity" ? ActivityView : tools[name]);
         UpdateLayout();
+        MarkToolTab(name, animate);
+        RefreshTool();
+    }
+
+    private void FitToolTabs(object sender, SizeChangedEventArgs e)
+    {
+        var columns = e.NewSize.Width >= 450 ? 6 : 3;
+        if (ToolTabs.Columns != columns) ToolTabs.Columns = columns;
+        Dispatcher.BeginInvoke(() => MarkToolTab(tool, false));
+    }
+
+    private void MarkToolTab(string name, bool animate)
+    {
         foreach (var tab in ToolTabs.Children.OfType<Button>())
         {
             var selected = (string)tab.Tag == name;
             tab.Foreground = (Brush)FindResource(selected ? "Text" : "Muted");
             if (!selected) continue;
-            var x = tab.TranslatePoint(new Point(0, 0), ToolTabs).X;
+            var origin = tab.TranslatePoint(new Point(0, 0), ToolTabs);
+            ToolIndicatorMove.Y = origin.Y + tab.ActualHeight - ToolTabs.ActualHeight;
+            var x = origin.X;
             Motion.Slide(ToolIndicatorMove, ToolIndicator, x + 10, Math.Max(0, tab.ActualWidth - 20), animate);
         }
-        RefreshTool();
     }
 
     private void RefreshTool()

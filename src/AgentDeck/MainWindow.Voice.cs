@@ -133,15 +133,34 @@ public partial class MainWindow
         Closed += (_, _) => { GlobalKeys.Unregister(handle); quickChat?.Close(); };
     }
 
+    // Reuse the model across utterances, never the audio or the processor.
+    private static readonly SemaphoreSlim whisperGate = new(1, 1);
+    private static WhisperFactory? warmWhisper;
+    private static readonly System.Threading.Timer whisperIdle = new(_ =>
+    {
+        if (!whisperGate.Wait(0)) return;
+        try { warmWhisper?.Dispose(); warmWhisper = null; }
+        finally { whisperGate.Release(); }
+    });
+
     internal static async Task<string> Transcribe(byte[] pcm16)
     {
         var samples = new float[pcm16.Length / 2];
         for (var i = 0; i < samples.Length; i++) samples[i] = BitConverter.ToInt16(pcm16, i * 2) / 32768f;
-        using var factory = WhisperFactory.FromPath(VoiceModel);
-        using var processor = factory.CreateBuilder().WithLanguage("en").Build();
-        var text = new System.Text.StringBuilder();
-        await foreach (var segment in processor.ProcessAsync(samples))
-            text.Append(segment.Text);
-        return text.ToString().Trim();
+        await whisperGate.WaitAsync();
+        try
+        {
+            whisperIdle.Change(Timeout.Infinite, Timeout.Infinite);
+            warmWhisper ??= WhisperFactory.FromPath(VoiceModel);
+            using var processor = warmWhisper.CreateBuilder().WithLanguage("en").Build();
+            var text = new System.Text.StringBuilder();
+            await foreach (var segment in processor.ProcessAsync(samples)) text.Append(segment.Text);
+            return text.ToString().Trim();
+        }
+        finally
+        {
+            whisperIdle.Change(TimeSpan.FromMinutes(5), Timeout.InfiniteTimeSpan);
+            whisperGate.Release();
+        }
     }
 }

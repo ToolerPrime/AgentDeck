@@ -9,6 +9,11 @@ internal static class ClaudeClient
     // Latest limit reports from Claude Code runs, keyed by rateLimitType (five_hour, seven_day, ...).
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, LimitWindow> Limits = new();
 
+    internal static readonly AsyncLocal<string?> Effort = new();
+    internal static string[] EffortArgs(string? model, string? effort) =>
+        model is "sonnet" or "opus" && effort is "low" or "medium" or "high" or "xhigh"
+            ? ["--effort", model == "sonnet" && effort == "xhigh" ? "high" : effort] : [];
+
     internal const string SignIn = "Not signed in. Click here to sign in with your Claude subscription.";
 
     public static async Task VerifyAsync(string workspace, CancellationToken ct)
@@ -34,7 +39,7 @@ internal static class ClaudeClient
     {
         await VerifyAsync(workspace, ct);
         using var cli = new ProviderProcess("claude", workspace, ["--print", "--verbose", "--output-format", "stream-json",
-            "--include-partial-messages", .. (Model.Value is { } model ? new[] { "--model", model } : []), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", useTools ? BrowserTool.ClaudeConfig : """{"mcpServers":{}}""",
+            "--include-partial-messages", .. EffortArgs(Model.Value, Effort.Value), .. (Model.Value is { } model ? new[] { "--model", model } : []), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", useTools ? BrowserTool.ClaudeConfig : """{"mcpServers":{}}""",
             .. (useTools ? new[] { "--allowedTools", BrowserTool.ClaudeAllowed } : []), "--tools", "", "--disable-slash-commands", "--no-chrome", "--no-session-persistence", "--permission-mode", "dontAsk"]);
         await cli.WriteAndCloseAsync(prompt, ct);
         AgentResult? result = null;
