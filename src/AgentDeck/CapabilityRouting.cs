@@ -315,6 +315,19 @@ internal static class CapabilityRouter
             : m).ToArray()
     };
 
+    // A short text turn does not need the saved tool bridge's full-size weights.
+    // Filter only automatic choices. Keep explicit models, tools and advanced tasks on the usual route.
+    internal static LocalModel? SmallText(Settings settings, Roster roster, TaskNeeds needs, double freeGb)
+    {
+        if (needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || needs.Research || needs.CodeRun ||
+            needs.Edits || needs.Tier == Tier.Heavy || needs.ContextTokens > 14000) return null;
+        return roster.Models.Where(m => m.Source == "local" && m.ViaOllama && m.Bytes is > 0 and <= 5368709120L &&
+                m.Parameters >= 3 && ModelCatalog.RentalGb(m.Name) == 0 && Exclusion(m, settings, needs) == null &&
+                !RouteStats.Current.Rested(m.Id, needs.Primary, DateTimeOffset.Now) &&
+                (m.Loaded || OllamaClient.ContextCeiling(m, freeGb) >= needs.ContextTokens + 1536))
+            .OrderByDescending(m => m.Loaded).ThenByDescending(ModelCatalog.Score).FirstOrDefault();
+    }
+
     internal static Roster FitsGpu(Roster roster, double freeVramGb, bool cloud)
     {
         if (freeVramGb < 0) return roster; // no reading (CPU-only or non-NVIDIA): leave the choice alone

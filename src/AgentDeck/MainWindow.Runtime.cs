@@ -714,6 +714,10 @@ public partial class MainWindow
                     UsagePreference.PlansAvailable(Effective(), inventory, needs);
                 var gpuBudget = currentHardware ?? hardware;
                 var bridgeGb = gpuBudget is { AvailableVram: >= 0 } sampled ? sampled.AvailableVram : gpuBudget?.VramGb ?? 0;
+                var smallText = automatic && shortText && !strict && !delegated && !routineRunning &&
+                    !prompt.Contains("Hermes", StringComparison.OrdinalIgnoreCase) &&
+                    (agent is null || agent.Thinker == AgentKit.Auto || agent.Thinker == "Hermes" && HermesClient.OnThisPc(hermesOptions))
+                    ? CapabilityRouter.SmallText(Effective(), inventory, needs, bridgeGb) : null;
                 // A chat model in between adds a GPU swap and can describe the image instead of calling the tool.
                 directImage = blog is null && needs.ImageGeneration && !needs.VideoGeneration && !delegated && (agent is null || agent.Thinker == AgentKit.Auto) && routed.Pick is null && !strict
                     && !(needs.Brain || needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
@@ -737,7 +741,12 @@ public partial class MainWindow
                     // Honor explicit engine requests and retain the agent's own model and tools.
                     var named = agent.Thinker == "Hermes" && HermesClient.OnThisPc(hermesOptions)
                         ? beforeFit.Models.FirstOrDefault(m => m.Source == "local" && m.Name == hermesOptions.Model) : null;
-                    if (named is not null && routed.Pick is null && !delegated && !jarvisWorking &&
+                    if (smallText != null && named is { Loaded: false } && named.Bytes > smallText.Bytes)
+                    {
+                        route = (Agent.Ollama, smallText);
+                        routeLine = $"{smallText.Label} · short text, avoiding a larger cold model";
+                    }
+                    else if (named is not null && routed.Pick is null && !delegated && !jarvisWorking &&
                         !prompt.Contains("Hermes", StringComparison.OrdinalIgnoreCase) &&
                         HermesClient.PreferNative(named, needs, bridgeGb) && CapabilityRouter.Exclusion(named, Effective(), needs) is null)
                     {
@@ -790,6 +799,11 @@ public partial class MainWindow
                     {
                         hermesOptions = hermesOptions with { Model = localHermes.Name, BaseUrl = "http://127.0.0.1:11434/v1", Secret = null }; route = (Agent.Hermes, localHermes); routeLine = "Hermes · " + localHermes.Name + " · Auto selected local model and scoped tools";
                     }
+                }
+                if (smallText != null && route is (Agent.Ollama, { Source: "local", Loaded: false } cold) && cold.Bytes > smallText.Bytes)
+                {
+                    route = (Agent.Ollama, smallText);
+                    routeLine = $"{smallText.Label} · short text, avoiding a larger cold model";
                 }
                 // Compute routing: a local model too big for this PC moves to a device that has it, or the user picks a friend's computer or a rented GPU.
                 if (route is (Agent.Ollama, { } heavy) && PlaceModel(heavy, prompt, inventory, currentHardware) is var placed && !ReferenceEquals(placed, heavy))

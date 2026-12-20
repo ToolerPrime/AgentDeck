@@ -366,7 +366,13 @@ internal static class OllamaClient
         if (model.Source == "local" && ModelCatalog.RentalGb(model.Name) > 0) throw new InvalidOperationException("Choose a rented GPU for this model.");
         if (!model.Completion || (images.Length > 0 && !model.Vision))
             throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
-        if (includeLocalSkills) prompt = LocalSkills.Augment(prompt, student: model);
+        if (includeLocalSkills)
+        {
+            var augmented = LocalSkills.Augment(prompt, student: model);
+            // Extra inferred guidance alone must never force a reload or displace the actual request.
+            if (model.Source != "local" || (augmented.Length + 3) / 4 + images.Length * 2048 + 16 <= PlannedContext(model) - 1024)
+                prompt = augmented;
+        }
         var estimated = (prompt.Length + 3) / 4 + images.Length * 2048 + 16;
         var window = model.Source == "local" ? PlannedContext(model, estimated) : ContextSize(estimated, model.ContextTokens);
         if (model.Source == "local" && estimated > window - 1024)

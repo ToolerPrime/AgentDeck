@@ -26,6 +26,13 @@ internal static class LocalServerChecks
             && OllamaClient.NextWindow(10, 16384, 32768) == 16384, "Follow-ups only resize when the answer reserve runs out");
         try { LocalServers.StudioWindow(12000, 0, 8192); Check(false, "Overflow"); }
         catch (InvalidOperationException) { Check(true, "Reject an oversized request before loading"); }
+        var nano = new LocalModel("nemotron-3-nano:4b", ["completion"], Bytes: 2800000000L, Parameters: 4, ContextTokens: 131072);
+        var shortText = TaskNeeds.Analyze("Write one four-word headline about spring rain. Only the headline.", null, false);
+        var smallRoster = new Roster(false, false, [nano]);
+        Check(CapabilityRouter.SmallText(new Settings(), smallRoster, shortText, 9) == nano &&
+              CapabilityRouter.SmallText(new Settings(OffModels: [nano.Id]), smallRoster, shortText, 9) == null &&
+              CapabilityRouter.SmallText(new Settings(), smallRoster, shortText with { Browser = true }, 9) == null,
+              "Light text can avoid cold heavyweight models without bypassing disabled models or tool requirements");
         var detail = LocalServers.StudioDetails(JsonSerializer.SerializeToElement(new { models = new[] { new
         {
             key = "qwen4-35b-a3b", type = "llm", size_bytes = 32935823904L, loaded_instances = Array.Empty<string>(),
