@@ -85,6 +85,8 @@ function Copy-Backup([string]$From, [string]$To, [bool]$Filter) {
   foreach ($file in $files) {
     $relative = $file.FullName.Substring($prefix.Length)
     if ($Filter) {
+      # The Ollama lease can be held by a test worker even with the desktop closed. It contains no app data.
+      if ($relative -eq 'ollama-inference.lock') { $skipped.Add($relative); continue }
       # SQLite rebuilds the shared-memory index. It vanishes when the last reader closes.
       if ($relative -eq 'agentdeck.db-shm') { $skipped.Add($relative); continue }
       $top = $relative.Split('\')[0]
