@@ -246,6 +246,10 @@ internal static class FeatureChecks
         var window = new MainWindow(store, folder);
         var bar = (Window)typeof(MainWindow).GetMethod("BuildQuickChat", Flags)!.Invoke(window, [])!;
         Check(bar.Topmost && !bar.ShowInTaskbar && MainWindow.QuickChatKey(0x0312, 0x4448) && !MainWindow.QuickChatKey(0x0312, 0x4447), "Quick chat builds as a floating bar on its own hotkey, apart from dictation");
+        var popup = (StackPanel)((Border)bar.Content).Child;
+        var buttons = ((DockPanel)popup.Children[1]).Children.OfType<StackPanel>().Single().Children.OfType<Button>().ToArray();
+        Check(buttons.Length == 2 && buttons[0].IsEnabled && !buttons[1].IsEnabled &&
+            System.Windows.Automation.AutomationProperties.GetName(buttons[0]) == "Start voice typing", "Quick chat has a labeled microphone and disables empty send");
         bar.Close();
         DocumentViewerChecks(folder);
         var voice = new JarvisPanel(new TaskCompletionSource<Microsoft.Web.WebView2.Core.CoreWebView2Environment>().Task, () => { }, () => { }, _ => { }, () => { }, () => { }, _ => { });
@@ -259,6 +263,34 @@ internal static class FeatureChecks
         var said = (string)typeof(MainWindow).GetMethod("SpeakToFile", Flags)!.Invoke(window, ["Testing the voice tool."])!;
         var wav = JsonDocument.Parse(said).RootElement.GetProperty("path").GetString()!;
         Check(File.Exists(wav) && new FileInfo(wav).Length > 10000, "The speech tool writes a real WAV file");
+        var draftBox = new TextBox { Text = "Keep this" };
+        var sendQuick = new Button();
+        var pendingVoice = new TaskCompletionSource<string>();
+        var stops = 0;
+        var quick = new QuickVoice(draftBox, new Button(), sendQuick, new TextBlock(), () => true,
+            () => { stops++; return new byte[7200]; }, _ => pendingVoice.Task);
+        await quick.ToggleAsync();
+        Check(quick.Recording && !sendQuick.IsEnabled, "Dictation blocks sending before review");
+        quick.Cancel();
+        Check(stops == 1 && !quick.Recording && sendQuick.IsEnabled, "Closing the popup releases its microphone");
+        await quick.ToggleAsync();
+        var late = quick.ToggleAsync();
+        quick.Cancel();
+        pendingVoice.SetResult("discard this");
+        await late;
+        Check(draftBox.Text == "Keep this", "Late transcription cannot change a reopened draft");
+        if (File.Exists(MainWindow.VoiceModel))
+        {
+            var micButton = new Button();
+            var liveDraft = new TextBox { Text = "Initial" };
+            var liveSend = new Button();
+            var quickSpeech = new QuickVoice(liveDraft, micButton, liveSend, new TextBlock(), () => true,
+                () => MainWindow.ClipPcm(wav, 16000), MainWindow.Transcribe);
+            micButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await quickSpeech.ToggleAsync();
+            Check(liveDraft.Text.StartsWith("Initial ") && liveDraft.Text.Contains("voice", StringComparison.OrdinalIgnoreCase) && liveSend.IsEnabled,
+                "Local Whisper inserts spoken words in the popup for review with no Jarvis session");
+        }
         await window.TranscribeAttachments([new Attachment("note.wav", wav, new FileInfo(wav).Length, 0, 0)], CancellationToken.None);
         var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["what does it say?", new List<Attachment> { new("note.wav", wav, new FileInfo(wav).Length, 0, 0) }])!;
         Check(context.Contains("Attached audio note.wav") && (!File.Exists(MainWindow.VoiceModel) || context.Contains("voice", StringComparison.OrdinalIgnoreCase)),

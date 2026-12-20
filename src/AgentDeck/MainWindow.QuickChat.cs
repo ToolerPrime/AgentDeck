@@ -15,6 +15,7 @@ public partial class MainWindow
 {
     private Window? quickChat;
     private long quickChatTarget;
+    private QuickVoice? quickVoice;
 
     internal static bool QuickChatKey(int msg, nint w) => msg == 0x0312 && w == 0x4448;
 
@@ -85,7 +86,24 @@ public partial class MainWindow
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 360, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
         var open = new Button { Content = "Open in AgentDeck", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         var heading = new TextBlock { Text = "Ask AgentDeck", FontSize = 11, Opacity = 0.6, Foreground = ink, Margin = new Thickness(0, 0, 0, 4) };
-        var panel = new StackPanel { Children = { heading, input, screen, quickApproval, answer, open } };
+        Button Icon(string label, string glyph)
+        {
+            var button = new Button { Content = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontSize = 16, Style = (Style)FindResource("RoundIcon"), ToolTip = label, VerticalAlignment = VerticalAlignment.Bottom };
+            System.Windows.Automation.AutomationProperties.SetName(button, label);
+            return button;
+        }
+        var talk = Icon("Start voice typing", "\uE720");
+        var send = Icon("Send (Enter)", "\uE74A");
+        send.Foreground = (Brush)FindResource("Mint");
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Children = { talk, send } };
+        DockPanel.SetDock(controls, Dock.Right);
+        var row = new DockPanel { Children = { controls, input } };
+        input.TabIndex = 0;
+        var status = new TextBlock { Foreground = ink, FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(status, System.Windows.Automation.AutomationLiveSetting.Polite);
+        var voice = quickVoice = new QuickVoice(input, talk, send, status, () => StartMic(inline: true), StopMic, audio => TranscribeAsync(audio, inline: true));
+        var panel = new StackPanel { Children = { heading, row, status, screen, quickApproval, answer, open } };
         var window = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, Topmost = true, ShowInTaskbar = false, Width = 620, SizeToContent = SizeToContent.Height,
@@ -98,16 +116,27 @@ public partial class MainWindow
         window.IsVisibleChanged += (_, _) => System.Windows.Automation.AutomationProperties.SetName(input, heading.Text = quickComputer ? "Tell AgentDeck what to do on your screen" : "Ask AgentDeck");
         window.Activated += (_, _) => { if (quickApproval!.Visibility != Visibility.Visible) Keyboard.Focus(input); };
         window.Deactivated += (_, _) => { if (!busyQuick) window.Hide(); };
-        window.PreviewKeyDown += async (_, e) =>
+        window.IsVisibleChanged += (_, _) => { if (!window.IsVisible) voice.Cancel(); };
+        window.Closed += (_, _) => voice.Cancel();
+        window.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { window.Hide(); e.Handled = true; return; }
-            if (e.Key != Key.Enter || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) || string.IsNullOrWhiteSpace(input.Text) || busyQuick) return;
+            if (e.Key != Key.Enter || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) || !input.IsKeyboardFocused) return;
             e.Handled = true;
+            if (voice.Recording) _ = voice.ToggleAsync();
+            else if (send.IsEnabled) send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        send.Click += async (_, _) =>
+        {
+            if (!send.IsEnabled || busyQuick) return;
+            voice.Sending = true;
             answer.Visibility = Visibility.Visible; open.Visibility = Visibility.Collapsed;
             answer.Text = "Thinking…";
             answer.Text = await QuickAskAsync(input.Text.Trim(), screen.IsChecked == true);
             open.Visibility = Visibility.Visible;
             input.Clear();
+            voice.Sending = false;
+            if (window.IsActive) input.Focus();
         };
         open.Click += (_, _) => { window.Hide(); Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
         return window;
