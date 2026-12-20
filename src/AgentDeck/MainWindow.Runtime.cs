@@ -508,6 +508,7 @@ public partial class MainWindow
         BlogPlan? blog = null;
         var directImage = false; // an image-only ask goes straight to the image provider, with no chat model in between
         var translation = false;
+        var standalone = false;
         var autoUltron = false; // Ultron took this as the primary agent, so a failure before any action moves the task on
         var autoCli = false; // Smart routing chose Gemini CLI or Grok Build as a category leader, so a failure may move the task on
         try
@@ -563,11 +564,13 @@ public partial class MainWindow
                 !planOnly && !swarm && !jarvisWorking && sent.Length == 0 && prompt.Length < 400;
             // Keep explicit, global and baseline skills intact. Spare a short chat the
             // context cost of unrelated skill bodies without changing the saved profile.
-            translation = shortText && !routineRunning && answerPrompt is null && selectedSkills.Length == 0 &&
-                everywhere.Count == 0 && !delegated && QuickReplies.WordTranslation(prompt);
+            var simple = shortText && !routineRunning && answerPrompt is null && selectedSkills.Length == 0 &&
+                everywhere.Count == 0 && !delegated;
+            translation = simple && QuickReplies.WordTranslation(prompt);
+            standalone = simple && !needs.Explicit && !needs.Research && !needs.CodeRun && !needs.Edits && QuickReplies.StandaloneFact(prompt);
             var skillBudget = shortText ? 20000 : CapabilityRegistry.ChatChars;
             if (agent != null) prelude = FitAgentSkills(agent, prelude, prompt, context.Length, everywhere, skillBudget);
-            if (!translation && settings.AutoSkills && context.Length + prelude.Length < skillBudget && !jarvisWorking && selectedSkills.Length < 3 && (images.Length == 0 || blog is not null))
+            if (!translation && !standalone && settings.AutoSkills && context.Length + prelude.Length < skillBudget && !jarvisWorking && selectedSkills.Length < 3 && (images.Length == 0 || blog is not null))
             {
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
                 var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);
@@ -795,7 +798,7 @@ public partial class MainWindow
                     if (!keepPick && (preferHosted && agent?.Thinker == "Hermes" || planExhausted || ((agent is null || agent.Thinker == AgentKit.Auto) && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
                     autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
                     routeLine = handoff + (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
-                    if (needs.Tools && !strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, bridgeGb))
+                    if (automatic && needs.Tools && !strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, bridgeGb))
                     {
                         hermesOptions = hermesOptions with { Model = localHermes.Name, BaseUrl = "http://127.0.0.1:11434/v1", Secret = null }; route = (Agent.Hermes, localHermes); routeLine = "Hermes · " + localHermes.Name + " · Auto selected local model and scoped tools";
                     }
@@ -1008,6 +1011,8 @@ public partial class MainWindow
                 {
                     context = translation && route.Agent == Agent.Ollama
                         ? "Translate the exact source word accurately. Return only the translation, without notes or memory.\n" + prompt
+                        : standalone && route is (Agent.Ollama, { Source: "local" })
+                        ? $"You are {agent?.Name ?? "AgentDeck"}. Give a direct plain-text answer to this standalone question. Follow the requested format. No markup or other commentary.\n" + prompt
                         : ChatContext(context, route.Agent, prompt);
                     // A provider's safeguard block arrives as an error, not an answer; it is handed off the same way a refusal is.
                     InvalidOperationException? blocked = null;
@@ -1297,8 +1302,8 @@ public partial class MainWindow
                 ThinkingDots.Visibility = Visibility.Visible;
                 ThinkingLabel.Text = "Thinking";
             }
-            if (!translation && agent is not null) Remember(agent, item.Output);
-            if (!translation && !lessonOnly) Learn(item.Output, run.Project);
+            if (!translation && !standalone && agent is not null) Remember(agent, item.Output);
+            if (!translation && !standalone && !lessonOnly) Learn(item.Output, run.Project);
             SaveEntries(run.Project);
             streaming = null;
             if (liveRow == chat.Row) liveRow = null;

@@ -26,6 +26,15 @@ internal static class LocalServerChecks
             && OllamaClient.NextWindow(10, 16384, 32768) == 16384, "Follow-ups only resize when the answer reserve runs out");
         try { LocalServers.StudioWindow(12000, 0, 8192); Check(false, "Overflow"); }
         catch (InvalidOperationException) { Check(true, "Reject an oversized request before loading"); }
+        Check(QuickReplies.StandaloneFact("Which month follows April? Answer in one word.") &&
+            QuickReplies.StandaloneFact("What is the capital of France? Reply with a single word.") &&
+            !QuickReplies.StandaloneFact("What was my previous choice? Answer in one word.") &&
+            !QuickReplies.StandaloneFact("Which file did he mention? Reply in one word.") &&
+            !QuickReplies.StandaloneFact("Who wrote Hamlet? Answer in one word. Then send it."),
+            "Compact standalone questions preserve context for follow-ups and multi-step work");
+        Check(!TaskNeeds.Analyze("Put these three colors in alphabetical order: red, blue, green.", null, false).Tools &&
+            !TaskNeeds.Analyze("List the numbers in descending order", null, false).Tools &&
+            TaskNeeds.Analyze("Order a pizza", null, false).Browser, "Sorting is text, purchasing still requires live browsing");
         var nano = new LocalModel("nemotron-3-nano:4b", ["completion"], Bytes: 2800000000L, Parameters: 4, ContextTokens: 131072);
         var shortText = TaskNeeds.Analyze("Write one four-word headline about spring rain. Only the headline.", null, false);
         var smallRoster = new Roster(false, false, [nano]);

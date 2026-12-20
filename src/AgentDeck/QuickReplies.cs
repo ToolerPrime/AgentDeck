@@ -6,6 +6,15 @@ namespace AgentDeck;
 /// Small talk ("how are you", "thanks", "what time is it") is answered here outright, with no model call at all.</summary>
 internal static partial class QuickReplies
 {
+    // Self-contained, format-constrained facts need neither workspace history nor card examples.
+    internal static bool StandaloneFact(string prompt)
+    {
+        const RegexOptions flags = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        return prompt.Length <= 180 &&
+            Regex.IsMatch(prompt.Trim(), @"^(?:what|which|who|when|where|how many)\b[^?\r\n]+\?\s*(?:answer|reply|respond) (?:with|in) (?:just |only )?(?:one word|a single word|one number|a number)[.!]?$", flags) &&
+            !Regex.IsMatch(prompt, @"@|\b(i|my|our|your|we|me|you|it|this|that|those|these|they|he|she|his|her|their|above|earlier|previous|again|file|project|folder|document|conversation|chat|memory|according|mentioned|here|there|today|current|latest)\b", flags);
+    }
+
     internal static bool WordTranslation(string prompt) => Regex.IsMatch(prompt.Trim(),
         @"^translate (?:the word )?['“”""]?[\p{L}-]+['“”""]? (?:into|to) [\p{L}-]+[.!?]?(?: (?:reply|answer) (?:with|in) one word[.!]?)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
