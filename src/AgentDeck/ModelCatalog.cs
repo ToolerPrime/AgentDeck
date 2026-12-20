@@ -9,7 +9,7 @@ internal sealed record ModelOption(string Provider, string Choice, string Label,
 // ponytail: scores are a hand-kept rough index (cloud table, local by parameter count), not live benchmark data.
 internal static partial class ModelCatalog
 {
-    internal static readonly string[] Providers = ["ChatGPT", "Claude", "Gemini", "Grok", "Qwen", "DeepSeek"];
+    internal static readonly string[] Providers = ["ChatGPT", "Claude", "Gemini", "Grok", "Qwen", "DeepSeek", "NVIDIA", "Mistral"];
 
     // Current Claude Code model IDs. Which ones a plan can use is decided by Anthropic; a refusal shows in the chat.
     internal static readonly (string Id, string Label, int Score)[] Claude =
@@ -17,16 +17,24 @@ internal static partial class ModelCatalog
 
     // Shown greyed out with the pull command when not installed.
     internal static readonly (string Provider, string Name)[] Suggested =
-        [("Qwen", "qwen3:8b"), ("Qwen", "qwen3:32b"), ("Qwen", "qwen3-coder:30b"), ("DeepSeek", "deepseek-r1:8b"), ("DeepSeek", "deepseek-r1:32b"),
+        [("NVIDIA", "nemotron-3-nano:4b"), ("NVIDIA", "nemotron-3-nano:30b"), ("Mistral", "mistral-5-nano:latest"), ("Qwen", "qwen4:35b-a3b"), ("Qwen", "qwen3:8b"), ("Qwen", "qwen3:32b"), ("Qwen", "qwen3-coder:30b"), ("DeepSeek", "deepseek-r1:8b"), ("DeepSeek", "deepseek-r1:32b"),
          ("Qwen", "huihui_ai/qwen3-abliterated:8b"), ("Llama", "dolphin3:8b")];
 
     internal static string ProviderOf(string modelName)
     {
         var n = modelName.ToLowerInvariant();
-        return n.Contains("qwen") || n.Contains("qwq") ? "Qwen" : n.Contains("deepseek") ? "DeepSeek" : n.Contains("grok") ? "Grok"
+        return n.Contains("nemotron") ? "NVIDIA" : n.Contains("qwen") || n.Contains("qwq") ? "Qwen" : n.Contains("deepseek") ? "DeepSeek" : n.Contains("grok") ? "Grok"
             : n.Contains("llama") || n.Contains("dolphin") ? "Llama" : n.Contains("gemma") ? "Gemma" : Regex.IsMatch(n, "mistral|mixtral|devstral|magistral") ? "Mistral"
             : n.Contains("phi") ? "Phi" : n.Contains("gpt-oss") ? "GPT-OSS" : n.Contains("hermes") ? "Nous Hermes" : "Other local";
     }
+
+    internal static int RentalGb(string name) => name.ToLowerInvariant() switch
+    {
+        "qwen4" or "qwen4:latest" or "qwen4:35b-a3b" => 48,
+        "mistral-5-nano" or "mistral-5-nano:latest" => 64,
+        "nemotron-3-nano:30b" => 32,
+        _ => 0
+    };
 
     internal static bool Uncensored(string modelName) => UncensoredName().IsMatch(modelName);
 

@@ -183,6 +183,7 @@ internal static class OllamaClient
     /// <summary>A copy of the model with a fixed context size (shares the weights), for engines that use Ollama's OpenAI endpoint, where a request cannot set it.</summary>
     internal static async Task<string> PrepareContextModelAsync(string model, string engine, int tokens, CancellationToken ct)
     {
+        if (ModelCatalog.RentalGb(model) > 0) throw new InvalidOperationException("Choose a rented GPU for this model.");
         using var response = await Http.PostAsJsonAsync("api/show", new { model }, ct); response.EnsureSuccessStatusCode();
         var data = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
         var context = data.Get("model_info").ValueKind == JsonValueKind.Object ? data.Get("model_info").EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var n) ? n : 0).DefaultIfEmpty().Max() : 0;
@@ -270,6 +271,7 @@ internal static class OllamaClient
     public static async Task<(JsonElement Message, int? Input, int? Output)> ChatAsync(LocalModel model, IEnumerable<object> messages,
         object[] tools, CancellationToken ct)
     {
+        if (model.Source == "local" && ModelCatalog.RentalGb(model.Name) > 0) throw new InvalidOperationException("Choose a rented GPU for this model.");
         var content = messages.ToArray();
         using var remote = ComputeDevices.Client(model);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
@@ -328,6 +330,7 @@ internal static class OllamaClient
     public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images,
         Action<string> delta, CancellationToken ct, object? schema = null, bool includeLocalSkills = true)
     {
+        if (model.Source == "local" && ModelCatalog.RentalGb(model.Name) > 0) throw new InvalidOperationException("Choose a rented GPU for this model.");
         if (!model.Completion || (images.Length > 0 && !model.Vision))
             throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
         if (includeLocalSkills) prompt = LocalSkills.Augment(prompt);

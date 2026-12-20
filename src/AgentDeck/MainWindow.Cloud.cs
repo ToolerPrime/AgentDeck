@@ -439,6 +439,14 @@ public partial class MainWindow
         }
         body.Children.Add(presets);
         body.Children.Add(new TextBlock { Text = "Ollama model to put on it (any name from ollama.com, for example huihui_ai/gemma-4-abliterated:26b)", Margin = new Thickness(0, 6, 0, 0) }); body.Children.Add(rentModel);
+        var rentalPresets = new WrapPanel();
+        foreach (var (_, tag) in ModelCatalog.Suggested.Where(x => ModelCatalog.RentalGb(x.Name) > 0))
+        {
+            var preset = Quiet($"{tag} · {ModelCatalog.RentalGb(tag)} GB");
+            preset.Click += (_, _) => { rentModel.Text = tag; vram.Text = ModelCatalog.RentalGb(tag).ToString(); offers.Children.Clear(); };
+            rentalPresets.Children.Add(preset);
+        }
+        body.Children.Add(rentalPresets);
         body.Children.Add(pin);
         var rentRow = new WrapPanel(); rentRow.Children.Add(prices); rentRow.Children.Add(cheapest);
         body.Children.Add(rentRow); body.Children.Add(rentState); body.Children.Add(offers);
@@ -456,7 +464,7 @@ public partial class MainWindow
             var known = string.Equals(name, biggest?.Name, StringComparison.OrdinalIgnoreCase) ? biggest :
                 roster.Models.FirstOrDefault(m => m.Source == "local" && m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             var minimum = double.TryParse(vram.Text, out var gb) && double.IsFinite(gb) && gb > 0 ? gb : 8;
-            return Math.Max(minimum, ComputeDevices.RequiredGb(known?.Bytes ?? 0));
+            return Math.Max(ModelCatalog.RentalGb(name), Math.Max(minimum, ComputeDevices.RequiredGb(known?.Bytes ?? 0)));
         }
         async Task RentOffer(GpuOffer offer)
         {
@@ -583,6 +591,12 @@ public partial class MainWindow
     // Compute routing: a local model that does not fit this PC runs on a connected device that has it, or the user picks where.
     private LocalModel? PlaceModel(LocalModel model, string task, Roster? eligible = null, Hardware? currentHardware = null)
     {
+        if (model.Source == "local" && ModelCatalog.RentalGb(model.Name) > 0)
+        {
+            ComposerStatus.Text = $"{model.Name} requires a rented GPU. Choose Find compute in Devices.";
+            if (!LocalOnly) FindCompute(task, model);
+            return null;
+        }
         if (model.Source != "local" || model.Bytes <= 0 || !store.Load("compute-fit-check", true)) return model;
         // Reuse only the sample for this dispatch. The Devices page can be hours out of date.
         var pc = currentHardware ?? DetectHardware();
@@ -614,7 +628,7 @@ public partial class MainWindow
             options.Add(("Use a friend's computer", "friend"));
             options.Add(("Rent a GPU", "rent"));
         }
-        options.Add(("Run here anyway (slow)", "here"));
+        if (!exceedsCapacity) options.Add(("Run here anyway (slow)", "here"));
         options.Add(("Cancel", ""));
         foreach (var (label, pick) in options)
         {

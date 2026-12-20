@@ -23,7 +23,7 @@ public partial class MainWindow
     // Tag null: GGUF chat models AgentDeck can download. A Hugging Face pipeline tag: image, video and audio models, sized but opened on the Hub.
     internal static readonly (string Label, string Query, string? Tag)[] Goals =
         [("Coding", "coder", null), ("Chat", "instruct", null), ("Reasoning", "reasoning", null), ("Vision", "vl", null), ("Small and fast", "1.5b", null),
-         ("Uncensored", "uncensored", null), ("Abliterated", "abliterated", null),
+         ("NVIDIA Nemotron", "nemotron", null), ("Uncensored", "uncensored", null), ("Abliterated", "abliterated", null),
          ("Image", "", "text-to-image"), ("Image edit", "", "image-to-image"), ("Video", "", "text-to-video"), ("Speech to text", "", "automatic-speech-recognition"),
          ("Text to speech", "", "text-to-speech"), ("Music", "", "text-to-audio"), ("Embeddings", "", "feature-extraction")];
     private static Hardware? hardware;
@@ -220,7 +220,16 @@ public partial class MainWindow
             _ => (Brushes.IndianRed, pick.Fit),
         };
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = pick.Repo, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        var heading = new DockPanel();
+        if (Brand.Slug(pick.Repo) == "nvidia")
+        {
+            var logo = Brand.Badge(pick.Repo);
+            logo.Margin = new Thickness(0, 0, 8, 0);
+            logo.ToolTip = pick.Repo.Contains("nemotron", StringComparison.OrdinalIgnoreCase) ? "NVIDIA Nemotron family" : "NVIDIA";
+            heading.Children.Add(logo);
+        }
+        heading.Children.Add(new TextBlock { Text = pick.Repo, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(heading);
         var meta = $"{pick.Downloads:N0} downloads · {pick.Likes:N0} likes" + (pick.Quant is { } q ? $" · {q.Tag} {q.Bytes / 1073741824.0:0.0} GB" : "");
         stack.Children.Add(new TextBlock { Text = meta, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 4, 0, 8), TextWrapping = TextWrapping.Wrap });
         var actions = new DockPanel();

@@ -17,9 +17,20 @@ internal static class OpenRouter
     internal const string Source = "openrouter";
     internal static readonly Uri Base = new("https://openrouter.ai/api/v1/");
 
-    // shortcut: a fixed pick of the strongest open models, checked against /models so a retired id just drops out; refresh the list when new flagships ship.
+    // Stable picks plus recent tool-capable releases from known publisher namespaces.
     internal static readonly string[] Picks = ["amazon/ergo-1.0", "moonshotai/kimi-k3.1-pro", "~moonshotai/kimi-pro-latest", "deepseek/deepseek-v4.1-flash-1214",
-        "~deepseek/deepseek-pro-latest", "z-ai/glm-5.4", "minimax/minimax-m4", "qwen/qwen4-max", "mistralai/mistral-large-4-0", "x-ai/grok-4.7"];
+        "~deepseek/deepseek-pro-latest", "z-ai/glm-5.4", "minimax/minimax-m4", "qwen/qwen4-max", "mistralai/mistral-large-4-0", "x-ai/grok-4.7",
+        "mistralai/mistral-5-nano", "mistralai/mistral-5-flash", "nvidia/nemotron-3-nano-30b-a3b", "~deepseek/deepseek-flash-latest"];
+
+    private static bool Recent(string id, JsonElement m)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return m.TryGetProperty("created", out var created) && created.ValueKind == JsonValueKind.Number &&
+            created.TryGetInt64(out var epoch) && epoch <= now && epoch >= now - 30 * 86400 &&
+            System.Text.RegularExpressions.Regex.IsMatch(id, @"^(deepseek/deepseek-v|qwen/qwen|nvidia/nemotron-|mistralai/mistral-|anthropic/claude-|openai/gpt-|google/gemini-|x-ai/grok-)[a-z0-9.-]+$") &&
+            m.Get("supported_parameters").Items().Any(p => p.GetString() == "tools") &&
+            m.Get("architecture").Get("output_modalities").Items().Any(p => p.GetString() == "text");
+    }
 
     public static async Task<LocalModel[]> DiscoverAsync(string? key, CancellationToken ct, HttpMessageHandler? handler = null)
     {
@@ -34,8 +45,8 @@ internal static class OpenRouter
     }
 
     internal static LocalModel[] Models(JsonElement list, string key) =>
-        [.. list.Get("data").Items().Select(m => (Id: m.Str("id"), M: m)).Where(m => m.Id is not null && Picks.Contains(m.Id)).DistinctBy(m => m.Id)
-            .OrderBy(m => Array.IndexOf(Picks, m.Id))
+        [.. list.Get("data").Items().Select(m => (Id: m.Str("id"), M: m)).Where(m => m.Id is not null && (Picks.Contains(m.Id) || Recent(m.Id, m.M))).DistinctBy(m => m.Id)
+            .OrderBy(m => Array.IndexOf(Picks, m.Id) is >= 0 and var index ? index : Picks.Length).Take(Picks.Length + 24)
             .Select(m => new LocalModel($"OpenRouter · {m.Id!.TrimStart('~')}",
                 // Vision is left off, as for Venice: the hosted text route sends no images.
                 m.M.Get("supported_parameters").Items().Any(p => p.GetString() == "tools") ? ["completion", "tools"] : ["completion"],

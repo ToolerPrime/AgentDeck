@@ -489,6 +489,7 @@ public partial class MainWindow
         string context;
         WorkspaceAccess access = new();
         Roster? capabilityRoster = null;
+        BlogPlan? blog = null;
         var directImage = false; // an image-only ask goes straight to the image provider, with no chat model in between
         var translation = false;
         var autoUltron = false; // Ultron took this as the primary agent, so a failure before any action moves the task on
@@ -507,6 +508,24 @@ public partial class MainWindow
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             await TranscribeAttachments(sent, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
             context = ConnectorReplyHint(needs) + BuildContext(prompt, [.. sent]);
+            Capability[]? blogCatalog = null;
+            if (!routineRunning && !jarvisWorking && !silentPrompt && answerPrompt is null &&
+                BlogWorkflow.Plan(prompt, sent) is not null)
+            {
+                if (settings.AutoSkills)
+                {
+                    var hidden = HiddenSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    blogCatalog = (await AutoSkills.CatalogAsync(project.Root, SkillVault)).Where(s => !hidden.Contains(s.Path)).ToArray();
+                }
+                blog = PrepareBlogPlan(prompt, sent, project, agent, blogCatalog ?? selectedSkills);
+                if (blog is not null)
+                {
+                    var guidance = BlogGuidance(blog, project);
+                    context += guidance;
+                    contextParts.Add(("Blog workflow", guidance.Length));
+                    routeTrace.Ok(blog.Publishing ? "Blog publication review · preview and checks before approval" : "Editorial draft · no publishing");
+                }
+            }
             if (largePdf) needs = needs with { Pdf = true };
             freshContext = false;
             if (needs.Browser || BrowserTool.Active && BrowserTool.VaultEntries > 0)
@@ -531,14 +550,16 @@ public partial class MainWindow
                 everywhere.Count == 0 && !delegated && QuickReplies.WordTranslation(prompt);
             var skillBudget = shortText ? 20000 : CapabilityRegistry.ChatChars;
             if (agent != null) prelude = FitAgentSkills(agent, prelude, prompt, context.Length, everywhere, skillBudget);
-            if (!translation && settings.AutoSkills && context.Length + prelude.Length < skillBudget && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
+            if (!translation && settings.AutoSkills && context.Length + prelude.Length < skillBudget && !jarvisWorking && selectedSkills.Length < 3 && (images.Length == 0 || blog is not null))
             {
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
                 var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);
                 var hiddenSkills = HiddenSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var catalog = await AutoSkills.CatalogAsync(project.Root, SkillVault);
+                var catalog = blogCatalog ?? await AutoSkills.CatalogAsync(project.Root, SkillVault);
                 var already = catalog.Where(s => attached.Contains(s.Path)).Concat(selectedSkills);
-                var matched = AutoSkills.Pick(prompt, catalog.Where(s => !hiddenSkills.Contains(s.Path) && (ponyMode.Length == 0 || s.Name != "ponytail")), already, room);
+                // Keep ordinary portability, duplicate, hidden-skill and budget checks.
+                var skillQuery = blog is { Skills.Length: > 0 } ? string.Join(" ", blog.Skills) + " " + prompt : prompt;
+                var matched = AutoSkills.Pick(skillQuery, catalog.Where(s => !hiddenSkills.Contains(s.Path) && (ponyMode.Length == 0 || s.Name != "ponytail")), already, room);
                 var used = new List<string>();
                 foreach (var skill in matched)
                     try
@@ -677,7 +698,7 @@ public partial class MainWindow
                 var gpuBudget = currentHardware ?? hardware;
                 var bridgeGb = gpuBudget is { AvailableVram: >= 0 } sampled ? sampled.AvailableVram : gpuBudget?.VramGb ?? 0;
                 // A chat model in between adds a GPU swap and can describe the image instead of calling the tool.
-                directImage = needs.ImageGeneration && !needs.VideoGeneration && !delegated && (agent is null || agent.Thinker == AgentKit.Auto) && routed.Pick is null && !strict
+                directImage = blog is null && needs.ImageGeneration && !needs.VideoGeneration && !delegated && (agent is null || agent.Thinker == AgentKit.Auto) && routed.Pick is null && !strict
                     && !(needs.Brain || needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
                 if (directImage) routeLine = "Image provider · direct, no chat model";
                 else if (agent?.Thinker == "Ultron" && !strict && UltronClient.Supports(needs, ultronOptions))
@@ -1142,7 +1163,13 @@ public partial class MainWindow
                 if (status is "Completed" or "Failed" && !routineRunning) _ = SuggestModelAsync(needs, prompt);
                 MarkUnread(run.Project, agent);
                 RefreshSidebar();
-                if (Visible()) { AutoCompact(); ExecutionStatus.Text = status; }
+                if (Visible())
+                {
+                    AutoCompact();
+                    ExecutionStatus.Text = status;
+                    if (status == "Completed" && blog is not null && !lastText.Contains("```question"))
+                        ShowBlogActions(blog, project);
+                }
                 _ = RefreshEnvironmentAsync();
                 Log($"{run.Id[..8]} · {status}");
             }
@@ -1541,7 +1568,7 @@ public partial class MainWindow
         foreach (var attachment in attachments.Where(x => !x.IsImage && !x.IsVideo && !AudioType(Path.GetExtension(x.Name)) && !Path.GetExtension(x.Name).Equals(".pdf", StringComparison.OrdinalIgnoreCase)))
         {
             if (attachment.Bytes > 20000 || Path.GetExtension(attachment.Name).ToLowerInvariant() is not
-                (".txt" or ".md" or ".log" or ".json" or ".xml" or ".cs" or ".cpp" or ".h" or ".psc" or ".ini" or ".yaml" or ".yml" or ".toml" or ".csv" or ".csproj" or ".sln" or ".xaml" or ".py" or ".js" or ".ts" or ".css" or ".html"))
+                (".txt" or ".md" or ".mdx" or ".markdown" or ".log" or ".json" or ".xml" or ".cs" or ".cpp" or ".h" or ".psc" or ".ini" or ".yaml" or ".yml" or ".toml" or ".csv" or ".csproj" or ".sln" or ".xaml" or ".py" or ".js" or ".ts" or ".css" or ".html"))
                 throw new InvalidOperationException($"{attachment.Name} is saved as an attachment. Model context requires a supported text file under 20 KB.");
             var text = File.ReadAllText(attachment.Path);
             if (text.Contains('\0') || TextSafety.Clean(text) != text)

@@ -110,6 +110,15 @@ internal static class RecoveryChecks
         Check(ToolProgress.Command("git status -sb").Label == "Checking changed files" && ToolProgress.Command("npx playwright test").Brand == "Playwright"
             && ToolProgress.Connector("composio","COMPOSIO_MULTI_EXECUTE_TOOL", JsonSerializer.Deserialize<JsonElement>(threadBatch)).Brand == "Gmail"
             && ToolProgress.Site("https://mail.google.com.evil.example/") == "Browser", "Activity labels use observed commands and verified service domains");
+        var pc = new Hardware(64, 12, "RTX 5070", 38, 10);
+        var gb = WeeklyOllama.GiB;
+        Check(WeeklyOllama.Fits(3 * gb, pc, 30 * gb) && !WeeklyOllama.Fits(7 * gb, pc, 30 * gb)
+            && !WeeklyOllama.Fits(3 * gb, pc with { AvailableVram = 4 }, 30 * gb) && !WeeklyOllama.Fits(3 * gb, pc, 9 * gb)
+            && !WeeklyOllama.Fits(3 * gb, pc with { AvailableRam = 5 }, 30 * gb), "Weekly downloads require disk, GPU and RAM headroom");
+        Check(ModelCatalog.ProviderOf("llama-nemotron") == "NVIDIA" && ModelCatalog.RentalGb("mistral-5-nano:latest") == 64
+            && ModelCatalog.RentalGb("qwen4:35b-a3b") == 48 && WeeklyOllama.Missing([], []).All(tag => ModelCatalog.RentalGb(tag) == 0), "Large rental presets stay outside weekly local pulls");
+        Check(BlogWorkflow.Plan("Publish a Compr blog post about AI and comping", skills: ["seo", "compr-content"]) is { Publishing: true, Compr: true, Skills.Length: 2 }
+            && BlogWorkflow.Plan("Find Eric's offer in Gmail") is null, "Publishing planner matches installed Compr skills without changing mail tasks");
         var photos = new System.Text.Json.Nodes.JsonArray();
         var seen = new HashSet<string>();
         DeckTools.AddPhoto(photos, seen, "image/jpeg", "/9j/");

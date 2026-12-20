@@ -12,9 +12,10 @@ internal static partial class Brand
     // First keyword found in the lowercase name wins, so put specific words before general ones.
     private static readonly (string Word, string Slug)[] Aliases =
     [
+        ("nemoclaw", "nvidia"), ("nemo-claw", "nvidia"), ("nemotron", "nvidia"), ("nvidia", "nvidia"),
         ("claude", "claude"), ("anthropic", "anthropic"), ("opus", "claude"), ("sonnet", "claude"), ("haiku", "claude"), ("fable", "claude"),
         ("gemini", "googlegemini"), ("gemma", "googlegemini"), ("qwen", "qwen"), ("llama", "meta"), ("meta", "meta"), ("mistral", "mistralai"), ("deepseek", "deepseek"),
-        ("nvidia", "nvidia"), ("nemotron", "nvidia"), ("ollama", "ollama"), ("hugging", "huggingface"), ("copilot", "githubcopilot"), ("cursor", "cursor"), ("github", "github"),
+        ("ollama", "ollama"), ("hugging", "huggingface"), ("copilot", "githubcopilot"), ("cursor", "cursor"), ("github", "github"),
         ("playwright", "googlechrome"), ("chrome", "googlechrome"), ("browser", "googlechrome"), ("obsidian", "obsidian"), ("gmail", "gmail"), ("drive", "googledrive"),
         ("calendar", "googlecalendar"), ("sheets", "googlesheets"), ("docs", "googledocs"), ("notion", "notion"), ("linear", "linear"), ("figma", "figma"), ("supabase", "supabase"),
         ("cloudflare", "cloudflare"), ("stripe", "stripe"), ("discord", "discord"), ("zapier", "zapier"), ("airtable", "airtable"), ("hubspot", "hubspot"), ("trello", "trello"),
@@ -36,6 +37,23 @@ internal static partial class Brand
         foreach (var (word, slug) in Aliases) if (n.Contains(word) && Marks.ContainsKey(slug)) return slug;
         return null;
     }
+
+    // Reuse the bundled vector in image-only model selectors, even for names like Llama-Nemotron.
+    internal static readonly Lazy<ImageSource> NvidiaBadge = new(() =>
+    {
+        var (path, color) = Marks!["nvidia"];
+        var drawing = new DrawingGroup();
+        using (var dc = drawing.Open())
+        {
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(28, 30, 32)), null, new Rect(0, 0, 32, 32), 8, 8);
+            dc.PushTransform(new TranslateTransform(4, 4));
+            dc.DrawGeometry(new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)), null, Geometry.Parse(path));
+            dc.Pop();
+        }
+        var image = new DrawingImage(drawing);
+        image.Freeze();
+        return image;
+    });
 
     public static FrameworkElement Badge(string name, double size = 22)
     {

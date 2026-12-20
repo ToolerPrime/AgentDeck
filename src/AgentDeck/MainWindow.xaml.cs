@@ -76,6 +76,7 @@ public partial class MainWindow : Window
         var recorder = Flight; // Flight Recorder retention: 30 days, at most 500 runs
         _ = Task.Run(() => { try { recorder.Prune(TimeSpan.FromDays(30), 500); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } });
         UpdateHealth();
+        StartModelUpdates();
         StartSync();
         // First run: the setup window. Older installs that finished the tour but never setup see it once too.
         Dispatcher.BeginInvoke(() =>

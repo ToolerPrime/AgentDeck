@@ -72,7 +72,7 @@ public partial class MainWindow
                 break;
         }
         foreach (var (p, name) in ModelCatalog.Suggested.Where(x => x.Provider == provider && roster.Models.All(m => m.Name != x.Name && m.Name != x.Name + ":latest")))
-            list.Add(new(provider, "", name, ModelCatalog.Uncensored(name) ? ["Uncensored"] : [], 0, "not installed · ollama pull " + name, ModelCatalog.GoodAt(name)));
+            list.Add(new(provider, "", name, ModelCatalog.Uncensored(name) ? ["Uncensored"] : [], 0, ModelCatalog.RentalGb(name) is > 0 and var gb ? $"Rental only · Find compute · {gb} GB" : "not installed · ollama pull " + name, ModelCatalog.GoodAt(name)));
         return list;
     }
 

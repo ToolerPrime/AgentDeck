@@ -25,6 +25,7 @@ internal static class ModelBadges
     internal static ImageSource? Find(string model)
     {
         var name = model.ToLowerInvariant().Replace("ollama · ", "").Replace("ollama / ", "");
+        if (Brand.Slug(name) == "nvidia") return Brand.NvidiaBadge.Value;
         // Local models only. Claude, Codex and GPT get their real marks from Brand.Badge.
         var region = name switch
         {
