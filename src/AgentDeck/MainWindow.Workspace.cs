@@ -30,15 +30,26 @@ public partial class MainWindow
     private void InitWorkspace()
     {
         Motion.Install();
-        ((FrameworkElement)Content).SizeChanged += (_, e) => FitWorkspace(e.NewSize.Width);
-        ConversationScroll.SizeChanged += (_, e) => ResizeChat(e.NewSize.Width);
+        ((FrameworkElement)Content).SizeChanged += (_, e) => { if (e.WidthChanged) FitWorkspace(e.NewSize.Width); };
+        ConversationScroll.SizeChanged += (_, e) => { if (e.WidthChanged) ResizeChat(e.NewSize.Width); };
+        ConversationScroll.ScrollChanged += (_, e) =>
+        {
+            if (e.OriginalSource != ConversationScroll || (e.ViewportWidthChange == 0 && e.ViewportHeightChange == 0)) return;
+            var previousEnd = e.ExtentHeight - e.ExtentHeightChange - (e.ViewportHeight - e.ViewportHeightChange);
+            if (previousEnd > 0 && previousEnd - (e.VerticalOffset - e.VerticalChange) <= 2 && !Motion.Gliding(ConversationScroll))
+                ConversationScroll.ScrollToEnd();
+        };
         PreviewGotKeyboardFocus += (_, e) => { if (e.NewFocus is TextBox box) lastText = box; };
         PreviewKeyDown += WorkspaceKeys;
         var toolsStop = new CancellationTokenSource();
         Closed += (_, _) => toolsStop.Cancel();
         taskToolPipe = DeckTools.Host((name, args, session) => Dispatcher.InvokeAsync(() => SessionTool(name, args, session)).Task.Unwrap(), toolsStop.Token);
         // Projects keep at least ~3 rows; tools, agents and models scroll below them.
-        ProjectsPanel.SizeChanged += (_, _) => SizeSidebar();
+        ProjectsPanel.SizeChanged += (_, e) =>
+        {
+            if (e.HeightChanged) SizeSidebar();
+            if (e.WidthChanged) FitWorkspace(((FrameworkElement)Content).ActualWidth);
+        };
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
         Closed += (_, _) =>
         {
@@ -67,7 +78,7 @@ public partial class MainWindow
         ComposerPanel.MaxWidth = Math.Max(80, width);
         Prompt.FontSize = ChatSize * scale;
         ThinkingLabel.MaxWidth = Math.Max(60, ConversationContent.MaxWidth - 142);
-        bubbleMax = Math.Min(1000, Math.Max(80, ConversationContent.MaxWidth * (width < 500 ? 1 : 0.8)));
+        bubbleMax = Math.Min(1000, Math.Max(80, Math.Max(Math.Min(ConversationContent.MaxWidth, 440), ConversationContent.MaxWidth * 0.8)));
         foreach (var attachment in DraftAttachments.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Where(b => b.Tag is Attachment))
             attachment.MaxWidth = Math.Min(280, BubbleText);
         foreach (var row in Conversation.Children.OfType<Panel>())
@@ -79,7 +90,14 @@ public partial class MainWindow
                         if (content.Parent is Panel card)
                             foreach (var attachments in card.Children.OfType<WrapPanel>())
                                 foreach (var button in attachments.Children.OfType<Button>()) button.MaxWidth = Math.Min(280, BubbleText);
-                        ShowWhenText(content);
+                        // Only change constraints. Remeasuring each message or reading the entire rich
+                        // document on every pixel of a drag blocks the UI thread on long conversations.
+                        if (content.Tag is RichTextBox { Visibility: Visibility.Visible } rich)
+                        {
+                            if (bubble.Padding.Left == 0) rich.Width = Math.Max(40, ReplyWidth - 4);
+                            else rich.MaxWidth = BubbleText;
+                        }
+                        else content.MaxWidth = BubbleText;
                     }
     }
 
@@ -89,10 +107,13 @@ public partial class MainWindow
         var compact = true; // one slim header: the menu and the rest sit behind icons
         CompactMenu.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         UsageButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; // the composer ring remains available
-        var left = ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0;
-        MonitorColumn.MaxWidth = Math.Max(300, width - left - 340);
-        if (MonitorPanel.Visibility == Visibility.Visible && MonitorColumn.Width.Value > MonitorColumn.MaxWidth)
-            MonitorColumn.Width = new GridLength(MonitorColumn.MaxWidth);
+        // Keep the preferred pixel widths intact. A temporary constraint (restore, snap,
+        // moving to a smaller display) must not overwrite a splitter choice.
+        var available = width - 330 - 2 * 5; // chat minimum and splitters
+        ProjectsColumn.MaxWidth = Math.Max(ProjectsMinimumWidth, available - (MonitorPanel.Visibility == Visibility.Visible ? 300 : 0));
+        var left = ProjectsPanel.Visibility == Visibility.Visible
+            ? Math.Clamp(ProjectsColumn.Width.Value, ProjectsColumn.MinWidth, ProjectsColumn.MaxWidth) : 0;
+        MonitorColumn.MaxWidth = Math.Max(300, available - left);
     }
 
     private void OpenCompactMenu(object sender, RoutedEventArgs e)
@@ -204,7 +225,7 @@ public partial class MainWindow
             ToggleMonitor(this, new RoutedEventArgs());
         // Files, Changes, Browser and Terminal take over about 60% of the space beside the sidebar (chat keeps at least 340);
         // switching back to Activity returns the panel to its narrow width.
-        var room = ((FrameworkElement)Content).ActualWidth - (ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0);
+        var room = ((FrameworkElement)Content).ActualWidth - ProjectsColumn.ActualWidth;
         if (name != "Activity") { activityWidth ??= MonitorColumn.Width.Value; MonitorColumn.Width = new GridLength(Math.Max(MonitorColumn.Width.Value, room > 860 ? Math.Clamp(room * 0.6, 520, room - 340) : 520)); }
         else if (name == "Activity" && activityWidth is { } narrow) { MonitorColumn.Width = new GridLength(narrow); activityWidth = null; }
         FitWorkspace(((FrameworkElement)Content).ActualWidth);
@@ -218,11 +239,14 @@ public partial class MainWindow
         RefreshTool();
     }
 
+    private bool tabLayoutPending;
     private void FitToolTabs(object sender, SizeChangedEventArgs e)
     {
         var columns = e.NewSize.Width >= 450 ? 6 : 3;
         if (ToolTabs.Columns != columns) ToolTabs.Columns = columns;
-        Dispatcher.BeginInvoke(() => MarkToolTab(tool, false));
+        if (tabLayoutPending) return;
+        tabLayoutPending = true;
+        Dispatcher.BeginInvoke(() => { tabLayoutPending = false; MarkToolTab(tool, false); }, System.Windows.Threading.DispatcherPriority.Render);
     }
 
     private void MarkToolTab(string name, bool animate)

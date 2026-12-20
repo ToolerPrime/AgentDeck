@@ -174,6 +174,7 @@ public partial class MainWindow : Window
         base.OnStateChanged(e);
         var max = WindowState == WindowState.Maximized;
         BorderThickness = max ? new Thickness(7) : new Thickness(0);
+        System.Windows.Automation.AutomationProperties.SetName(MaxButton, max ? "Restore" : "Maximize");
         MaxGlyph.Text = max ? "" : "";
     }
 
@@ -875,7 +876,7 @@ public partial class MainWindow : Window
         {
             // Do not repeatedly shrink and grow a wrapping paragraph while words arrive.
             if (card.Parent is Border { Padding.Left: 0 } reply) rich.Width = Math.Max(40, reply.MaxWidth - 4);
-            else if (typing.ContainsKey(content) && content.Text.Length > 100) rich.Width = BubbleText;
+            else if (typing.ContainsKey(content) && content.Text.Length > 100) { rich.Width = 966; rich.MaxWidth = BubbleText; }
             else HugRich(rich);
         }
         else Hug(content);
@@ -890,7 +891,8 @@ public partial class MainWindow : Window
         var text = Measured(plain, rich, FontWeights.SemiBold);
         rich.Document.PageWidth = double.NaN;
         rich.Document.PagePadding = new Thickness(0);
-        rich.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 12);
+        rich.MaxWidth = BubbleText;
+        rich.Width = Math.Ceiling(text.Width) + 12;
         rich.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
@@ -898,7 +900,8 @@ public partial class MainWindow : Window
     private void Hug(TextBox content)
     {
         if (content.Text.Length == 0) return;
-        content.Width = Math.Min(BubbleText, Math.Ceiling(Measured(content.Text, content, content.FontWeight).Width) + 12);
+        content.MaxWidth = BubbleText;
+        content.Width = Math.Ceiling(Measured(content.Text, content, content.FontWeight).Width) + 12;
         content.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
@@ -906,7 +909,7 @@ public partial class MainWindow : Window
     // Ideal mode, so an Ideal measurement came up short and "hello" wrapped as "hell" + "o".
     private FormattedText Measured(string text, Control box, FontWeight weight) => new(text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
         new Typeface(box.FontFamily, box.FontStyle, weight, box.FontStretch), box.FontSize, Brushes.Black, null, TextOptions.GetTextFormattingMode(box),
-        VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = BubbleText };
+        VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = 966 }; // maximum bubble width minus padding
 
     internal const double ChatSize = 15;   // one size and one font for every message
     private double bubbleMax = 520;

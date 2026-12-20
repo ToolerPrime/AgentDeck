@@ -564,6 +564,22 @@ internal static class WorkspaceUiChecks
             Require(chat?.Root == picked && chip.Content is StackPanel { Children: [TextBlock { Text: var label }, ..] } && label == "agentdeck-smoke-" + name,
                 $"Choosing {name} switches the chat's folder and its chip");
         }
+        var leftPane = (ColumnDefinition)window.FindName("ProjectsColumn");
+        var rightPane = (ColumnDefinition)window.FindName("MonitorColumn");
+        Layout(1920);
+        var originalLeft = leftPane.Width;
+        var originalRight = rightPane.Width;
+        leftPane.Width = new GridLength(480);
+        rightPane.Width = new GridLength(740);
+        Layout(1920);
+        Layout(960);
+        Require(leftPane.ActualWidth + rightPane.ActualWidth <= 621, "Shrinking a wide sidebar and tool pane leaves the chat and splitters on screen");
+        Layout(1920);
+        Require(Math.Abs(leftPane.ActualWidth - 480) <= 1 && Math.Abs(rightPane.ActualWidth - 740) <= 1,
+            "Expanding restores both chosen panel widths without reopening a tool");
+        leftPane.Width = originalLeft;
+        rightPane.Width = originalRight;
+        Layout(1320);
         var answerBubble = (Border)((FrameworkElement)answer.Parent).Parent;
         double smallBubble = 0, smallScale = 0;
         foreach (var width in new[] { 960d, 1100d, 1320d, 1920d, 2560d, 3440d, 960d })
