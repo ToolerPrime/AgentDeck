@@ -87,6 +87,7 @@ public partial class MainWindow
     private bool unloadedOnExit;
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        if (KeepRunningOnClose()) { e.Cancel = true; return; } // hidden to the tray (running tasks carry on) or the question was cancelled
         if (live.Count > 0)
         {
             e.Cancel = true;
