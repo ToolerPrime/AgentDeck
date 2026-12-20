@@ -89,6 +89,12 @@ internal static class RecoveryChecks
     {
         var defaults = new Settings();
         var plans = defaults with { PreferSubscriptions = true };
+        var photos = new System.Text.Json.Nodes.JsonArray();
+        var seen = new HashSet<string>();
+        DeckTools.AddPhoto(photos, seen, "image/jpeg", "/9j/");
+        DeckTools.AddPhoto(photos, seen, "image/jpeg", "/9j/");
+        Check(photos.Count == 3 && photos[1]?["type"]?.ToString() == "image" && photos[2]?["text"]?.ToString().Contains("duplicate") == true,
+            "Duplicate photo links produce one image and explicit duplicate evidence");
         var inspect = TaskNeeds.Analyze("Search my Gmail for an offer. Open the linked photos to verify actual property pictures.", null, false);
         Check(WorkspaceSession.Names(inspect, null).Contains("web_image") && !WorkspaceSession.Names(inspect with { Vision = false }, null).Contains("web_image")
             && DeckTools.IsReadOnly("web_image") && DeckTools.IsOpenWorld("web_image") &&

@@ -177,10 +177,23 @@ internal static class DeckTools
     }
 
     // ---- MCP side: AgentDeck.exe --mcp ----
+    internal static void AddPhoto(JsonArray blocks, HashSet<string> seen, string mime, string data)
+    {
+        var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Convert.FromBase64String(data)));
+        if (!seen.Add(digest))
+        {
+            blocks.Add(new JsonObject { ["type"] = "text", ["text"] = $"Exact byte-for-byte duplicate of the earlier image {digest}. Same content. Do not count as a separate photo or a blank image." });
+            return;
+        }
+        blocks.Add(new JsonObject { ["type"] = "text", ["text"] = $"Image {digest}. Use this internal identifier only for duplicate comparison. Do not show it to the user." });
+        blocks.Add(new JsonObject { ["type"] = "image", ["mimeType"] = mime, ["data"] = data });
+    }
+
     public static int RunMcp()
     {
         var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+        var seenPhotos = new HashSet<string>();
         NamedPipeClientStream? pipe = null;
         StreamReader? fromDeck = null;
         StreamWriter? toDeck = null;
@@ -234,7 +247,7 @@ internal static class DeckTools
                     if (!failed && request["params"]?["name"]?.GetValue<string>() == "web_image")
                     {
                         if (text.Split(':', 2) is [("image/jpeg" or "image/png") and var mime, var data])
-                            blocks.Add(new JsonObject { ["type"] = "image", ["mimeType"] = mime, ["data"] = data });
+                            AddPhoto(blocks, seenPhotos, mime, data);
                         else { failed = true; text = "Error: unable to return an image."; }
                     }
                     if (blocks.Count == 0) blocks.Add(new JsonObject { ["type"] = "text", ["text"] = text });

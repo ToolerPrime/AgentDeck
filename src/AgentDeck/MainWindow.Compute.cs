@@ -97,8 +97,13 @@ public partial class MainWindow
         else
         {
             body.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-            body.Children.Add(new Expander { Header = "Details", Content = new TextBox { Text = detail, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 260,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 }, Margin = new Thickness(0, 0, 0, 8) });
+            var details = new Expander { Header = "Details", Content = new TextBox { Text = detail, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 260,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 }, Margin = new Thickness(0, 0, 0, 8) };
+            details.Expanded += (_, _) => Dispatcher.InvokeAsync(() =>
+            {
+                if (details.IsVisible) ConversationScroll.ScrollToEnd();
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
+            body.Children.Add(details);
         }
         var frame = new System.Windows.Threading.DispatcherFrame();
         var ok = false;
