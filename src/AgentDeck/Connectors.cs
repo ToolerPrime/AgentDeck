@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace AgentDeck;
 
@@ -124,14 +125,26 @@ internal static class Connectors
     private static readonly Dictionary<string, string[]> OAuth = [];
 
     private static bool Available(string id, string provider) => !OAuth.TryGetValue(id, out var providers) || providers.Contains(provider);
-    internal static bool AvailableTo(string provider, string[]? ids = null) => Active.Any(a => (ids is null || ids.Contains(a.Id)) && Available(a.Id, provider));
+    internal static bool AvailableTo(string provider, string[]? ids = null, string? app = null) =>
+        Active.Any(a => (ids is null || ids.Contains(a.Id)) && Available(a.Id, provider) &&
+            (app is null || a.Id == AppsServer || (a.Id == "composio" && !Personal && Cloud.Session is null)
+                || MatchesApp(a.Id, a.Url, app)));
     private static IEnumerable<(string Id, string Url, (string Name, string Env)[] Headers)> ForTask => Active.Where(a => WorkspaceSession.Current.Value?.ConnectionIds is not { } ids || ids.Contains(a.Id));
 
     // An MCP gateway is not proof of a live account for any particular app.
-    internal static bool Dedicated(string app, string[]? ids) => Active.Any(a =>
-        a.Id is not ("composio" or AppsId) && (ids is null || ids.Contains(a.Id)) &&
-        (NameOf(a.Id).Contains(app, StringComparison.OrdinalIgnoreCase) || a.Url.Contains(app, StringComparison.OrdinalIgnoreCase)));
-    public static bool Covers(string app) => Dedicated(app, null) || ConnectedNames.Any(n => n.Equals(app, StringComparison.OrdinalIgnoreCase));
+    internal static bool Dedicated(string app, string[]? ids, string? provider = null) => Active.Any(a =>
+        (ids is null || ids.Contains(a.Id)) && (provider is null || Available(a.Id, provider)) && MatchesApp(a.Id, a.Url, app));
+    private static bool MatchesApp(string id, string url, string app)
+    {
+        if (id is "composio" or AppsId || string.IsNullOrWhiteSpace(app)) return false;
+        // Match "Google Drive" to google-drive, google_drive, or googledrive. Ignore query strings and partial words.
+        var pattern = @"(?<![\p{L}\p{N}])" + string.Join(@"[\s._-]*", app.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) + @"(?![\p{L}\p{N}])";
+        bool Matches(string text) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return Matches(NameOf(id)) || Matches(id) || (Uri.TryCreate(url, UriKind.Absolute, out var uri) && Matches(uri.Host + uri.AbsolutePath));
+    }
+    // CLI-only Composio manages account selection itself. With Connect apps, check the account for the requested app.
+    public static bool Covers(string app) => Dedicated(app, null) || ConnectedNames.Any(n => n.Equals(app, StringComparison.OrdinalIgnoreCase))
+        || (!Personal && Cloud.Session is null && Active.Any(a => a.Id == "composio"));
 
     public static string NameOf(string id) => All.FirstOrDefault(d => d.Id == id)?.Name ?? Custom.GetValueOrDefault(id) ?? id;
 

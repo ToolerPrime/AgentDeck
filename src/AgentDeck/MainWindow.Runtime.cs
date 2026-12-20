@@ -27,7 +27,7 @@ public partial class MainWindow
         public bool Locked { get; } = locked; // modes whose review cards live on screen keep the chat list locked
         public WorkspaceSession? Session { get; set; }
         public UIElement? Row { get; set; } // the streaming reply, re-attached when you come back to the chat
-        public UIElement? Pending { get; set; } // an Allow / Deny card waiting for you
+        public List<UIElement> PendingCards { get; } = [];
     }
     private readonly Dictionary<string, LiveChat> live = [];
     private static readonly AsyncLocal<string?> RunChat = new();
@@ -42,6 +42,21 @@ public partial class MainWindow
         DelegationChain.RentalsAllowed.Value = DarkRental; // Going Dark with rentals allowed: rented GPUs and Venice pass the dispatch check
         SetBusy(true);
         return chat;
+    }
+
+    // Keep in-flight cards in their owning chat even when a tool finishes discovery in the background.
+    internal Action AttachPendingCard(UIElement card, string? owner)
+    {
+        var chat = owner is not null ? live.GetValueOrDefault(owner) : null;
+        chat?.PendingCards.Add(card);
+        if (owner is null || project?.Id == owner)
+        {
+            Conversation.Children.Add(card);
+            WelcomePanel.Visibility = Visibility.Collapsed;
+            Motion.Enter(card);
+            ConversationScroll.ScrollToEnd();
+        }
+        return () => chat?.PendingCards.Remove(card);
     }
 
     private void EndRun(string id)
@@ -266,13 +281,17 @@ public partial class MainWindow
         if (preparing || activeRun is not null) return;
         preparing = true;
         RunButton.IsEnabled = ProjectsList.IsEnabled = false;
-        try { await SubmitPromptAsync(); }
-        finally
+        var released = false;
+        void ReleaseComposer()
         {
+            if (released) return;
+            released = true;
             preparing = false;
             RunButton.IsEnabled = activeRun is null;
             ProjectsList.IsEnabled = !ChatListLocked;
         }
+        try { await SubmitCoreAsync(ReleaseComposer); }
+        finally { ReleaseComposer(); }
     }
 
     internal static string ChatMode(string mode, string? root, bool edits = true) => mode == "Full" && (root is null || !edits) ? "Ask" : mode;
@@ -338,7 +357,9 @@ public partial class MainWindow
         return prelude;
     }
 
-    private async Task SubmitPromptAsync()
+    private Task SubmitPromptAsync() => SubmitCoreAsync(null);
+
+    private async Task SubmitCoreAsync(Action? releaseComposer)
     {
         // Locals on purpose: the run keeps its own chat and message list even after you switch to another chat.
         var project = this.project;
@@ -597,7 +618,13 @@ public partial class MainWindow
                 // Other apps can hold the GPU: a model that cannot fit in the memory free right now is skipped up front instead of failing to load.
                 if (inventory.Models.Any(m => m is { Device: "This computer", Loaded: false, Bytes: > 0 }))
                     inventory = CapabilityRouter.FitsGpu(inventory, (await Task.Run(DetectHardware)).AvailableVram, inventory.Codex && !Effective().CodexPaused || inventory.Claude && !Effective().ClaudePaused);
-                if (needs.Connector) inventory = inventory with { Codex = inventory.Codex && Connectors.AvailableTo("Codex", agent?.Connections), Claude = inventory.Claude && Connectors.AvailableTo("Claude", agent?.Connections) };
+                if (needs.Connector)
+                {
+                    bool Ready(string provider) => needs.RequiredApps.Length == 0
+                        ? Connectors.AvailableTo(provider, agent?.Connections)
+                        : needs.RequiredApps.All(app => Connectors.AvailableTo(provider, agent?.Connections, app));
+                    inventory = inventory with { Codex = inventory.Codex && Ready("Codex"), Claude = inventory.Claude && Ready("Claude") };
+                }
                 capabilityRoster = inventory;
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
                 if (routed.Pick == "Ultron" && !UltronClient.Supports(needs, ultronOptions))
@@ -709,7 +736,12 @@ public partial class MainWindow
         {
             ComposerStatus.Text = $"{missing.App} is not connected yet. Connect it in the chat; your message sends once it is connected.";
             preview.Dispose();
-            _ = ConnectThenResendAsync(missing.App, Prompt.Text);
+            try
+            {
+                if (await ConnectThenResendAsync(missing.App, Prompt.Text))
+                    await SubmitCoreAsync(releaseComposer);
+            }
+            catch (Exception ex) { if (this.project?.Id == project.Id) ComposerStatus.Text = ShortError(ex); }
             return;
         }
         catch (Exception ex) { ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex); return; }
@@ -730,6 +762,7 @@ public partial class MainWindow
         // Like Grok Bot's skill-change card: what the agent's files and installed skills were before this turn.
         var skillsBefore = SkillSnapshot(agent is null ? [] : SkillFolders(agent), StoreCatalog.SkillRoots());
         // after the setup above, which can throw, so a failed start never leaves Run disabled
+        var taskTrace = routeTrace;
         var chat = BeginRun(project, entries, cancellation, planOnly || worktreeRun || swarm);
         chat.Session = session;
         if (chat.Locked) ProjectsList.IsEnabled = false;
@@ -760,9 +793,13 @@ public partial class MainWindow
                 selectedSkills = [];
                 RefreshSkillsLabel();
             }
-            if (!planOnly && !routineRunning && needs is { Connector: true, App: { } requiredApp } &&
-                (Connectors.Personal || Cloud.Session is not null) && !Connectors.Dedicated(requiredApp, session.ConnectionIds))
+            // The send preview has been committed and this run owns its session. Release only
+            // the ordinary chat composer, never a shared answer, automation or review flow.
+            if (previewing && !chat.Locked && !busyQuick) releaseComposer?.Invoke();
+            foreach (var requiredApp in !planOnly && !routineRunning && needs.Connector &&
+                (Connectors.Personal || Cloud.Session is not null) ? needs.RequiredApps : Array.Empty<string>())
             {
+                if (Connectors.Dedicated(requiredApp, session.ConnectionIds, route.Agent.ToString())) continue;
                 if (session.ConnectionIds is { } allowed && !allowed.Contains(Connectors.AppsServer))
                     throw new InvalidOperationException($"Allow {Connectors.NameOf(Connectors.AppsServer)} for this agent to use {requiredApp}.");
                 cancellation.CancelAfter(TimeSpan.FromMinutes(10));
@@ -853,14 +890,14 @@ public partial class MainWindow
                         if (unc is { Model: not null } u)
                         {
                             routeLine = $"{route.Agent} declined · handed to {u.Model.Label} (uncensored local)";
-                            ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
+                            ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                             route = u; uncensoredChats.Add(project.Id);
                             await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false,
                                 e => { ShowEvent(e); if (e.Output is not null && e.Final) answer = e.Output; }, RecordAssignment, cancellation.Token);
                         }
                         else
                         {
-                            routeTrace.Fail($"{route.Agent} declined; no uncensored local model installed to take it");
+                            taskTrace.Fail($"{route.Agent} declined; no uncensored local model installed to take it");
                             if (blocked is not null) throw blocked;
                         }
                     }
@@ -872,7 +909,7 @@ public partial class MainWindow
                 {
                     CodexClient.Fallback = CodexClient.Model.Value = ok.Id;
                     routeLine = $"Codex model not available on this sign-in · using {ok.Label}";
-                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
+                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, context, images, delegated, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 // Codex or Claude ran out of plan usage mid-run: the other one (or a local model) finishes from where it stopped.
@@ -888,12 +925,12 @@ public partial class MainWindow
                 catch (Exception ex) when (autoUltron && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && session.Calls == 0)
                 {
                     var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, needs, access, usage, DateTimeOffset.Now);
-                    routeTrace.Fail("Ultron failed: " + ShortError(ex));
+                    taskTrace.Fail("Ultron failed: " + ShortError(ex));
                     Log("Ultron failed: " + ShortError(ex));
                     session.ToolNeeds = null; // the fallback agent gets the tools the task asked for, not Ultron's kit
                     route = fallback.Choice;
                     routeLine = "Fallback: " + fallback.Describe() + " · Ultron failed";
-                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
+                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 // A leader Smart routing picked (Gemini CLI, Grok Build) that fails before answering, often a lapsed sign-in: the next route takes it.
@@ -902,10 +939,10 @@ public partial class MainWindow
                     var failed = route.Agent;
                     capabilityRoster = capabilityRoster with { Gemini = capabilityRoster.Gemini && failed != Agent.Gemini, Grok = capabilityRoster.Grok && failed != Agent.Grok };
                     var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, needs, access, usage, DateTimeOffset.Now);
-                    routeTrace.Fail($"{failed} failed: {ShortError(ex)}");
+                    taskTrace.Fail($"{failed} failed: {ShortError(ex)}");
                     route = fallback.Choice;
                     routeLine = "Fallback: " + fallback.Describe() + $" · {failed} failed";
-                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
+                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && (session.Calls == 0 || ex is StalledException) && !delegated && settings.Mode != "Manual assignment" &&
@@ -927,12 +964,12 @@ public partial class MainWindow
                     {
                         var failed = route.Model;
                         var kind = RouteFailure.Classify(error);
-                        routeTrace.Fail($"{failed?.Label ?? route.Agent.ToString()} failed: {RouteFailure.Label(kind)}");
+                        taskTrace.Fail($"{failed?.Label ?? route.Agent.ToString()} failed: {RouteFailure.Label(kind)}");
                         var step = RouteFailure.Next(kind, retried, tries, settings.MaxFailedAttemptsPerAgent, settings.MaxTotalAttempts);
                         if (step == NextStep.RetrySame)
                         {
                             retried++; tries++;
-                            routeTrace.Ok("Retrying the same route after a short wait");
+                            taskTrace.Ok("Retrying the same route after a short wait");
                             await Task.Delay(1500, cancellation.Token);
                             try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                             catch (Exception again) when (Retryable(again) || again is StalledException) { error = again; attempt--; continue; }
@@ -950,14 +987,14 @@ public partial class MainWindow
                             var keep = LocalFirstRecovery.Keep(kind, remaining.Models, failed, localSwitches, settings.LocalFirstRecovery, RunLimit(false, needs) - runClock.Elapsed,
                                 m => RouteStats.Current.Count(RouteStats.Key(Agent.Ollama, m), needs.Primary, DateTimeOffset.Now));
                             remaining = keep.Length > 0 ? remaining with { Models = keep, Codex = false, Claude = false, Gemini = false, Grok = false } : remaining with { Models = [] };
-                            if (keep.Length > 0) { localSwitches++; routeTrace.Ok($"Local first: {keep[0].Label} has verified {needs.Primary} runs on this PC, so it tries before a paid route"); }
+                            if (keep.Length > 0) { localSwitches++; taskTrace.Ok($"Local first: {keep[0].Label} has verified {needs.Primary} runs on this PC, so it tries before a paid route"); }
                         }
                         CapabilityRoute? fallback;
                         try { fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now); }
                         catch (InvalidOperationException) when (attempt > 0 || remaining.Models.Length == 0) { fallback = null; }
                         if (fallback is null || step == NextStep.Stop)
                         {
-                            routeTrace.Fail(fallback is null ? "No other route can take this task" : "Retry budget for this task is used up");
+                            taskTrace.Fail(fallback is null ? "No other route can take this task" : "Retry budget for this task is used up");
                             throw new InvalidOperationException(kind == FailureKind.OutOfMemory
                                 ? "This PC's GPU memory is full, so no local model could load. Close a GPU-heavy app, or turn on Codex or Claude Code in Settings."
                                 : kind == FailureKind.Network
@@ -968,7 +1005,7 @@ public partial class MainWindow
                         route = fallback.Choice;
                         if (route.Model is { } next) tried.Add(next.Id);
                         routeLine = "Fallback: " + fallback.Describe() + " · prior model: " + RouteFailure.Label(kind);
-                        ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
+                        ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                         if (streaming is not null) { ShowAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
                         tries++;
                         // The next model hears what went wrong, so it does not repeat the same miss (prior attempts travel with the task).
@@ -989,7 +1026,7 @@ public partial class MainWindow
         {
             status = "Failed";
             failure = RouteFailure.Classify(ex);
-            routeTrace.Fail($"Stopped: {RouteFailure.Label(failure)}. {ShortError(ex)}");
+            taskTrace.Fail($"Stopped: {RouteFailure.Label(failure)}. {ShortError(ex)}");
             AddEntry(new Entry("AgentDeck", ShortError(ex), []));
             Log($"{run.Id[..8]} · {ShortError(ex)}");
         }
@@ -1015,13 +1052,13 @@ public partial class MainWindow
                         // Not a success: the run asked for a file AgentDeck cannot show it has.
                         status = "Needs review: download not verified";
                         var which = session.Downloads.Length == 0 ? "any download" : "every requested file (missing: " + string.Join(", ", missing.Select(m => m.ToString())) + ")";
-                        routeTrace.Fail("Not verified: " + which);
+                        taskTrace.Fail("Not verified: " + which);
                         AddEntry(new Entry("AgentDeck", $"Heads up: AgentDeck did not verify {which} in this run. If the answer above says a file was saved, check the folder before relying on it.", []));
                     }
-                    else if (completed) routeTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : judged.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
-                    routeTrace.Finish(!completed ? "NOT COMPLETED" : verified ? "COMPLETED and verified" : "COMPLETED, unverified", spent);
+                    else if (completed) taskTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : judged.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
+                    taskTrace.Finish(!completed ? "NOT COMPLETED" : verified ? "COMPLETED and verified" : "COMPLETED, unverified", spent);
                 }
-                else routeTrace.Finish(status.ToUpperInvariant());
+                else taskTrace.Finish(status.ToUpperInvariant());
                 UpdateRun(run with { Status = status, Updated = DateTimeOffset.Now });
                 var lastText = entries.Count > 0 ? entries[^1].Text : "";
                 Notify(lastText.Contains("```question") || status.StartsWith("Plan") ? NotifyEvent.Question : status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification,

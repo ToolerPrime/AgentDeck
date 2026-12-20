@@ -14,6 +14,11 @@ internal static class GeneralWorkspaceChecks
     private static void Check(bool ok, string text) { if (!ok) throw new InvalidOperationException(text); Console.WriteLine("PASS: " + text); }
     public static async Task RunAsync()
     {
+        Check(MainWindow.NeedsDecisionText(JsonSerializer.SerializeToElement(new { question = "Which folder?" })) &&
+            MainWindow.NeedsDecisionText(JsonSerializer.SerializeToElement(new { isOther = true, options = new[] { new { label = "First" } } })) &&
+            !MainWindow.NeedsDecisionText(JsonSerializer.SerializeToElement(new { options = new[] { new { label = "First" } } })) &&
+            !MainWindow.NeedsDecisionText(JsonSerializer.SerializeToElement(new { isSecret = true, isOther = true })),
+            "Provider decisions accept free text and Other while keeping fixed choices and secrets restricted");
         var definitions = DeckTools.Definitions().OfType<JsonObject>().ToArray();
         Check(definitions.Single(t => t["name"]!.GetValue<string>() == "routine_list")["annotations"]!["readOnlyHint"]!.GetValue<bool>() &&
             !definitions.Single(t => t["name"]!.GetValue<string>() == "routine_create")["annotations"]!["readOnlyHint"]!.GetValue<bool>(), "MCP metadata distinguishes reading schedules from creating scheduled work");
@@ -274,8 +279,8 @@ internal static class GeneralWorkspaceChecks
                 if (interactive)
                 {
                     window.Title = "AgentDeck approval test (temporary database)"; window.Show();
-                    CodexClient.UserInput.Value = (question, ct) => window.Dispatcher.InvokeAsync(() => (JsonElement)typeof(MainWindow).GetMethod("CodexUserInput", Flags)!.Invoke(window, [question, ct])!).Task;
-                    CodexClient.McpApproval.Value = (request, ct) => window.Dispatcher.InvokeAsync(() => (bool)typeof(MainWindow).GetMethod("CodexMcpApproval", Flags)!.Invoke(window, [request, ct])!).Task;
+                    CodexClient.UserInput.Value = (question, ct) => window.Dispatcher.InvokeAsync(() => (JsonElement)typeof(MainWindow).GetMethod("CodexUserInput", Flags)!.Invoke(window, [session, question, ct])!).Task;
+                    CodexClient.McpApproval.Value = (request, ct) => window.Dispatcher.InvokeAsync(() => (bool)typeof(MainWindow).GetMethod("CodexMcpApproval", Flags)!.Invoke(window, [session, request, ct])!).Task;
                 }
                 try
                 {

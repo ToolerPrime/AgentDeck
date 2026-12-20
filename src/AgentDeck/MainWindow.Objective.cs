@@ -294,7 +294,11 @@ public partial class MainWindow
             state.Last = tools;
             WorkspaceSession.Current.Value = tools; // AsyncLocal: flows only to this call
             stepSessions[tools.Id] = tools;
-            if (provider.Agent == Agent.Codex) CodexClient.McpApproval.Value = (request, ict) => Dispatcher.InvokeAsync(() => CodexMcpApproval(tools, request, ict)).Task;
+            if (provider.Agent == Agent.Codex)
+            {
+                CodexClient.McpApproval.Value = (request, ict) => Dispatcher.InvokeAsync(() => CodexMcpApproval(tools, request, ict)).Task;
+                CodexClient.UserInput.Value = (request, ict) => Dispatcher.InvokeAsync(() => CodexUserInput(tools, request, ict)).Task;
+            }
         }
         try
         {

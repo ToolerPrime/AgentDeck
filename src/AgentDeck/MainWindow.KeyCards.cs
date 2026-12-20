@@ -97,16 +97,18 @@ public partial class MainWindow
             { status.Text = ShortError(ex); }
             finally { saveButton.IsEnabled = later.IsEnabled = true; }
         };
-        Conversation.Children.Add(card);
-        Motion.Enter(card);
-        ConversationScroll.ScrollToEnd();
-        key.Focus();
+        ct.ThrowIfCancellationRequested();
+        var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
+        var detach = AttachPendingCard(card, owner);
+        if (owner == project?.Id) key.Focus();
         try
         {
             using var stop = ct.Register(() => done.TrySetCanceled());
             return await done.Task.WaitAsync(TimeSpan.FromMinutes(9));
         }
         catch (TimeoutException) { Settle(false, "Timed out"); return false; }
+        catch (OperationCanceledException) { Settle(false, "Stopped"); throw; }
+        finally { key.Clear(); detach(); }
     }
 
     // AgentMail or AgentPhone asked for in chat; a phone account with no number offers to get one right there.

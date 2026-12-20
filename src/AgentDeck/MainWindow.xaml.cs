@@ -743,6 +743,7 @@ public partial class MainWindow : Window
         void Send(string answer)
         {
             if (answer.Trim().Length == 0) return;
+            if (!ReferenceEquals(body.Parent, lastQuestion)) return;
             AnswerQuestion(question.Text, answer.Trim(), fresh.IsChecked == true);
         }
         foreach (var option in question.Options)
@@ -788,6 +789,7 @@ public partial class MainWindow : Window
         row.Children.Add(field);
         body.Children.Add(row);
         body.Children.Add(fresh);
+        if (lastQuestion is { } previous) previous.IsEnabled = false;
         return lastQuestion = new Border { Tag = "question", Child = body, MinWidth = 240, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
             BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
     }
@@ -896,6 +898,11 @@ public partial class MainWindow : Window
         WelcomePanel.Visibility = Visibility.Collapsed;
         if (entry.Answer && lastQuestion is { } asked) { MarkAnswered(asked, AnswerOf(entry.Text) ?? entry.Text); return new TextBox(); } // no bubble: the card shows it
         var human = entry.Author == "You";
+        if (human && entry.At is not null && lastQuestion is { } superseded) // a temporary send preview must not retire the question
+        {
+            superseded.IsEnabled = false;
+            lastQuestion = null;
+        }
         var mine = human && (entry.Sender is null || entry.Sender == settings.UserName);
         var row = new StackPanel { Margin = new Thickness(0, 0, 0, 16), HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };
         if (human)

@@ -45,7 +45,17 @@ internal static class Intents
             "To add an MCP server or connector: use connector_install with the app or service name; it searches AgentDeck's Store and the official MCP registry and switches the best match on. Then say what it can do and whether it needs a sign-in."),
     ];
 
-    public static Intent[] Match(string prompt) => All.Where(i => i.When.IsMatch(prompt)).ToArray();
+    private static readonly Regex CloudDrive = R(@"\b(?:google\s+drive|drive\.google\.com)\b|\b(?:my|our) drive\b.{0,70}\b(?:uploaded|shared)\b|\b(?:uploaded|shared)\b.{0,70}\b(?:my|our) drive\b");
+    private static readonly Regex LocalPath = R(@"\b(local|desktop|disk|pc|computer|repo|repository|project|directory|workspace|downloads)\b|[a-z]:[\\/]");
+    internal static bool NamesLocalPath(string prompt) => LocalPath.IsMatch(prompt);
+    // Using an existing connector to do work is different from looking for one to install.
+    private static readonly Regex UsesConnector = R(@"\b(?:using|via|through|with|use|connect (?:my|our))\b.{0,55}\b(?:mcp|connectors?)\b|\b(?:mcp|connectors?)\b.{0,55}\b(?:check|find|list|read|send|count|search|show|open|review|fetch)\b");
+    public static Intent[] Match(string prompt) => All.Where(i => i.When.IsMatch(prompt) && (i.Name switch
+    {
+        "find file" => !CloudDrive.IsMatch(prompt) || NamesLocalPath(prompt),
+        "connector" => !UsesConnector.IsMatch(prompt),
+        _ => true,
+    })).ToArray();
 
     /// <summary>One line per matched scenario, added to the task so every engine finishes it the same way.</summary>
     public static string Hints(string prompt) => Match(prompt) is { Length: > 0 } found ? "\nHow to finish this kind of request:\n" + string.Join("\n", found.Select(i => "- " + i.Hint))

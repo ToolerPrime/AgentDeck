@@ -10,6 +10,48 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     public bool Tools => Brain || Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
+    public string[] RequiredApps { get; private init; } = App is null ? [] : [App];
+
+    // The catalog includes ordinary words and public websites. Only consider additional names
+    // in an account or integration context, and prefer the longest name at each location.
+    internal static string[] AppNames(string text, bool personalMail, bool drive, IEnumerable<AppInfo> catalog)
+    {
+        var found = new List<(int Start, int End, string Name)>();
+        void Add(string name, string pattern)
+        {
+            var match = Regex.Match(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (match.Success) found.Add((match.Index, match.Index + match.Length, name));
+        }
+        if (personalMail) Add(Regex.IsMatch(text, @"\boutlook\b", RegexOptions.IgnoreCase) ? "Outlook" : "Gmail", @"\b(?:my|our)\s+(?:e-?mails?|gmail|inbox|outlook|mail)\b");
+        if (drive) Add("Google Drive", @"\b(?:google\s+)?drive\b");
+        if (Regex.IsMatch(text, @"\b(count|find|list|search|show|check|open|read|send|update|add|look|access|connect|fetch|see|schedule|use|sync|pull|post|summari[sz]e|upload|copy|save|move|export|import|create|review)\b", RegexOptions.IgnoreCase))
+        {
+            Add("Gmail", @"(?<![\w@./])gmail(?!\w|\.\w)");
+            Add("Google Calendar", @"\b(?:google|my|our) calendar\b");
+            Add("Notion", @"(?<![\w@./])notion(?!\w|\.\w)");
+            Add("Slack", @"(?<![\w@./])slack(?!\w|\.\w)");
+            Add("Salesforce", @"(?<![\w@./])salesforce(?!\w|\.\w)");
+            foreach (var app in catalog)
+            {
+                var name = app.Name;
+                if (name.Length < 3 || name.Length > 80 || !text.Contains(name, StringComparison.OrdinalIgnoreCase)
+                    || app.Slug is "github" or "google" or "drive" or "agentmail" or "googledrive" or "gmail" or "notion" or "slack" or "salesforce") continue;
+                var literal = Regex.Escape(name);
+                Add(name, $@"(?<![\w@./]){literal}(?![\w.-])(?=\s+(?:account|workspace|inbox|tickets?|deals?|contacts?|records?|invoices?|messages?|orders?|database|boards?|issues?|channels?)\b)");
+                Add(name, $@"(?<=\b(?:my|our|via|using|connect to|connect|sync with|log into|sign into)\s){literal}(?!\w|\.\w)");
+            }
+        }
+        var end = -1;
+        var result = new List<string>();
+        foreach (var item in found.OrderBy(x => x.Start).ThenByDescending(x => x.End))
+        {
+            if (item.Start < end) continue;
+            end = item.End;
+            if (!result.Contains(item.Name, StringComparer.OrdinalIgnoreCase)) result.Add(item.Name);
+        }
+        return [.. result];
+    }
+
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
     {
         var text = prompt.Trim();
@@ -54,7 +96,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var brain = Has(@"\bbrain_search\b|\b(search|look up|find|check|query|do you have|in your|in my)\b.{0,70}\b(second brain|my wiki|my vault)\b");
         // "my drive" alone could mean a local disk. Require a cloud action or an explicit service.
         var drive = !explains && (Has(@"\b(?:sign|log)\s*in(?:to| to)?\s+(?:(?:my|our|the)\s+)?(?:google\s+)?drive\b")
-            || Has(@"\b(?:search|list|open|read|find|check|access|browse|show|view|see|upload|download|look)\b.{0,90}\b(?:google\s+drive|drive\.google\.com)\b")
+            || Has(@"\b(?:google\s+drive|drive\.google\.com)\b.{0,100}\b(?:count|connect|use|copy|move|save|search|list|open|read|find|check|access|browse|show|view|see|upload|download|look)\b")
+            || Has(@"\b(?:count|connect|use|copy|move|save|search|list|open|read|find|check|access|browse|show|view|see|upload|download|look)\b.{0,90}\b(?:google\s+drive|drive\.google\.com)\b")
             || Has(@"\b(?:my|our)\s+drive\b.{0,70}\b(?:uploaded|shared|shared with me)\b|\b(?:uploaded|shared)\b.{0,70}\b(?:my|our)\s+drive\b"));
         var connector = drive || Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => !(brain && c.Id == "brain") && text.Contains(c.Name, StringComparison.OrdinalIgnoreCase))
             || Has(@"\b(connect|link|hook up|sign in to|log ?in to)\b.{0,20}\b(my|an?|the|our)\b") || Connectors.ConnectedNames.Any(n => n.Length > 2 && Regex.IsMatch(text, @"\b" + Regex.Escape(n) + @"\b", RegexOptions.IgnoreCase));
@@ -94,13 +137,18 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var github = Has(@"\b(github|git (status|fetch|pull|push)|(?:sync|pull|push|fetch) (?:the |this |my )?(?:repo|repository|commits|changes))\b");
         // "my email", "my inbox": the person's own mailbox, which needs an app connector (AgentMail is the agent's own inbox).
         var personalMail = !routines && !Has(@"\bagentmail\b") && Has(@"\b(my|our)\s+(e-?mails?|gmail|inbox|outlook|mail)\b");
-        var service = !explains && !management && !routines &&
-            Has(@"\b(count|find|list|search|show|check|open|read|send|update|add|look|access|connect|fetch|see|schedule)\b")
-            ? Has(@"\bgmail\b") ? "Gmail" : Has(@"\b(?:google|my|our) calendar\b") ? "Google Calendar"
-            : Has(@"\bnotion\b") ? "Notion" : Has(@"\bslack\b") ? "Slack" : Has(@"\bsalesforce\b") ? "Salesforce" : null
-            : null;
-        if (personalMail || service is not null) connector = true;
-        var communications = !personalMail && !drive && !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
+        string[] apps = explains || management || routines || intents.Any(i => i.Name == "connector")
+            ? [] : AppNames(text, personalMail, drive, Connectors.Catalog);
+        // Reading Drive files alone needs no local project folder. Keep the local permission
+        // requirement when the same task also names a local source or destination.
+        if (drive && !edit && !Intents.NamesLocalPath(text))
+            files = false;
+        if (apps.Length > 0)
+        {
+            connector = true;
+            tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
+        }
+        var communications = apps.Length == 0 && !personalMail && !drive && !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
         // A category with a clear leader in the 2026-12 model study (ModelCatalog.Leaders). Coding, browsing and general chat have none.
         string? lead = reasoning ? "math"
             : !generate && Has(@"\b(design|redesign|restyle|mock ?up|wireframe)\b.{0,60}\b(page|screen|ui|ux|interface|layout|website|site|app|component|dashboard)\b|\b(landing page|user interface|ui/ux)\b") ? "design"
@@ -109,9 +157,9 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         return new(browser || target != ToolTarget.Embedded, images || desktop, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !explains, desktop,
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
-            personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : drive && connector && !management ? "Google Drive" : service, lead)
+            apps.FirstOrDefault(), lead)
             // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
-            { VideoGeneration = video, Seo = seo, Brain = brain && !routines,
+            { RequiredApps = apps, VideoGeneration = video, Seo = seo, Brain = brain && !routines,
               // Only starting or closing one app: no screen or mouse needed.
               AppOnly = Regex.IsMatch(prompt, @"^\s*(please |can you |could you )?(open|launch|start|close|quit) (the |up |my )?[\w+.-]+( [\w+.-]+){0,2}[.!?]*\s*$", RegexOptions.IgnoreCase) && !Regex.IsMatch(prompt, @"\b(and|then|in|on|my (screen|desktop|computer|pc))\b", RegexOptions.IgnoreCase),
               // AgentDeck's own settings, named or implied: "add nexusmods to the trusted list", "turn off Jarvis", "trust nexusmods for downloads".
@@ -154,8 +202,9 @@ internal static class CapabilityRouter
         if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Sign in to Codex to make images on your ChatGPT plan, or set up an image provider in Settings, Devices and sharing. A chat set to local models only needs a provider on this PC.");
         if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
         // Signed in to AgentDeck: the agent raises a Connect card (app_connect) instead of failing.
-        if (needs.App is { } app && !Connectors.Covers(app) && Cloud.Session is null && !Connectors.Personal)
-            throw new AppNotConnectedException(app);
+        if (needs.Connector && Cloud.Session is null && !Connectors.Personal)
+            foreach (var app in needs.RequiredApps)
+                if (!Connectors.Covers(app)) throw new AppNotConnectedException(app);
         if (needs.Connector && !access.Connectors) throw new InvalidOperationException("Connect the required app in Connectors before requesting actions in that app.");
     }
     /// <summary>Why this model cannot take this task, or null when it can. The single list of hard limits.</summary>

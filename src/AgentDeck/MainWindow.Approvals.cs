@@ -161,7 +161,7 @@ public partial class MainWindow
         void Answer(bool allow, string word)
         {
             if (!done.TrySetResult(allow)) return;
-            if (chat.Pending == card) chat.Pending = null;
+            chat.PendingCards.Remove(card);
             buttons.Children.Clear();
             buttons.Children.Add(new TextBlock { Text = word, Foreground = (Brush)FindResource(allow ? "Mint" : "Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 });
             card.BorderBrush = (Brush)FindResource("Line");
@@ -198,7 +198,7 @@ public partial class MainWindow
         if (note is not null) words.Children.Add(new TextBlock { Text = note, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
         words.Children.Add(buttons);
         card.Child = words;
-        chat.Pending = card;
+        chat.PendingCards.Add(card);
         session.Stop.Register(() => Dispatcher.BeginInvoke(() => Answer(false, "Stopped")));
         if (project?.Id == session.ProjectId)
         {

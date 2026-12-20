@@ -409,13 +409,16 @@ public partial class MainWindow
     }
 
     // A message that needs an app nothing covers: the Connect card goes in the chat, and the message sends once the app is connected.
-    private async Task ConnectThenResendAsync(string app, string text)
+    private async Task<bool> ConnectThenResendAsync(string app, string text)
     {
+        var owner = project?.Id;
+        var agent = ActiveAgent?.Id;
+        bool SameChat() => project?.Id == owner && ActiveAgent?.Id == agent;
         var result = await AppConnectToolAsync(new JsonObject { ["app"] = app, ["reason"] = "Needed for the message you just sent" }, CancellationToken.None);
-        if (result.StartsWith("Error: no Composio key", StringComparison.Ordinal)) { await OpenAppsAsync(app); return; }
-        if (result.StartsWith("Error", StringComparison.Ordinal)) { ComposerStatus.Text = result[7..]; return; }
-        if (!Connectors.Covers(app) && !result.Contains(" is connected", StringComparison.Ordinal) && !result.Contains("already connected", StringComparison.Ordinal)) return;
-        if (Prompt.Text.Trim() == text.Trim() && text.Trim().Length > 0 && activeRun is null && !preparing) await SubmitAsync();
+        if (!SameChat()) return false;
+        if (result.StartsWith("Error: no Composio key", StringComparison.Ordinal)) { await OpenAppsAsync(app); return false; }
+        if (result.StartsWith("Error", StringComparison.Ordinal)) { ComposerStatus.Text = result[7..]; return false; }
+        return Connectors.Covers(app) && Prompt.Text.Trim() == text.Trim() && text.Trim().Length > 0 && activeRun is null;
     }
 
     // Run before starting a provider. A new MCP session sees the newly authorized tools.
@@ -434,6 +437,7 @@ public partial class MainWindow
     // app_connect: the Connect card in chat. It waits for the person (10 minutes at most) and tells the agent what happened.
     private async Task<string> AppConnectToolAsync(JsonObject args, CancellationToken ct)
     {
+        var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
         var asked = args["app"]?.GetValue<string>()?.Trim() ?? "";
         if (asked.Length == 0) return "Error: say which app to connect.";
         if (!Connectors.Personal && !await EnsureSignedInAsync()) return "Error: no Composio key is saved yet. Ask the person to open Connect apps (the Apps button in the top bar) and paste their Composio key, then try again.";
@@ -469,9 +473,8 @@ public partial class MainWindow
             if (await ConnectAppAsync(app, this, ct)) { Settle(true, "✓ Connected"); return; }
             connect.IsEnabled = later.IsEnabled = true; connect.Content = "Connect";
         };
-        Conversation.Children.Add(card);
-        Motion.Enter(card);
-        ConversationScroll.ScrollToEnd();
+        ct.ThrowIfCancellationRequested();
+        var detach = AttachPendingCard(card, owner);
         try
         {
             using var stop = ct.Register(() => done.TrySetCanceled());
@@ -481,12 +484,14 @@ public partial class MainWindow
         }
         catch (OperationCanceledException) { Settle(false, "Stopped"); throw; }
         catch (TimeoutException) { Settle(false, "Timed out"); return $"The person did not connect {app.Name} yet. Tell them they can connect it any time from Connect apps."; }
+        finally { detach(); }
     }
 
     // browser_hand_off: the Computer card. Its preview follows the page; Take over gives the person the whole window.
     private async Task<string> HandOffBrowserAsync(JsonObject args, CancellationToken ct)
     {
         var reason = args["reason"]?.GetValue<string>() is { Length: > 0 } r ? TextSafety.Clean(r) : "Take a look in the browser, then hand it back when you're done.";
+        var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
         var web = await OpenBrowserForAgentAsync(show: true);
         var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var preview = new Image { Stretch = Stretch.UniformToFill, StretchDirection = StretchDirection.Both };
@@ -528,9 +533,8 @@ public partial class MainWindow
         void TakeOver() => TakeOverBrowser(() => Settle("done", "Handed back"));
         take.Click += (_, _) => TakeOver();
         frame.MouseLeftButtonUp += (_, _) => { if (!done.Task.IsCompleted) TakeOver(); };
-        Conversation.Children.Add(card);
-        Motion.Enter(card);
-        ConversationScroll.ScrollToEnd();
+        ct.ThrowIfCancellationRequested();
+        var detach = AttachPendingCard(card, owner);
         try { await Snap(); } catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or NotSupportedException) { }
         live.Start();
         try
@@ -541,7 +545,8 @@ public partial class MainWindow
                 : "The person skipped this step. Continue without it, or ask what they would like instead.";
         }
         catch (TimeoutException) { Settle("skip", "Timed out"); return "The person did not take this step yet. Tell them what is left and stop."; }
-        finally { live.Stop(); }
+        catch (OperationCanceledException) { Settle("skip", "Stopped"); throw; }
+        finally { live.Stop(); detach(); }
     }
 
     // Take over: the Browser tab fills the window, with "You're in control | I'm done" under it.

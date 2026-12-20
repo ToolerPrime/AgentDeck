@@ -43,6 +43,18 @@ internal static class ConnectorChecks
         {
             Connectors.Apply([new("composio", true, null, SignedIn: true, OAuthProviders: ["Codex"])]);
             Check(Connectors.CodexIds.Contains("composio") && !Connectors.ClaudeAllowed.Contains("composio"), "OAuth connector permissions follow the provider that actually signed in");
+            if (Cloud.Session is null)
+                Check(Connectors.Covers("Google Drive") && Connectors.AvailableTo("Codex", null, "Google Drive")
+                    && !Connectors.AvailableTo("Claude", null, "Google Drive") && !Connectors.Dedicated("Google Drive", null),
+                    "CLI-only Composio keeps the authenticated provider eligible without claiming a dedicated server");
+            Connectors.Apply([
+                new("one", true, null, "https://example.invalid/mcp", SignedIn: true, Name: "Team Google-Drive MCP", OAuthProviders: ["Codex"]),
+                new("two", true, null, "https://example.invalid/mcp?name=googledrive", Name: "Other"),
+                new("three", true, null, "https://example.invalid/google_calendar/mcp", Name: "Events")]);
+            Check(Connectors.AvailableTo("Codex", ["one"], "Google Drive") && !Connectors.AvailableTo("Claude", null, "Google Drive")
+                && !Connectors.AvailableTo("Codex", ["two"], "Google Drive") && !Connectors.Dedicated("Google Drive", null, "Claude")
+                && Connectors.Dedicated("Google Calendar", ["three"], "Claude") && Connectors.AvailableTo("Claude", ["two"]),
+                "Named apps require matching MCP access for the selected provider and agent, even with unrelated servers enabled");
             Connectors.Apply([new("composio", true, null, SignedIn: true)]);
             Check(Connectors.CodexServers.Contains("composio") && Connectors.ClaudeServers.Contains("composio"), "Existing OAuth connection records remain compatible");
             Connectors.Apply([new("custom", true, null, "https://example.invalid/mcp", new() { ["Authorization"] = Connectors.Protect("Bearer fixture") }, Name: "Custom")]);

@@ -26,35 +26,53 @@ public partial class MainWindow
         Notify(NotifyEvent.Calling, "Codex requests approval for " + tool);
         return ReviewToolAction("Codex tool request", "Codex requests approval to run " + tool + ". Review this action before allowing it once.", details, ct);
     }
+    internal static bool NeedsDecisionText(JsonElement question) => !question.True("isSecret") &&
+        (question.True("isOther") || !question.Get("options").Items().Any(o => !string.IsNullOrWhiteSpace(o.Str("label"))));
+
     private JsonElement CodexUserInput(WorkspaceSession owner, JsonElement request, CancellationToken ct)
     {
         var answers = new Dictionary<string, object>();
         if (owner is not { Active: true } session || ct.IsCancellationRequested) return JsonSerializer.SerializeToElement(new { answers });
-        foreach (var question in request.Get("questions").Items().Take(3))
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, session.Stop);
+        var origin = string.Join(" / ", new[] { projects.FirstOrDefault(p => p.Id == session.ProjectId)?.Name,
+            agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)?.Name }.Where(n => !string.IsNullOrWhiteSpace(n)));
+        foreach (var question in request.Get("questions").Items())
         {
-            if (ct.IsCancellationRequested || question.True("isSecret") || question.Str("id") is not { } id) break;
+            if (!session.Active || stop.IsCancellationRequested) { answers.Clear(); break; }
+            if (question.True("isSecret") || question.Str("id") is not { Length: > 0 } id) continue;
             var selected = "";
             var body = new StackPanel { Margin = new Thickness(22) };
+            if (origin.Length > 0) body.Children.Add(new TextBlock { Text = origin, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
             var goal = TextSafety.Clean(session.Goal);
             body.Children.Add(new TextBlock { Text = "Current task: " + goal[..Math.Min(500, goal.Length)], TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 0, 0, 12) });
             body.Children.Add(new TextBlock { Text = TextSafety.Clean(question.Str("question") ?? "Codex needs your decision."), TextWrapping = TextWrapping.Wrap, MaxHeight = 240, FontSize = 15 });
             var dialog = new Window { Owner = LiveOwner(this), Title = "AgentDeck · Codex decision", Width = 500, MaxHeight = 700, SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = (Brush)FindResource("Panel"), Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
-            foreach (var option in question.Get("options").Items().Take(5))
+            foreach (var option in question.Get("options").Items())
             {
                 var label = option.Str("label") ?? "";
-                if (label.Length == 0) continue;
+                if (string.IsNullOrWhiteSpace(label)) continue;
                 var button = new Button { Content = new TextBlock { Text = TextSafety.Clean(label + "\n" + option.Str("description")), TextWrapping = TextWrapping.Wrap }, Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 10, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Left };
                 button.Click += (_, _) => { selected = label; dialog.Close(); };
                 body.Children.Add(button);
             }
+            if (NeedsDecisionText(question))
+            {
+                var own = new TextBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap };
+                System.Windows.Automation.AutomationProperties.SetName(own, "Your own answer");
+                var send = new Button { Content = "Send answer", IsEnabled = false, IsDefault = true, Margin = new Thickness(0, 8, 0, 0) };
+                own.TextChanged += (_, _) => send.IsEnabled = !string.IsNullOrWhiteSpace(own.Text);
+                send.Click += (_, _) => { selected = own.Text.Trim(); dialog.Close(); };
+                body.Children.Add(own);
+                body.Children.Add(send);
+            }
             var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 12, 0, 0), IsCancel = true };
             cancel.Click += (_, _) => dialog.Close(); body.Children.Add(cancel);
-            using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
+            using var cancelled = stop.Token.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
             Notify(NotifyEvent.Calling, "Codex needs your decision");
             dialog.ShowDialog();
-            answers[id] = new { answers = selected.Length == 0 ? Array.Empty<string>() : new[] { selected } };
-            if (selected.Length == 0) break;
+            if (!session.Active || stop.IsCancellationRequested || selected.Length == 0) { answers.Clear(); break; }
+            answers[id] = new { answers = new[] { selected } };
         }
         return JsonSerializer.SerializeToElement(new { answers });
     }

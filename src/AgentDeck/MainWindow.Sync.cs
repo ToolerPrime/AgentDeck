@@ -123,13 +123,14 @@ public partial class MainWindow
     private void RenderAll()
     {
         Conversation.Children.Clear();
+        lastQuestion = null;
         liveRow = null;
         WelcomePanel.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var entry in entries) RenderEntry(entry);
         if (project is { } p && live.TryGetValue(p.Id, out var chat))
         {
             if (chat.Row is { } row) Conversation.Children.Add(liveRow = row);
-            if (chat.Pending is { } card) { Conversation.Children.Add(card); WelcomePanel.Visibility = Visibility.Collapsed; }
+            foreach (var card in chat.PendingCards) { Conversation.Children.Add(card); WelcomePanel.Visibility = Visibility.Collapsed; }
         }
         ConversationScroll.ScrollToEnd();
     }

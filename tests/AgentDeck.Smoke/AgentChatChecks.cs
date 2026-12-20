@@ -48,6 +48,20 @@ internal static class AgentChatChecks
                 if (calls != 1 || session.SuccessfulCalls != 0 || session.SuccessfulActions != 0) throw new Exception("Duplicate or false success");
             }
             Console.WriteLine("PASS connection wait, resume, active account, decline, cancellation and verification");
+            if (!TaskNeeds.Analyze("Check Gmail, Google Drive and Slack, then Gmail again", null, false)
+                    .RequiredApps.SequenceEqual(["Gmail", "Google Drive", "Slack"]) ||
+                !TaskNeeds.AppNames("Check my HubSpot deals", false, false, [new AppInfo("hubspot", "HubSpot", "", "", "", [])]).SequenceEqual(["HubSpot"]))
+                throw new Exception("Missing or repeated connector");
+            Console.WriteLine("PASS multi-app and catalog lookup");
+            foreach (var request in new[] { "Find my VSL videos using the Google Drive MCP", "Connect my Google Drive MCP, then check Gmail",
+                "In Google Drive, find the videos and check Gmail", "Find my files in Google Drive" })
+            {
+                var task = TaskNeeds.Analyze(request, null, false);
+                if (task.App != "Google Drive" || !task.Connector || task.Files || task.Terminal || task.SkillInstall ||
+                    request.Contains("Gmail") && !task.RequiredApps.Contains("Gmail")) throw new Exception("Unexpected tools: " + request + " " + task.Describe());
+            }
+            Console.WriteLine("PASS explicit MCP, Drive-first and cloud file prompts");
+            ConnectorChecks.Run();
             var events = new List<RunEvent>();
             var previous = Coordinator.Transport;
             try
@@ -94,6 +108,25 @@ internal static class AgentChatChecks
             Click("Victoria");
             if (Current().Id != second || Chat()[0].Text != "how are you girl" || input.Text != "") throw new Exception("Sidebar did not restore Victoria");
             Console.WriteLine("PASS sidebar, composer, history and draft isolation");
+            using (var source = new CancellationTokenSource())
+            {
+                var view = (StackPanel)w.FindName("Conversation");
+                w.Invoke("BeginRun", Current(), Chat(), source, false);
+                var connection = new Border();
+                var approval = new Border();
+                var release = w.AttachPendingCard(connection, second);
+                Click("Searchlight");
+                var finish = w.AttachPendingCard(approval, second);
+                if (Current().Id != first || view.Children.Contains(connection) || view.Children.Contains(approval)) throw new Exception("Cross-chat approval");
+                Click("Victoria");
+                if (!view.Children.Contains(connection) || !view.Children.Contains(approval)) throw new Exception("Lost pending card");
+                release();
+                w.Invoke("RenderAll");
+                if (view.Children.Contains(connection) || !view.Children.Contains(approval)) throw new Exception("Wrong card released");
+                finish();
+                w.Invoke("EndRun", second);
+                Console.WriteLine("PASS concurrent cards survive agent switches in their own chat");
+            }
             var files = new List<string>();
             foreach (var name in new[] { "sound-design", "copy-editing", "video-production" })
             {
