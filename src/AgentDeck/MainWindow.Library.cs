@@ -18,7 +18,7 @@ public partial class MainWindow
             var folder = settings.LibraryPath is { Length: > 0 } custom && Directory.Exists(custom) ? custom : Path.Combine(data, "library");
             Directory.CreateDirectory(folder);
             var main = Path.Combine(folder, "MAIN.md");
-            if (!File.Exists(main))
+            if (!File.Exists(main) && !Directory.Exists(Path.Combine(folder, ".obsidian")))
                 File.WriteAllText(main, "# Main context\n\nShared with every agent in every project. Keep it short: who you are, how you like work done, standing rules.\n");
             return folder;
         }
@@ -28,7 +28,8 @@ public partial class MainWindow
 
     internal string MainContext()
     {
-        var text = File.ReadAllText(Path.Combine(Library, "MAIN.md")).Trim();
+        var main = Path.Combine(Library, "MAIN.md");
+        var text = File.Exists(main) ? File.ReadAllText(main).Trim() : "";
         var context = text.Length == 0 ? "" : "Shared library, MAIN.md (applies to every project):\n" + Cap(text, 4000) + "\n";
         var guide = Path.Combine(Library, "FIELD_GUIDE.md");
         if (File.Exists(guide) && File.ReadAllLines(guide).Skip(1).Where(l => l.Trim().Length > 0).TakeLast(GuideLines).ToArray() is { Length: > 0 } lessons)
@@ -36,7 +37,7 @@ public partial class MainWindow
         if (Root is { } root && File.Exists(Path.Combine(root, "DECISIONS.md")))
             context += "Project DECISIONS.md (owned by the planner; follow it, do not rewrite it):\n" + Cap(File.ReadAllText(Path.Combine(root, "DECISIONS.md")).Trim(), 4000) + "\n";
         if (Directory.Exists(Path.Combine(Library, "wiki")))
-            context += $"Second brain (the user's Obsidian vault): {Library}. Read wiki/personal/profile.md and wiki/index.md first, and follow the vault's CLAUDE.md if it has one. Search its wiki/ for background before asking; save notes worth keeping there as markdown, one idea per note.\n";
+            context += $"Second brain (the user's Obsidian vault): {Library}. Follow the vault's CLAUDE.md. For relevant background, search wiki/ and projects/ with brain (qmd) when available, then open only the best matching sections. Otherwise use targeted file search within allowed folders. Never load the full wiki/index.md. Local notes and search require no Obsidian API key. Save durable notes only as permitted.\n";
         return context + "To record a lasting lesson for all agents, add a ```field-guide block (one short line per lesson). " +
             "When you plan and make a design decision for this project, add a ```decision block; AgentDeck appends it to DECISIONS.md. " +
             "To leave a fact later agents in this project should know, add a ```finding block; for an unresolved problem, an ```issue block.\n";

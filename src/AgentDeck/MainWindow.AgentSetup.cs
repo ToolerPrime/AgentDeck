@@ -43,7 +43,7 @@ public partial class MainWindow
                 (string.IsNullOrWhiteSpace(agent.Starter) ? "\n\nWhat should I work on first?" : "\n\nSuggested first task: " + agent.Starter), []));
     }
     private string AgentConnectionStatus(AgentProfile agent) => string.Join("\n", (agent.Connections ?? AgentKit.Connections).Select(id =>
-        (Connectors.All.FirstOrDefault(c => c.Id == id)?.Name ?? id) + ": " + (id is "agentmail" or "agentphone" ? CommunicationStatus(id == "agentmail" ? "email" : "phone", agent) : id == Connectors.PhoneHarness ? Connectors.OnPath(id) ? "Installed" : "Needs installation" : Connectors.Active.Any(c => c.Id == id) ? "Enabled; task adapter must have access" : "Needs sign-in or an API key")));
+        (Connectors.All.FirstOrDefault(c => c.Id == id)?.Name ?? id) + ": " + (id is "agentmail" or "agentphone" ? CommunicationStatus(id == "agentmail" ? "email" : "phone", agent) : id == Connectors.PhoneHarness ? Connectors.OnPath(id) ? "Installed" : "Needs installation" : Connectors.Active.Any(c => c.Id == id) ? "Enabled; task adapter must have access" : id == "obsidian" ? "Optional plugin off. Local notes need no key." : id == "brain" ? "Check Settings > Second brain. No key required." : "Needs sign-in or an API key")));
 
     private bool HandleAgentSetup(string prompt)
     {

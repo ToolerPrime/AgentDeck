@@ -40,7 +40,7 @@ If a note fits none of these, put it in `/wiki/learning` and add `needs-category
 2. **Translate.** When I ask ("process my raw folder"), follow `prompts/translate.md`: write or update notes in the right `/wiki` category, then move the original to `/archive` keeping its subfolder (on name collision, append `-2`, `-3`).
 3. Update `wiki/index.md` and append to `wiki/_log.md`.
 
-**Reading rule (this saves tokens):** read `wiki/index.md` first and open only the notes you need. For anything the index doesn't answer, use the `brain` MCP tools (qmd search, local, no key) and open only the top hits. Never bulk-read the vault. Never read `/raw` or `/archive` unless asked.
+**Reading rule (this saves tokens):** search wiki and projects first with the `brain` MCP tools (qmd, local, no key). Open only the relevant sections of the best matches. If search is unavailable, look for the topic within the index without loading the whole file. Never bulk-read the vault. Never read `/raw` or `/archive` unless asked.
 
 `prompts/translate.md` is the source of truth for processing. If it and this file disagree, `translate.md` wins on processing; this file wins on structure and rules.
 
