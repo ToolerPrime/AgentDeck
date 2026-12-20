@@ -180,6 +180,15 @@ internal static class LocalInference
     private static readonly SemaphoreSlim StartGate = new(1, 1);
     private static ManagedServer? current;
 
+    internal static int ToolWindow(LocalModel model)
+    {
+        if (model.Source == "local" && model.ViaOllama) return OllamaClient.PlannedContext(model);
+        if (model.GgufPath is { } path && current is { } running &&
+            running.Key.Model == Path.GetFullPath(path).ToUpperInvariant() && running.Alive)
+            return running.Key.Context;
+        return Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
+    }
+
     /// <summary>The warm server for this model, started (or restarted when the model or settings changed) if needed. Dispose the result when the request ends.</summary>
     internal static async Task<ManagedServer> EnsureServerAsync(string path, CancellationToken ct)
     {

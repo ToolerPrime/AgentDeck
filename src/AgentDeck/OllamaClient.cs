@@ -14,6 +14,7 @@ internal sealed record LocalModel(string Name, string[] Capabilities, string? Fa
     public string? GgufPath { get; init; }
     /// <summary>Ollama's content digest for this tag; a new digest means a different build of the model.</summary>
     public string? Digest { get; init; }
+    internal int ResidentContext { get; init; }
     internal long ResidentVram { get; init; }
     internal long SampledAt { get; init; }
     /// <summary>Set for a model served by an OpenAI-compatible server on this PC (LocalServers).</summary>
@@ -214,8 +215,9 @@ internal static class OllamaClient
             await StartIfInstalledAsync(ct);
             list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct);
         }
-        var loaded = new Dictionary<string, long>();
-        try { foreach (var item in (await Http.GetFromJsonAsync<JsonElement>("api/ps", ct)).Get("models").Items()) if (item.Str("name") is { } n) loaded[n] = item.Get("size_vram") is { ValueKind: JsonValueKind.Number } size && size.TryGetInt64(out var used) ? used : 0; }
+        var loaded = new Dictionary<string, (long Bytes, int Context)>();
+        try { foreach (var item in (await Http.GetFromJsonAsync<JsonElement>("api/ps", ct)).Get("models").Items()) if (item.Str("name") is { } n) loaded[n] =
+            (item.Get("size_vram") is { ValueKind: JsonValueKind.Number } size && size.TryGetInt64(out var used) ? used : 0, item.Int("context_length") ?? 0); }
         catch (HttpRequestException) { }
         var result = new List<LocalModel>();
         foreach (var model in list.Get("models").Items())
@@ -234,7 +236,7 @@ internal static class OllamaClient
             var context = info.ValueKind == JsonValueKind.Object ? info.EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.TryGetInt32(out var size) ? size : 0).DefaultIfEmpty(0).Max() : 0;
             var number = System.Text.RegularExpressions.Regex.Match(metadata.Get("details").Str("parameter_size") ?? "", @"([\d.]+)\s*([BM])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             var parameters = number.Success && double.TryParse(number.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var count) ? count / (number.Groups[2].Value.Equals("M", StringComparison.OrdinalIgnoreCase) ? 1000 : 1) : 0;
-            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.ContainsKey(name)) { Digest = model.Str("digest"), ResidentVram = loaded.GetValueOrDefault(name), SampledAt = Environment.TickCount64 });
+            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.ContainsKey(name)) { Digest = model.Str("digest"), ResidentVram = loaded.GetValueOrDefault(name).Bytes, ResidentContext = loaded.GetValueOrDefault(name).Context, SampledAt = Environment.TickCount64 });
         }
         return result.ToArray();
     }
@@ -279,10 +281,14 @@ internal static class OllamaClient
         using var remote = ComputeDevices.Client(model);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
         if (remote is null && !model.Loaded) Owned.TryAdd(model.Name, 0); // already resident when last listed: another app loaded it, so it is not ours to unload
+        var estimated = EstimateTokens(content, tools);
+        var window = PlannedContext(model, estimated);
+        if (model.Source == "local" && estimated > window - 1024)
+            throw new InvalidOperationException("This tool call exceeds the local context budget. Shorten the input or use a larger-context model.");
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
-            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = PlannedContext(model, EstimateTokens(content, tools)), num_predict = 4096 }
+            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096 }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException("Ollama: " + TextSafety.Clean(MainWindow.Cap(await response.Content.ReadAsStringAsync(ct), 400)), null, response.StatusCode);
@@ -300,6 +306,15 @@ internal static class OllamaClient
     private static readonly object contextLock = new();
     private static (string Id, string? Digest, long Bytes, int Tokens, long At, int Ceiling, int Window) warm;
 
+    internal static double FreeVram()
+    {
+        try { return HardwareSampler.Vram().Free; }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { return -1; }
+    }
+
+    internal static int NextWindow(int tokens, int current, int ceiling) =>
+        current > 0 && tokens <= current - 1024 ? current : Math.Min(ceiling, ContextSize(tokens, ceiling));
+
     internal static int PlannedContext(LocalModel model, int tokens = 0)
     {
         if (model.Source != "local") return Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
@@ -309,13 +324,12 @@ internal static class OllamaClient
             if (warm.Id != model.Id || warm.Digest != model.Digest || warm.Bytes != model.Bytes ||
                 warm.Tokens != model.ContextTokens || now - warm.At >= 120000)
             {
-                double free = -1;
-                try { free = HardwareSampler.Vram().Free; }
-                catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { }
-                warm = (model.Id, model.Digest, model.Bytes, model.ContextTokens, now, ContextCeiling(model, free), 0);
+                var ceiling = ContextCeiling(model, FreeVram());
+                var existing = model.Loaded && now - model.SampledAt < 10000 && model.ResidentContext > 0 && model.ResidentContext <= ceiling ? model.ResidentContext : 0;
+                warm = (model.Id, model.Digest, model.Bytes, model.ContextTokens, now, ceiling, existing);
             }
             warm.At = now;
-            return warm.Window = Math.Max(warm.Window, Math.Min(warm.Ceiling, ContextSize(tokens, warm.Ceiling)));
+            return warm.Window = NextWindow(tokens, warm.Window, warm.Ceiling);
         }
     }
 

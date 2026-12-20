@@ -43,12 +43,12 @@ public partial class MainWindow
         var serversNote = Note("Empty means off. Ollama and AgentDeck's own GGUF runtime are unaffected.");
         detect.Click += async (_, _) =>
         {
-            detect.IsEnabled = false; serversNote.Text = "Looking for LM Studio, Lemonade, llama.cpp and Magnitude servers…";
+            detect.IsEnabled = false; serversNote.Text = "Looking for LM Studio, TensorFold, Lemonade, llama.cpp and Magnitude servers…";
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             var found = await LocalServers.DetectAsync(timeout.Token);
             var listed = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             servers.Text = string.Join(Environment.NewLine, listed.Concat(found).Distinct(StringComparer.OrdinalIgnoreCase));
-            serversNote.Text = found.Length == 0 ? "No server answered. Start one in LM Studio, Lemonade or llama-server, then try again." : $"Found {found.Length}. Save to use their models.";
+            serversNote.Text = found.Length == 0 ? "No server answered. Start LM Studio, TensorFold, Lemonade or llama-server, then try again." : $"Found {found.Length}. Save to use their models.";
             detect.IsEnabled = true;
         };
 
@@ -539,7 +539,7 @@ public partial class MainWindow
         Section(Page("Local models", "\uE7F8", () => model.SelectedItem is "Automatic" or null ? "Automatic model pick" : $"{model.SelectedItem}"), "Local and connected models",
             new TextBlock { Text = "Default local model" }, model, findModels, llm[3], llm[4], probe, localFirst,
             Fold("Ollama", "Free local models, served on this PC", OllamaCheck(), OllamaGet()),
-            Fold("Local servers", "LM Studio, Lemonade, llama.cpp or Magnitude on this PC", LocalServersCheck(), servers, detect, serversNote));
+            Fold("Local servers", "LM Studio, TensorFold, Lemonade, llama.cpp or Magnitude on this PC", LocalServersCheck(), servers, detect, serversNote));
         BuildUltronPage(Page("Ultron", "\uE945", UltronSummary));
         // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
         BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));

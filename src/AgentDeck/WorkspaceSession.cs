@@ -303,10 +303,13 @@ internal static class LocalWorkspace
         for (var step = 0; step < MaxSteps; step++)
         {
             ct.ThrowIfCancellationRequested();
-            // The same stable window the model is actually loaded at (OllamaClient pins num_ctx to free VRAM); old results are trimmed to fit it.
-            var capacity = model.Source == "local" ? OllamaClient.PlannedContext(model, OllamaClient.EstimateTokens(messages, tools)) : Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
+            // Trim old results before asking for a larger window. Never apply this PC's Ollama budget to other servers.
+            var capacity = LocalInference.ToolWindow(model);
             TrimOldResults(toolMsgs, messages, tools, capacity);
-            if (messages.Count > 60 || OllamaClient.EstimateTokens(messages, tools) > capacity - 1024)
+            var estimated = OllamaClient.EstimateTokens(messages, tools);
+            if (model.Source == "local" && model.ViaOllama && estimated > capacity - 1024)
+                capacity = OllamaClient.PlannedContext(model, estimated);
+            if (messages.Count > 60 || estimated > capacity - 1024)
                 throw new InvalidOperationException("This task reached the selected model's context budget. Review its tool progress and continue with a larger-context model.");
             JsonElement message; int? usedInput, usedOutput;
             try { (message, usedInput, usedOutput) = await chat(model, messages, tools, ct); }

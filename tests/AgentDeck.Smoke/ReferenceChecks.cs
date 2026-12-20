@@ -26,6 +26,31 @@ internal static class ReferenceChecks
         var needs = TaskNeeds.Analyze("break down this reference", null, false);
         using var empty = new WorkspaceSession { Needs = needs, Invoke = (_,_,_) => throw new Exception() };
         Check(!empty.Allowed.Contains("video_analyze"), "No unbound access");
+        if (Environment.GetEnvironmentVariable("AD_STUDIO_SMOKE") == "1")
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            var ct = limit.Token;
+            const string url = "http://127.0.0.1:1234/v1/";
+            var models = await LocalServers.DiscoverAsync([url], ct);
+            if (models.Any(m => m.Loaded)) throw new Exception("Studio busy");
+            var small = models.Single(m => m.Server!.Model == "nanbeige4.3-3b" && m.Bytes is > 0 and < 3000000000);
+            using var http = new System.Net.Http.HttpClient();
+            async Task<(string? Id, int? Window)> Status()
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync(url + "../api/v1/models", ct));
+                var item = doc.RootElement.Get("models").Items().Single(m => m.Str("key") == small.Server!.Model).Get("loaded_instances").Items().Single();
+                return (item.Str("id"), item.Get("config").Int("context_length"));
+            }
+            try
+            {
+                await LocalServers.RunAsync(small, "Reply only with 42.", [], _ => { }, ct, null);
+                var first = await Status();
+                Check(first.Id?.StartsWith("agentdeck-") == true && first.Window == 8192, $"Live Studio instance at {first.Window}");
+                await LocalServers.RunAsync(small, "Reply only with 43.", [], _ => { }, ct, null);
+                Check(await Status() == first, "Studio reused the same instance");
+            }
+            finally { await LocalServers.UnloadAsync(); }
+        }
         if (Environment.GetEnvironmentVariable("AD_NEMOTRON_SMOKE") == "1")
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));

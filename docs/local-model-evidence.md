@@ -85,3 +85,15 @@ A short Ollama probe asked nemotron-3-nano:4b to select a synthetic lookup funct
 Single observations with a repeated prompt. Reported VRAM refers to model allocation, excluding other processes. Use the same warm context for chat and tools, grow on demand within the estimated GPU budget and reassess after idle expiry. The estimate cannot guarantee residency. Ollama's [memory settings](https://docs.ollama.com/faq) also affect the result.
 
 [TensorFold supports Windows](https://github.com/ashhart/TensorFold/blob/main/docs/WINDOWS.md). Check the [supported checkpoints](https://github.com/ashhart/TensorFold/blob/main/docs/supported-models.md) before testing another backend. A nominal 27 billion weights at four bits takes about 12.57 GiB before cache, runtime buffers or a draft model. Test that configuration on a larger GPU. Compare the latency of one request separately from [aggregate throughput across streams](https://ai.satyajit.si/articles/qwen3-8-27b-throughput-week).
+
+## Automatic local context sizing
+
+AgentDeck budgets local context by runtime for both sessions and named agents.
+
+- Ollama starts with a small window, reuses a recent compatible resident context and grows when the request would leave less than 1,024 tokens for a reply. Tool runs trim older results first. The conservative GPU estimate caps new windows at 32K. CPU fallback, loaded weights, image size and tokenization can still affect latency.
+- LM Studio with the lms CLI and /api/v1/models reuses a compatible instance or starts a uniquely named instance with a 120-second idle expiry. Unload targets that identifier only. AgentDeck will not resize a user-managed instance. Older servers without load controls use their own settings.
+- Managed llama.cpp uses its running server context for tool budgeting. External servers use their own reported limits. Hermes keeps its required context check.
+
+## Optional TensorFold endpoint
+
+Start a compatible [TensorFold server](https://github.com/ashhart/TensorFold/blob/main/docs/quickstart.md) on loopback. Under Settings, Local servers, choose Detect and save. The default is http://127.0.0.1:8080/v1/. If llama.cpp already occupies that port, use a separate port and enter the URL manually. AgentDeck recognizes the [native capability metadata](https://github.com/ashhart/TensorFold/blob/main/docs/api.md) and sends chat requests through the existing OpenAI-compatible client. This does not install a runtime, convert Ollama weights or allocate a rental. Test tool calls for the selected checkpoint before relying on them.
