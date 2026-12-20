@@ -13,14 +13,9 @@ public partial class MainWindow
     private HermesOptions HermesFor(string? xaiModel) => xaiModel is null ? HermesSettings
         : HermesSettings with { On = true, Model = xaiModel, BaseUrl = Thinker.XaiUrl, Secret = store.Load<string?>("xai-key", null) };
     private string HermesProfile(string? agentId, string chatId) => Path.Combine(data, "hermes-profiles", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(agentId ?? "chat:" + chatId)))[..24]);
-    private Button? hermesRow;
     private string HermesSummary() { var saved = HermesSettings; return !HermesClient.Installed(saved) ? "Not set up" : saved.On ? "On · " + saved.Model : "Off"; }
     /// <summary>Hermes is part of AgentDeck, so it lives in Settings; every older entry point lands on that page.</summary>
-    private void ShowHermes(object sender, RoutedEventArgs e)
-    {
-        EditSettings(false);
-        hermesRow?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    }
+    private void ShowHermes(object sender, RoutedEventArgs e) => EditSettings("Hermes");
 
     private async Task CheckHermesAsync(HermesOptions options, CancellationToken ct)
     {
@@ -67,6 +62,11 @@ public partial class MainWindow
             : o.On ? $"Hermes is on and uses {o.Model}. Pick Hermes as an agent's thinker, or let Smart routing use it."
             : "Hermes is installed but turned off.";
         var status = Note(Ready(saved));
+        string? failed = null; // the last setup error, shown on the pill until the next try
+        ConnStatus State() => failed is { } why ? new(ConnState.Failed, why) : !HermesClient.Installed(saved) ? new(ConnState.NotConnected, "Not set up")
+            : saved.On ? new(ConnState.Connected, "On") : new(ConnState.NotConnected, "Off");
+        var pill = StatusPill.Make(State(), "Hermes");
+        pill.Margin = new Thickness(0, 0, 0, 6);
         var names = roster.Models.Where(m => m.Source == "local" && m.Completion).Select(m => m.Name).ToArray();
         var local = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = names, SelectedItem = names.Contains(saved.Model) ? saved.Model : null, Margin = new Thickness(0, 4, 0, 10) };
         System.Windows.Automation.AutomationProperties.SetName(local, "Model Hermes uses");
@@ -76,6 +76,7 @@ public partial class MainWindow
         cancel.Click += (_, _) => pending?.Cancel();
         void Refresh()
         {
+            StatusPill.Set(pill, State(), "Hermes");
             setup.Content = !HermesClient.Installed(saved) ? "Set up Hermes" : saved.On ? "Check Hermes" : "Turn Hermes on";
             off.Visibility = saved.On ? Visibility.Visible : Visibility.Collapsed;
             source.Text = saved.Source; python.Text = saved.Python; endpoint.Text = saved.BaseUrl; customModel.Text = saved.Model;
@@ -84,15 +85,16 @@ public partial class MainWindow
         {
             if (pending is not null) return; setup.IsEnabled = local.IsEnabled = false; cancel.Visibility = Visibility.Visible;
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(20)); pending = deadline;
+            failed = null; StatusPill.Set(pill, ConnState.Checking, StatusPill.Checking, "Hermes");
             try { saved = await SetUpHermesAsync(text => status.Text = text, model, deadline.Token); status.Text = Ready(saved); if (names.Contains(saved.Model)) local.SelectedItem = saved.Model; }
-            catch (Exception ex) { saved = HermesSettings; status.Text = ex is OperationCanceledException ? "Cancelled. Nothing was changed." : ShortError(ex); }
+            catch (Exception ex) { saved = HermesSettings; status.Text = ex is OperationCanceledException ? "Cancelled. Nothing was changed." : ShortError(ex); if (ex is not OperationCanceledException) failed = ShortError(ex); }
             finally { pending = null; setup.IsEnabled = local.IsEnabled = true; cancel.Visibility = Visibility.Collapsed; Refresh(); }
         }
         setup.Click += async (_, _) => await Run(local.SelectedItem as string);
         local.SelectionChanged += async (_, _) => { if (pending is null && local.SelectedItem is string name && name != saved.Model && HermesClient.Installed(saved)) await Run(name); };
         off.Click += (_, _) => { saved = saved with { On = false }; store.Save("hermes-runtime", saved); status.Text = Ready(saved); Refresh(); };
         body.Children.Add(status);
-        Section(body, "Hermes", setup, cancel, off, Note("Model Hermes uses"), local, Note("Hermes needs a model with 64K context. AgentDeck prepares that from the model you pick and leaves the original untouched."));
+        Section(body, "Hermes", pill, setup, cancel, off, Note("Model Hermes uses"), local, Note("Hermes needs a model with 64K context. AgentDeck prepares that from the model you pick and leaves the original untouched."));
         var choose = new Button { Content = "Use existing Hermes checkout…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 8) };
         choose.Click += (_, _) => { var dialog = new OpenFolderDialog { Title = "Choose the Hermes source folder containing run_agent.py" }; if (dialog.ShowDialog(this) == true) { source.Text = dialog.FolderName; var candidate = Path.Combine(dialog.FolderName, ".venv", "Scripts", "python.exe"); if (File.Exists(candidate)) python.Text = candidate; } };
         var browsePython = new Button { Content = "Choose Python interpreter…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 8) };

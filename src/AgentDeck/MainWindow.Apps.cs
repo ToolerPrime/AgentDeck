@@ -37,7 +37,7 @@ public partial class MainWindow
     {
         connectors = connectors.Where(c => c.Id != "composio").Append(new ConnectorState("composio", true, Connectors.Protect(key))).ToList();
         store.Save("connectors", connectors);
-        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        Connectors.Apply(Connectors.ForAgents(connectors));
         RefreshOverview();
     }
 
@@ -49,7 +49,7 @@ public partial class MainWindow
         var (url, key) = await Connectors.AppsEnableAsync(timeout.Token);
         connectors = connectors.Append(new ConnectorState(Connectors.AppsId, true, null, url, new() { ["x-agentdeck-key"] = Connectors.Protect(key) }, false, "Connected apps")).ToList();
         store.Save("connectors", connectors);
-        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        Connectors.Apply(Connectors.ForAgents(connectors));
         RefreshOverview();
     }
 
@@ -170,7 +170,11 @@ public partial class MainWindow
         var count = new TextBlock { Foreground = Res("Muted"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
         var faces = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { count, faces, close } };
+        // Whether Composio itself answers, so a network or key problem never reads as "None connected".
+        var appsPill = StatusPill.Make(ConnState.Checking, StatusPill.Checking, "Composio");
+        appsPill.Margin = new Thickness(0, 0, 10, 0);
+        var appsState = new ConnStatus(ConnState.Connected, "Connected");
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { appsPill, count, faces, close } };
         DockPanel.SetDock(right, Dock.Right); head.Children.Add(right);
         head.Children.Add(new TextBlock { Text = "Connect apps", FontSize = 24, FontWeight = FontWeights.SemiBold });
         DockPanel.SetDock(head, Dock.Top); root.Children.Add(head);
@@ -212,6 +216,7 @@ public partial class MainWindow
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException)
         {
             Message("Apps could not load: " + ShortError(ex));
+            StatusPill.Set(appsPill, ConnState.Failed, ex is HttpRequestException or OperationCanceledException ? "Could not reach Composio" : "Apps did not load", "Composio");
             return;
         }
         // Ready when the person's own Composio key works, or else AgentDeck's backend (house key) answers.
@@ -221,7 +226,7 @@ public partial class MainWindow
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-            if (!Connectors.Personal && !await EnsureSignedInAsync()) ready = false;
+            if (!Connectors.Personal && !await EnsureSignedInAsync()) { ready = false; appsState = new(ConnState.NotConnected, "Not connected"); }
             else
             {
                 await Connectors.RefreshConnectedAsync(timeout.Token);
@@ -232,7 +237,10 @@ public partial class MainWindow
         {
             Log("Connect apps: " + ShortError(ex));
             ready = Connectors.Personal && !ex.Message.StartsWith("Composio did not accept", StringComparison.Ordinal);
+            appsState = ex.Message.StartsWith("Composio did not accept", StringComparison.Ordinal) ? new(ConnState.Failed, "Key not accepted")
+                : ex is HttpRequestException or OperationCanceledException ? new(ConnState.Failed, "Could not reach Composio") : new(ConnState.Failed, ShortError(ex).TrimEnd('.'));
         }
+        StatusPill.Set(appsPill, appsState, "Composio");
         var keyBox = new PasswordBox { MinHeight = 38, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(10, 0, 10, 0) };
         System.Windows.Automation.AutomationProperties.SetName(keyBox, "Composio key");
         if (!ready)
@@ -275,7 +283,7 @@ public partial class MainWindow
 
         void Counter()
         {
-            count.Text = Connectors.Connected.Count == 0 ? "None connected" : Connectors.Connected.Count + " connected";
+            count.Text = Connectors.Connected.Count > 0 ? Connectors.Connected.Count + " connected" : appsState.State == ConnState.Connected ? "None connected" : "";
             faces.Children.Clear();
             foreach (var app in catalog.Where(a => Connectors.Connected.Contains(a.Slug)).Take(4))
             {
@@ -393,6 +401,16 @@ public partial class MainWindow
         typing.Tick += (_, _) => { typing.Stop(); Render(); };
         search.TextChanged += (_, _) => { hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; typing.Stop(); typing.Start(); };
         Render();
+    }
+
+    // A message that needs an app nothing covers: the Connect card goes in the chat, and the message sends once the app is connected.
+    private async Task ConnectThenResendAsync(string app, string text)
+    {
+        var result = await AppConnectToolAsync(new JsonObject { ["app"] = app, ["reason"] = "Needed for the message you just sent" }, CancellationToken.None);
+        if (result.StartsWith("Error: no Composio key", StringComparison.Ordinal)) { await OpenAppsAsync(app); return; }
+        if (result.StartsWith("Error", StringComparison.Ordinal)) { ComposerStatus.Text = result[7..]; return; }
+        if (!Connectors.Covers(app) && !result.Contains(" is connected", StringComparison.Ordinal) && !result.Contains("already connected", StringComparison.Ordinal)) return;
+        if (Prompt.Text.Trim() == text.Trim() && text.Trim().Length > 0 && activeRun is null && !preparing) await SubmitAsync();
     }
 
     // app_connect: the Connect card in chat. It waits for the person (10 minutes at most) and tells the agent what happened.

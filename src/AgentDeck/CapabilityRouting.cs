@@ -53,8 +53,9 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var desktop = Has(@"\b(remote into|control my (computer|desktop|pc|screen|mouse)|use my (computer|desktop|pc)|take over my (screen|computer|desktop|pc|mouse)|computer use|on my (screen|desktop|pc)|click.{0,35}desktop|open.{0,35}desktop app|(in|using|open) (the )?(excel|word|powerpoint|outlook|notepad|file explorer|quickbooks|photoshop|paint|teams desktop|calculator|settings app)\b)");
         // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
         if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; download = false; }
+        // Playing music or a podcast needs the user's real, logged-in browser (Spotify, YouTube Music), not the in-app tab, so it routes to a capable agent instead of a local text model.
         var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
-            : Has(@"\b(my browser|my chrome|my brave|existing browser|personal browser)\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
+            : intents.Any(i => i.Name == "listen") || Has(@"\b(my browser|my chrome|my brave|existing browser|personal browser)\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
         var tier = Smart.Heuristic(prompt).Item1;
         if (browser || files || terminal || routines || generate || connector || download || document) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
         var management = Has(@"\b(add|attach|learn|change|update|rename|connect|call yourself)\b.{0,70}\b(skill|skills|connection|connections|your name|your role|yourself)\b");
@@ -130,17 +131,17 @@ internal static class CapabilityRouter
     internal static void CheckAccess(TaskNeeds needs, WorkspaceAccess access)
     {
         if (needs.NoExecutor is { } kind) throw new InvalidOperationException($"No {kind} tool is connected yet. Open the Store (bag icon, top bar) and connect a {kind} app such as Runway or fal.ai, then ask again. Images, voice audio, research, data analysis and documents work now.");
-        if (needs.Desktop && !access.Desktop) throw new InvalidOperationException("Computer use is off. Turn it on in Settings, Devices and tools, to let agents use apps on this PC.");
+        if (needs.Desktop && !access.Desktop) throw new InvalidOperationException("Computer use is off. Turn it on in Settings, Computer and browser, to let agents use apps on this PC.");
         if (needs.Browser && !access.Browser) throw new InvalidOperationException("Enable browser tools in Settings to perform this live research task.");
         if (needs.Target == ToolTarget.PersonalBrowser && !access.PersonalBrowser) throw new InvalidOperationException("Enable access to your browser in Settings. Your browser will ask before connecting.");
         if (needs.Target == ToolTarget.RemoteComputer && !access.RemoteComputer) throw new InvalidOperationException("Pair a remote device and obtain its browser/computer-control permission in Settings.");
         if (needs.Files && !access.Files) throw new InvalidOperationException("Choose a project folder before reading or editing its files.");
         if (needs.Terminal && !access.Terminal) throw new InvalidOperationException("Terminal tools are not enabled for this task.");
-        if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Sign in to Codex to make images on your ChatGPT plan, or set up an image provider in Settings, Devices and generation. A chat set to local models only needs a provider on this PC.");
+        if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Sign in to Codex to make images on your ChatGPT plan, or set up an image provider in Settings, Devices and sharing. A chat set to local models only needs a provider on this PC.");
         if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
         // Signed in to AgentDeck: the agent raises a Connect card (app_connect) instead of failing.
         if (needs.App is { } app && !Connectors.Covers(app) && Cloud.Session is null && !Connectors.Personal)
-            throw new InvalidOperationException($"Your {app} needs its connector. Open Connect apps (top bar) and connect {app}, or turn on Composio in Connectors. Then ask again.");
+            throw new AppNotConnectedException(app);
         if (needs.Connector && !access.Connectors) throw new InvalidOperationException("Connect the required app in Connectors before requesting actions in that app.");
     }
     /// <summary>Why this model cannot take this task, or null when it can. The single list of hard limits.</summary>
@@ -265,4 +266,11 @@ internal static class CapabilityRouter
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; best eligible available model, quality review recommended");
         }
     }
+}
+
+/// <summary>A message needs an app no connection covers. The chat shows that app's Connect card and sends the message once it is connected.</summary>
+internal sealed class AppNotConnectedException(string app)
+    : InvalidOperationException($"Your {app} needs its connector. Connect {app} in the card in the chat, open Connect apps (top bar) or turn on Composio in Connectors.")
+{
+    public string App { get; } = app;
 }

@@ -13,7 +13,7 @@ internal static class AdaptiveRoutingChecks
     public static async Task RunAsync()
     {
         var before = RouteStats.Current;
-        try { Routing(); Verification(); LearningGate(); ModelAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
+        try { Routing(); Verification(); LearningGate(); ModelAdvice(); AgentStackAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
     }
 
@@ -123,6 +123,30 @@ internal static class AdaptiveRoutingChecks
         }
         var judge = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Routing.cs"));
         Check(judge.Contains("if (!verdict.Promote) return;", StringComparison.Ordinal), "The app writes a new policy only after the gate says promote");
+    }
+
+    private static void AgentStackAdvice()
+    {
+        var coder = new LocalModel("qwen3-coder-30b", ["completion", "tools"], Bytes: 18_000_000_000, Parameters: 30);
+        var unc = new LocalModel("huihui-qwen3.8-27b-abliterated", ["completion"], Bytes: 16_000_000_000, Parameters: 27);
+        LocalModel[] models = [coder, unc];
+        // Hosted connectors need a cloud worker, whatever the thinker is.
+        var hosted = AgentStack.Recommend("SEO agent that uses my Gmail and Slack connectors", models, hasCodex: true, hasClaude: true);
+        Check(hosted is { Thinker: "Claude", Worker: "Codex" }, "A hosted-connector agent gets a cloud worker that can actually reach those apps");
+        // Plain terminal/git/browser work runs locally through Hermes; it must not be forced onto the cloud.
+        var embedded = AgentStack.Recommend("agent that browses the web and pushes to github", models, hasCodex: true, hasClaude: true);
+        Check(embedded.Thinker.Contains("coder") && embedded.Worker is null, "Git, terminal and app-browser work stays on a local tools model through Hermes, not forced onto Codex");
+        var embeddedNoLocal = AgentStack.Recommend("agent that pushes to github", [], hasCodex: true, hasClaude: false);
+        Check(embeddedNoLocal.Worker == "Codex", "With no local tools model, embedded tool work falls back to a cloud agent");
+        var restricted = AgentStack.Recommend("uncensored agent that uses apps and connectors", models, hasCodex: true, hasClaude: true);
+        Check(restricted.Thinker.Contains("abliterated") && restricted.Worker == "Codex" && restricted.Connections.Contains("composio"),
+            "An uncensored hosted-connector agent thinks on the abliterated model, works through Codex, and gets the apps connector");
+        var writing = AgentStack.Recommend("uncensored SEO and AEO copywriter", models, hasCodex: true, hasClaude: true);
+        Check(writing.Thinker.Contains("abliterated") && writing.Worker is null, "Uncensored writing with no tools uses the local abliterated model and no worker");
+        var coding = AgentStack.Recommend("refactor my python backend", models, hasCodex: false, hasClaude: true);
+        Check(coding.Thinker == "Claude" && coding.Worker is { } w && w.Contains("coder"), "A coding agent plans on the cloud and writes with the local coder");
+        var comms = AgentStack.Recommend("assistant that emails and texts leads", models, hasCodex: true, hasClaude: true);
+        Check(comms.Connections.Contains("agentmail") && comms.Connections.Contains("agentphone"), "Email and text roles add the AgentMail and AgentPhone connectors");
     }
 
     private static void ModelAdvice()
@@ -342,6 +366,14 @@ internal static class AdaptiveRoutingChecks
         Check(TaskNeeds.Analyze("Plot revenue on x axis and cost on y", null, false).Lead is null && TaskNeeds.Analyze("Fix the login bug in this repo", null, false).Lead is null, "Charts and coding have no leader; balanced routing keeps them");
         Check(ModelCatalog.Score(new LocalModel("qwen4:35b-a3b", ["completion"], Parameters: 35)) > ModelCatalog.Score(new LocalModel("batiai/qwen4-35b:iq3", ["completion"], Parameters: 35))
             && ModelCatalog.Score(new LocalModel("qwen3.5:9b", ["completion"], Parameters: 9)) < ModelCatalog.Score(new LocalModel("batiai/qwen4-35b:iq3", ["completion"], Parameters: 35)), "Measured results on this PC split models of the same size");
+
+        Check(ModelCatalog.GoodAt("qwen3-coder:30b", new LocalModel("qwen3-coder:30b", ["completion", "tools"], Parameters: 30)).StartsWith("Coding")
+            && ModelCatalog.GoodAt("huihui-qwen3-vl-8b", new LocalModel("huihui-qwen3-vl-8b", ["completion", "vision"], Parameters: 8)) == "Reading images and screenshots, uncensored answers, no refusals"
+            && ModelCatalog.GoodAt("qwen4:35b-a3b", new LocalModel("qwen4:35b-a3b", ["completion", "tools"], Parameters: 35)).StartsWith("Best local all-rounder")
+            && ModelCatalog.GoodAt("deepseek-r1:8b").StartsWith("Step-by-step reasoning")
+            && ModelCatalog.GoodAt("claude-sonnet-5-5") == "Fast everyday coding and writing" && ModelCatalog.GoodAt("nomic-embed-text") == "Search indexing only, not chat"
+            && ModelCatalog.GoodAt("llama3.2:3b", new LocalModel("llama3.2:3b", ["completion"], Parameters: 3)) == "Fast short answers and simple tasks",
+            "Each model gets a plain good-at label: coder, vision plus uncensored, the measured best local, reasoning, cloud, embed and small models");
 
         // Quality-first (Cursor Auto style): a capable model always, never a toy, then cheaper, then faster.
         RouteStats.Current = new([]);

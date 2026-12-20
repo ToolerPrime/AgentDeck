@@ -125,6 +125,7 @@ public partial class MainWindow
             "github_status" or "github_sync" => "Syncing with GitHub",
             "skill_install" => "Installing a skill",
             "app_connect" => "Connecting an app",
+            "key_request" => "Asking for a key",
             "browser_hand_off" => "Waiting for you in the browser",
             "settings_list" or "settings_update" => "Changing settings",
             "connector_install" => "Adding a connector",
@@ -149,6 +150,7 @@ public partial class MainWindow
                 case "browser_hand_off": return await HandOffBrowserAsync(args, ct);
                 case "settings_list" or "settings_update": return await SettingsToolAsync(name, args);
                 case "app_connect": return await AppConnectToolAsync(args, ct);
+                case "key_request": return await KeyRequestToolAsync(args, session, ct);
                 case "files_list":
                 {
                     var root = session.Root ?? throw new InvalidOperationException("No project folder was selected.");
@@ -237,7 +239,7 @@ public partial class MainWindow
                     var mod = args["mod"]?.GetValue<string>();
                     if (string.IsNullOrWhiteSpace(mod)) return "Error: give mod, a Nexus mod id or mod page URL.";
                     var key = Vault.Key("NEXUS_API_KEY");
-                    if (string.IsNullOrWhiteSpace(key)) return "Error: no NEXUS_API_KEY saved. Add the user's Nexus API key in Settings, Devices and tools, API keys (name it NEXUS_API_KEY); get it at nexusmods.com/users/myaccount?tab=api.";
+                    if (string.IsNullOrWhiteSpace(key)) return "Error: no NEXUS_API_KEY saved. Add the user's Nexus API key in Settings, Keys and logins (name it NEXUS_API_KEY); get it at nexusmods.com/users/myaccount?tab=api.";
                     NexusApi.NexusFile resolved;
                     var into = args["folder"]?.GetValue<string>() ?? "";
                     if (into.Length > 0 && !AssetRequest.SafeFolder(into)) return "Error: folder must be a plain folder name inside the download folder.";

@@ -1,0 +1,51 @@
+using System.Net.Http;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace AgentDeck;
+
+// GPU pill in the header, next to RAM and Usage: shows a rented GPU and its running cost at a glance, green while billing.
+// Click with none rented opens Find compute; click while renting stops it and ends billing.
+public partial class MainWindow
+{
+    private static readonly Brush GpuOn = (SolidColorBrush)new SolidColorBrush(Color.FromRgb(0x41, 0xCB, 0x7E)).GetAsFrozen(); // Grok green; a static brush must be frozen to cross threads
+    private DispatcherTimer? gpuClock;
+
+    private void InitGpu()
+    {
+        gpuClock = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, (_, _) => ShowGpu(), Dispatcher);
+        ShowGpu();
+    }
+
+    internal void ShowGpu()
+    {
+        var rentals = Rentals();
+        if (rentals.Count == 0)
+        {
+            GpuButton.Content = "GPU";
+            GpuButton.ClearValue(ForegroundProperty);
+            GpuButton.ToolTip = "Rent a GPU to run local models off this PC. Click to set it up.";
+            return;
+        }
+        var cost = rentals.Sum(r => (DateTimeOffset.Now - r.Started).TotalHours * r.PerHour);
+        var rate = rentals.Sum(r => r.PerHour);
+        GpuButton.Content = $"GPU \u25CF ${rate:0.00}/hr";
+        GpuButton.Foreground = GpuOn;
+        GpuButton.ToolTip = $"{string.Join(", ", rentals.Select(r => r.Gpu))} running \u00B7 about ${cost:0.00} so far. Click to stop and end billing.";
+    }
+
+    private async void GpuClick(object sender, RoutedEventArgs e)
+    {
+        var rentals = Rentals();
+        if (rentals.Count == 0) { FindCompute(); return; }
+        if (DeckBox.Show(this, $"Stop {string.Join(", ", rentals.Select(r => r.Gpu))} now? Billing on your provider account ends when it stops.",
+            "Stop rented GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        GpuButton.Content = "Stopping\u2026";
+        foreach (var rental in rentals)
+            try { await StopRentalAsync(rental); }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or System.Security.Cryptography.CryptographicException)
+            { Log($"Could not stop {rental.Gpu}: {ShortError(ex)} Stop it on the {rental.Provider} website so billing ends."); }
+        ShowGpu();
+    }
+}

@@ -186,6 +186,8 @@ public partial class MainWindow
             buttons.Children.Add(wider);
         }
         buttons.Children.Add(deny);
+        // Started from the quick bar over another app: ask in the bar too, so the person never has to find AgentDeck's window.
+        if (busyQuick && quickChat is { IsVisible: true }) QuickApprove(title, ok => Answer(ok, ok ? "Allowed" : "Denied"), done.Task);
         var words = new StackPanel();
         words.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 14 });
         words.Children.Add(new TextBox

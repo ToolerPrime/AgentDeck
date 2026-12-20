@@ -11,14 +11,9 @@ public partial class MainWindow
 {
     internal UltronOptions UltronSettings => store.Load("ultron-runtime", new UltronOptions());
     private string UltronHome => Path.Combine(data, "ultron");
-    private Button? ultronRow;
     private string UltronSummary() { var o = UltronSettings; return !UltronClient.Installed(o) ? "Not set up" : !o.On ? "Off" : (o.Primary ? "Primary agent · " : "On · ") + o.Model; }
 
-    private void ShowUltron(object sender, RoutedEventArgs e)
-    {
-        EditSettings(false);
-        ultronRow?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    }
+    private void ShowUltron(object sender, RoutedEventArgs e) => EditSettings("Ultron");
 
     /// <summary>The approval gate for an engine's own tools. The session is set here because the call comes from the engine's reader, not the chat's flow.</summary>
     private async Task<(bool Ok, string Why)> ApproveForAsync(WorkspaceSession session, string title, string detail, bool ask)
@@ -86,6 +81,11 @@ public partial class MainWindow
             : $"Ultron is on with {saved.Model}. Pick Ultron under the chat to use it.";
         var status = Note(Ready());
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        string? failed = null; // the last setup or check error, shown on the pill until the next try
+        ConnStatus State() => failed is { } why ? new(ConnState.Failed, why) : !UltronClient.Installed(saved) ? new(ConnState.NotConnected, "Not set up")
+            : !saved.On ? new(ConnState.NotConnected, "Off") : new(ConnState.Connected, saved.Primary ? "On, primary agent" : "On");
+        var pill = StatusPill.Make(State(), "Ultron");
+        pill.Margin = new Thickness(0, 0, 0, 6);
         var names = roster.Models.Where(m => m is { Source: "local", Completion: true, ViaOllama: true } && m.Capabilities.Contains("tools")).Select(m => m.Name).ToArray();
         var ggufNames = roster.Models.Where(m => m.GgufPath is not null).Select(m => m.Name).ToArray(); // served by AgentDeck's own managed llama-server
         var gguf = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = ggufNames, Margin = new Thickness(0, 4, 0, 10) };
@@ -122,6 +122,7 @@ public partial class MainWindow
         void Refresh()
         {
             refreshing = true;
+            StatusPill.Set(pill, State(), "Ultron");
             setup.Content = !UltronClient.Installed(saved) ? "Set up Ultron" : saved.On ? "Check Ultron" : "Turn Ultron on";
             off.Visibility = saved.On ? Visibility.Visible : Visibility.Collapsed;
             local.SelectedItem = saved.BaseUrl == UltronClient.OllamaUrl && names.Contains(saved.Model) ? saved.Model : null;
@@ -136,8 +137,9 @@ public partial class MainWindow
             if (pending is not null) return;
             setup.IsEnabled = local.IsEnabled = gguf.IsEnabled = plan.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = false; cancel.Visibility = Visibility.Visible;
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15)); pending = deadline;
+            failed = null; StatusPill.Set(pill, ConnState.Checking, StatusPill.Checking, "Ultron");
             try { saved = await SetUpUltronAsync(text => status.Text = text, wanted, deadline.Token); ApplyJarvis(); secret.Clear(); status.Text = Ready(); }
-            catch (Exception ex) { saved = UltronSettings; status.Text = ex is OperationCanceledException ? "Cancelled. Your Ultron settings were not changed." : ShortError(ex); }
+            catch (Exception ex) { saved = UltronSettings; status.Text = ex is OperationCanceledException ? "Cancelled. Your Ultron settings were not changed." : ShortError(ex); if (ex is not OperationCanceledException) failed = ShortError(ex); }
             finally { pending = null; setup.IsEnabled = local.IsEnabled = gguf.IsEnabled = plan.IsEnabled = save.IsEnabled = primary.IsEnabled = desktop.IsEnabled = off.IsEnabled = true; cancel.Visibility = Visibility.Collapsed; Refresh(); }
         }
         setup.Click += async (_, _) => await Run(saved);
@@ -160,7 +162,7 @@ public partial class MainWindow
         save.Click += async (_, _) => await Run(saved with { BaseUrl = endpoint.Text.Trim().TrimEnd('/'), Model = customModel.Text.Trim(), Secret = secret.Password.Length > 0 ? Connectors.Protect(secret.Password)
             : endpoint.Text.Trim().TrimEnd('/') == saved.BaseUrl ? saved.Secret : null }); // a saved key never goes to a different endpoint
         body.Children.Add(status);
-        Section(body, "Ultron", setup, cancel, off, Note("Model Ultron uses"), local, Note("Runs on this PC with a 32K context. A stronger model follows long instructions better; 9B or larger is a good start."),
+        Section(body, "Ultron", pill, setup, cancel, off, Note("Model Ultron uses"), local, Note("Runs on this PC with a 32K context. A stronger model follows long instructions better; 9B or larger is a good start."),
             Note("Or a GGUF model served by AgentDeck's own runtime, with Ollama stopped"), gguf,
             Note("Or GPT or Claude on your subscription. Auto picks the provider and model for each task: a light GPT model for quick asks, a stronger one (or Claude) for hard ones"), plan,
             Note("Uses your Codex (ChatGPT) or Claude Code sign-in, never API credits. Each step Ultron takes is one request on that plan, and your messages and tool results go to OpenAI or Anthropic. Slower per step than a local model; chats set to local models only will not use it."));

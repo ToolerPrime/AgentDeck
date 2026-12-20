@@ -171,7 +171,7 @@ public partial class MainWindow
         if (!await EnsureSignedInAsync()) return;
         var chat = Current(projectId);
         if (chat.Hidden) { ComposerStatus.Text = "Hidden chats are never shared. Unhide it first."; return; }
-        if (IsCloud(chat.Team)) { ComposerStatus.Text = chat.Name + " is already shared. Others find it in Settings > Account > Browse."; return; }
+        if (IsCloud(chat.Team)) { ComposerStatus.Text = chat.Name + " is already shared. Others find it in Settings > Devices and sharing > Browse."; return; }
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -179,7 +179,7 @@ public partial class MainWindow
             var made = (await Cloud.SendAsync(HttpMethod.Post, "rest/v1/spaces", body, timeout.Token, "return=representation") as JsonArray)?[0] ?? throw new InvalidOperationException("The share was not created.");
             ReplaceProject(chat with { Team = "cloud:" + made["id"] });
             if (project?.Id == chat.Id) { entries = entries.Select(x => Stamp(x)).ToList(); SaveEntries(); }
-            ComposerStatus.Text = $"{chat.Name} is public. Anyone signed in to AgentDeck can join it from Settings > Account > Browse shared chats and agents.";
+            ComposerStatus.Text = $"{chat.Name} is public. Anyone signed in to AgentDeck can join it from Settings > Devices and sharing > Browse shared chats and agents.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException) { ComposerStatus.Text = ShortError(ex); }
     }
@@ -319,11 +319,11 @@ public partial class MainWindow
         var id = row["id"]!.ToString(); var who = row["profiles"]?["github_login"]?.ToString() ?? "Someone"; var model = row["model"]?.ToString() ?? "";
         Notify(NotifyEvent.Question, $"{who} wants to use this computer.");
         var answer = DeckBox.Show(this, $"{who} wants to use this computer ({row["devices"]?["name"]}).\n\nTask: {row["task"]}\nModel: {(model.Length > 0 ? model : "any model you share")}\n\n" +
-            "Approve gives them a key for this request only. You can end it any time in Settings > Account.", "Compute request", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            "Approve gives them a key for this request only. You can end it any time in Settings > Devices and sharing.", "Compute request", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
         if (answer == MessageBoxResult.Cancel) return;
         if (answer == MessageBoxResult.No) { await Cloud.RpcAsync("decide_borrow", new { request = id, approve = false }, ct); return; }
         var url = store.Load("compute-public-url", "");
-        if (url.Length == 0) { DeckBox.Show(this, "Add this computer's Tailscale Serve address in Settings > Account first, then approve again from the next request.", "Compute request"); return; }
+        if (url.Length == 0) { DeckBox.Show(this, "Add this computer's Tailscale Serve address in Settings > Devices and sharing first, then approve again from the next request.", "Compute request"); return; }
         var share = store.Load("compute-share", new ComputeShare());
         var local = roster.Models.Where(m => m.Source == "local").Select(m => m.Name).ToHashSet();
         var models = (share.Models ?? []).Concat(local.Contains(model) ? new[] { model } : []).Distinct().ToArray();
@@ -343,6 +343,19 @@ public partial class MainWindow
         ApplyComputeShare();
         try { await Cloud.RpcAsync("end_borrow", new { request = grant.RequestId }, CancellationToken.None); }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException) { Log("Ended locally; the account did not update: " + ShortError(ex)); }
+    }
+
+    // Rough: a Q4_K_M model plus its context needs about 0.7 GB per billion params, so VRAM maps to a friendly max model size.
+    private static string ModelTier(double vramGb) => vramGb switch
+    {
+        >= 140 => "180B+", >= 78 => "~120B", >= 44 => "~70B", >= 30 => "~34B", >= 20 => "~27B", >= 14 => "~13B", >= 8 => "~8B", _ => "small"
+    };
+    private static string GpuCapability(double vramGb, double biggestGb, string? biggestName)
+    {
+        var fits = biggestGb > 0 && biggestName is { Length: > 0 }
+            ? vramGb >= biggestGb + 1.5 ? $" \u00B7 runs your {biggestName} fully on GPU" : $" \u00B7 still too small for your {biggestName} ({biggestGb:0} GB)"
+            : "";
+        return $"Runs models up to {ModelTier(vramGb)}, fast on the GPU{fits}";
     }
 
     /// <summary>Friends' public computers and rentable GPUs in one place. Task and model prefill the request when routing sent the user here.</summary>
@@ -365,19 +378,38 @@ public partial class MainWindow
         var provider = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = new[] { "RunPod", "Vast.ai" }, SelectedIndex = 0, Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
         var key = new PasswordBox { MinHeight = 30, Margin = new Thickness(0, 6, 0, 6) };
         System.Windows.Automation.AutomationProperties.SetName(key, "Provider API key");
-        var vram = new TextBox { Text = (model is null ? 32 : Math.Max(8, Math.Ceiling(need))).ToString("0"), Width = 80, HorizontalAlignment = HorizontalAlignment.Left };
-        // Opened from Settings there is no model yet: offer the uncensored one the refusal hand-off wants, so the rented GPU has something to run.
-        var rentModel = new TextBox { Text = model?.Name ?? "huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M", MinHeight = 30, Margin = new Thickness(0, 4, 0, 6) };
+        // Default to the biggest local model so VRAM and prices match what the user actually runs; fall back to an uncensored one if there are no local models.
+        var biggest = model ?? roster.Models.Where(m => m.Source == "local" && m.Bytes > 0).OrderByDescending(m => m.Bytes).FirstOrDefault();
+        var needGb = biggest is { Bytes: > 0 } ? biggest.Bytes / 1073741824d + 1.5 : 0;
+        var vram = new TextBox { Text = (needGb > 0 ? Math.Max(8, Math.Ceiling(needGb)) : 32).ToString("0"), Width = 80, HorizontalAlignment = HorizontalAlignment.Left };
+        var rentModel = new TextBox { Text = biggest?.Name ?? "huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M", MinHeight = 30, Margin = new Thickness(0, 4, 0, 6) };
         System.Windows.Automation.AutomationProperties.SetName(rentModel, "Ollama model to put on it");
         System.Windows.Automation.AutomationProperties.SetName(vram, "Minimum GPU memory in GB");
+        var pin = new CheckBox { Content = new TextBlock { Text = "Run all local models on this GPU, not just ones too big for this PC", TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 6, 0, 0) };
         var prices = Quiet("Show prices");
+        var cheapest = Quiet("Rent the cheapest that fits"); cheapest.IsEnabled = false;
         var offers = new StackPanel(); var rentState = Muted("");
         body.Children.Add(provider);
         body.Children.Add(new TextBlock { Text = "API key (saved encrypted for your Windows account; leave empty to reuse)", Margin = new Thickness(0, 6, 0, 0) }); body.Children.Add(key);
         body.Children.Add(new TextBlock { Text = "Minimum GPU memory (GB)" }); body.Children.Add(vram);
+        Window dialog = null!; GpuOffer[] lastOffers = []; // forward-declared: the preset chips below call DoPrices, which captures these
+        var pcVram = (hardware ??= DetectHardware()).VramGb;
+        body.Children.Add(Muted(pcVram > 0
+            ? $"This PC's GPU: {pcVram:0} GB, runs up to {ModelTier(pcVram)} locally now. A rented GPU runs bigger models on its own memory, not this PC's."
+            : "No CUDA GPU detected here, so local models run on CPU (slow). A rented GPU runs them fast on its own memory."));
+        var presets = new WrapPanel { Margin = new Thickness(0, 2, 0, 6) };
+        presets.Children.Add(new TextBlock { Text = "Size for:", Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 2, 0) });
+        foreach (var (gb, label) in new[] { (24, "24 GB · ~34B"), (48, "48 GB · ~70B"), (80, "80 GB · ~120B"), (141, "141 GB · 180B+") })
+        {
+            var chip = Quiet(label); chip.Click += async (_, _) => { vram.Text = gb.ToString(); await DoPrices(); };
+            presets.Children.Add(chip);
+        }
+        body.Children.Add(presets);
         body.Children.Add(new TextBlock { Text = "Ollama model to put on it (any name from ollama.com, for example huihui_ai/gemma-4-abliterated:26b)", Margin = new Thickness(0, 6, 0, 0) }); body.Children.Add(rentModel);
-        body.Children.Add(prices); body.Children.Add(rentState); body.Children.Add(offers);
-        var dialog = Dialog("Find compute", body, 680);
+        body.Children.Add(pin);
+        var rentRow = new WrapPanel(); rentRow.Children.Add(prices); rentRow.Children.Add(cheapest);
+        body.Children.Add(rentRow); body.Children.Add(rentState); body.Children.Add(offers);
+        dialog = Dialog("Find compute", body, 680);
 
         string ProviderKey()
         {
@@ -385,37 +417,45 @@ public partial class MainWindow
             if (key.Password.Length > 0) { store.Save($"gpu-key:{name}", Connectors.Protect(key.Password)); return key.Password; }
             return saved.Length > 0 ? Connectors.Unprotect(saved) : throw new InvalidOperationException($"Paste your {name} API key first.");
         }
-        prices.Click += async (_, _) =>
+        async Task RentOffer(GpuOffer offer)
         {
-            prices.IsEnabled = false; offers.Children.Clear(); rentState.Text = "Checking live prices…";
+            if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (the GPU button up top, or Settings > Devices and sharing).",
+                "Rent a GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            offers.IsEnabled = false;
+            try { await RentAsync(offer, ProviderKey(), rentModel.Text.Trim() is { Length: > 0 } name ? name : null, text => rentState.Text = text, pin.IsChecked == true); dialog.Close(); }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException or System.Security.Cryptography.CryptographicException) { rentState.Text = ShortError(ex); }
+            finally { offers.IsEnabled = true; }
+        }
+        async Task DoPrices()
+        {
+            prices.IsEnabled = false; cheapest.IsEnabled = false; offers.Children.Clear(); rentState.Text = "Checking live prices…";
             try
             {
                 var apiKey = ProviderKey();
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-                var found = await GpuRental.OffersAsync((string)provider.SelectedItem, apiKey, double.TryParse(vram.Text, out var gb) ? gb : 8, timeout.Token);
-                rentState.Text = found.Length == 0 ? "No machines with that much memory are free right now." : "Cheapest first. Prices are per hour, live from the provider.";
-                foreach (var offer in found)
+                lastOffers = await GpuRental.OffersAsync((string)provider.SelectedItem, apiKey, double.TryParse(vram.Text, out var gb) ? gb : 8, timeout.Token);
+                rentState.Text = lastOffers.Length == 0 ? "No machines with that much memory are free right now." : "Cheapest first. Prices are per hour, live from the provider.";
+                foreach (var offer in lastOffers)
                 {
-                    var rent = Quiet("Rent");
-                    var row = new DockPanel(); DockPanel.SetDock(rent, Dock.Right); row.Children.Add(rent);
-                    row.Children.Add(new TextBlock { Text = offer.ToString(), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
-                    rent.Click += async (_, _) =>
-                    {
-                        if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (here or in Settings > Account).",
-                            "Rent a GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-                        offers.IsEnabled = false;
-                        try { await RentAsync(offer, apiKey, rentModel.Text.Trim() is { Length: > 0 } name ? name : null, text => rentState.Text = text); dialog.Close(); }
-                        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException) { rentState.Text = ShortError(ex); }
-                        finally { offers.IsEnabled = true; }
-                    };
-                    offers.Children.Add(row);
+                    var rent = Quiet("Rent"); rent.VerticalAlignment = VerticalAlignment.Center;
+                    var dock = new DockPanel(); DockPanel.SetDock(rent, Dock.Right); dock.Children.Add(rent);
+                    var info = new StackPanel();
+                    info.Children.Add(new TextBlock { Text = $"{offer.Gpu} \u00B7 {offer.VramGb:0} GB \u00B7 ${offer.PerHour:0.00}/hr", FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+                    info.Children.Add(new TextBlock { Text = GpuCapability(offer.VramGb, needGb, biggest?.Name), Foreground = (Brush)FindResource("Blue"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) });
+                    info.Children.Add(new TextBlock { Text = offer.Note, Foreground = (Brush)FindResource("Muted"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) });
+                    dock.Children.Add(info);
+                    rent.Click += async (_, _) => await RentOffer(offer);
+                    offers.Children.Add(new Border { Background = (Brush)FindResource("Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 0, 0, 8), Child = dock });
                 }
             }
             catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException or System.Security.Cryptography.CryptographicException) { rentState.Text = ShortError(ex); }
-            finally { prices.IsEnabled = true; }
-        };
+            finally { prices.IsEnabled = true; cheapest.IsEnabled = lastOffers.Length > 0; }
+        }
+        prices.Click += async (_, _) => await DoPrices();
+        cheapest.Click += async (_, _) => { if (lastOffers.Length == 0) await DoPrices(); if (lastOffers.Length > 0) await RentOffer(lastOffers[0]); };
         dialog.Loaded += async (_, _) =>
         {
+            if (store.Load($"gpu-key:{(string)provider.SelectedItem}", "").Length > 0) await DoPrices(); // key already saved: show live prices without a click
             if (!await EnsureSignedInAsync()) { friendState.Text = "Sign in to see friends' computers."; return; }
             try
             {
@@ -453,7 +493,7 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
-    private async Task RentAsync(GpuOffer offer, string apiKey, string? model, Action<string> status)
+    private async Task RentAsync(GpuOffer offer, string apiKey, string? model, Action<string> status, bool pinForAll = false)
     {
         status($"Starting {offer.Gpu} on {offer.Provider}…");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(45));
@@ -464,7 +504,7 @@ public partial class MainWindow
         (string Url, string Pin)? address = null;
         for (var tries = 0; address is null; tries++)
         {
-            if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes. Stop it in Settings > Account so billing ends.");
+            if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes. Stop it in Settings > Devices and sharing so billing ends.");
             status($"Waiting for the machine to boot ({tries * 10}s)…");
             await Task.Delay(TimeSpan.FromSeconds(10), timeout.Token);
             address = await GpuRental.AddressAsync(rental, apiKey, token, timeout.Token);
@@ -475,6 +515,8 @@ public partial class MainWindow
         store.Save("gpu-rentals", Rentals().Select(r => r.Id == rental.Id ? r with { Url = url } : r).ToList());
         computeNodes.Add(node);
         store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
+        if (pinForAll) PreferDevice("", node.Id); // "run all local models on this GPU"
+        ShowGpu();
         Notify(NotifyEvent.Notification, $"{offer.Gpu} is ready{(model is null ? "" : " with " + model)}. Send your message again to use it.");
     }
 
@@ -486,14 +528,20 @@ public partial class MainWindow
         await GpuRental.StopAsync(rental, Connectors.Unprotect(saved), timeout.Token);
         store.Save("gpu-rentals", Rentals().Where(r => r.Id != rental.Id).ToList());
         computeNodes.RemoveAll(n => n.Id == rental.NodeId); store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
+        if (PreferredDevice() == rental.NodeId) PreferDevice("", ""); // un-pin a stopped GPU so routing falls back
+        ShowGpu();
     }
 
     // Compute routing: a local model that does not fit this PC runs on a connected device that has it, or the user picks where.
     private LocalModel? PlaceModel(LocalModel model, string task)
     {
-        if (model.Source != "local" || model.Loaded || model.Bytes <= 0 || LocalOnly || !store.Load("compute-fit-check", true)) return model; // local-only never moves work off this PC
+        if (model.Source != "local" || model.Bytes <= 0 || LocalOnly || !store.Load("compute-fit-check", true)) return model; // local-only never moves work off this PC
         var pc = (hardware ??= DetectHardware()) with { AvailableRam = ComputeHost.Memory().Available };
-        if (Fit(model.Bytes, pc) is "Runs on your GPU" or "Fits in RAM (slower, CPU)") return model;
+        // With a graphics card in the PC a model has to fit on it: one that spills into RAM runs many times slower (20 GB on a 12 GB card took minutes a reply).
+        // It is never loaded silently, even when already loaded that way; it goes to a rented or paired GPU, or the person says to run it here.
+        var tooBigForGpu = pc.VramGb > 0 && model.Bytes / 1073741824d + 1.5 > pc.VramGb;
+        if (model.Loaded && !tooBigForGpu) return model;
+        if (!tooBigForGpu && Fit(model.Bytes, pc) is "Runs on your GPU" or "Fits in RAM (slower, CPU)") return model;
         if (roster.Models.FirstOrDefault(m => m.Source != "local" && m.Name == model.Name) is { } elsewhere)
         {
             Log($"{model.Name} is too big for this PC; running it on {elsewhere.Device}.");
@@ -506,11 +554,11 @@ public partial class MainWindow
         var choice = "";
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         var dialog = Dialog("Model too big for this PC", body, 560);
-        foreach (var (label, pick) in new[] { ("Use a friend's computer", "friend"), ("Rent a GPU", "rent"), ("Run here anyway", "here"), ("Cancel", "") })
+        foreach (var (label, pick) in new[] { ("Use a friend's computer", "friend"), ("Rent a GPU", "rent"), ("Run here anyway (slow)", "here"), ("Cancel", "") })
         {
             var button = Quiet(label); button.Click += (_, _) => { choice = pick; dialog.Close(); }; buttons.Children.Add(button);
         }
-        var never = new CheckBox { Content = "Stop checking (turn back on in Settings > Account)", Margin = new Thickness(0, 10, 0, 0) };
+        var never = new CheckBox { Content = "Stop checking (turn back on in Settings > Devices and sharing)", Margin = new Thickness(0, 10, 0, 0) };
         body.Children.Add(buttons); body.Children.Add(never);
         dialog.ShowDialog();
         if (never.IsChecked == true) store.Save("compute-fit-check", false);
@@ -522,10 +570,12 @@ public partial class MainWindow
     {
         var who = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
         var sign = Quiet("");
-        void Paint() { who.Text = Cloud.Session is { } s ? $"Signed in as {s.Login} with GitHub." : "Not signed in. Sign in to share chats and agents, list this computer, and borrow friends' computers."; sign.Content = Cloud.Session is null ? "Sign in with GitHub" : "Sign out"; }
+        var accountPill = StatusPill.Make(ConnState.NotConnected, "Not signed in", "AgentDeck account");
+        accountPill.Margin = new Thickness(0, 0, 0, 6);
+        void Paint() { StatusPill.Set(accountPill, Cloud.Session is { } signedIn ? new(ConnState.Connected, "Signed in as " + signedIn.Login) : new ConnStatus(ConnState.NotConnected, "Not signed in"), "AgentDeck account"); who.Text = Cloud.Session is { } s ? $"Signed in as {s.Login} with GitHub." : "Not signed in. Sign in to share chats and agents, list this computer, and borrow friends' computers."; sign.Content = Cloud.Session is null ? "Sign in with GitHub" : "Sign out"; }
         sign.Click += async (_, _) => { if (Cloud.Session is null) await EnsureSignedInAsync(); else Cloud.SignOut(); Paint(); };
         Paint();
-        Section(page, "Account", who, sign);
+        Section(page, "Account", accountPill, who, sign);
 
         var browse = Quiet("Browse shared chats and agents"); browse.Click += (_, _) => BrowseShared();
         Section(page, "Shared chats and agents", Muted("Share a chat or an agent from its right-click menu. People who join chat in the same conversation; each message runs on the sender's own agents."), browse);

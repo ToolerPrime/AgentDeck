@@ -18,13 +18,58 @@ public partial class MainWindow
 
     internal static bool QuickChatKey(int msg, nint w) => msg == 0x0312 && w == 0x4448;
 
-    private void ToggleQuickChat()
+    private void ToggleQuickChat() => OpenQuickChat(false);
+
+    private void OpenQuickChat(bool useComputer)
     {
-        if (quickChat is { IsVisible: true }) { quickChat.Hide(); return; }
+        if (quickChat is { IsVisible: true } && !useComputer) { quickChat.Hide(); return; }
         quickChatTarget = DesktopControl.Foreground()?.Handle ?? 0; // the app in front before the bar opens
-        (quickChat ??= BuildQuickChat()).Show();
+        quickChat ??= BuildQuickChat();
+        quickComputer = useComputer;
+        if (useComputer) quickScreen!.IsChecked = true;
+        quickChat.Show();
+        PlaceQuickChat();
         quickChat.Activate();
         DesktopControl.Focus(new System.Windows.Interop.WindowInteropHelper(quickChat).Handle);
+    }
+
+    // Use my computer: AgentDeck steps aside so the bar opens over the app the person wants worked on, like Opensky.
+    private async void StartComputerUse(object sender, RoutedEventArgs e)
+    {
+        if (settings.ComputerUse == "never") { ComposerStatus.Text = "Computer use is off. Turn it on in Settings, Computer and browser."; return; }
+        WindowState = WindowState.Minimized;
+        await Task.Delay(350); // let Windows bring the app underneath to the front
+        OpenQuickChat(true);
+    }
+
+    private bool quickComputer;
+    private CheckBox? quickScreen;
+    private StackPanel? quickApproval;
+
+    // From the button the bar sits low on the screen so it covers less of the app being used; the hotkey keeps it high, like a search bar.
+    private void PlaceQuickChat()
+    {
+        if (quickChat is not { } w) return;
+        var area = SystemParameters.WorkArea;
+        w.Left = area.Left + (area.Width - w.ActualWidth) / 2;
+        w.Top = quickComputer ? area.Bottom - w.ActualHeight - 8 : area.Top + area.Height * 0.22;
+    }
+
+    /// <summary>Shows Allow and Deny in the bar for an approval the chat is also showing; whichever the person answers settles both.</summary>
+    private void QuickApprove(string title, Action<bool> answer, Task settled)
+    {
+        if (quickApproval is null) return;
+        quickApproval.Children.Clear();
+        var allow = new Button { Content = "Allow", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Padding = new Thickness(16, 5, 16, 5), Margin = new Thickness(0, 0, 8, 0) };
+        var deny = new Button { Content = "Deny", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(16, 5, 16, 5) };
+        allow.Click += (_, _) => answer(true);
+        deny.Click += (_, _) => answer(false);
+        quickApproval.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("Text"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+        quickApproval.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { allow, deny } });
+        quickApproval.Visibility = Visibility.Visible;
+        quickChat?.Activate();
+        settled.ContinueWith(_ => Dispatcher.BeginInvoke(() => { quickApproval.Children.Clear(); quickApproval.Visibility = Visibility.Collapsed; PlaceQuickChat(); }));
+        Dispatcher.BeginInvoke(PlaceQuickChat, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private Window BuildQuickChat()
@@ -32,11 +77,15 @@ public partial class MainWindow
         var ink = (Brush)FindResource("Text");
         var input = new TextBox { FontSize = 16, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = ink, AcceptsReturn = false, TextWrapping = TextWrapping.Wrap, MaxHeight = 120,
             ToolTip = "Ask anything. Enter sends, Esc closes." };
-        var screen = new CheckBox { Content = "Include the app I was looking at", Foreground = ink, Margin = new Thickness(0, 8, 0, 0), FontSize = 12 };
+        var screen = quickScreen = new CheckBox { Content = "Include the app I was looking at", Foreground = ink, Margin = new Thickness(0, 8, 0, 0), FontSize = 12 };
+        quickApproval = new StackPanel { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(quickApproval, System.Windows.Automation.AutomationLiveSetting.Assertive); // screen readers announce an approval as it appears
+        System.Windows.Automation.AutomationProperties.SetName(input, "Ask AgentDeck");
         var answer = new TextBox { IsReadOnly = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = ink, TextWrapping = TextWrapping.Wrap, FontSize = 14,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 360, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
         var open = new Button { Content = "Open in AgentDeck", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
-        var panel = new StackPanel { Children = { new TextBlock { Text = "Ask AgentDeck", FontSize = 11, Opacity = 0.6, Foreground = ink, Margin = new Thickness(0, 0, 0, 4) }, input, screen, answer, open } };
+        var heading = new TextBlock { Text = "Ask AgentDeck", FontSize = 11, Opacity = 0.6, Foreground = ink, Margin = new Thickness(0, 0, 0, 4) };
+        var panel = new StackPanel { Children = { heading, input, screen, quickApproval, answer, open } };
         var window = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, Topmost = true, ShowInTaskbar = false, Width = 620, SizeToContent = SizeToContent.Height,
@@ -44,8 +93,10 @@ public partial class MainWindow
             Content = new Border { Background = (Brush)FindResource("Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14),
                 Padding = new Thickness(18, 14, 18, 14), Margin = new Thickness(16), Child = panel, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 4, Opacity = 0.35 } },
         };
-        window.Loaded += (_, _) => { var area = SystemParameters.WorkArea; window.Left = area.Left + (area.Width - window.ActualWidth) / 2; window.Top = area.Top + area.Height * 0.22; };
-        window.Activated += (_, _) => Keyboard.Focus(input);
+        window.Loaded += (_, _) => PlaceQuickChat();
+        window.SizeChanged += (_, _) => PlaceQuickChat();
+        window.IsVisibleChanged += (_, _) => System.Windows.Automation.AutomationProperties.SetName(input, heading.Text = quickComputer ? "Tell AgentDeck what to do on your screen" : "Ask AgentDeck");
+        window.Activated += (_, _) => { if (quickApproval!.Visibility != Visibility.Visible) Keyboard.Focus(input); };
         window.Deactivated += (_, _) => { if (!busyQuick) window.Hide(); };
         window.PreviewKeyDown += async (_, e) =>
         {

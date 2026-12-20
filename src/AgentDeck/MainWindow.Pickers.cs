@@ -38,20 +38,20 @@ public partial class MainWindow
         {
             case "ChatGPT":
                 var codexWhy = ToolPath.Find("codex") is null ? "Codex is not installed" : !roster.Codex ? "Codex is not signed in" : s.CodexPaused ? "Codex is paused or past its limit in Settings" : null;
-                list.Add(new(provider, "Codex", "Default", codexKit, 92, codexWhy));
-                list.AddRange(codexModels.Select(m => new ModelOption(provider, "Codex · " + m.Id, m.Label, codexKit, ModelCatalog.CodexScore(m.Id), codexWhy)));
+                list.Add(new(provider, "Codex", "Default", codexKit, 92, codexWhy, ModelCatalog.GoodAt("codex")));
+                list.AddRange(codexModels.Select(m => new ModelOption(provider, "Codex · " + m.Id, m.Label, codexKit, ModelCatalog.CodexScore(m.Id), codexWhy, ModelCatalog.GoodAt(m.Id))));
                 break;
             case "Claude":
                 var claudeWhy = ToolPath.Find("claude") is null ? "Claude Code is not installed" : !roster.Claude ? "Claude Code is not signed in" : s.ClaudePaused ? "Claude is paused or past its limit in Settings"
-                    : !s.ClaudeCreditsOff ? "tick the usage credits box in Settings, LLMs" : null;
-                list.AddRange(ModelCatalog.Claude.Select(c => new ModelOption(provider, "Claude · " + c.Id, c.Label, claudeKit, c.Score, claudeWhy)));
+                    : !s.ClaudeCreditsOff ? "tick the usage credits box in Settings, Providers" : null;
+                list.AddRange(ModelCatalog.Claude.Select(c => new ModelOption(provider, "Claude · " + c.Id, c.Label, claudeKit, c.Score, claudeWhy, ModelCatalog.GoodAt(c.Id))));
                 break;
             case "Grok":
                 // xAI's own CLI, signed in with a SuperGrok, X Premium or Cursor account instead of an API key: no key to paste, so it
                 // leads the list. With Grok tools on in Settings it runs AgentDeck's tools; the API models below need an xAI key and Hermes.
                 list.Add(new(provider, "Grok Build", "Grok Build (your Grok sign-in, no API key)", s.GrokTools ? ["Web search", "Reasoning", "Tools"] : ["Web search", "Reasoning"], 95, ToolPath.Find("grok") is null ? "Grok Build is not installed" : null));
                 var grokWhy = !HermesClient.Installed(HermesSettings) ? "needs Hermes (Settings, Hermes) to run with tools" : store.Load<string?>("xai-key", null) is null ? "add an xAI API key first" : null;
-                list.AddRange((grokModels.Length > 0 ? grokModels : ["grok-4"]).Select(id => new ModelOption(provider, "Grok · " + id, id, grokKit, 90, grokWhy)));
+                list.AddRange((grokModels.Length > 0 ? grokModels : ["grok-4"]).Select(id => new ModelOption(provider, "Grok · " + id, id, grokKit, 90, grokWhy, ModelCatalog.GoodAt(id))));
                 break;
             case "Gemini":
                 list.Add(new(provider, "Gemini CLI", "Gemini CLI (your Google sign-in)", ["Web search", "Reasoning"], 88, ToolPath.Find("gemini") is null ? "Gemini CLI is not installed (npm install -g @google/gemini-cli)" : null));
@@ -67,12 +67,12 @@ public partial class MainWindow
                     var off = settings.OffModels?.Contains(m.Id) == true || settings.OffModels?.Contains(m.Name) == true;
                     list.Add(new(provider, m.ViaOllama ? "Ollama · " + m.Label : m.Label, m.Label,
                         hermes && m.ViaOllama && m.ContextTokens >= 64000 ? [.. ModelCatalog.LocalTags(m), "Hermes tools"] : ModelCatalog.LocalTags(m), ModelCatalog.Score(m),
-                        s.LocalPaused ? "local models are paused in Settings" : off ? "turned off in Settings, LLMs" : null));
+                        s.LocalPaused ? "local models are paused in Settings" : off ? "turned off in Settings, Providers" : null, ModelCatalog.GoodAt(m.Name, m)));
                 }
                 break;
         }
         foreach (var (p, name) in ModelCatalog.Suggested.Where(x => x.Provider == provider && roster.Models.All(m => m.Name != x.Name && m.Name != x.Name + ":latest")))
-            list.Add(new(provider, "", name, ModelCatalog.Uncensored(name) ? ["Uncensored"] : [], 0, "not installed · ollama pull " + name));
+            list.Add(new(provider, "", name, ModelCatalog.Uncensored(name) ? ["Uncensored"] : [], 0, "not installed · ollama pull " + name, ModelCatalog.GoodAt(name)));
         return list;
     }
 
@@ -130,17 +130,39 @@ public partial class MainWindow
         var provider = current == SmartRouting || agentProfiles.Any(a => a.Name == current) ? store.Load("llm-provider", "ChatGPT") : ProviderOfChoice(current);
         if (provider == "Grok" && grokModels.Length == 0 && store.Load<string?>("xai-key", null) is { } key) await LoadGrokModels(key);
         var menu = new ContextMenu { PlacementTarget = ModelChip, Placement = System.Windows.Controls.Primitives.PlacementMode.Top, VerticalOffset = -6 };
-        foreach (var option in ModelOptions(provider))
+        var options = ModelOptions(provider);
+        var rows = new List<(MenuItem Item, string Text)>();
+        if (options.Count > 8)
+        {
+            // Type to narrow a long model list: name, what it is good at and its tags all match.
+            var filter = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "Search models", MinWidth = 300 };
+            System.Windows.Automation.AutomationProperties.SetName(filter, "Search models");
+            filter.TextChanged += (_, _) =>
+            {
+                var words = filter.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                foreach (var (row, text) in rows) row.Visibility = words.All(w => text.Contains(w, StringComparison.OrdinalIgnoreCase)) ? Visibility.Visible : Visibility.Collapsed;
+            };
+            filter.KeyDown += (_, k) =>
+            {
+                if (k.Key != System.Windows.Input.Key.Enter || rows.FirstOrDefault(r => r.Item.IsVisible && r.Item.IsEnabled).Item is not { } first) return;
+                first.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); menu.IsOpen = false; k.Handled = true;
+            };
+            menu.Items.Add(new MenuItem { Header = filter, StaysOpenOnClick = true, Background = Brushes.Transparent, Padding = new Thickness(0) });
+            menu.Opened += (_, _) => Dispatcher.BeginInvoke(() => filter.Focus(), System.Windows.Threading.DispatcherPriority.Input);
+        }
+        foreach (var option in options)
         {
             var header = new StackPanel();
             header.Children.Add(new TextBlock { Text = option.Label + (option.Score > 0 ? $"  ·  score {option.Score}" : ""), FontSize = 13 });
+            if (option.GoodAt is { } good) header.Children.Add(new TextBlock { Text = "Good at: " + good, FontSize = 11.5 });
             var detail = option.Unavailable ?? string.Join(" · ", option.Tags);
             if (detail.Length > 0) header.Children.Add(new TextBlock { Text = detail, FontSize = 11, Foreground = (Brush)FindResource("Muted") });
             var item = new MenuItem { Header = header, IsChecked = option.Choice == current, IsEnabled = option.Unavailable is null, ToolTip = option.Unavailable };
-            System.Windows.Automation.AutomationProperties.SetName(item, option.Label + (option.Unavailable is { } why ? ", unavailable: " + why : ""));
+            System.Windows.Automation.AutomationProperties.SetName(item, option.Label + (option.GoodAt is { } goodAt ? ", good at " + goodAt : "") + (option.Unavailable is { } why ? ", unavailable: " + why : ""));
             ToolTipService.SetShowOnDisabled(item, true);
             item.Click += (_, _) => SelectChoice(option.Choice);
             menu.Items.Add(item);
+            rows.Add((item, $"{option.Label} {option.GoodAt} {string.Join(' ', option.Tags)}"));
         }
         if (provider == "Grok")
         {

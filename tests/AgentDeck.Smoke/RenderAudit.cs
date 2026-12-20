@@ -32,12 +32,15 @@ internal static class RenderAudit
         window.ModelSuggestCard(new ModelIdea("vision", "Want a local model that can read images?", "None of your local models can look at pictures, so image messages need Codex.", "vl"),
             new ModelPick("Qwen/Qwen3-VL-8B-Instruct-GGUF", 120000, 800, new Quant("Q4_K_M", 5_400_000_000, "qwen3-vl-8b-q4_k_m.gguf"), "Runs on your GPU"), @"A:\Ollama\models");
         Snap(root, 1320, 820, Path.Combine(output, "model-suggest.png"));
-        // Tour step 6: the second brain, with open, attach and profile buttons, on the tour's dark sky.
+        // Setup step 6: the second brain, with open, attach and profile buttons, on the setup window's dark sky.
         var brain = (FrameworkElement)typeof(MainWindow).GetMethod("SecondBrainChoice", Flags)!.Invoke(window, null)!;
-        Snap(new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0D, 0x22)), Padding = new Thickness(48, 0, 48, 24), Child = brain }, 760, 140, Path.Combine(output, "tour-second-brain.png"));
-        // Tour step 2: engines, with Gemini and Grok set-up rows.
-        var engines = (FrameworkElement)typeof(MainWindow).GetMethod("PreflightList", Flags)!.Invoke(window, null)!;
-        Snap(new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0D, 0x22)), Padding = new Thickness(48, 0, 48, 24), Child = engines }, 760, 260, Path.Combine(output, "tour-engines.png"));
+        Snap(new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0D, 0x22)), Padding = new Thickness(48, 0, 48, 24), Child = brain }, 800, 140, Path.Combine(output, "setup-second-brain.png"));
+        // Setup steps 1 to 4: sign-ins, local engines, apps, and control and privacy.
+        foreach (var step in new[] { "SignInList", "LocalList", "AppsList", "ControlList" })
+        {
+            var part = (FrameworkElement)typeof(MainWindow).GetMethod(step, Flags)!.Invoke(window, null)!;
+            Snap(new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0D, 0x22)), Padding = new Thickness(48, 0, 48, 24), Child = part }, 800, 420, Path.Combine(output, $"setup-{step.ToLowerInvariant()}.png"));
+        }
         // Chat bubbles follow the theme: one shot per theme family, no custom colors set.
         typeof(MainWindow).GetMethod("AddEntry", Flags)?.Invoke(window, [new Entry("You", "Check the comps on 123 Main St", [])]);
         typeof(MainWindow).GetMethod("AddEntry", Flags)?.Invoke(window, [new Entry("Hermes", "Hello. **How can I assist** you today?", [])]);
@@ -50,23 +53,21 @@ internal static class RenderAudit
         foreach (var (w, h) in new[] { (1320, 820), (1000, 700) })
         {
             Snap(root, w, h, Path.Combine(output, $"main-{w}.png"));
-            Call("EditSettings", false);
+            Call("EditSettings", new object?[] { null });
             Snap(root, w, h, Path.Combine(output, $"settings-{w}.png"));
             // Each category opens its own page in the same drawer; "Back to settings" returns to the list.
             var list = (StackPanel)((StackPanel)window.FindName("SettingsBody")).Children[0];
-            foreach (var page in new[] { "Appearance", "API keys", "Agents and models", "Routing", "Devices and tools", "Ultron", "Hermes" })
+            foreach (var page in new[] { "Look and sound", "Keys and logins", "Providers", "Local models", "Routing", "Computer and browser", "Going Dark", "Ultron", "Hermes" })
             {
                 Press(list, page);
                 var shown = ((StackPanel)window.FindName("SettingsBody")).Children.OfType<StackPanel>().First(p => p.Visibility == Visibility.Visible);
-                if (page == "API keys") foreach (var fold in shown.Children.OfType<StackPanel>().SelectMany(p => p.Children.OfType<StackPanel>()).Take(1)) Press(fold, null);
                 Snap(root, w, h, Path.Combine(output, $"settings-{page.ToLowerInvariant().Replace(' ', '-')}-{w}.png"));
                 Press(shown, "Back to settings");
             }
-            Call("EditSettings", true);
-            Snap(root, w, h, Path.Combine(output, $"settings-setup-{w}.png"));
             typeof(MainWindow).GetMethod("EditCompute", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(window, []);
-            ((System.Windows.Controls.Panel)window.FindName("SettingsBody")).Children.OfType<System.Windows.FrameworkElement>().Last().BringIntoView();
-            Snap(root, w, h, Path.Combine(output, $"settings-devices-and-generation-{w}.png"));
+            Snap(root, w, h, Path.Combine(output, $"settings-devices-and-sharing-{w}.png"));
+            Call("ShowConnections");
+            Snap(root, w, h, Path.Combine(output, $"connections-{w}.png"));
             Call("ShowConnectors", window, new RoutedEventArgs());
             Snap(root, w, h, Path.Combine(output, $"connectors-{w}.png"));
             ((FrameworkElement)window.FindName("SettingsPanel")).Visibility = Visibility.Collapsed;

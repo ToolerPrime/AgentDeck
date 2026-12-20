@@ -38,8 +38,8 @@ public partial class MainWindow
         return thinker switch
         {
             _ when t.Auto => null,
-            _ when thinker.StartsWith("Codex") => Missing("codex", "Codex") ?? (s.CodexPaused ? "Codex is paused or over its usage limit (Settings, LLMs)." : null),
-            _ when thinker.StartsWith("Claude") => Missing("claude", "Claude Code") ?? (s.ClaudePaused || !s.ClaudeCreditsOff ? "Claude is paused, over its usage limit, or needs usage credits confirmed off (Settings, LLMs)." : null),
+            _ when thinker.StartsWith("Codex") => Missing("codex", "Codex") ?? (s.CodexPaused ? "Codex is paused or over its usage limit (Settings, Providers)." : null),
+            _ when thinker.StartsWith("Claude") => Missing("claude", "Claude Code") ?? (s.ClaudePaused || !s.ClaudeCreditsOff ? "Claude is paused, over its usage limit, or needs usage credits confirmed off (Settings, Providers)." : null),
             "Gemini CLI" => Missing("gemini", "Gemini CLI"),
             "Grok Build" => Missing("grok", "Grok Build"),
             "Factory droid" => Missing("droid", "Factory droid"),

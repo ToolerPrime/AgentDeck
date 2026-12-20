@@ -6,6 +6,7 @@ namespace AgentDeck;
 public partial class App : Application
 {
     internal bool IsTestHost { get; init; }
+    private EventWaitHandle? showRequest; // kept alive for the life of the app
     private DeckStore? store;
     private Mutex? desktopInstance;
 
@@ -46,7 +47,15 @@ public partial class App : Application
         try
         {
             desktopInstance = new Mutex(true, "Local\\AgentDeck.Desktop." + Environment.UserName, out var first);
-            if (!first) { desktopInstance.Dispose(); desktopInstance = null; Shutdown(0); return; }
+            // Started again while already running (it may be hidden in the tray): ask the running one to show its window, then leave.
+            var showName = "Local\\AgentDeck.Show." + Environment.UserName;
+            if (!first)
+            {
+                if (EventWaitHandle.TryOpenExisting(showName, out var running)) { running.Set(); running.Dispose(); }
+                desktopInstance.Dispose(); desktopInstance = null; Shutdown(0); return;
+            }
+            showRequest = new EventWaitHandle(false, EventResetMode.AutoReset, showName);
+            ThreadPool.RegisterWaitForSingleObject(showRequest, (_, _) => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.RestoreFromTray()), null, Timeout.Infinite, false);
             var home = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             var data = Path.Combine(home, "AgentDeck");
             Directory.CreateDirectory(data);

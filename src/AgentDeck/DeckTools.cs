@@ -79,6 +79,9 @@ internal static class DeckTools
         Tool("browser_hand_off", "Hand AgentDeck's Browser tab to the person when a step needs them (a choice only they can make, a payment, a CAPTCHA, a page they should check). " +
             "Shows a Computer card with a live preview and Skip, I'm done and Take over, and waits until they hand it back. reason: one short line the person sees. For passwords and codes use browser_ask_login instead.",
             """{"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"]}"""),
+        Tool("key_request", "Show the person a key card in chat and wait until they paste and save an API key or say not now. Use it when a task needs a key AgentDeck does not have yet " +
+            "(AGENTPHONE_API_KEY for texts and calls, AGENTMAIL_API_KEY for email, or any NAME_API_KEY), instead of asking for keys in chat text. The key is never shown to you.",
+            """{"type":"object","properties":{"name":{"type":"string","description":"The key's name, e.g. VENICE_API_KEY."},"reason":{"type":"string","description":"One short line the person sees."},"url":{"type":"string","description":"Optional https page where the person gets the key."}},"required":["name"]}"""),
         Tool("app_connect", "Show the person a Connect card for one app (Gmail, Slack, Notion, HubSpot, PandaDoc or any of 1,000+ others) and wait until they connect it or say not now. " +
             "Use it when a task needs an app that is not connected yet, instead of sending a link. Once it returns connected, use the app through the apps server's tools.",
             """{"type":"object","properties":{"app":{"type":"string","description":"The app's name, e.g. Gmail."},"reason":{"type":"string","description":"Optional short line on why it is needed."}},"required":["app"]}"""),

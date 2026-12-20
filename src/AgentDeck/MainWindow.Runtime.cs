@@ -9,7 +9,7 @@ namespace AgentDeck;
 
 public partial class MainWindow
 {
-    internal sealed record LocalModelRow(string Label, ImageSource Icon);
+    internal sealed record LocalModelRow(string Label, ImageSource Icon, string GoodAt);
 
     private Roster roster = new(false, false, []);
     private List<Assignment> usage = [];
@@ -84,12 +84,35 @@ public partial class MainWindow
     /// <summary>WPF throws when a dialog names a closed window as its owner; a late callback then gets no owner instead.</summary>
     internal static Window? LiveOwner(Window window) => PresentationSource.FromVisual(window) is null ? null : window;
 
+    private bool unloadedOnExit;
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (live.Count == 0) { CaptureAllChats(); return; }
-        e.Cancel = true;
-        foreach (var chat in live.Values) chat.Stop.Cancel();
-        ExecutionStatus.Text = "Cancelling. Close again after the run stops.";
+        if (KeepRunningOnClose()) { e.Cancel = true; return; } // hidden to the tray (running tasks carry on) or the question was cancelled
+        if (live.Count > 0)
+        {
+            e.Cancel = true;
+            foreach (var chat in live.Values) chat.Stop.Cancel();
+            ExecutionStatus.Text = "Cancelling. Close again after the run stops.";
+            return;
+        }
+        CaptureAllChats();
+        // Only hold the close to unload when a model is actually resident, so an idle quit stays instant. Skipped under the test host (no message pump).
+        var modelsResident = (ResourceGovernor.Shared.Latest?.LoadedModels.Length ?? 0) > 0;
+        if (!unloadedOnExit && modelsResident && Application.Current is App { IsTestHost: false }) { e.Cancel = true; _ = FreeModelsThenCloseAsync(); }
+    }
+
+    // Quitting should leave no model resident: Ollama keeps models warm (keep_alive) and a GGUF/LM Studio server keeps its weights in RAM.
+    private async Task FreeModelsThenCloseAsync()
+    {
+        try
+        {
+            ExecutionStatus.Text = "Freeing models and shutting down…";
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            // Bounded so an unresponsive Ollama can never block the quit; whichever finishes first, the finally closes.
+            try { await Task.WhenAny(MemoryOptimizer.FreeAsync(), Task.Delay(TimeSpan.FromSeconds(10))); } catch (Exception ex) { Log("Exit unload: " + ShortError(ex)); }
+            try { await LocalInference.StopWhenFreeAsync(true, timeout.Token); } catch (Exception ex) { Log("Exit stop runtime: " + ShortError(ex)); }
+        }
+        finally { unloadedOnExit = true; Close(); }
     }
 
     private async void UpdateHealth()
@@ -120,10 +143,11 @@ public partial class MainWindow
         CodexHealth.Text = results[0].Label;
         ClaudeHealth.Text = results[1].Label;
         foreach (var row in new[] { CodexHealth, ClaudeHealth })
-            row.Cursor = row.Text.Contains("Click here to sign in") ? System.Windows.Input.Cursors.Hand : null;
+            row.Cursor = row.Text.Contains("Click here") ? System.Windows.Input.Cursors.Hand : null;
         RefreshLocalModels();
         RenderUsage();
         RefreshAgents();
+        healthPainted?.Invoke();
         if (activeRun is null)
             ComposerStatus.Text = "Read-only assistant runs · project folders are private unless you explicitly attach content.";
     }
@@ -137,7 +161,7 @@ public partial class MainWindow
         LocalModelsList.ItemsSource = models.OrderByDescending(model => model.Loaded)
             .ThenBy(model => model.Label, StringComparer.OrdinalIgnoreCase)
             .Select(model => new LocalModelRow(model.Loaded ? $"{model.Label} · Loaded" : model.Label,
-                LocalModelArtwork.IconFor(model.Name))).ToArray();
+                LocalModelArtwork.IconFor(model.Name), ModelCatalog.GoodAt(model.Name, model))).ToArray();
     }
 
     private async Task<(bool Ready, string Label)> CheckCodex(Settings snapshot)
@@ -161,17 +185,27 @@ public partial class MainWindow
     private async void SignInProvider(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         var row = (TextBlock)sender;
+        // The credits confirmation lives next to Pause Claude on the Providers page.
+        if (row == ClaudeHealth && row.Text.Contains("usage credits")) { EditSettings("Providers"); return; }
         if (!row.Text.Contains("Click here to sign in")) return;
-        var (name, command, args) = row == ClaudeHealth ? ("Claude Code", "claude", "auth login --claudeai") : ("Codex", "codex", "login");
-        if (ToolPath.Find(command) is not { } exe) return;
-        row.Text = $"{name} · Finish signing in in your browser…";
+        row.Text = $"{(row == ClaudeHealth ? "Claude Code" : "Codex")} · Finish signing in in your browser…";
+        await SignInCliAsync(row == ClaudeHealth);
+        UpdateHealth();
+    }
+
+    // The CLI's own browser sign-in, in a console window. False when the CLI is missing or the sign-in did not finish.
+    internal async Task<bool> SignInCliAsync(bool claude)
+    {
+        var (name, command, args) = claude ? ("Claude Code", "claude", "auth login --claudeai") : ("Codex", "codex", "login");
+        if (ToolPath.Find(command) is not { } exe) return false;
         try
         {
-            using var login = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c title Sign in to {name} & \"{exe}\" {args} || pause") { UseShellExecute = true });
-            if (login is not null) await login.WaitForExitAsync();
+            using var login = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c title Sign in to {name} & \"{exe}\" {args} || (pause & exit /b 1)") { UseShellExecute = true });
+            if (login is null) return false;
+            await login.WaitForExitAsync();
+            return login.ExitCode == 0;
         }
-        catch (System.ComponentModel.Win32Exception) { }
-        UpdateHealth();
+        catch (System.ComponentModel.Win32Exception) { return false; }
     }
 
     private async Task<(bool Ready, string Label)> CheckClaude(Settings snapshot)
@@ -179,7 +213,7 @@ public partial class MainWindow
         if (snapshot.ClaudePaused || ToolPath.Find("claude") is null)
             return (false, HealthText("Claude Code", "claude", snapshot.ClaudePaused));
         if (!snapshot.ClaudeCreditsOff)
-            return (false, "Claude Code · Confirm usage credits are off in Settings.");
+            return (false, "Claude Code · Click here to confirm usage credits are off.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(9));
         try
         {
@@ -272,6 +306,11 @@ public partial class MainWindow
         if (routed.Stop) return;
         prompt = routed.Prompt;
         if (!screen && (RunCommand(prompt) || HandleAgentSetup(prompt))) return;
+        // Naming a sign-in connector that is not set up ("use Orgo", "text them with AgentPhone") puts its Connect card in the chat.
+        if (!screen)
+            foreach (var def in Connectors.All.Where(d => d.SignIn is not null && Connectors.Active.All(a => a.Id != d.Id)
+                && System.Text.RegularExpressions.Regex.IsMatch(prompt, $@"\b{System.Text.RegularExpressions.Regex.Escape(d.Name)}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
+                Conversation.Children.Add(ConnectCard(def));
         // What the user wants, in their own words. A question card's text is the model's: "create ... a file?" must not turn an image request into file work.
         var ask = answerPrompt is null ? prompt : AnswerAsk(entries.LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text, prompt);
         if (!screen && !AskForFolder(ask)) return;
@@ -509,7 +548,14 @@ public partial class MainWindow
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
                     if (LocalOnly && !HermesClient.OnThisPc(hermesOptions)) throw new InvalidOperationException("This chat is set to local models only, and Hermes is set to a model that may run off this PC. Type /routing auto to allow it.");
                     if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
-                    route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + (agent.Thinker == "Hermes" ? "" : " · xAI API, billed to your xAI key") + " · task-scoped AgentDeck tools";
+                    // Hermes's own local model gets the same size check as any other: too big for this PC's GPU moves to a device that has it, or is not sent.
+                    if (HermesClient.OnThisPc(hermesOptions) && inventory.Models.FirstOrDefault(m => m.Source == "local" && m.Name == hermesOptions.Model) is { } hermesModel
+                        && PlaceModel(hermesModel, prompt) is var hermesPlace && !ReferenceEquals(hermesPlace, hermesModel))
+                    {
+                        if (hermesPlace is null) { ComposerStatus.Text = "Not sent: Hermes's model is too big for this PC. Pick a smaller one in Settings, Hermes, or rent a GPU. " + ComposerStatus.Text; return; }
+                        route = (Agent.Ollama, hermesPlace); routeLine = $"{hermesPlace.Label} · Hermes's model is too big for this PC, running on {hermesPlace.Device}";
+                    }
+                    else { route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + (agent.Thinker == "Hermes" ? "" : " · xAI API, billed to your xAI key") + " · task-scoped AgentDeck tools"; }
                 }
                 else if (agent?.Thinker == "Grok Build" && !strict && (CapabilityRouter.ReadOnlyTask(needs) || CapabilityRouter.GrokCanTool(settings, needs)))
                 {
@@ -530,6 +576,9 @@ public partial class MainWindow
                     // A model the user named in this message is never swapped silently: say why it cannot take the task.
                     if (routed.Pick is not null && route is (Agent.Ollama, { } named) && CapabilityRouter.Exclusion(named, Effective(), needs) is { } cannot)
                         throw new InvalidOperationException($"{routed.Pick} cannot take this task ({cannot}). Name another model, or send it without one so Smart routing picks a model that can.");
+                    // A local model picked in the composer is never swapped for one that runs off this PC without a word: the chip kept showing the local pick while the task went to a cloud key.
+                    if (agent is { Id: "model" } && route is (Agent.Ollama, { Source: "local" } chosen) && CapabilityRouter.Exclusion(chosen, Effective(), needs) is { } unfit && eligible.Choice is not (Agent.Ollama, { Source: "local" }))
+                        throw new InvalidOperationException($"{chosen.Label} cannot take this task ({unfit}), and the next choice runs off this PC, so nothing was sent. Pick a model that can, or Smart routing to let AgentDeck choose.");
                     if (!keepPick && ((agent is null && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
                     autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
                     routeLine = (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
@@ -574,6 +623,12 @@ public partial class MainWindow
             }
         }
         catch (OperationCanceledException) when (screenControl.IsCancellationRequested) { throw; }
+        catch (AppNotConnectedException missing) when (!screen)
+        {
+            ComposerStatus.Text = $"{missing.App} is not connected yet. Connect it in the chat; your message sends once it is connected.";
+            _ = ConnectThenResendAsync(missing.App, Prompt.Text);
+            return;
+        }
         catch (Exception ex) { ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex); return; }
 
         screenControl.ThrowIfCancellationRequested();
@@ -826,8 +881,9 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
-            status = "Cancelled or timed out";
-            AddEntry(new Entry("AgentDeck", "The run was cancelled or reached its time limit.", []));
+            var byHand = stoppedByHand.Remove(project.Id);
+            status = byHand ? "Stopped" : "Timed out";
+            AddEntry(new Entry("AgentDeck", byHand ? "You stopped this run." : "The run reached its time limit and was stopped.", []));
         }
         catch (Exception ex)
         {
@@ -913,7 +969,7 @@ public partial class MainWindow
                 ShowAnswer(streaming, item.Output);
                 ShowWhenText(streaming);
             }
-            else Type(streaming, item.Output);
+            else Type(streaming, HideOpenThinking(label, item.Output, item.Final));
             if (!item.Final) return;
             // A reply that is nothing but a lesson block is an answer the model mis-wrapped, not a lesson: show it as the answer and learn nothing.
             var lessonOnly = LessonBlocks().Replace(item.Output, "").Trim().Length == 0 && LessonBlocks().IsMatch(item.Output);
@@ -1291,7 +1347,8 @@ public partial class MainWindow
 
     private System.Windows.Threading.DispatcherTimer? thinkingClock;
 
-    private void CancelTask(object sender, RoutedEventArgs e) => activeRun?.Cancel();
+    private readonly HashSet<string> stoppedByHand = []; // chats whose run the person stopped, so the result says so and not "time limit"
+    private void CancelTask(object sender, RoutedEventArgs e) { if (project is { } p && activeRun is { } run) { stoppedByHand.Add(p.Id); run.Cancel(); } }
 
     private void UpdateRun(RunRecord run)
     {

@@ -21,8 +21,24 @@ internal static class CapabilityChecks
         Check(!TaskNeeds.Analyze("Translate hello into Spanish", null, false).Browser, "Plain transformations do not acquire browser tools");
         foreach (var prompt in new[] { "can you open up a good highlight football video in the broswer for me", "I want to watch Remember the Titans", "play some lofi music",
             "book a table for two tonight", "find the cheapest airpods", "what's the weather tomorrow", "pizza near me", "put on the Cowboys game highlights",
+            "put on a justin bieber song", "use our agentdeck browser to put on a justin bieber song", "throw on some lofi music",
             "can you open up Facebook in your browser", "open facebook.com", "pull up YouTube" })
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
+        foreach (var prompt in new[] { "put on a justin bieber song", "throw on some lofi music", "play the Joe Rogan podcast" })
+            Check(TaskNeeds.Analyze(prompt, null, false) is { Target: ToolTarget.PersonalBrowser } play && !HermesClient.Supports(play),
+                "Playing music or a podcast targets the real browser, so a local text model never takes it: " + prompt);
+        Check(Thinker.Parse("Venice · gemini-4-carbon @ Venice API (cloud)") is { Agent: Agent.Ollama, Cloud: true } && Thinker.Parse("LM Studio · qwen3 @ LM Studio on this PC") is { Cloud: false } && Thinker.Parse("Nonsense · x") is null,
+            "A model picked from Venice, OpenRouter or a local server is a known thinker, and only the cloud ones count as cloud");
+        var uvHome = Directory.CreateTempSubdirectory("agentdeck-venv");
+        Directory.CreateDirectory(Path.Combine(uvHome.FullName, "real")); File.WriteAllText(Path.Combine(uvHome.FullName, "real", "python.exe"), "");
+        Directory.CreateDirectory(Path.Combine(uvHome.FullName, "venv", "Scripts")); File.WriteAllText(Path.Combine(uvHome.FullName, "venv", "pyvenv.cfg"), "home = " + Path.Combine(uvHome.FullName, "real"));
+        var venvPython = Path.Combine(uvHome.FullName, "venv", "Scripts", "python.exe");
+        Check(HermesClient.Interpreter(venvPython) == (venvPython, null) && HermesClient.Interpreter(Path.Combine(uvHome.FullName, "real", "python.exe")).Venv is null,
+            "A venv whose home is a plain folder, and a plain interpreter, start as before; only a linked uv home is started directly");
+        uvHome.Delete(true);
+        Check(TaskNeeds.Analyze("try to show me a justin bieber song on my browser", null, false) is { Target: ToolTarget.PersonalBrowser } mine
+            && WorkspaceSession.Names(mine, null) is var tools && tools.Contains("browser_open") && tools.Contains("browser_click") && !tools.Contains("browser_sign_in"),
+            "\"On my browser\" keeps AgentDeck's Browser tab as the fallback when the person's Chrome is unreachable (Brave, no debugging port)");
         foreach (var prompt in new[] { "3 random mods", "try again, 3 random mods", "get me a red skyrim mod", "grab a mod for cyberpunk", "open nexus mods and get me SkyUI", "pick three different random mods for skyrim" })
             Check(TaskNeeds.Analyze(prompt, null, false) is { Browser: true, Download: true } && Intents.Hints(prompt).Contains("nexus_download") && WorkspaceSession.Names(TaskNeeds.Analyze(prompt, null, false), null).Contains("nexus_download"), "A mod request pilots the browser with the headless nexus_download tool: " + prompt);
         foreach (var prompt in new[] { "open nexus mods", "Open Nexus Mods.com", "can you pull up nexusmods.com in your browser", "open https://www.nexusmods.com/skyrimspecialedition" })

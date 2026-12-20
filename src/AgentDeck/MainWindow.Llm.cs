@@ -95,7 +95,7 @@ public partial class MainWindow
             SwitchAtPercent = (int)slider.Value,
             OffModels = local.Children.OfType<CheckBox>().Where(c => c.IsChecked != true).Select(c => (string)c.Tag).ToArray(),
         };
-        return [label, slider, now, new TextBlock { Text = "Local models in use", Margin = new Thickness(0, 6, 0, 4) }, local];
+        return [label, slider, now, new TextBlock { Text = "Models in use (this PC, paired computers and cloud keys)", Margin = new Thickness(0, 6, 0, 4) }, local];
     }
 
     // Composer picker: smart routing, your agents, or any single model.

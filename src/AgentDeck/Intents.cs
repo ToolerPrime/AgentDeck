@@ -17,7 +17,7 @@ internal static class Intents
             "To watch something: find where it streams on justwatch.com (search the title), open the service the user has or a free legal one (Tubi, Pluto TV, Freevee, Kanopy, Hoopla, YouTube) in the Browser tab and start it. Say where it is playing and what it costs."),
         new("media", R(@"\b(open|pull up|put on|play|show me|find me|bring up|queue up|get me)\b.{0,60}\b(videos?|highlights?|clips?|youtube|reels?|tiktoks?|trailers?|livestream|live stream|podcast)\b"), true, false, false,
             "To show a video: search YouTube (or the site named) with browser_open, open the best match so it plays in AgentDeck's Browser tab, then say what is playing."),
-        new("listen", R(@"\b(listen to|play)\b.{0,60}\b(song|album|playlist|podcast|music|radio|track|artist|by)\b"), true, false, false,
+        new("listen", R(@"\b(listen to|play|put on|throw on)\b.{0,60}\b(song|album|playlist|podcast|music|radio|track|artist|by)\b"), true, false, false,
             "To play music or a podcast: open it on YouTube (or the service the user names) in the Browser tab and press play."),
         new("shop", R(@"\b(buy|order|purchase|shop for|find (me )?(a |the )?(cheapest|best price)|price (check|compare)|compare prices)\b"), true, false, false,
             "For shopping: compare real prices from a few stores in the Browser tab, put the best option in the cart if asked, and stop before checkout. The user pays and enters card details."),

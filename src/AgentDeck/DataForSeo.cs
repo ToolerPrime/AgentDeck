@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace AgentDeck;
 
 /// <summary>DataForSEO (api.dataforseo.com): paid Google results for seo_harvest when the call sets engine "dataforseo". Used only when
-/// named, since each request is billed. DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD from Settings > API keys.</summary>
+/// named, since each request is billed. DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD from Settings > Keys and logins.</summary>
 internal static class DataForSeo
 {
     internal const string LoginName = "DATAFORSEO_LOGIN", PasswordName = "DATAFORSEO_PASSWORD";
@@ -17,7 +17,7 @@ internal static class DataForSeo
     internal static async Task<Serp> SerpAsync(string query, int count, CancellationToken ct, HttpMessageHandler? handler = null, (string Login, string Password)? keys = null)
     {
         var (login, password) = keys ?? (Vault.Key(LoginName) is { } l && Vault.Key(PasswordName) is { } p ? (l, p)
-            : throw new InvalidOperationException("DataForSEO needs DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD under Settings > API keys."));
+            : throw new InvalidOperationException("DataForSEO needs DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD under Settings > Keys and logins."));
         using var http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false }, handler is null) { BaseAddress = Base, Timeout = TimeSpan.FromSeconds(120) };
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{login}:{password}")));
         using var response = await http.PostAsync("serp/google/organic/live/advanced",

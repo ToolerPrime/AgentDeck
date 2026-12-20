@@ -20,6 +20,7 @@ internal static class ScopeChecks
 
     public static async Task RunAsync(string[] args)
     {
+        if (args.Contains("--scope-mute-tray")) { MuteAndTray(); return; }
         if (Array.IndexOf(args, "--scope-window") is var w and >= 0) { ChildWindow(args[w + 1], int.Parse(args[w + 2]), int.Parse(args[w + 3]), args[w + 4] == "1"); return; }
         if (Array.IndexOf(args, "--scope-screen-control") is var screen and >= 0) { ScreenCalculator(long.Parse(args[screen + 1]), args[screen + 2], args[screen + 3]); return; }
         if (Array.IndexOf(args, "--scope-calculator") is var calc and >= 0) { Calculator(long.Parse(args[calc + 1])); return; }
@@ -29,6 +30,76 @@ internal static class ScopeChecks
         Catalogs();
         await LocalOnlyAsync(gateway);
         await DesktopAsync();
+    }
+
+    private static void MuteAndTray()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "agentdeck-mute-tray-" + Guid.NewGuid().ToString("N"));
+        TestWindow.IdlePc();
+        var closed = false;
+        TestWindow.Run(folder, async (window, store) =>
+        {
+            window.Closed += (_, _) => closed = true;
+            store.Save("ultron-runtime", UltronChecks.Fake(folder) with { Desktop = true });
+            window.JarvisSleep(true);
+            bool read = false;
+            await window.StartScreenControlAsync(_ => { read = true; return Task.FromResult("Open Calculator"); });
+            await window.WakeAsync(null, "Ultron");
+            Check(!read && window.Field<Action?>("stopListening") is null && window.Field<object?>("wake") is null && store.Load("jarvis-asleep", false),
+                "MIC MUTE: both Ultron buttons leave the microphone off and mute is saved");
+
+            window.JarvisSleep(false);
+            var listening = window.StartScreenControlAsync(async ct => { await Task.Delay(Timeout.Infinite, ct); return ""; });
+            var stop = (Button)window.FindName("StopScreenControlButton");
+            Check(stop.IsVisible, "MIC MUTE: Screen Control shows Stop while waiting for speech");
+            window.JarvisSleep(true);
+            await listening.WaitAsync(TimeSpan.FromSeconds(4));
+            Check(!stop.IsVisible && window.Field<CancellationTokenSource?>("screenControlStop") is null,
+                "MIC MUTE: muting cancels an active Screen Control request");
+
+            if (NAudio.Wave.WaveInEvent.DeviceCount > 0)
+            {
+                window.JarvisSleep(false);
+                var recording = window.WakeAsync(null, "Ultron");
+                bool opened = window.Field<Action?>("stopListening") is not null;
+                window.JarvisSleep(true);
+                await recording.WaitAsync(TimeSpan.FromSeconds(4));
+                if (opened)
+                    Check(window.Field<Action?>("stopListening") is null && !window.Field<bool>("jarvisListening"),
+                        "REAL MIC: muting stops the Windows recording and discards its audio");
+                else Console.WriteLine("SKIP: Windows listed an input device, but the recording did not start");
+            }
+            else Console.WriteLine("SKIP: Windows has no microphone input for testing live capture");
+
+            window.JarvisSleep(false);
+            await window.StartScreenControlAsync(_ => Task.FromResult("mute the mic"));
+            Check(store.Load("jarvis-asleep", false) && window.Field<object?>("wake") is null && !stop.IsVisible,
+                "MIC MUTE: saying mute the mic during Screen Control persists mute and ends the request");
+
+            var app = (App)Application.Current;
+            var testHost = typeof(App).GetProperty("IsTestHost", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            store.Save("close-behavior", "tray");
+            try { testHost.SetValue(app, false); window.Close(); }
+            finally { testHost.SetValue(app, true); }
+            var tray = window.Field<System.Windows.Forms.NotifyIcon?>("tray");
+            Check(!window.IsVisible && tray is { Visible: true }, "REAL TRAY: closing with Keep running hides the window and shows the notification icon");
+            tray!.ContextMenuStrip!.Items[0].PerformClick();
+            Check(window.IsVisible && !tray.Visible, "REAL TRAY: Open AgentDeck restores the same window and hides the icon");
+
+            store.Save("close-behavior", "quit");
+            bool keepRunning;
+            try { testHost.SetValue(app, false); keepRunning = (bool)window.Invoke("KeepRunningOnClose")!; }
+            finally { testHost.SetValue(app, true); }
+            Check(!keepRunning && window.Field<bool>("quitting"), "REAL TRAY: choosing Quit allows the window to close instead of hiding it");
+        }, new Settings(SetupComplete: true, UpdateNotify: false, ComputerUse: "always", CodexPaused: true, ClaudePaused: true), show: true,
+            limit: TimeSpan.FromSeconds(18));
+        Check(closed, "REAL TRAY: the window closes after Quit");
+        TestWindow.Run(folder, (window, _) =>
+        {
+            Check(window.Field<bool>("jarvisAsleep") && window.Field<object?>("wake") is null,
+                "MIC MUTE: reopening the saved profile keeps the microphone off");
+            return Task.CompletedTask;
+        });
     }
 
     // Opt-in: use the handle of a fresh Windows Calculator window, with its display at zero.

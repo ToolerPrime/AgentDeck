@@ -3,6 +3,10 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <!-- Only for the tray icon (NotifyIcon); WPF has none of its own. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- The manifest keeps WPF's per-monitor DPI setting; the Windows Forms analyzer wants it moved, which would not apply to a WPF app. -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
     <PlatformTarget>x64</PlatformTarget>
     <ApplicationIcon>AgentDeck.ico</ApplicationIcon>
     <Product>AgentDeck</Product>
@@ -10,6 +14,11 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>0.7.0</Version>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Windows Forms is named in full where the tray uses it; its implicit usings clash with WPF names (Button, Color, Application). -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
   <ItemGroup>
     <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\bridge.py" CopyToOutputDirectory="PreserveNewest" />

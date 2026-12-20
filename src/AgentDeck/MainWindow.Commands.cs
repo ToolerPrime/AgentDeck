@@ -130,7 +130,14 @@ public partial class MainWindow
         var connect = new Button { Content = "Connect", Background = (Brush)FindResource("Text"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold,
             Padding = new Thickness(16, 6, 16, 6), VerticalAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(connect, "Connect " + def.Name);
-        connect.Click += (_, _) => ShowConnectors(this, new RoutedEventArgs());
+        var status = new TextBlock { Text = $"Let your agents use {def.Name}", Foreground = (Brush)FindResource("Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        // A connector with browser sign-in connects right here; one that needs a key opens Connectors.
+        connect.Click += async (_, _) =>
+        {
+            if (def.SignIn is not { } url) { ShowConnectors(this, new RoutedEventArgs()); return; }
+            await SignInConnector(def.Id, url, connect, status, null);
+            if (Connectors.Active.Any(a => a.Id == def.Id)) connect.Content = "Connected";
+        };
         DockPanel.SetDock(connect, Dock.Right);
         row.Children.Add(connect);
         var badge = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(10), Background = (Brush)FindResource("Text"), Margin = new Thickness(0, 0, 14, 0),
@@ -139,7 +146,7 @@ public partial class MainWindow
         row.Children.Add(badge);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(new TextBlock { Text = def.Name, FontWeight = FontWeights.SemiBold, FontSize = 15 });
-        words.Children.Add(new TextBlock { Text = $"Let your agents use {def.Name}", Foreground = (Brush)FindResource("Muted"), FontSize = 13 });
+        words.Children.Add(status);
         row.Children.Add(words);
         return new Border { Child = row, Background = (Brush)FindResource("Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(18), Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 0, 0, 16), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left };

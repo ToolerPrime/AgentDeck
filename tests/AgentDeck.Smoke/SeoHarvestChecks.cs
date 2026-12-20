@@ -48,6 +48,14 @@ internal static class SeoHarvestChecks
         Require(SeoHarvest.ParseSerp(Captcha, "q", "google") is { Blocked: not null, Organic.Length: 0 }, "A robot check is reported as blocked, with no results invented");
         var b = SeoHarvest.ParseSerp(BingSerp, "q", "bing");
         Require(b.Organic.Length == 2 && b.Organic[0] is { Position: 1, Snippet: "We buy houses." } && b.Related.Contains("sell house as is"), "Bing results and related searches are parsed");
+        static string BingOf(params string[] titles) => "<html><body><ol id=\"b_results\">" + string.Concat(titles.Select((t, i) => $"<li class=\"b_algo\"><h2><a href=\"https://site{i}.com/\">{t}</a></h2><p>{t}</p></li>")) + "</ol></body></html>";
+        // Real titles Bing gave a script for this query on 2026-12-19: results for "we" alone.
+        var junk = BingOf("WhatsApp Web", "WeTransfer | Send Large Files Fast", "WE Definition & Meaning - Merriam-Webster", "Wells Fargo Bank | Financial Services & Online Banking");
+        Require(SeoHarvest.ParseSerp(junk, "we buy houses san antonio", "bing") is { Blocked: not null, Organic.Length: 0 }, "Off-topic results Bing serves to scripts are reported and dropped, never ranked");
+        Require(SeoHarvest.ParseSerp(BingOf("We Buy Houses San Antonio | Cash Offer", "Sell My House Fast San Antonio", "Home buyers in San Antonio TX", "Weather"), "we buy houses san antonio", "bing") is { Blocked: null, Organic.Length: 4 },
+            "Results that match the query are kept");
+        var degraded = await SeoHarvest.SerpAsync("we buy houses san antonio", "google", 10, (u, _) => Task.FromResult(u.Host == "www.google.com" ? Captcha : junk), CancellationToken.None);
+        Require(degraded is { Organic.Length: 0 } && degraded.Blocked!.Contains("browser_open"), "When both engines fail the agent is told to read the page in AgentDeck's browser");
 
         Require(SeoHarvest.Suggestions("""["sell my house",["sell my house fast","sell my house for cash"]]""").SequenceEqual(["sell my house fast", "sell my house for cash"]), "Autocomplete JSON gives suggestions");
         Require(SeoHarvest.Owns("https://blog.selltohomepros.com/x", "selltohomepros.com") && !SeoHarvest.Owns("https://notselltohomepros.com/", "selltohomepros.com"), "A domain owns its subdomains, not look-alikes");

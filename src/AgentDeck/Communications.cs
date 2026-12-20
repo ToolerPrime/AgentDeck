@@ -50,6 +50,40 @@ internal static class Communications
         }
         return list.Where(i => i.Id.Length > 0).DistinctBy(i => i.Id).ToArray();
     }
+    // One account and one identity for every agent: verify the key, keep the saved identity while it exists, else take the first one.
+    internal static async Task<(CommunicationAccount Account, CommunicationIdentity[] Identities)> Connect(string service, string secret, CommunicationAccount saved, CancellationToken ct, HttpClient? client = null)
+    {
+        var identities = await Identities(service, secret, ct, client);
+        if (identities.Length == 0 && service == "email") // AgentMail inboxes are free, so email never stops at an empty account
+        {
+            await Request("email", secret, "inboxes", new JsonObject { ["display_name"] = "AgentDeck" }, ct, client);
+            identities = await Identities(service, secret, ct, client);
+        }
+        var keep = identities.FirstOrDefault(i => i.Id == saved.Identity) ?? identities.FirstOrDefault();
+        return (saved with { On = true, Secret = secret, Identity = keep?.Id, Verified = DateTimeOffset.Now }, identities);
+    }
+
+    // The account's "AgentDeck" hosted voice agent, created once: calls need a voice agent on the number.
+    internal static async Task<string> VoiceAgent(string secret, CancellationToken ct, HttpClient? client = null)
+    {
+        var agents = await Request("phone", secret, "agents?limit=100", null, ct, client);
+        if (agents.Get("data").Items().FirstOrDefault(a => a.Str("name") == "AgentDeck").Str("id") is { Length: > 0 } id) return id;
+        var created = await Request("phone", secret, "agents", new JsonObject { ["name"] = "AgentDeck", ["voiceMode"] = "hosted",
+            ["systemPrompt"] = "You are AgentDeck's phone assistant. Be brief, polite and clear about who you are calling for.", ["beginMessage"] = "Hi, this is AgentDeck." }, ct, client);
+        return created.Str("id") ?? throw new InvalidOperationException("AgentPhone did not return a voice agent.");
+    }
+
+    // Buys one US number with the voice agent attached. AgentPhone charges the first month (about $3) to the account balance.
+    internal static async Task<CommunicationIdentity> GetPhoneNumber(string secret, string? areaCode, CancellationToken ct, HttpClient? client = null)
+    {
+        var agent = await VoiceAgent(secret, ct, client);
+        var body = new JsonObject { ["country"] = "US", ["agentId"] = agent };
+        if (areaCode?.Trim() is { Length: 3 } code && code.All(char.IsAsciiDigit)) body["areaCode"] = code;
+        var number = await Request("phone", secret, "numbers", body, ct, client);
+        return new(number.Str("id") ?? throw new InvalidOperationException("AgentPhone did not return the new number."), number.Str("phoneNumber") ?? "",
+            "SMS: " + (number.Str("outboundSms") ?? "unknown") + " · " + (number.Str("status") ?? "unknown"), agent);
+    }
+
     internal static string Segment(string id) => Uri.EscapeDataString(id);
     internal static string Recipient(string service, string value)
     {
@@ -81,8 +115,13 @@ internal static class Communications
         var owned = (await Identities(service, account.Secret, ct, client)).FirstOrDefault(i => i.Id == identity) ?? throw new InvalidOperationException("The selected phone number no longer belongs to this account. Choose another number.");
         if (action == "call")
         {
-            if (owned.AgentId is not { Length: > 0 }) throw new InvalidOperationException("Attach this number to an AgentPhone voice agent in its console before calling.");
-            return await Request(service, account.Secret, "calls", new JsonObject { ["agentId"] = owned.AgentId, ["fromNumberId"] = identity, ["toNumber"] = to, ["initialGreeting"] = text, ["disableRecording"] = true }, ct, client);
+            var agentId = owned.AgentId;
+            if (agentId is not { Length: > 0 }) // first call: give the number AgentDeck's voice agent instead of sending the person to the console
+            {
+                agentId = await VoiceAgent(account.Secret, ct, client);
+                await Request(service, account.Secret, "agents/" + Segment(agentId) + "/numbers", new JsonObject { ["numberId"] = identity }, ct, client);
+            }
+            return await Request(service, account.Secret, "calls", new JsonObject { ["agentId"] = agentId, ["fromNumberId"] = identity, ["toNumber"] = to, ["initialGreeting"] = text, ["disableRecording"] = true }, ct, client);
         }
         return await Request(service, account.Secret, "messages", new JsonObject { ["number_id"] = identity, ["to_number"] = to, ["body"] = text }, ct, client);
     }

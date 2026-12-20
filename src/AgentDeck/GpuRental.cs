@@ -57,6 +57,14 @@ internal static class GpuRental
             (o["gpu_ram"]?.GetValue<double>() ?? 0) / 1024, o["dph_total"]?.GetValue<double>() ?? 0, (o["geolocation"]?.ToString() ?? "") + " · HTTPS + password")).ToArray();
     }
 
+    /// <summary>The account's remaining credit in USD, for the usage panel.</summary>
+    public static async Task<double?> BalanceAsync(string provider, string key, CancellationToken ct)
+    {
+        if (provider == "RunPod")
+            return (await RunPod(key, "query { myself { clientBalance } }", ct))?["data"]?["myself"]?["clientBalance"]?.GetValue<double?>();
+        return (await Send(HttpMethod.Get, "https://console.vast.ai/api/v0/users/current/", key, null, ct))?["credit"]?.GetValue<double?>();
+    }
+
     /// <summary>Starts the machine and returns its id. Billing starts now. Vast.ai machines only answer requests that carry <paramref name="token"/>.</summary>
     public static async Task<string> LaunchAsync(GpuOffer offer, string key, string token, CancellationToken ct)
     {

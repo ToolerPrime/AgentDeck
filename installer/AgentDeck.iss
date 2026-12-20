@@ -47,7 +47,22 @@ Source: "..\publish\Jarvis\*"; DestDir: "{app}\Jarvis"; Flags: ignoreversion rec
 
 [Icons]
 Name: "{autoprograms}\AgentDeck"; Filename: "{app}\AgentDeck.exe"; AppUserModelID: "AgentDeck"
-Name: "{autodesktop}\AgentDeck"; Filename: "{app}\AgentDeck.exe"
+
+[UninstallDelete]
+Type: files; Name: "{autodesktop}\AgentDeck.lnk"
 
 [Run]
 Filename: "{app}\AgentDeck.exe"; Flags: nowait skipifsilent
+
+[Code]
+// The desktop shortcut is made here, not in [Icons]: a Desktop that OneDrive redirects can refuse the save
+// (0x800701C0, untrusted mount point), and an [Icons] failure stops setup with an error box. The Start menu shortcut always exists.
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    try
+      CreateShellLink(ExpandConstant('{autodesktop}\AgentDeck.lnk'), 'AgentDeck', ExpandConstant('{app}\AgentDeck.exe'), '', ExpandConstant('{app}'), '', 0, SW_SHOWNORMAL);
+    except
+      Log('Desktop shortcut skipped: ' + GetExceptionMessage);
+    end;
+end;

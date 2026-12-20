@@ -41,7 +41,7 @@ internal static class SuiteRunner
         new("--video", "unit", ["VideoChecks"]),
         new("--seo", "unit", ["SeoHarvestChecks"]),
         new("--dark", "unit", ["GoingDarkChecks"]),
-        new("--venice", "unit", ["VeniceChecks"]),
+        new("--venice", "unit", ["VeniceChecks", "StatusChecks"]),
     ];
 
     /// <summary>Classes that hold no checks of their own.</summary>

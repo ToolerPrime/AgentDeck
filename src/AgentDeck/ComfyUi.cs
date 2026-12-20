@@ -159,7 +159,7 @@ internal static partial class ComfyUi
     {
         if (await UpAsync(url)) return;
         if (folder is null || Layout(folder) is not { } run)
-            throw new InvalidOperationException("ComfyUI is not running, and AgentDeck could not find it on this PC. Start it yourself, or set its folder in Settings, Devices and generation.");
+            throw new InvalidOperationException("ComfyUI is not running, and AgentDeck could not find it on this PC. Start it yourself, or set its folder in Settings, Devices and sharing.");
         report("Starting ComfyUI…");
         if (server is not { HasExited: false })
         {

@@ -202,7 +202,7 @@ internal static class JarvisChecks
         Console.WriteLine($"voice-live: after the server stopped, status '{Status()}'");
         Require(Status().Contains("isn't answering") && Status().Contains("Kokoro"), "Live: a dead voice server falls back to Kokoro and says so");
 
-        typeof(MainWindow).GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
+        typeof(MainWindow).GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [null]);
         var rows = ((System.Windows.Controls.StackPanel)((System.Windows.Controls.StackPanel)window.FindName("SettingsBody")).Children[0]).Children.OfType<System.Windows.Controls.Button>();
         var jarvisRow = rows.First(b => b.Content is System.Windows.Controls.DockPanel d && d.Children.OfType<System.Windows.Controls.StackPanel>().SelectMany(s => s.Children.OfType<System.Windows.Controls.TextBlock>()).Any(t => t.Text == "Jarvis"));
         jarvisRow.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));

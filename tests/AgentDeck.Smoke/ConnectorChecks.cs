@@ -52,6 +52,11 @@ internal static class ConnectorChecks
             Check(Connectors.CodexServers.Contains("enabled = true"), "Enabled connectors override a disabled user configuration");
             using var config = JsonDocument.Parse(BrowserTool.ClaudeConfig);
             Check(config.RootElement.GetProperty("mcpServers").GetProperty("custom").GetProperty("headers").GetProperty("Authorization").GetString() == "${AGENTDECK_MCP_CUSTOM_0}", "Custom connector headers remain environment references");
+            // AgentPhone signed in through the browser reaches agents like Orgo; an AgentPhone or AgentMail key stays with the built-in email and phone tool.
+            Connectors.Apply(Connectors.ForAgents([new("agentphone", true, null, SignedIn: true, OAuthProviders: ["Codex"]), new("agentmail", true, Connectors.Protect("am_fixture"))]));
+            Check(Connectors.CodexIds.Contains("agentphone") && !Connectors.CodexIds.Contains("agentmail"), "AgentPhone browser sign-in reaches agents; mail and phone keys stay with the email and phone tool");
+            Connectors.Apply(Connectors.ForAgents([new("agentphone", true, Connectors.Protect("ap_fixture"))]));
+            Check(!Connectors.CodexIds.Contains("agentphone"), "A keyed AgentPhone account is not also added as a connector");
             Connectors.Apply([new("agentmail", true, "damaged-base64")]);
             Check(Connectors.Active.Count == 0 && Environment.GetEnvironmentVariable("AGENTDECK_MCP_CUSTOM_0") is null, "Damaged saved credentials do not crash startup and removed headers are cleared");
         }

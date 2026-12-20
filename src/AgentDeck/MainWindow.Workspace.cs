@@ -88,7 +88,6 @@ public partial class MainWindow
     {
         if (width <= 0) return; // not measured yet
         var compact = true; // one slim header: the menu and the rest sit behind icons
-        MenuHeads.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         CompactMenu.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         UsageButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; // the composer ring remains available
         var left = ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0;
@@ -112,6 +111,14 @@ public partial class MainWindow
             }
             menu.Items.Add(group);
         }
+        // Settings and setup sit at the top level so they are one click from the menu.
+        menu.Items.Add(new Separator());
+        var settingsItem = new MenuItem { Header = "Settings", InputGestureText = "Ctrl+," };
+        settingsItem.Click += (_, _) => ShowSettings(this, new RoutedEventArgs());
+        var setupItem = new MenuItem { Header = "Run setup again" };
+        setupItem.Click += (_, _) => ShowSetup();
+        menu.Items.Add(settingsItem);
+        menu.Items.Add(setupItem);
         menu.IsOpen = true;
     }
 
@@ -130,21 +137,6 @@ public partial class MainWindow
             default: return;
         }
         e.Handled = true;
-    }
-
-    private void OpenMenu(object sender, RoutedEventArgs e)
-    {
-        var button = (Button)sender;
-        var target = (IInputElement?)lastText ?? Prompt;
-        var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, VerticalOffset = 4 };
-        foreach (var (header, gesture, action) in MenuItems((string)button.Tag, target))
-        {
-            if (header == "-") { menu.Items.Add(new Separator()); continue; }
-            var item = new MenuItem { Header = header, InputGestureText = gesture };
-            item.Click += (_, _) => action();
-            menu.Items.Add(item);
-        }
-        menu.IsOpen = true;
     }
 
     private (string, string, Action)[] MenuItems(string name, IInputElement target)
@@ -172,7 +164,6 @@ public partial class MainWindow
                 ("Select all", "Ctrl+A", () => ApplicationCommands.SelectAll.Execute(null, target)),
                 Line(),
                 ("Skills…", "", () => ShowSkills(this, none)),
-                ("Settings…", "Ctrl+,", () => ShowSettings(this, none)),
             ],
             "View" =>
             [
@@ -189,7 +180,6 @@ public partial class MainWindow
             ],
             _ =>
             [
-                ("Take the tour", "", ShowTour),
                 ("Keyboard shortcuts", "", () => DeckBox.Show(this,
                     "Enter  send\nShift+Enter  new line\nCtrl+B  projects panel\nCtrl+`  terminal\nCtrl+,  settings\nEscape  close settings", "AgentDeck shortcuts")),
                 ("About AgentDeck", "", () => DeckBox.Show(this,
@@ -388,7 +378,7 @@ public partial class MainWindow
     // task's tab and any local process, so agents drive tabs only through AgentDeck's managed browser tools (CoreWebView2 calls, per-task tabs).
     private Task<CoreWebView2Environment>? webEnvironment;
     private Task<CoreWebView2Environment> WebEnvironment() => webEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"),
-        new CoreWebView2EnvironmentOptions(BrowserDriver.EnvironmentArguments));
+        new CoreWebView2EnvironmentOptions(BrowserDriver.EnvironmentArguments) { AreBrowserExtensionsEnabled = true });
     // Going Dark's Tor browser tabs: their own profile folder, so no cookie or cache from the normal profile rides along.
     private Task<CoreWebView2Environment>? torEnvironment;
     private Task<CoreWebView2Environment> BrowserEnvironment() => GoingDark.BrowserTor(settings)
@@ -746,9 +736,22 @@ public partial class MainWindow
     }
 
     // Keep following new output only while the reader is already at the bottom.
+    private bool AtEnd => !Motion.Gliding(ConversationScroll) && ConversationScroll.ScrollableHeight - ConversationScroll.VerticalOffset < 160;
     private void FollowEnd()
     {
-        if (ConversationScroll.ScrollableHeight - ConversationScroll.VerticalOffset < 160)
-            ConversationScroll.ScrollToEnd();
+        if (AtEnd) ConversationScroll.ScrollToEnd();
+    }
+
+    // Reasoning models whose template opens <think> for them stream their thinking with only the closing tag, so it showed as the answer and then vanished.
+    // Learned per model: its next replies keep open thinking out of the answer until it closes.
+    // shortcut: a learned model that answers without thinking shows its text only when the reply finishes; track think on/off per run if that bites.
+    private HashSet<string>? bareThinkers;
+    private string HideOpenThinking(string model, string text, bool final)
+    {
+        bareThinkers ??= store.Load<HashSet<string>>("bare-thinkers", []);
+        var closes = text.Contains("</think>", StringComparison.OrdinalIgnoreCase);
+        if (text.Contains("<think>", StringComparison.OrdinalIgnoreCase)) return text;
+        if (closes) { if (bareThinkers.Add(model)) store.Save("bare-thinkers", bareThinkers); return text; }
+        return !final && bareThinkers.Contains(model) ? "<think>" + text : text;
     }
 }

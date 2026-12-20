@@ -19,6 +19,8 @@ internal static class Motion
     private static bool installed;
 
     private sealed class Glide { public double Target; public bool Active; }
+    /// <summary>True while a wheel glide is moving this viewer: a scroll-to-end then is dragged back by the glide, which reads as the view bouncing.</summary>
+    internal static bool Gliding(ScrollViewer viewer) => glides.TryGetValue(viewer, out var glide) && glide.Active;
 
     private static IEasingFunction Frozen(EasingFunctionBase ease) { ease.Freeze(); return ease; }
 
