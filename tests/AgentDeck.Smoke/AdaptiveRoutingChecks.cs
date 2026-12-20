@@ -374,7 +374,8 @@ internal static class AdaptiveRoutingChecks
         Check(amd.UsableVram == 15.9 && (amd with { AvailableVram = 3 }).UsableVram == 3 && new Hardware(31, 0, "none").UsableVram == -1, "Usable GPU memory is the free figure, else the card's total, else unknown");
         var huge = new LocalModel("qwen-35b", ["completion", "tools"], Bytes: 27L << 30, Parameters: 35); var nine = new LocalModel("qwen-9b", ["completion", "tools"], Bytes: 6L << 30, Parameters: 9);
         var pair = new Roster(false, false, [huge, nine]); var localFirst = settings with { Mode = "Local-first" }; var browse = needs with { Browser = true };
-        Check(CapabilityRouter.Select(localFirst, pair, browse, access, [], now).Model == huge && CapabilityRouter.Select(localFirst, CapabilityRouter.FitsGpu(pair, amd.UsableVram, false), browse, access, [], now).Model == nine,
+        var fitting = CapabilityRouter.FitsGpu(pair, amd.UsableVram, false);
+        Check(fitting.Models.SequenceEqual([nine]) && CapabilityRouter.Select(localFirst, fitting, browse, access, [], now).Model == nine,
             "On an AMD card, browser work goes to the model that fits, not the bigger one that does not");
         Check(RouteFailure.Classify(new HttpRequestException("bad", null, HttpStatusCode.BadRequest)) == FailureKind.MissingTool && Enumerable.Range(0, 5).All(n => RouteFailure.Next(FailureKind.MissingTool, n) == NextStep.SwitchRoute), "A missing capability can never trigger an identical retry");
         Check(RouteFailure.Next(RouteFailure.Classify(new UnauthorizedAccessException("no")), 0) == NextStep.Stop && RouteFailure.Next(FailureKind.Cancelled, 0) == NextStep.Stop, "Permission refusals and cancellations stop; they are never worked around");

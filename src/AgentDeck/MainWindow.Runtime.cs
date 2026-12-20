@@ -718,7 +718,7 @@ public partial class MainWindow
                 if (inventory.Models.Any(m => CapabilityRouter.UsesThisGpu(m) && !m.Loaded && m.Bytes > 0))
                 {
                     currentHardware = await Task.Run(DetectHardware);
-                    inventory = CapabilityRouter.FitsGpu(inventory, currentHardware.AvailableVram, inventory.Codex && !Effective().CodexPaused || inventory.Claude && !Effective().ClaudePaused);
+                    inventory = CapabilityRouter.FitsGpu(inventory, currentHardware.UsableVram, inventory.Codex && !Effective().CodexPaused || inventory.Claude && !Effective().ClaudePaused);
                     if (currentHardware.AvailableVram >= 0)
                         routeTrace.Ok($"GPU: {currentHardware.AvailableVram:0.0} GiB free on this PC · {beforeFit.Models.Length - inventory.Models.Length} cold models excluded");
                 }

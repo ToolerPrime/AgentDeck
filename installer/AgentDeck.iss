@@ -35,6 +35,9 @@ SolidCompression=yes
 WizardStyle=modern
 
 [Files]
+Source: "..\publish\SecondBrain\*"; DestDir: "{app}\SecondBrain"; Flags: ignoreversion recursesubdirs
+Source: "..\publish\GodsEye\*"; DestDir: "{app}\GodsEye"; Flags: ignoreversion recursesubdirs
+Source: "..\publish\WorldMonitor\*"; DestDir: "{app}\WorldMonitor"; Flags: ignoreversion recursesubdirs
 Source: "..\publish\AgentDeck.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\publish\Hermes\*"; DestDir: "{app}\Hermes"; Flags: ignoreversion recursesubdirs
 Source: "..\publish\Ultron\*"; DestDir: "{app}\Ultron"; Flags: ignoreversion recursesubdirs

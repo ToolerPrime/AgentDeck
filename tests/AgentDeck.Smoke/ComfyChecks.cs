@@ -21,6 +21,19 @@ internal static class ComfyChecks
             var links = graph.SelectMany(n => n.Value!["inputs"]!.AsObject()).Select(i => i.Value).OfType<JsonArray>().Select(a => a[0]!.ToString()).ToArray();
             Require(links.All(graph.ContainsKey) && graph["9"]!["class_type"]!.ToString() == "SaveImage" && graph.Count >= 7, $"The {family} graph links only to nodes it has and ends in a saved image");
         }
+        var pc = checkpoints with { Diffusion = ["flux3-image-klein-nvfp4.safetensors", "z_image_turbo_int8_convrot.safetensors"] };
+        Require(ImageGeneration.ComfyPick("auto", null, pc, 12) == pc.Checkpoints[1] &&
+            ImageGeneration.ComfyPick("auto", "z-image", pc, 12) == pc.Checkpoints[1] &&
+            ImageGeneration.ComfyPick("z-image", null, pc, 12) == pc.Diffusion[1] &&
+            ImageGeneration.ComfyPick("auto", null, pc, 24) == pc.Diffusion[0], "Compact local Auto preserves explicit image picks and larger cards");
+        foreach (var own in new[] { true, false })
+        {
+            var fixture = new QueueFixture(own);
+            using var client = new System.Net.Http.HttpClient(fixture) { BaseAddress = ComfyUi.Local };
+            await ImageGeneration.FinishComfyAsync(client, "mine", true);
+            Require(fixture.Calls.Contains("/interrupt") == own && fixture.Calls.Contains("/free") == own,
+                own ? "Cancel interrupts own job and releases idle GPU" : "Cancel leaves other jobs and busy GPU alone");
+        }
         Prompts();
         await WriterAsync();
         foreach (var family in live ?? [])
@@ -91,6 +104,23 @@ internal static class ComfyChecks
         Require(changed.Seed == 42 && JsonSerializer.Serialize(sent).Contains("A red fox") && JsonSerializer.Serialize(sent).Contains("make it night"), "A change starts from the last picture's prompts and keeps its seed, so the scene stays");
         try { await ComfyUi.WriteAsync("a fox", "sdxl", null, Says("I can't do that."), default); Require(false, "A reply without prompts is reported"); }
         catch (InvalidOperationException) { Console.WriteLine("PASS A reply without prompts is reported"); }
+    }
+
+    private sealed class QueueFixture(bool own) : System.Net.Http.HttpMessageHandler
+    {
+        internal List<string> Calls = [];
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            Calls.Add(path);
+            var json = path switch
+            {
+                "/queue" => own ? """{"queue_running":[[1,"mine"]]}""" : """{"queue_running":[[1,"other"]]}""",
+                "/prompt" => own ? """{"exec_info":{"queue_remaining":0}}""" : """{"exec_info":{"queue_remaining":1}}""",
+                _ => "{}"
+            };
+            return Task.FromResult(new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent(json) });
+        }
     }
 
     static void Require(bool condition, string message)

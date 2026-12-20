@@ -77,27 +77,62 @@ internal static class ImageGeneration
             var body = await queued.Content.ReadAsStringAsync(ct);
             if (!queued.IsSuccessStatusCode) throw new InvalidOperationException($"ComfyUI refused the {kind} job ({(int)queued.StatusCode}). Check that the model's files are in ComfyUI's models folders: " + TextSafety.Clean(body.Length > 300 ? body[..300] : body));
             var id = JsonDocument.Parse(body).RootElement.Str("prompt_id") ?? throw new InvalidOperationException("ComfyUI did not return a job id.");
-            // Stop ends the render too, not only the wait for it.
-            using var stopped = ct.Register(() => _ = Task.Run(async () =>
+            var finished = false;
+            try
             {
-                using var stop = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(5) };
-                try { (await stop.PostAsJsonAsync("queue", new { delete = new[] { id } })).Dispose(); (await stop.PostAsJsonAsync("interrupt", new { prompt_id = id })).Dispose(); }
-                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { }
-            }));
-            for (var wait = 0; wait < maxPolls; wait++) // the first render after a start loads the model from disk
-            {
-                await Task.Delay(pollMs, ct);
-                using var history = JsonDocument.Parse(await client.GetStringAsync("history/" + id, ct));
-                if (history.RootElement.Get(id) is not { ValueKind: JsonValueKind.Object } job) continue;
-                if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException($"ComfyUI failed to render the {kind}: " + (RenderError(job) ?? "its log (ComfyUI\\user\\comfyui.log) shows why") + ".");
-                var output = job.Get("outputs").Get("9").Get("images").Items().FirstOrDefault(); // SaveVideo reports its file under "images" too
-                if (output.Str("filename") is not { } name) continue;
-                var bytes = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(output.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(output.Str("type") ?? "output")}", ct);
-                try { (await client.PostAsJsonAsync("free", new { unload_models = true, free_memory = true }, ct)).Dispose(); } catch (HttpRequestException) { }
-                return bytes;
+                for (var wait = 0; wait < maxPolls; wait++) // the first render after a start loads the model from disk
+                {
+                    await Task.Delay(pollMs, ct);
+                    using var history = JsonDocument.Parse(await client.GetStringAsync("history/" + id, ct));
+                    if (history.RootElement.Get(id) is not { ValueKind: JsonValueKind.Object } job) continue;
+                    finished = true;
+                    if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException($"ComfyUI failed to render the {kind}: " + (RenderError(job) ?? "its log (ComfyUI\\user\\comfyui.log) shows why") + ".");
+                    var output = job.Get("outputs").Get("9").Get("images").Items().FirstOrDefault(); // SaveVideo reports its file under "images" too
+                    if (output.Str("filename") is not { } name) continue;
+                    var bytes = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(output.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(output.Str("type") ?? "output")}", ct);
+                    return bytes;
+                }
+                throw new InvalidOperationException($"ComfyUI did not finish the {kind} within {maxPolls * Math.Max(pollMs, 1) / 60000} minutes.");
             }
-            throw new InvalidOperationException($"ComfyUI did not finish the {kind} within {maxPolls * Math.Max(pollMs, 1) / 60000} minutes.");
+            finally
+            {
+                await FinishComfyAsync(client, id, !finished);
+            }
         }
+    }
+
+    // Cancellation must not dispose the client before cleanup. Older servers interrupt
+    // the current job regardless of prompt_id, so check the running ID first.
+    internal static async Task FinishComfyAsync(HttpClient client, string id, bool stop)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var token = limit.Token;
+        try
+        {
+            if (stop)
+            {
+                using var removed = await client.PostAsJsonAsync("queue", new { delete = new[] { id } }, token);
+                using var queue = JsonDocument.Parse(await client.GetStringAsync("queue", token));
+                if (queue.RootElement.Get("queue_running").Items().Any(row =>
+                    row.ValueKind == JsonValueKind.Array && row.GetArrayLength() > 1 && row[1].ToString() == id))
+                {
+                    using var interrupted = await client.PostAsJsonAsync("interrupt", new { prompt_id = id }, token);
+                }
+            }
+            for (var attempt = 0; attempt < (stop ? 12 : 1); attempt++)
+            {
+                using var state = JsonDocument.Parse(await client.GetStringAsync("prompt", token));
+                var count = state.RootElement.Get("exec_info").Get("queue_remaining");
+                if (count.ValueKind != JsonValueKind.Number) return;
+                if (count.TryGetInt32(out var remaining) && remaining == 0)
+                {
+                    using var freed = await client.PostAsJsonAsync("free", new { unload_models = true, free_memory = true }, token);
+                    return;
+                }
+                if (stop) await Task.Delay(250, token);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException) { }
     }
 
     private static string? RenderError(JsonElement job) => job.Get("status").Get("messages").Items().Where(m => m.ValueKind == JsonValueKind.Array && m.GetArrayLength() > 1 && m[0].ToString() == "execution_error")
@@ -116,8 +151,14 @@ internal static class ImageGeneration
 
     /// <summary>The model to render with: the wanted one when it is installed, else the content-type family (anime, text, photo), else the
     /// best one that is. Names are the files ComfyUI lists.</summary>
-    internal static string ComfyPick(string? wanted, string? content, ComfyModels have)
+    internal static string ComfyPick(string? wanted, string? content, ComfyModels have, double localVramGb = 0)
     {
+        // A single SDXL checkpoint avoids staging a separate multi-billion parameter
+        // text encoder and diffusion model together on smaller local cards.
+        if (localVramGb is > 0 and <= 12.5 && wanted is null or "" or "auto" or "comfyui" &&
+            content is null or "z-image" && have.Checkpoints.FirstOrDefault(c =>
+                c.Equals("sd_xl_base_1.0.safetensors", StringComparison.OrdinalIgnoreCase)) is { } compact)
+            return compact;
         // ComfyUI can list video GGUFs, upscalers and unsupported diffusion weights alongside pictures.
         // Only pass known UNET families to our image graphs, even for an exact filename.
         var diffusion = have.Diffusion.Where(d => d.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)

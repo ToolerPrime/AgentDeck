@@ -293,7 +293,8 @@ public partial class MainWindow
         var typed = ComfyUi.Manual(session.Goal);
         var style = typed is null ? ImageGeneration.ContentFamily(session.Goal) ?? ImageGeneration.ContentFamily(asked)
             : ImageGeneration.ContentFamily(typed.Positive);
-        var file = ImageGeneration.ComfyPick(wanted, style, await ComfyUi.ModelsAsync(server, ct));
+        var localVram = server.IsLoopback ? (hardware ??= await Task.Run(DetectHardware, ct)).VramGb : 0;
+        var file = ImageGeneration.ComfyPick(wanted, style, await ComfyUi.ModelsAsync(server, ct), localVram);
         ImagePrompts prompts; string? note = null;
         if (typed is { Positive.Length: > 0 }) prompts = typed;
         // Hermes waits for this tool while holding the inference slot. A second Ollama call here
@@ -306,7 +307,7 @@ public partial class MainWindow
             var request = ComfyUi.Plain(asked);
             try
             {
-                if (PromptWriter() is not { } writer) throw new InvalidOperationException("no local model is on");
+                if (PromptWriter() is not { } writer || localVram is > 0 and <= 12.5 && !writer.Loaded && (writer.Bytes == 0 || writer.Bytes > 3L * 1024 * 1024 * 1024)) throw new InvalidOperationException("no lightweight local prompt writer is available");
                 Say($"Writing the prompts with {writer.Name}…");
                 prompts = await ComfyUi.WriteAsync(request, ImageGeneration.ComfyFamily(file), previous, async (messages, stop) => (await OllamaClient.ChatAsync(writer, messages, [], stop)).Message.Str("content") ?? "", ct);
             }

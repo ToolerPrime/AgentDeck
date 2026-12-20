@@ -20,6 +20,7 @@ internal static class VideoChecks
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path == "/prompt" && request.Method == HttpMethod.Get) return Json("""{"exec_info":{"queue_remaining":0}}""");
             if (path == "/prompt") { Queued = await request.Content!.ReadAsStringAsync(ct); return Json("{\"prompt_id\":\"p1\"}"); }
             if (path == "/history/p1") return Json("{\"p1\":{\"status\":{\"status_str\":\"success\"},\"outputs\":{\"9\":{\"images\":[{\"filename\":\"video_00001_.mp4\",\"subfolder\":\"agentdeck\",\"type\":\"output\"}],\"animated\":[true]}}}}");
             if (path == "/view") return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(video) };
