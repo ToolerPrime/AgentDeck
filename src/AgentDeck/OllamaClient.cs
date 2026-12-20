@@ -247,7 +247,7 @@ internal static class OllamaClient
 
     // Ollama drops an idle model after 5 minutes, and reloading the 8B chat model took 29 s of every reply after a pause.
     // ReleaseGpuAsync still frees the card at once when an image or video job needs it.
-    internal const string KeepAlive = "30m";
+    internal const string KeepAlive = "2m"; // Retain short follow-ups, then release local memory.
 
     // Small local models at low temperature can fall into a loop ("What now? You say: nothing." 300 times, 2026-12-12).
     // A mild penalty breaks most loops; LoopStart below stops the rest.

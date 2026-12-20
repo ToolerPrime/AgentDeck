@@ -76,6 +76,12 @@ internal static class CapabilityChecks
             && !TaskNeeds.Analyze("Start a new blog about dogs", prior, false).Connector
             && TaskNeeds.Analyze("continue", "Build a video game", false).Tier == Tier.Heavy,
             "Session retries retain the task and effort while a new topic drops old connector requirements");
+        var localVl = tool with { Name = "qwen3-vl:8b", Bytes = 7_884_931_239 };
+        var pageNeeds = TaskNeeds.Analyze("Open youtube.com", null, false);
+        Check(HermesClient.PreferNative(localVl, TaskNeeds.Analyze("Translate hello", null, false), 48)
+            && HermesClient.PreferNative(localVl, pageNeeds, 10) && !HermesClient.PreferNative(localVl, pageNeeds, 48)
+            && !HermesClient.PreferNative(text, pageNeeds, 10),
+            "Saved agents avoid a 64K startup for plain text or limited VRAM and retain tools on capable hardware");
         var writing = TaskNeeds.Analyze("Write an SEO blog about dogs", null, false);
         Check(writing.Work == "writing" && writing.Tier == Tier.Standard, "A blog draft gets medium effort and writing history");
         Check(TaskNeeds.Analyze("Explain this Python code", null, false).Work == "coding", "Code explanations stay separate from writing");

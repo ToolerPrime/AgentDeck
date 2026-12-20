@@ -642,6 +642,8 @@ public partial class MainWindow
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
                 if (routed.Pick == "Ultron" && !UltronClient.Supports(needs, ultronOptions))
                     throw new InvalidOperationException("Ultron cannot take this task: it needs " + needs.Describe() + ". Name another agent, or send it without one so Smart routing picks one that can.");
+                var gpuBudget = currentHardware ?? hardware;
+                var bridgeGb = gpuBudget is { AvailableVram: >= 0 } sampled ? sampled.AvailableVram : gpuBudget?.VramGb ?? 0;
                 // A chat model in between adds a GPU swap and can describe the image instead of calling the tool.
                 directImage = needs.ImageGeneration && !needs.VideoGeneration && !delegated && (agent is null || agent.Thinker == AgentKit.Auto) && routed.Pick is null && !strict
                     && !(needs.Brain || needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
@@ -661,8 +663,18 @@ public partial class MainWindow
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
                     if (LocalOnly && !HermesClient.OnThisPc(hermesOptions)) throw new InvalidOperationException("This chat is set to local models only, and Hermes is set to a model that may run off this PC. Type /routing auto to allow it.");
                     if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
-                    // Hermes's own local model gets the same size check as any other: too big for this PC's GPU moves to a device that has it, or is not sent.
-                    if (HermesClient.OnThisPc(hermesOptions) && beforeFit.Models.FirstOrDefault(m => m.Source == "local" && m.Name == hermesOptions.Model) is { } hermesModel
+                    // A saved agent should not load a 64K cache for ordinary text.
+                    // Honor explicit engine requests and retain the agent's own model and tools.
+                    var named = agent.Thinker == "Hermes" && HermesClient.OnThisPc(hermesOptions)
+                        ? beforeFit.Models.FirstOrDefault(m => m.Source == "local" && m.Name == hermesOptions.Model) : null;
+                    if (named is not null && routed.Pick is null && !delegated && !jarvisWorking &&
+                        !prompt.Contains("Hermes", StringComparison.OrdinalIgnoreCase) &&
+                        HermesClient.PreferNative(named, needs, bridgeGb) && CapabilityRouter.Exclusion(named, Effective(), needs) is null)
+                    {
+                        route = (Agent.Ollama, named);
+                        routeLine = $"{named.Label} · {needs.Work} · {needs.Tier} · direct Ollama, no 64K Hermes load";
+                    }
+                    else if (named is { } hermesModel
                         && PlaceModel(hermesModel, prompt, inventory, currentHardware) is var hermesPlace && !ReferenceEquals(hermesPlace, hermesModel))
                     {
                         if (hermesPlace is null) { ComposerStatus.Text = "Not sent: Hermes's model is too big for this PC. Pick a smaller one in Settings, Hermes, or rent a GPU. " + ComposerStatus.Text; return; }
@@ -704,7 +716,7 @@ public partial class MainWindow
                     if (!keepPick && (planExhausted || ((agent is null || agent.Thinker == AgentKit.Auto) && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
                     autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
                     routeLine = handoff + (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
-                    if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, (hardware ??= DetectHardware()).VramGb))
+                    if (needs.Tools && !strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, bridgeGb))
                     {
                         hermesOptions = hermesOptions with { Model = localHermes.Name, BaseUrl = "http://127.0.0.1:11434/v1", Secret = null }; route = (Agent.Hermes, localHermes); routeLine = "Hermes · " + localHermes.Name + " · Auto selected local model and scoped tools";
                     }

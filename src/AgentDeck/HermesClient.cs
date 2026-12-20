@@ -50,6 +50,13 @@ internal static class HermesClient
     // Hermes runs every model at 64K context. That cache is about the size of the weights again for an 8B model, so a 6 GB model needs
     // about 15 GB; past the card it spills to the CPU and runs for minutes. ponytail: weights x 2.5 approximates the 64K KV cache, read the model's
     // layer and head counts from api/show if a family proves far off.
+    // A saved Hermes agent can use the same Ollama weights directly. Avoid the
+    // 64K tool bridge on text turns and when its KV cache would spill to RAM.
+    internal static bool PreferNative(LocalModel model, TaskNeeds needs, double availableGb) =>
+        model is { Source: "local", ViaOllama: true, Completion: true } &&
+        (!needs.Tools || model.Capabilities.Contains("tools")) &&
+        (!needs.Tools || !HermesFits(model, availableGb));
+
     internal static bool HermesFits(LocalModel model, double vramGb) => model.Bytes > 0 && vramGb > 0 && model.Bytes / 1073741824d * 2.5 <= vramGb;
 
     internal static void Validate(HermesOptions options)
