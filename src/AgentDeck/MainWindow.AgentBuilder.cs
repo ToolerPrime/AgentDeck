@@ -37,7 +37,8 @@ public partial class MainWindow
         finally { bidUpdates.Remove(a.Id); }
     }
 
-    private async Task<bool> HandleZephyrAsync(AgentProfile agent, string owner, string prompt)
+    internal async Task<bool> HandleZephyrAsync(AgentProfile agent, string owner, string prompt,
+        Func<bool, string, CancellationToken, Task<string>>? search = null)
     {
         var parts = prompt.Split(' ', 2, StringSplitOptions.TrimEntries);
         var command = parts[0].ToLowerInvariant();
@@ -54,7 +55,8 @@ public partial class MainWindow
             return true;
         }
         Prompt.Clear();
-        AddEntry(new Entry("You", prompt, []));
+        var request = Stamp(new Entry("You", prompt, []));
+        AddEntry(request);
         var answer = "";
         void Progress(string text) { answer = text; if (project?.Id == owner) ComposerStatus.Text = text; }
         try
@@ -68,14 +70,28 @@ public partial class MainWindow
             else
             {
                 Progress(command == "/grants" ? "Checking Grants.gov…" : "Checking USAspending…");
-                answer = await ZephyrSearch.SearchAsync(command == "/grants", term, CancellationToken.None);
+                answer = await (search ?? ZephyrSearch.SearchAsync)(command == "/grants", term, CancellationToken.None);
             }
         }
         catch (Exception ex) { answer = "Search failed. " + ShortError(ex); }
-        if (project?.Id == owner)
+        // A lookup runs outside the model run. Resolve the current transcript on return,
+        // since navigating away and back can replace the original list.
+        if (!projects.Any(p => p.Id == owner && string.IsNullOrEmpty(p.Team))) return true;
+        var visible = project?.Id == owner;
+        var transcript = visible ? entries : live.TryGetValue(owner, out var run)
+            ? run.Entries : store.Load<List<Entry>>($"entries:{owner}", []);
+        if (!transcript.Any(e => e.Id == request.Id)) return true;
+        var reply = new Entry("Zephyr research", answer, []);
+        if (visible)
         {
-            ComposerStatus.Text = "";
-            AddEntry(new Entry("Zephyr research", answer, []));
+            if (activeRun is null) ComposerStatus.Text = "";
+            AddEntry(reply);
+        }
+        else
+        {
+            transcript.Add(Stamp(reply));
+            store.Save($"entries:{owner}", transcript);
+            MarkUnread(owner, agent);
         }
         return true;
     }

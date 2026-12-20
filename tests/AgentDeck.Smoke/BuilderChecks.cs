@@ -61,7 +61,7 @@ internal static class BuilderChecks
         var report = ZephyrSearch.Report(grants, true, new DateTime(2026,12,20));
         Check(report.Contains("detail/2") && !report.Contains("detail/1") && !report.Contains("detail/3"), "Exclude closed and expired grants");
         var folder = Directory.CreateTempSubdirectory().FullName;
-        TestWindow.Run(folder, (window, store) =>
+        TestWindow.Run(folder, async (window, store) =>
         {
             window.EditAgent(null);
             void Click(string text) => Descendants(window.SettingsBody).OfType<Button>().Single(b => b.Content as string == text)
@@ -81,7 +81,33 @@ internal static class BuilderChecks
             window.EditAgent(agent);
             Click("Save agent");
             Check(window.AgentPrelude(store.Load<AgentProfile[]>("agents", []).Single(a => a.Zephyr)) == context, "Reopening and saving preserves the complete profile");
-            return Task.CompletedTask;
+            var original = window.Field<Project>("project");
+            var owner = original.Id;
+            var gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = window.HandleZephyrAsync(agent, owner, "/grants fixture", (_, _, _) => gate.Task);
+            Check(!pending.IsCompleted && window.ComposerStatus.Text.Contains("Grants.gov"), "Research progress appears while the lookup is pending");
+            window.NewChat();
+            window.Prompt.Text = "keep this draft";
+            gate.SetResult("fixture funding result");
+            await pending;
+            Check(window.Field<Project>("project").Id != owner && window.Prompt.Text == "keep this draft" &&
+                !window.Field<List<Entry>>("entries").Any(e => e.Author == "Zephyr research"), "Background result leaves the other chat untouched");
+            Check(store.Load<List<Entry>>($"entries:{owner}", []).Count(e => e.Text == "fixture funding result") == 1,
+                "Switching chats preserves the completed research in the originating chat");
+            Check(SidebarState.Unread.Contains(owner), "The originating chat shows an unread result");
+            window.ProjectsList.SelectedItem = window.ProjectsList.Items.OfType<Project>().Single(p => p.Id == owner);
+            Check(window.Field<List<Entry>>("entries").Last().Text == "fixture funding result", "Returning displays the saved result");
+            await window.HandleZephyrAsync(agent, owner, "/demand fixture", (_, _, _) => throw new System.Net.Http.HttpRequestException("fixture offline"));
+            Check(window.Field<List<Entry>>("entries").Last().Text.StartsWith("Search failed."), "Failed research reports an error");
+            await window.HandleZephyrAsync(agent, owner, "/demand fixture", (_, _, _) => Task.FromResult("fixture buyer"));
+            Check(window.Field<List<Entry>>("entries").Count(e => e.Text == "fixture buyer") == 1, "Retry delivers one answer");
+            var late = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var discarded = window.HandleZephyrAsync(agent, owner, "/demand fixture", (_, _, _) => late.Task);
+            window.NewChat();
+            store.Save($"entries:{owner}", new List<Entry>());
+            late.SetResult("discarded");
+            await discarded;
+            Check(store.Load<List<Entry>>($"entries:{owner}", []).Count == 0, "A cleared chat stays cleared after late completion");
         }, new Settings(CodexPaused: true, LocalPaused: true, SetupComplete: true, UpdateNotify: false));
     }
 }
