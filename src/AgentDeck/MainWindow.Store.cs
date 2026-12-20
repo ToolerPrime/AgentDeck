@@ -324,7 +324,7 @@ public partial class MainWindow
                 note.Text = "Checking ClawHub for missing skills…";
                 foreach (var query in pack.SkillSearches)
                 {
-                    if (query == "compr-content" || local.Any(s => s.Name.Equals(query.Replace(' ', '-'), StringComparison.OrdinalIgnoreCase))) continue;
+                    if (query is "compr-content" or "rea-video" || local.Any(s => s.Name.Equals(query.Replace(' ', '-'), StringComparison.OrdinalIgnoreCase))) continue;
                     var matches = await StoreCatalog.SkillsAsync("All time", "All", query, cts.Token, 10);
                     var match = matches.Where(s => !picks.Any(p => p.Id == s.Id))
                         .OrderByDescending(s => s.Name.Equals(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Count).FirstOrDefault();

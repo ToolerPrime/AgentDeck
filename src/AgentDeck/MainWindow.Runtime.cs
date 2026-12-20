@@ -478,6 +478,7 @@ public partial class MainWindow
         if (preferred is not null) routeTrace.Ok($"Saved preference: {preferred.Agent} for \"{preferred.Topic}\" (capability checks still apply)");
         // "/delegate codex …" picks the agent for this one run; a saved preference is the weakest pick and never counts as a named one.
         var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
+        var referenceClip = !planOnly && ReaVideo.Wants(ask, agent) ? sent.FirstOrDefault(x => x.IsVideo) : null;
         var ponyMode = store.Load("pony-mode:" + project.Id, "");
         if (ponyMode.Length > 0 && agent?.Skills is { } pinned)
             agent = agent with { Skills = pinned.Where(path => !PonyPath(path)).ToArray() };
@@ -521,7 +522,8 @@ public partial class MainWindow
             var skillText = selectedSkills.Where(s => ponyMode.Length == 0 || s.Name != "ponytail").Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path)))
                 .Where(s => agent?.Skills?.Contains(s.Path, StringComparer.OrdinalIgnoreCase) != true).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
-            await TranscribeAttachments(sent, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
+            var speechRequested = System.Text.RegularExpressions.Regex.IsMatch(ask, @"\b(transcri\w*|speech|audio|dialogue|captions?|said|script|voiceover)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            await TranscribeAttachments(sent.Where(x => x != referenceClip || speechRequested), CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
             context = (!LocalOnly && UseCompactMail(needs, ask, agent?.Connections) ? CompactGmail.Hint : "") + ConnectorReplyHint(needs) + BuildContext(prompt, [.. sent]);
             Capability[]? blogCatalog = null;
             if (!routineRunning && !jarvisWorking && !silentPrompt && answerPrompt is null &&
@@ -675,7 +677,7 @@ public partial class MainWindow
                 needs = needs with { Tier = assessed.Tier };
             if (turnSettings.Effort != "Auto")
                 needs = needs with { Tier = turnSettings.Effort switch { "Low" => Tier.Light, "Medium" => Tier.Standard, _ => Tier.Heavy } };
-            needs = needs with { ContextTokens = context.Length > 30000 ? (context.Length + 2) / 3 : (context.Length + 3) / 4 };
+            needs = needs with { ContextTokens = (referenceClip == null ? 0 : 1500) + (context.Length > 30000 ? (context.Length + 2) / 3 : (context.Length + 3) / 4) };
             if (!worktreeRun && !planOnly && !swarm)
             {
                 access = WorkspaceAccessFor(project.Root);
@@ -853,7 +855,7 @@ public partial class MainWindow
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
             ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : null, DownloadsUnreviewed = needs.SkipDownloadReview,
             Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
-            CloudApproved = GoingDark.Turn.Cloud(project.Id), CompactMail = UseCompactMail(needs, ask, agent?.Connections), Communications = CommunicationSnapshot(agent), Attachments = sent, Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
+            CloudApproved = GoingDark.Turn.Cloud(project.Id), CompactMail = UseCompactMail(needs, ask, agent?.Connections), Communications = CommunicationSnapshot(agent), Attachments = sent, ReferenceVideo = referenceClip == null ? null : new ReaVideo(referenceClip, data), Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -911,6 +913,12 @@ public partial class MainWindow
             // The send preview has been committed and this run owns its session. Release only
             // the ordinary chat composer, never a shared answer, automation or review flow.
             if (previewing && !chat.Locked && !busyQuick) releaseComposer?.Invoke();
+            if (session.ReferenceVideo != null)
+            {
+                var breakdown = await session.CallAsync("video_analyze", new(), cancellation.Token);
+                if (breakdown.StartsWith("Error:", StringComparison.Ordinal)) throw new InvalidOperationException(breakdown);
+                context += "\nLocal analysis of the first attached video:\n" + breakdown + "\n";
+            }
             foreach (var requiredApp in !planOnly && !routineRunning && needs.Connector &&
                 (Connectors.Personal || Cloud.Session is not null) ? needs.RequiredApps : Array.Empty<string>())
             {

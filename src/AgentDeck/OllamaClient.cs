@@ -14,6 +14,8 @@ internal sealed record LocalModel(string Name, string[] Capabilities, string? Fa
     public string? GgufPath { get; init; }
     /// <summary>Ollama's content digest for this tag; a new digest means a different build of the model.</summary>
     public string? Digest { get; init; }
+    internal long ResidentVram { get; init; }
+    internal long SampledAt { get; init; }
     /// <summary>Set for a model served by an OpenAI-compatible server on this PC (LocalServers).</summary>
     public OpenAiServer? Server { get; init; }
     /// <summary>False for the plain GGUF runtime and local servers, which have no Ollama tool calling or model management.</summary>
@@ -136,6 +138,7 @@ internal static class OllamaClient
             var names = Unloadable(loaded.Get("models").Items().Select(m => m.Str("name")).OfType<string>(), shared, Owned.Keys);
             foreach (var name in names)
                 (await Http.PostAsJsonAsync("api/generate", new { model = name, keep_alive = 0 }, timeout.Token)).Dispose();
+            lock (contextLock) warm = default;
             return names;
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException) { return []; }
@@ -211,8 +214,8 @@ internal static class OllamaClient
             await StartIfInstalledAsync(ct);
             list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct);
         }
-        var loaded = new HashSet<string>();
-        try { foreach (var item in (await Http.GetFromJsonAsync<JsonElement>("api/ps", ct)).Get("models").Items()) if (item.Str("name") is { } n) loaded.Add(n); }
+        var loaded = new Dictionary<string, long>();
+        try { foreach (var item in (await Http.GetFromJsonAsync<JsonElement>("api/ps", ct)).Get("models").Items()) if (item.Str("name") is { } n) loaded[n] = item.Get("size_vram") is { ValueKind: JsonValueKind.Number } size && size.TryGetInt64(out var used) ? used : 0; }
         catch (HttpRequestException) { }
         var result = new List<LocalModel>();
         foreach (var model in list.Get("models").Items())
@@ -231,7 +234,7 @@ internal static class OllamaClient
             var context = info.ValueKind == JsonValueKind.Object ? info.EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.TryGetInt32(out var size) ? size : 0).DefaultIfEmpty(0).Max() : 0;
             var number = System.Text.RegularExpressions.Regex.Match(metadata.Get("details").Str("parameter_size") ?? "", @"([\d.]+)\s*([BM])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             var parameters = number.Success && double.TryParse(number.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var count) ? count / (number.Groups[2].Value.Equals("M", StringComparison.OrdinalIgnoreCase) ? 1000 : 1) : 0;
-            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.Contains(name)) { Digest = model.Str("digest") });
+            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.ContainsKey(name)) { Digest = model.Str("digest"), ResidentVram = loaded.GetValueOrDefault(name), SampledAt = Environment.TickCount64 });
         }
         return result.ToArray();
     }
@@ -279,7 +282,7 @@ internal static class OllamaClient
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
-            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = PlannedContext(model), num_predict = 4096 }
+            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = PlannedContext(model, EstimateTokens(content, tools)), num_predict = 4096 }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException("Ollama: " + TextSafety.Clean(MainWindow.Cap(await response.Content.ReadAsStringAsync(ct), 400)), null, response.StatusCode);
@@ -292,26 +295,42 @@ internal static class OllamaClient
         return (body.Get("message").Clone(), body.Int("prompt_eval_count"), body.Int("eval_count"));
     }
 
-    // One stable num_ctx per model for the life of the process. Ollama reloads the whole model whenever num_ctx changes, so a size that
-    // follows the message length reloaded it on every step of a tool task and often spilled a small model onto the CPU. This picks once a
-    // window that fits the model in free VRAM, so the model loads once and stays on the GPU. History is trimmed to fit (LocalWorkspace).
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> plannedContext = new();
-    internal static int PlannedContext(LocalModel model) => plannedContext.GetOrAdd(model.Name, _ => PlanContext(model));
+    // Chat and tools share a warm window. Only grow it for a longer request, then
+    // reassess free VRAM after Ollama's two-minute idle expiry or a model change.
+    private static readonly object contextLock = new();
+    private static (string Id, string? Digest, long Bytes, int Tokens, long At, int Ceiling, int Window) warm;
 
-    private static int PlanContext(LocalModel model)
+    internal static int PlannedContext(LocalModel model, int tokens = 0)
     {
-        var cap = model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192;
-        double freeVramGb = -1;
-        try { freeVramGb = HardwareSampler.Vram().Free; } catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { }
-        if (freeVramGb <= 0) return Math.Min(cap, 16384); // unknown GPU: a safe stable window that never grows
-        // ponytail: flat 160 KB/token fp16 KV estimate (covers up to ~8B); refine from GGUF heads only if it ever mis-sizes.
-        var weightsGb = model.Bytes > 0 ? model.Bytes / 1073741824d : 4;
-        var kvBudgetGb = freeVramGb * 0.9 - weightsGb - 0.4;
-        if (kvBudgetGb <= 0.5) return Math.Min(cap, 8192); // weights nearly fill VRAM: smallest stable window
-        var fits = (int)(kvBudgetGb * 1073741824d / 163840d);
-        var ctx = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Max(8192, Math.Min(fits, 32768)));
-        if (ctx > fits && ctx > 8192) ctx /= 2; // round-up overshot the real fit; step down
-        return Math.Clamp(Math.Min(ctx, cap), 8192, 65536);
+        if (model.Source != "local") return Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
+        lock (contextLock)
+        {
+            var now = Environment.TickCount64;
+            if (warm.Id != model.Id || warm.Digest != model.Digest || warm.Bytes != model.Bytes ||
+                warm.Tokens != model.ContextTokens || now - warm.At >= 120000)
+            {
+                double free = -1;
+                try { free = HardwareSampler.Vram().Free; }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { }
+                warm = (model.Id, model.Digest, model.Bytes, model.ContextTokens, now, ContextCeiling(model, free), 0);
+            }
+            warm.At = now;
+            return warm.Window = Math.Max(warm.Window, Math.Min(warm.Ceiling, ContextSize(tokens, warm.Ceiling)));
+        }
+    }
+
+    internal static int ContextCeiling(LocalModel model, double freeVramGb)
+    {
+        var cap = model.ContextTokens > 0 ? Math.Min(model.ContextTokens, 32768) : 8192;
+        if (freeVramGb < 0) return Math.Min(cap, 8192);
+        var weights = model.Bytes > 0 ? model.Bytes / 1073741824d : 4;
+        // Conservative 160 KiB/token estimate. Admission still belongs to the hardware governor.
+        // A fresh Ollama snapshot already includes this model's resident weights in used VRAM.
+        var resident = model.Loaded && Environment.TickCount64 - model.SampledAt < 10000
+            ? Math.Clamp(model.ResidentVram / 1073741824d, 0, weights) : 0;
+        var budget = (freeVramGb + resident) * 0.9 - weights - 0.4;
+        var fits = (int)Math.Clamp(budget * 1073741824d / 163840d, 2048, 32768);
+        return Math.Min(cap, 1 << System.Numerics.BitOperations.Log2((uint)fits));
     }
 
     /// <summary>The context to ask Ollama for, in steps of 8K, 16K, 32K, 64K. Ollama reloads the whole model whenever num_ctx changes, so a size that follows the message length reloads it on every step of a tool task.</summary>
@@ -334,6 +353,10 @@ internal static class OllamaClient
         if (!model.Completion || (images.Length > 0 && !model.Vision))
             throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
         if (includeLocalSkills) prompt = LocalSkills.Augment(prompt, student: model);
+        var estimated = (prompt.Length + 3) / 4 + images.Length * 2048 + 16;
+        var window = model.Source == "local" ? PlannedContext(model, estimated) : ContextSize(estimated, model.ContextTokens);
+        if (model.Source == "local" && estimated > window - 1024)
+            throw new InvalidOperationException("This task reached the selected model's context budget. Shorten the request or select a larger-context model.");
         var encoded = new List<string>();
         foreach (var image in images)
             encoded.Add(Convert.ToBase64String(await File.ReadAllBytesAsync(image.Path, ct)));
@@ -342,7 +365,7 @@ internal static class OllamaClient
             Content = JsonContent.Create(new
             {
                 model = model.Name, stream = true, keep_alive = KeepAlive, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
-                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = ContextSize((prompt.Length + 3) / 4, model.ContextTokens), num_predict = 4096 }
+                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096 }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         using var remote = ComputeDevices.Client(model);

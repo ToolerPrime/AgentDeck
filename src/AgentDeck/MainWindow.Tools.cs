@@ -166,6 +166,7 @@ public partial class MainWindow
             "files_list" => "Looking through the files",
             "file_read" => Arg("path") is { } path ? "Reading " + System.IO.Path.GetFileName(path) : "Reading a file",
             "image_generate" => "Making the image",
+            "video_analyze" => "Analyzing shot timing with REA Video",
             "video_generate" => "Rendering video",
             "seo_harvest" => "Harvesting search data",
             "document_create" => "Writing the document",
@@ -348,6 +349,7 @@ public partial class MainWindow
                     return outcome.Text;
                 }
                 case "image_generate": return await GenerateImageForTask(args, session, ct);
+                case "video_analyze": return await session.ReferenceVideo!.AnalyzeAsync(ct);
                 case "video_generate": return await GenerateVideoForTask(args, session, ct);
                 case "seo_harvest":
                     AgentActivity.Report(ActivityKind.Browser, "SEO " + (args["action"]?.ToString() ?? "harvest"));

@@ -22,7 +22,7 @@ internal sealed record SkillStack(string Name, string Blurb, string[] Keywords, 
             ["composio", "agentmail"], "Marketing lead. Writes in the brand's voice, plans campaigns and drafts posts, ads and emails ready to ship."),
         new("Video and motion", "Edit, caption and animate video from code.",
             ["video", "remotion", "hyperframes", "motion", "captions", "gsap", "sfx", "footage", "shotcraft"],
-            [], "Video editor. Cuts, captions and animates videos, and checks every render before handing it over."),
+            [], "Video editor. Analyze attached references with REA Video. Cuts, captions and animates videos, and checks every render before handing it over."),
         new("SEO and search", "Searchlight: rankings, audits, schema and AI search (AEO) visibility.",
             ["seo", "aeo", "geo", "schema", "sitemap", "backlink", "serp", "firecrawl", "scrapling", "dataforseo", "ai-seo", "local", "maps", "programmatic", "technical", "content", "cluster", "sxo"],
             ["composio"], "Searchlight, SEO and AEO strategist. Harvests before giving opinions: seo_harvest for keyword ideas, SERPs, People also ask, rank checks and on-page audits, " +

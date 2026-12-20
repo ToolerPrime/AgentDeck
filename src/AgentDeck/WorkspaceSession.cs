@@ -35,6 +35,7 @@ internal sealed class WorkspaceSession : IDisposable
     public Dictionary<string, CommunicationAccount> Communications { get; init; } = [];
     public Dictionary<string, string> OutboundAttempts { get; } = [];
     public string[]? RestrictTools { get; init; }
+    internal ReaVideo? ReferenceVideo { get; init; }
     public Attachment[] Attachments { get; init; } = [];
     public string Goal { get; init; } = "";
     public required TaskNeeds Needs { get; init; }
@@ -119,6 +120,8 @@ internal sealed class WorkspaceSession : IDisposable
         get
         {
             var names = Names(ToolNeeds ?? Needs, Root).Where(n => RestrictTools is null || RestrictTools.Contains(n)).ToArray();
+            if (ReferenceVideo != null && (RestrictTools is null || RestrictTools.Contains("video_analyze")))
+                names = [.. names, "video_analyze"];
             if (CompactMail && Needs.Connector && Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
                 && (ConnectionIds is null || ConnectionIds.Contains("composio")) && (RestrictTools is null || RestrictTools.Contains("gmail_lookup")))
                 names = [.. names, "gmail_lookup"];
@@ -173,7 +176,7 @@ internal sealed class WorkspaceSession : IDisposable
                 ? Task.FromResult("Error: run_code cannot call itself.") : CallAsync(tool, args, token), linked.Token);
         }
         // Connecting an account is setup, never proof that the requested work ran.
-        if (name != "app_connect") Calls++;
+        if (name is not ("app_connect" or "video_analyze")) Calls++;
         // The floor under every per-tool approval prompt: a read-only agent cannot reach a tool that is not read-only, whichever path called it.
         if (IsReadOnly?.Invoke() == true && !DeckTools.AllowedWhenReadOnly(name))
         {
@@ -195,7 +198,7 @@ internal sealed class WorkspaceSession : IDisposable
                 if (name == "image_generate") result += drafts.Summary();
             }
             if (ok) lock (steps) steps.Add(Step(name, result));
-            if (ok && name != "app_connect") { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
+            if (ok && name is not ("app_connect" or "video_analyze")) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
             return result;
         }
         finally { ToolAudit.Record(name, true, ok, clock.ElapsedMilliseconds); }
@@ -301,7 +304,7 @@ internal static class LocalWorkspace
         {
             ct.ThrowIfCancellationRequested();
             // The same stable window the model is actually loaded at (OllamaClient pins num_ctx to free VRAM); old results are trimmed to fit it.
-            var capacity = model.Source == "local" ? OllamaClient.PlannedContext(model) : Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
+            var capacity = model.Source == "local" ? OllamaClient.PlannedContext(model, OllamaClient.EstimateTokens(messages, tools)) : Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
             TrimOldResults(toolMsgs, messages, tools, capacity);
             if (messages.Count > 60 || OllamaClient.EstimateTokens(messages, tools) > capacity - 1024)
                 throw new InvalidOperationException("This task reached the selected model's context budget. Review its tool progress and continue with a larger-context model.");

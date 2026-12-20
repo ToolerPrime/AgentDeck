@@ -70,3 +70,18 @@ Local ranking uses small task preferences, recent per-runtime successes and mode
 | Dialogue, synchronized sound | [LTX 2.5](https://huggingface.co/Lightricks/LTX-2.5) with the required encoder and VAEs |
 
 The inventory includes the general Wan TI2V 5B Q8 and LTX 2.5 22B distilled Q4. No dedicated cartoon video checkpoint was confirmed. The presence of Qwen Image, MiniMax or Wan I2V files alone does not establish a working graph. Renderer selection was tested with fixtures. A blind comparison using identical prompts, aspect ratios and durations is still needed to establish visual quality. Named models and configured providers can override defaults.
+
+## Context switching on an RTX 5070 with 12 GB
+
+A short Ollama probe asked nemotron-3-nano:4b to select a synthetic lookup function with order 482. All four selections were correct. No external order system was contacted.
+
+| Window | Request | Total | Load | Ollama reported VRAM |
+|---|---|---:|---:|---:|
+| 8K | Cold | 10.318 s | 8.618 s | 2818 MiB |
+| 8K | Repeat | 0.235 s | 0.019 s | 2818 MiB |
+| 32K | Switch | 7.720 s | 7.181 s | 3083 MiB |
+| 32K | Repeat | 0.207 s | 0.004 s | 3083 MiB |
+
+Single observations with a repeated prompt. Reported VRAM refers to model allocation, excluding other processes. Use the same warm context for chat and tools, grow on demand within the estimated GPU budget and reassess after idle expiry. The estimate cannot guarantee residency. Ollama's [memory settings](https://docs.ollama.com/faq) also affect the result.
+
+[TensorFold supports Windows](https://github.com/ashhart/TensorFold/blob/main/docs/WINDOWS.md). Check the [supported checkpoints](https://github.com/ashhart/TensorFold/blob/main/docs/supported-models.md) before testing another backend. A nominal 27 billion weights at four bits takes about 12.57 GiB before cache, runtime buffers or a draft model. Test that configuration on a larger GPU. Compare the latency of one request separately from [aggregate throughput across streams](https://ai.satyajit.si/articles/qwen3-8-27b-throughput-week).
