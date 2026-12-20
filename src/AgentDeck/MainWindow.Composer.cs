@@ -201,8 +201,8 @@ public partial class MainWindow
             activities[item.Id] = parts = (header, output, status, item.Command);
             WelcomePanel.Visibility = Visibility.Collapsed;
         }
-        var shortCommand = parts.Command.ReplaceLineEndings(" ");
-        parts.Header.Text = (item.Done ? "Ran " : "Running ") + (shortCommand.Length > 110 ? shortCommand[..110] + "..." : shortCommand);
+        var action = ToolProgress.Command(parts.Command);
+        parts.Header.Text = item.Done ? action.Label + (item.ExitCode is 0 or null ? " · Done" : " · Failed") : action.Label;
         parts.Header.FontWeight = item.Done ? FontWeights.Normal : FontWeights.SemiBold;
         parts.Output.Text = "$ " + parts.Command.Trim() + (string.IsNullOrWhiteSpace(item.Output) ? "" : "\n" + item.Output.TrimEnd());
         parts.Status.Text = !item.Done ? "Running..." : item.ExitCode is 0 or null ? "✓ Success" : $"✗ Exit code {item.ExitCode}";

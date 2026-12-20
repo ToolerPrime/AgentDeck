@@ -526,7 +526,7 @@ public partial class MainWindow : Window
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
                 return match.Value;
             var label = match.Groups[1].Success ? match.Groups[1].Value : uri.Host.Replace("www.", "");
-            var index = sources.FindIndex(x => x.Url == uri);
+            var index = sources.FindIndex(x => x.Url.AbsoluteUri == uri.AbsoluteUri);
             if (index < 0)
             {
                 sources.Add((label, uri));
@@ -872,7 +872,8 @@ public partial class MainWindow : Window
         if (content.Tag is RichTextBox { Visibility: Visibility.Visible } rich)
         {
             // Do not repeatedly shrink and grow a wrapping paragraph while words arrive.
-            if (typing.ContainsKey(content) && content.Text.Length > 100) rich.Width = BubbleText;
+            if (card.Parent is Border { Padding.Left: 0 } reply) rich.Width = Math.Max(40, reply.MaxWidth - 4);
+            else if (typing.ContainsKey(content) && content.Text.Length > 100) rich.Width = BubbleText;
             else HugRich(rich);
         }
         else Hug(content);
@@ -907,6 +908,7 @@ public partial class MainWindow : Window
 
     internal const double ChatSize = 15;   // one size and one font for every message
     private double bubbleMax = 520;
+    private double ReplyWidth => Math.Min(940, Math.Max(80, ConversationContent.MaxWidth - 12));
     private double BubbleText => Math.Max(40, bubbleMax - 34);
 
     private TextBox RenderEntry(Entry entry)
@@ -926,7 +928,8 @@ public partial class MainWindow : Window
         if (human)
             row.Children.Add(HumanHeader(entry, mine));
         else
-            row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
+            row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
+        if (!human && entry.Steps is { Length: > 0 } steps) row.Children.Add(StepSummary(steps));
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatSize,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
@@ -941,7 +944,7 @@ public partial class MainWindow : Window
         }
         Brush? bubble = custom is { } own ? new SolidColorBrush(own) : null;
         if (custom is { } fixedColor) content.Foreground = Appearance.ReadableOn(fixedColor);
-        else content.SetResourceReference(Control.ForegroundProperty, mine ? "Canvas" : "Text");
+        else content.SetResourceReference(Control.ForegroundProperty, "Text");
         card.Children.Add(content);
         var rich = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, FontSize = ChatSize, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
             Padding = new Thickness(0), Visibility = Visibility.Collapsed, Focusable = true };
@@ -954,12 +957,14 @@ public partial class MainWindow : Window
         foreach (var attachment in entry.Attachments)
             files.Children.Add(AttachmentButton(attachment));
         card.Children.Add(files);
-        var bubbleBox = new Border { Child = card, Tag = content, MaxWidth = bubbleMax, Padding = new Thickness(16, 12, 16, 12),
+        var openReply = !human && custom is null;
+        var bubbleBox = new Border { Child = card, Tag = content, MaxWidth = openReply ? ReplyWidth : bubbleMax,
+            Padding = openReply ? new Thickness(0, 4, 0, 4) : new Thickness(16, 12, 16, 12),
             Background = bubble, BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
-        if (bubble is null) bubbleBox.SetResourceReference(Border.BackgroundProperty, mine ? "Mint" : "Control");
+        if (bubble is null && !openReply) bubbleBox.SetResourceReference(Border.BackgroundProperty, "Control");
         // Formatted replies use the rich box; it must follow the same live text color, or a theme switch left dark text on a dark bubble.
-        if (custom is { } richColor) rich.Foreground = Appearance.ReadableOn(richColor); else rich.SetResourceReference(Control.ForegroundProperty, mine ? "Canvas" : "Text");
+        if (custom is { } richColor) rich.Foreground = Appearance.ReadableOn(richColor); else rich.SetResourceReference(Control.ForegroundProperty, "Text");
         // Copy, reply and the rest sit under the bubble and appear on hover or keyboard focus.
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = row.HorizontalAlignment, Margin = new Thickness(8, 2, 8, 0), Opacity = 0 };
         actions.Children.Add(MessageActions(entry));

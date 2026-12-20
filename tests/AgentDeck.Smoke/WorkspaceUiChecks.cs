@@ -672,6 +672,11 @@ internal static class WorkspaceUiChecks
             && !tableText.Contains("---") && tableText.Contains("After") && tableRuns.OfType<System.Windows.Documents.Bold>().Any()
             && tableRuns.OfType<System.Windows.Documents.Hyperlink>().Count() == 1,
             "Tables render aligned cells, emphasis and only safe clickable source references");
+        var linksDoc = Markdown.Render("Submission [1] · Acceptance [2]", Brushes.Black, sources:
+            [("Submission", new Uri("https://mail.google.com/mail/u/0/#all/one")), ("Acceptance", new Uri("https://mail.google.com/mail/u/0/#all/two"))], openSource: _ => { });
+        var sourceItems = linksDoc.Blocks.OfType<System.Windows.Documents.Paragraph>().Single().Inlines.ToArray();
+        Require(sourceItems.OfType<System.Windows.Documents.Hyperlink>().Count() == 2 && sourceItems.OfType<System.Windows.Documents.InlineUIContainer>().Count() == 2,
+            "Gmail links have individual inline labels and logo marks");
         var compactDoc = Markdown.Render("Name | Value\n--- | ---\nA\\|B | `a|b`", System.Windows.Media.Brushes.Black);
         Require(compactDoc.Blocks.Single() is System.Windows.Documents.Table &&
             new System.Windows.Documents.TextRange(compactDoc.ContentStart, compactDoc.ContentEnd).Text.Contains("A|B"),
@@ -922,7 +927,7 @@ internal static class WorkspaceUiChecks
         var activity = (StackPanel)conversation.Children[^1];
         var title = (DockPanel)activity.Children[0];
         var output = (TextBox)((StackPanel)((Border)activity.Children[1]).Child).Children[1];
-        Require(conversation.Children.Count == rowsBefore + 1 && title.Children.OfType<TextBlock>().First().Text == "Ran git log -4 --oneline" && ((Border)activity.Children[1]).Visibility == Visibility.Collapsed
+        Require(conversation.Children.Count == rowsBefore + 1 && title.Children.OfType<TextBlock>().First().Text == "Reviewing commit history · Done" && ((Border)activity.Children[1]).Visibility == Visibility.Collapsed
             && output.Text.Contains("$ git log -4 --oneline") && output.Text.Contains("abc123 fix"), "Command activity is one collapsed row that opens to the shell output");
         // A console test host gives ConPTY no pseudo-console, so the agent run is only checked when the shell is live.
         if (window.TerminalText.Contains("PS "))

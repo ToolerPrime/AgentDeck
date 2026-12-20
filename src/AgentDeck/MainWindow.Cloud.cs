@@ -176,7 +176,7 @@ public partial class MainWindow
                     e.Id is not null && (!cloudSent.TryGetValue(e.Id, out var hash) || hash != e.Text.GetHashCode())).ToArray();
                 if (fresh.Length == 0) break;
                 // Attachments stay on this PC: their paths mean nothing elsewhere.
-                await Cloud.SendAsync(HttpMethod.Post, "rest/v1/messages?on_conflict=id", fresh.Select(e => new { id = e.Id, space_id = space, entry = e with { Attachments = [] } }).ToArray(),
+                await Cloud.SendAsync(HttpMethod.Post, "rest/v1/messages?on_conflict=id", fresh.Select(e => new { id = e.Id, space_id = space, entry = e with { Attachments = [], Steps = null } }).ToArray(),
                     CancellationToken.None, "resolution=merge-duplicates,return=minimal");
                 foreach (var e in fresh) cloudSent[e.Id!] = e.Text.GetHashCode();
             } while (pushAgain.Contains(space) && Cloud.Session?.UserId == account.UserId);

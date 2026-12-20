@@ -50,14 +50,14 @@ public partial class MainWindow
         catch (Exception ex) { ComposerStatus.Text = "Device sharing: " + ShortError(ex); }
     }
 
-    private bool ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct)
+    private bool ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct, Action? allowReads = null)
     {
         var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (detail.Length > 32000) return false;
         if (settings.BypassPermissions) return true; // Bypass permissions: no approval cards at all
         // In the task's own chat the request is a card in the conversation (an editable draft for an email or text), like Grok's;
         // anywhere else it stays a dialog so it is never missed.
-        if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return ReviewInline(title, prompt, args, detail, ct);
+        if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return ReviewCard(title, prompt, args, detail, ct, allowReads);
         var body = new StackPanel { Margin = new Thickness(22) };
         body.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, FontSize = 15, Margin = new Thickness(0, 0, 0, 12) });
         body.Children.Add(new TextBox { Text = detail, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
@@ -65,6 +65,7 @@ public partial class MainWindow
         var allow = new Button { Content = "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 0, 8, 0) };
         var deny = new Button { Content = "Decline", Style = (Style)FindResource("QuietButton"), IsCancel = true };
         buttons.Children.Add(allow); buttons.Children.Add(deny); body.Children.Add(buttons);
+        if (allowReads is not null) buttons.Children.Add(GrantReadsButton(allowReads, () => allow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
         var dialog = new Window { Owner = LiveOwner(this), Title = title, Content = body, Width = 600, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         allow.Click += (_, _) => dialog.DialogResult = true; deny.Click += (_, _) => dialog.DialogResult = false;
         using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
@@ -72,7 +73,17 @@ public partial class MainWindow
     }
 
     // Waits on a nested frame, as ShowDialog does, so every caller keeps its yes/no answer.
-    private bool ReviewInline(string title, string prompt, JsonObject args, string detail, CancellationToken ct)
+    private static Button GrantReadsButton(Action grant, Action accept)
+    {
+        var button = new Button { Content = "Allow Gmail reads for this task", Margin = new Thickness(8, 0, 0, 0) };
+        button.Click += (_, _) => { grant(); accept(); };
+        return button;
+    }
+
+    private bool ReviewInline(string title, string prompt, JsonObject args, string detail, CancellationToken ct) =>
+        ReviewCard(title, prompt, args, detail, ct, null);
+
+    private bool ReviewCard(string title, string prompt, JsonObject args, string detail, CancellationToken ct, Action? allowReads)
     {
         var draft = args["to"] is not null && args["text"] is not null;
         var body = new StackPanel();
@@ -111,7 +122,9 @@ public partial class MainWindow
         var yes = new Button { Content = draft ? (args["service"]?.ToString() == "phone" ? "Send text" : "Send") : "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(8, 0, 0, 0), IsDefault = false };
         var no = new Button { Content = draft ? "Discard" : "Decline", Style = (Style)FindResource("QuietButton") };
         yes.Click += (_, _) => Decide(true); no.Click += (_, _) => Decide(false);
-        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { no, yes } });
+        var choices = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { no, yes } };
+        if (allowReads is not null) choices.Children.Add(GrantReadsButton(allowReads, () => Decide(true)));
+        body.Children.Add(choices);
         var card = new Border { Child = body, MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(14, 4, 0, 12), Padding = new Thickness(16, 12, 16, 12),
             CornerRadius = new CornerRadius(14), BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
         System.Windows.Automation.AutomationProperties.SetName(card, title);
@@ -150,7 +163,7 @@ public partial class MainWindow
             var folder = System.IO.Path.Combine(data, "browser-shots"); System.IO.Directory.CreateDirectory(folder);
             var path = System.IO.Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
             await System.IO.File.WriteAllBytesAsync(path, Convert.FromBase64String(encoded), ct);
-            session.CapturedImage = path; AddCapturedImage(path);
+            session.CapturedImage = path; AddCapturedImage(path, session, "Remote browser screenshot");
             return JsonSerializer.Serialize(new { path });
         }
         // The other computer hashed the file where it was saved; the receipt keeps which computer that is, and the path stays a path there.

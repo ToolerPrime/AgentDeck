@@ -25,6 +25,7 @@ public partial class MainWindow
     {
         runActivity.Add(item);
         sessionActivity.Add(item);
+        if (activeRun is not null || RunChat.Value is not null) { RefreshOverview(); return; }
         if (activityLine is null)
         {
             activityLine = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 13, Margin = new Thickness(14, 0, 0, 10), TextTrimming = TextTrimming.CharacterEllipsis };

@@ -66,7 +66,7 @@ public partial class MainWindow
         ConversationContent.MaxWidth = Math.Max(80, (width - 28) * 0.94 / scale);
         ComposerPanel.MaxWidth = Math.Max(80, width);
         Prompt.FontSize = ChatSize * scale;
-        ThinkingLabel.MaxWidth = Math.Max(60, ConversationContent.MaxWidth - 100);
+        ThinkingLabel.MaxWidth = Math.Max(60, ConversationContent.MaxWidth - 142);
         bubbleMax = Math.Min(1000, Math.Max(80, ConversationContent.MaxWidth * (width < 500 ? 1 : 0.8)));
         foreach (var attachment in DraftAttachments.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Where(b => b.Tag is Attachment))
             attachment.MaxWidth = Math.Min(280, BubbleText);
@@ -75,7 +75,7 @@ public partial class MainWindow
                 foreach (var bubble in line.Children.OfType<Border>())
                     if (bubble.Tag is TextBox content)
                     {
-                        bubble.MaxWidth = bubbleMax;
+                        bubble.MaxWidth = bubble.Padding.Left == 0 ? ReplyWidth : bubbleMax;
                         if (content.Parent is Panel card)
                             foreach (var attachments in card.Children.OfType<WrapPanel>())
                                 foreach (var button in attachments.Children.OfType<Button>()) button.MaxWidth = Math.Min(280, BubbleText);

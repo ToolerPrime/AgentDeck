@@ -55,9 +55,9 @@ internal static partial class Markdown
             if (block.Success && block.Groups[1].Success)
             {
                 body = block.Groups[2].Value;
+                p.FontSize = MainWindow.ChatSize + (block.Groups[1].Length <= 2 ? 2 : 1);
                 p.FontWeight = FontWeights.SemiBold;
-                p.FontSize = MainWindow.ChatSize; p.FontWeight = FontWeights.SemiBold;
-                p.Margin = new Thickness(0, 6, 0, 2);
+                p.Margin = new Thickness(0, 10, 0, 5);
             }
             else if (block.Success)
             {
@@ -67,7 +67,8 @@ internal static partial class Markdown
                 p.Inlines.Add(new Run(char.IsDigit(bullet[0]) ? bullet + " " : "•  "));
                 body = block.Groups[5].Value;
             }
-            AddInlines(p.Inlines, body, codeBackground, fade, lineStart + Math.Max(0, line.IndexOf(body, StringComparison.Ordinal)));
+            if (body.Length == 0) p.LineHeight = 9;
+            CellInlines(p.Inlines, body, codeBackground, fade, lineStart + Math.Max(0, line.IndexOf(body, StringComparison.Ordinal)), sources, openSource);
             doc.Blocks.Add(p);
         }
         return doc;
@@ -105,13 +106,15 @@ internal static partial class Markdown
         var table = new Table { CellSpacing = 0, Margin = new Thickness(0, 6, 0, 6) };
         var group = new TableRowGroup();
         table.RowGroups.Add(group);
-        foreach (var _ in headings) table.Columns.Add(new TableColumn());
+        for (var col = 0; col < headings.Count; col++)
+            table.Columns.Add(new TableColumn { Width = new GridLength(headings.Count == 2 && col == 1 ? 2 : 1, GridUnitType.Star) });
 
         void Row(List<(string Body, int Start)> cells, int position, bool header)
         {
             var row = new TableRow();
             group.Rows.Add(row);
-            if (header) { row.FontWeight = FontWeights.SemiBold; row.Background = tint; }
+            row.FontSize = MainWindow.ChatSize - 1;
+            if (header) row.FontWeight = FontWeights.SemiBold;
             for (var col = 0; col < rules.Count; col++)
             {
                 var rule = rules[col].Body;
@@ -121,7 +124,7 @@ internal static partial class Markdown
                     CellInlines(paragraph.Inlines, cells[col].Body, tint, fade, position + cells[col].Start, sources, openSource);
                 row.Cells.Add(new TableCell(paragraph)
                 {
-                    Padding = new Thickness(6, 4, 6, 4), BorderBrush = tint, BorderThickness = new Thickness(0, 0, 0, 1)
+                    Padding = new Thickness(0, 8, 9, 8), BorderBrush = tint, BorderThickness = new Thickness(0, 0, 0, header ? 1 : 0.5)
                 });
             }
         }
@@ -153,8 +156,20 @@ internal static partial class Markdown
                 if (!int.TryParse(marker.Groups[1].Value, out var n) || n < 1 || n > sources.Count) continue;
                 var uri = sources[n - 1].Url;
                 if (!uri.IsAbsoluteUri || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0) continue;
-                AddInlines(target, text[at..marker.Index], tint, fade, start + at);
-                var link = new Hyperlink(new Run(marker.Value)) { ToolTip = uri.AbsoluteUri };
+                var title = sources[n - 1].Title;
+                var named = title.Length > 0 && text[at..marker.Index].EndsWith(title + " ", StringComparison.Ordinal);
+                var begin = named ? marker.Index - title.Length - 1 : marker.Index;
+                AddInlines(target, text[at..begin], tint, fade, start + at);
+                var brand = ToolProgress.Site(uri.AbsoluteUri);
+                if (named && fade is null && brand != "Browser")
+                {
+                    var icon = Brand.Badge(brand, 16);
+                    icon.Margin = new Thickness(0, 0, 4, 0);
+                    target.Add(new InlineUIContainer(icon) { BaselineAlignment = BaselineAlignment.Center });
+                }
+                var link = new Hyperlink(new Run(named ? title : marker.Value)) { ToolTip = uri.AbsoluteUri,
+                    FontWeight = FontWeights.SemiBold, TextDecorations = null };
+                link.SetResourceReference(TextElement.ForegroundProperty, "Mint");
                 System.Windows.Automation.AutomationProperties.SetName(link, $"Open source {n}: {sources[n - 1].Title}");
                 link.Click += (_, e) => { e.Handled = true; openSource(uri); };
                 target.Add(link);

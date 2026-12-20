@@ -21,10 +21,29 @@ public partial class MainWindow
         if (!allowed) return false;
         // Native communication tools review the exact outbound transaction themselves; avoid two dialogs.
         if (server == DeckTools.Server && tool == "communications") return true;
+        var parameters = metadata.Get("tool_params");
+        var gmail = session.Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
+            ? GmailRead.Parse(server, tool, parameters) : null;
+        var step = server != DeckTools.Server ? ToolProgress.Connector(server, tool, parameters) : null;
+        if (gmail is not null && session.CanReadGmail(gmail))
+        {
+            if (step is not null) Track(session.ProjectId, step);
+            return true;
+        }
         var details = new JsonObject { ["task"] = session.Goal, ["project"] = session.ProjectId, ["server"] = server, ["tool"] = tool,
             ["arguments"] = metadata.Get("tool_params").ValueKind == JsonValueKind.Object ? JsonNode.Parse(metadata.Get("tool_params").GetRawText()) : null };
-        Notify(NotifyEvent.Calling, "Codex requests approval for " + tool);
-        return ReviewToolAction("Codex tool request", "Codex requests approval to run " + tool + ". Review this action before allowing it once.", details, ct);
+        var title = gmail is null ? "Codex tool request" : "Read Gmail";
+        if (step is not null) Track(session.ProjectId, new(step.Brand, "Waiting for approval"));
+        Notify(NotifyEvent.Calling, gmail is null ? "Codex requests approval for " + tool : "Allow Gmail search and thread reading?");
+        var grant = false;
+        var ok = ReviewToolAction(title, gmail is null
+            ? "Codex requests approval to run " + tool + ". Review this action before allowing it once."
+            : "Allow this search once, or let this task search Gmail and read threads through this connection until it finishes. Sending and changing mail still require separate permission.",
+            details, ct, gmail is null ? null : () => grant = true);
+        if (!session.Active || ct.IsCancellationRequested || session.Stop.IsCancellationRequested) return false;
+        if (ok && grant && gmail is not null) session.AllowGmailReads(gmail);
+        if (step is not null) Track(session.ProjectId, ok ? step : new(step.Brand, "Permission declined"));
+        return ok;
     }
     internal static bool NeedsDecisionText(JsonElement question) => !question.True("isSecret") &&
         (question.True("isOther") || !question.Get("options").Items().Any(o => !string.IsNullOrWhiteSpace(o.Str("label"))));
@@ -91,7 +110,7 @@ public partial class MainWindow
     private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         // The shimmering status line says what the agent is doing right now, not just that it is busy.
-        _ = Dispatcher.InvokeAsync(() => { if (project?.Id == session.ProjectId && ThinkingRow.IsVisible) ThinkingLabel.Text = Doing(name, args); });
+        Track(session.ProjectId, NativeProgress(name, args));
         var result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
         // Local browser_read screens its page text before AgentDeck's own sign-in hint; a remote PC's page is screened here.
         return name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
@@ -340,13 +359,23 @@ public partial class MainWindow
         AgentActivity.Report(ActivityKind.Browser, "Captured current page");
         if (remote) return JsonSerializer.Serialize(new { image = Convert.ToBase64String(await File.ReadAllBytesAsync(path)) });
         if (WorkspaceSession.Current.Value is { } session) session.CapturedImage = path;
-        AddCapturedImage(path);
+        AddCapturedImage(path, WorkspaceSession.Current.Value, "Browser screenshot");
         return JsonSerializer.Serialize(new { path });
     }
 
-    private void AddCapturedImage(string path)
+    private void AddCapturedImage(string path, WorkspaceSession? owner, string title)
     {
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
-        AddEntry(new Entry("AgentDeck", "", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)]));
+        var entry = new Entry(title, "", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)]);
+        if (owner is not null && owner.ProjectId != project?.Id)
+        {
+            if (live.TryGetValue(owner.ProjectId, out var chat) && chat.Session == owner)
+            {
+                chat.Entries.Add(Stamp(entry));
+                store.Save($"entries:{owner.ProjectId}", chat.Entries);
+            }
+            return;
+        }
+        AddEntry(entry);
     }
 }

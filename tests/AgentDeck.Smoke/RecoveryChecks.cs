@@ -89,6 +89,27 @@ internal static class RecoveryChecks
     {
         var defaults = new Settings();
         var plans = defaults with { PreferSubscriptions = true };
+        const string searchBatch = """{"session_id":"same","sync_response_to_workbench":false,"tools":[{"tool_slug":"GMAIL_FETCH_EMAILS","arguments":{"query":"from:example","max_results":20,"verbose":true}}]}""";
+        const string threadBatch = """{"session_id":"same","sync_response_to_workbench":false,"tools":[{"tool_slug":"GMAIL_FETCH_MESSAGE_BY_THREAD_ID","arguments":{"thread_id":"id"}},{"tool_slug":"GMAIL_FETCH_EMAILS","arguments":{"query":"subject:offer"}}]}""";
+        static GmailRead? ParseBatch(string json) => GmailRead.Parse("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", JsonSerializer.Deserialize<JsonElement>(json));
+        var read = ParseBatch(searchBatch)!;
+        var follow = ParseBatch(threadBatch)!;
+        static WorkspaceSession MailTask() => new() { Needs = TaskNeeds.Analyze("Search my Gmail", null, false), Invoke = (_, _, _) => Task.FromResult("") };
+        using var permitted = MailTask();
+        using var unrelated = MailTask();
+        Check(!permitted.CanReadGmail(read) && follow.Threads, "Gmail searches require a grant before reuse");
+        permitted.AllowGmailReads(read);
+        Check(permitted.CanReadGmail(follow) && !unrelated.CanReadGmail(read) && !permitted.CanReadGmail(read with { Session = "other" })
+            && !permitted.CanReadGmail(read with { Server = "apps" }), "Gmail grant follows only the same task, server and connection session");
+        Check(ParseBatch(threadBatch.Replace("GMAIL_FETCH_EMAILS", "GMAIL_SEND_EMAIL")) is null &&
+            ParseBatch(searchBatch.Replace("false","true")) is null && ParseBatch(searchBatch.Replace("query","account_id")) is null &&
+            ParseBatch(searchBatch.Replace("GMAIL_FETCH_EMAILS","GMAIL_DELETE_EMAIL")) is null,
+            "Mixed writes, exports, account overrides and deletions cannot use Gmail read approval");
+        permitted.Dispose();
+        Check(!permitted.CanReadGmail(read), "Ended Gmail tasks release access");
+        Check(ToolProgress.Command("git status -sb").Label == "Checking changed files" && ToolProgress.Command("npx playwright test").Brand == "Playwright"
+            && ToolProgress.Connector("composio","COMPOSIO_MULTI_EXECUTE_TOOL", JsonSerializer.Deserialize<JsonElement>(threadBatch)).Brand == "Gmail"
+            && ToolProgress.Site("https://mail.google.com.evil.example/") == "Browser", "Activity labels use observed commands and verified service domains");
         var photos = new System.Text.Json.Nodes.JsonArray();
         var seen = new HashSet<string>();
         DeckTools.AddPhoto(photos, seen, "image/jpeg", "/9j/");

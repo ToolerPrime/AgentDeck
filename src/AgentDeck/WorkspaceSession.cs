@@ -41,6 +41,9 @@ internal sealed class WorkspaceSession : IDisposable
     public string Permission { get; init; } = "Ask";
     public required Func<string, JsonObject, CancellationToken, Task<string>> Invoke { get; init; }
     public CancellationToken Stop { get; init; }
+    private readonly HashSet<(string Server, string Session)> gmailReads = [];
+    internal bool CanReadGmail(GmailRead read) => Active && !Stop.IsCancellationRequested && gmailReads.Contains((read.Server, read.Session));
+    internal void AllowGmailReads(GmailRead read) => gmailReads.Add((read.Server, read.Session));
     public HashSet<string> ApprovedSites { get; } = [];
     public HashSet<string> ApprovedApps { get; } = [];
     /// <summary>Where the last computer-use screenshot came from, so its pixels map back to the screen.</summary>

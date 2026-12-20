@@ -188,6 +188,10 @@ internal sealed class CodexClient : IDisposable
                     }
                     break;
                 case "item/started":
+                    var starting = p.Get("item");
+                    if (starting.Str("type") == "mcpToolCall" && starting.Str("server") is { } server && server != DeckTools.Server)
+                        ToolProgress.Current.Value?.Invoke(ToolProgress.Connector(server, starting.Str("tool") ?? "", starting.Get("arguments")));
+                    else if (starting.Str("type") == "webSearch") ToolProgress.Current.Value?.Invoke(new("Browser", "Searching the web"));
                     if (p.Get("item") is { } begun && begun.Str("type") == "commandExecution")
                         ActivityFeed.Current.Value?.Invoke(new ActivityItem(begun.Str("id") ?? "", TextSafety.Clean(begun.Str("command") ?? ""), null, null, false));
                     break;

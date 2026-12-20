@@ -27,6 +27,7 @@ public partial class MainWindow
         public bool Locked { get; } = locked; // modes whose review cards live on screen keep the chat list locked
         public WorkspaceSession? Session { get; set; }
         public UIElement? Row { get; set; } // the streaming reply, re-attached when you come back to the chat
+        public List<ToolProgress> Steps { get; } = [];
         public List<UIElement> PendingCards { get; } = [];
     }
     private readonly Dictionary<string, LiveChat> live = [];
@@ -823,7 +824,8 @@ public partial class MainWindow
         var failure = FailureKind.None;
         var runClock = System.Diagnostics.Stopwatch.StartNew();
         var runStart = DateTimeOffset.Now;
-        ActivityFeed.Current.Value = item => Dispatcher.InvokeAsync(() => { if (Visible()) ShowActivity(item); }); // ponytail: a background chat's command log is not kept
+        ToolProgress.Current.Value = step => Dispatcher.InvokeAsync(() => { if (session.Active) Track(project.Id, step); });
+        ActivityFeed.Current.Value = item => Dispatcher.InvokeAsync(() => { if (!item.Done && session.Active) Track(project.Id, ToolProgress.Command(item.Command)); if (Visible()) ShowActivity(item); }); // ponytail: a background chat's command log is not kept
         try
         {
             UpdateRun(run);
@@ -1134,7 +1136,7 @@ public partial class MainWindow
             }
             finally
             {
-                session.Dispose(); if (workspaceSession == session) workspaceSession = null; Smart.Current.Value = null; CodexClient.UserInput.Value = null; CodexClient.McpApproval.Value = null;
+                ToolProgress.Current.Value = null; session.Dispose(); if (workspaceSession == session) workspaceSession = null; Smart.Current.Value = null; CodexClient.UserInput.Value = null; CodexClient.McpApproval.Value = null;
                 EndRun(project.Id);
                 if (chat.Locked) ProjectsList.IsEnabled = !ChatListLocked;
             }
@@ -1149,6 +1151,8 @@ public partial class MainWindow
             {
                 Log($"{run.Id[..8]} · {label} · {item.Stage}");
                 if (Visible()) ExecutionStatus.Text = ThinkingLabel.Text = DisplayAuthor(item.Stage);
+                if (item.Stage.Contains("delegat", StringComparison.OrdinalIgnoreCase) || item.Stage.Contains("handoff", StringComparison.OrdinalIgnoreCase))
+                    Track(project.Id, new(item.Agent.ToString(), "Handing off to " + item.Agent));
                 if (!item.Final)
                 {
                     if (streaming is not null && typing.TryGetValue(streaming, out var prior))
@@ -1176,7 +1180,10 @@ public partial class MainWindow
             if (lessonOnly) item = item with { Output = LessonBlocks().Replace(item.Output, m => m.Groups[2].Value.Trim()) };
             FinishAnswer(streaming, HideOpenThinking(label, item.Output, true));
             // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
-            entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary)));
+            var history = chat.Steps.Count == 0 ? null : chat.Steps.ToArray();
+            if (history is not null && chat.Row is StackPanel reply) reply.Children.Insert(1, StepSummary(history));
+            entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary, Steps: history)));
+            chat.Steps.Clear();
             if (!translation && agent is not null) Remember(agent, item.Output);
             if (!translation && !lessonOnly) Learn(item.Output, run.Project);
             SaveEntries(run.Project);
@@ -1534,6 +1541,11 @@ public partial class MainWindow
         CancelButton.IsEnabled = busy;
         ResumeButton.IsEnabled = !busy;
         thinkingClock?.Stop();
+        ProgressToggle.IsChecked = false;
+        ProgressSteps.Children.Clear();
+        StepLogo.Content = null;
+        StepLogo.Visibility = Visibility.Collapsed;
+        ThinkingDots.Visibility = Visibility.Visible;
         ThinkingRow.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         SetShimmer(busy);
         if (busy) activities.Clear();
@@ -1541,6 +1553,8 @@ public partial class MainWindow
             return;
         var start = DateTime.Now;
         ThinkingLabel.Text = "Thinking";
+        if (project is { } owner && live.TryGetValue(owner.Id, out var current))
+            foreach (var step in current.Steps) DrawProgress(step);
         ThinkingTime.Text = "0s";
         thinkingClock = new System.Windows.Threading.DispatcherTimer(TimeSpan.FromSeconds(1), System.Windows.Threading.DispatcherPriority.Background,
             (_, _) => ThinkingTime.Text = $"{(int)(DateTime.Now - start).TotalSeconds}s", Dispatcher);
