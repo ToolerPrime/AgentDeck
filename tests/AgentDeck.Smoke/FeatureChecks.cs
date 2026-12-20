@@ -688,7 +688,7 @@ internal static class FeatureChecks
         Check(window.ActiveAgent is { Name: "Searchlight", Onboarding: true, Role: "" }, "A name-only onboarding reply asks for the agent's role next");
         setup.Invoke(window, ["My SEO and AEO agent for evidence-based search optimization"]);
         var suggested = window.RecommendAgentStack("My SEO and AEO agent for evidence-based search optimization");
-        Check(window.ActiveAgent is { Onboarding: false, Skills.Length: >= 4 } ready && ready.Thinker == suggested.Thinker && ready.Worker == suggested.Worker && window.AgentKnowledge(ready).Contains("Use routine_create"), "Conversational setup saves the recommended stack and baseline instructions");
+        Check(window.ActiveAgent is { Onboarding: false, Skills.Length: >= 4 } ready && Thinker.Parse(ready.Thinker) is not null && ready.Thinker == suggested.Thinker && ready.Worker == suggested.Worker && window.AgentKnowledge(ready).Contains("Use routine_create"), "Conversational setup saves the recommended stack and baseline instructions");
         window.EditAgent(window.ActiveAgent);
         var importedNote = Path.Combine(folder, "agent-role-note.md"); File.WriteAllText(importedNote, "Remember to cite search evidence.");
         Check((bool)typeof(MainWindow).GetMethod("ImportAgentDrop", Flags)!.Invoke(window, [new[] { importedNote }])!, "Markdown drops are handled by the open agent editor");

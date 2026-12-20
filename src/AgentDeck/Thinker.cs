@@ -11,7 +11,8 @@ internal sealed record Thinker(Agent Agent, string? Model = null, bool Auto = fa
 
     /// <summary>"Grok · X": exactly model X on xAI's API through Hermes, billed to the xAI key. "Grok Build" is the CLI on a Grok subscription; the two never stand in for each other.</summary>
     public bool XaiApi => Agent == Agent.Hermes && Model is not null;
-    public bool Cloud => XaiApi || Agent is Agent.Codex or Agent.Claude or Agent.Gemini or Agent.Grok or Agent.Droid;
+    public bool Cloud => XaiApi || Agent is Agent.Codex or Agent.Claude or Agent.Gemini or Agent.Grok or Agent.Droid
+        || Model is { } served && (served.StartsWith("Venice · ", StringComparison.Ordinal) || served.StartsWith("OpenRouter · ", StringComparison.Ordinal));
 
     public static Thinker? Parse(string? label)
     {
@@ -34,6 +35,8 @@ internal sealed record Thinker(Agent Agent, string? Model = null, bool Auto = fa
             _ when After("Grok · ") is { } m => new(Agent.Hermes, m),
             _ when After("Ollama · ") is { } m => new(Agent.Ollama, m),
             _ when After("GGUF · ") is not null => new(Agent.Ollama, label), // a GGUF model's name includes the prefix
+            // A model served by LM Studio, Venice or OpenRouter: the pickers offer its roster label ("Venice · x @ Venice API (cloud)"), which is looked up as is.
+            _ when After("Venice · ") is not null || After("OpenRouter · ") is not null || LocalServers.Known.Any(k => After(k.Profile + " · ") is not null) => new(Agent.Ollama, label),
             // The names project leadership uses: "Claude Opus 5.5".
             _ => ModelCatalog.Claude.FirstOrDefault(c => label == "Claude " + c.Label) is { Id: { } id } ? new(Agent.Claude, id) : null,
         };

@@ -27,6 +27,15 @@ internal static class CapabilityChecks
         foreach (var prompt in new[] { "put on a justin bieber song", "throw on some lofi music", "play the Joe Rogan podcast" })
             Check(TaskNeeds.Analyze(prompt, null, false) is { Target: ToolTarget.PersonalBrowser } play && !HermesClient.Supports(play),
                 "Playing music or a podcast targets the real browser, so a local text model never takes it: " + prompt);
+        Check(Thinker.Parse("Venice · gemini-4-carbon @ Venice API (cloud)") is { Agent: Agent.Ollama, Cloud: true } && Thinker.Parse("LM Studio · qwen3 @ LM Studio on this PC") is { Cloud: false } && Thinker.Parse("Nonsense · x") is null,
+            "A model picked from Venice, OpenRouter or a local server is a known thinker, and only the cloud ones count as cloud");
+        var uvHome = Directory.CreateTempSubdirectory("agentdeck-venv");
+        Directory.CreateDirectory(Path.Combine(uvHome.FullName, "real")); File.WriteAllText(Path.Combine(uvHome.FullName, "real", "python.exe"), "");
+        Directory.CreateDirectory(Path.Combine(uvHome.FullName, "venv", "Scripts")); File.WriteAllText(Path.Combine(uvHome.FullName, "venv", "pyvenv.cfg"), "home = " + Path.Combine(uvHome.FullName, "real"));
+        var venvPython = Path.Combine(uvHome.FullName, "venv", "Scripts", "python.exe");
+        Check(HermesClient.Interpreter(venvPython) == (venvPython, null) && HermesClient.Interpreter(Path.Combine(uvHome.FullName, "real", "python.exe")).Venv is null,
+            "A venv whose home is a plain folder, and a plain interpreter, start as before; only a linked uv home is started directly");
+        uvHome.Delete(true);
         Check(TaskNeeds.Analyze("try to show me a justin bieber song on my browser", null, false) is { Target: ToolTarget.PersonalBrowser } mine
             && WorkspaceSession.Names(mine, null) is var tools && tools.Contains("browser_open") && tools.Contains("browser_click") && !tools.Contains("browser_sign_in"),
             "\"On my browser\" keeps AgentDeck's Browser tab as the fallback when the person's Chrome is unreachable (Brave, no debugging port)");

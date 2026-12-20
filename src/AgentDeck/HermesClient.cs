@@ -21,6 +21,24 @@ internal static class HermesClient
         var home = File.ReadLines(config).Select(l => l.Split('=', 2)).FirstOrDefault(p => p.Length == 2 && p[0].Trim() == "home")?[1].Trim();
         return string.IsNullOrEmpty(home) || File.Exists(Path.Combine(home, "python.exe"));
     }
+    /// <summary>
+    /// The program to start for a venv's python, and the venv to name to it. uv's venv python.exe is a trampoline that starts the "home" Python through a
+    /// junction (cpython-3.14-... to cpython-3.14.4-...). Windows refuses that hop in some sessions (error 448, untrusted mount point), so the real
+    /// interpreter is started instead with the venv in __PYVENV_LAUNCHER__: the same launch without the hop. Anything unusual keeps the venv's own python.
+    /// </summary>
+    internal static (string Exe, string? Venv) Interpreter(string python)
+    {
+        try
+        {
+            var config = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(python)) ?? "", "pyvenv.cfg");
+            if (!File.Exists(config)) return (python, null);
+            var home = File.ReadLines(config).Select(l => l.Split('=', 2)).FirstOrDefault(p => p.Length == 2 && p[0].Trim() == "home")?[1].Trim();
+            if (string.IsNullOrEmpty(home) || Directory.ResolveLinkTarget(home, true) is not { } real) return (python, null);
+            var exe = Path.Combine(real.FullName, "python.exe");
+            return File.Exists(exe) ? (exe, python) : (python, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (python, null); }
+    }
     /// <summary>The local model Hermes should use when the user has not chosen: their default if it can use tools, else the smallest capable one.</summary>
     internal static string? Pick(IReadOnlyCollection<LocalModel> models, string? preferred)
     {
@@ -75,7 +93,9 @@ internal static class HermesClient
         var env = new Dictionary<string, string> { ["HERMES_HOME"] = home, ["PYTHONUTF8"] = "1", ["PYTHONIOENCODING"] = "utf-8", ["HERMES_YOLO_MODE"] = "0", ["HERMES_SAFE_MODE"] = "0", ["HERMES_IGNORE_USER_CONFIG"] = "0" };
         foreach (var key in Environment.GetEnvironmentVariables().Keys.OfType<string>().Where(k => k.StartsWith("AGENTDECK_MCP_") || k is "AGENTMAIL_API_KEY" or "AGENTPHONE_API_KEY")) env[key] = "";
         var root = session.Root ?? home;
-        using var process = new ProviderProcess(options.Python, root, [Path.Combine(AppContext.BaseDirectory, "Hermes", "bridge.py"), options.Source, home, root], env);
+        var (python, venv) = Interpreter(options.Python);
+        if (venv is not null) env["__PYVENV_LAUNCHER__"] = venv;
+        using var process = new ProviderProcess(python, root, [Path.Combine(AppContext.BaseDirectory, "Hermes", "bridge.py"), options.Source, home, root], env);
         await process.WriteAndCloseAsync(JsonSerializer.Serialize(new { prompt, model = runtimeModel, base_url = options.BaseUrl,
             api_key = options.Secret is null ? null : Connectors.Unprotect(options.Secret), required_tools = session.Allowed.Length > 0,
             memory_scope = "agentdeck:" + (session.AgentId ?? "chat-" + session.ProjectId) }), ct);

@@ -548,7 +548,14 @@ public partial class MainWindow
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
                     if (LocalOnly && !HermesClient.OnThisPc(hermesOptions)) throw new InvalidOperationException("This chat is set to local models only, and Hermes is set to a model that may run off this PC. Type /routing auto to allow it.");
                     if (ThinkerBlocker(agent.Thinker, LocalOnly) is { } off) throw new InvalidOperationException(off);
-                    route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + (agent.Thinker == "Hermes" ? "" : " · xAI API, billed to your xAI key") + " · task-scoped AgentDeck tools";
+                    // Hermes's own local model gets the same size check as any other: too big for this PC's GPU moves to a device that has it, or is not sent.
+                    if (HermesClient.OnThisPc(hermesOptions) && inventory.Models.FirstOrDefault(m => m.Source == "local" && m.Name == hermesOptions.Model) is { } hermesModel
+                        && PlaceModel(hermesModel, prompt) is var hermesPlace && !ReferenceEquals(hermesPlace, hermesModel))
+                    {
+                        if (hermesPlace is null) { ComposerStatus.Text = "Not sent: Hermes's model is too big for this PC. Pick a smaller one in Settings, Hermes, or rent a GPU. " + ComposerStatus.Text; return; }
+                        route = (Agent.Ollama, hermesPlace); routeLine = $"{hermesPlace.Label} · Hermes's model is too big for this PC, running on {hermesPlace.Device}";
+                    }
+                    else { route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + (agent.Thinker == "Hermes" ? "" : " · xAI API, billed to your xAI key") + " · task-scoped AgentDeck tools"; }
                 }
                 else if (agent?.Thinker == "Grok Build" && !strict && (CapabilityRouter.ReadOnlyTask(needs) || CapabilityRouter.GrokCanTool(settings, needs)))
                 {
@@ -570,11 +577,14 @@ public partial class MainWindow
                     string? handoff = null;
                     if (route is (Agent.Ollama, { } named) && CapabilityRouter.Exclusion(named, Effective(), needs) is { } cannot)
                     {
-                        if (!strict && needs.Tools && cannot is "missing execution tools" or "connected apps need Codex or Claude")
+                        if (!strict && needs.Tools && (named.Source != "local" || eligible.Choice is (Agent.Ollama, { Source: "local" })) && cannot is "missing execution tools" or "connected apps need Codex or Claude")
                             handoff = $"{named.Label} · {cannot}. Tool worker: ";
                         else if (routed.Pick is not null)
                             throw new InvalidOperationException($"{routed.Pick} cannot take this task ({cannot}). Name another model, or send it without one so Smart routing picks a model that can.");
                     }
+                    // A local model picked in the composer is never swapped for one that runs off this PC without a word: the chip kept showing the local pick while the task went to a cloud key.
+                    if (agent is { Id: "model" } && route is (Agent.Ollama, { Source: "local" } chosen) && CapabilityRouter.Exclusion(chosen, Effective(), needs) is { } unfit && eligible.Choice is not (Agent.Ollama, { Source: "local" }))
+                        throw new InvalidOperationException($"{chosen.Label} cannot take this task ({unfit}), and the next choice runs off this PC, so nothing was sent. Pick a model that can, or Smart routing to let AgentDeck choose.");
                     if (!keepPick && ((agent is null && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
                     autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
                     routeLine = handoff + (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
@@ -877,8 +887,9 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
-            status = "Cancelled or timed out";
-            AddEntry(new Entry("AgentDeck", "The run was cancelled or reached its time limit.", []));
+            var byHand = stoppedByHand.Remove(project.Id);
+            status = byHand ? "Stopped" : "Timed out";
+            AddEntry(new Entry("AgentDeck", byHand ? "You stopped this run." : "The run reached its time limit and was stopped.", []));
         }
         catch (Exception ex)
         {
@@ -1342,7 +1353,8 @@ public partial class MainWindow
 
     private System.Windows.Threading.DispatcherTimer? thinkingClock;
 
-    private void CancelTask(object sender, RoutedEventArgs e) => activeRun?.Cancel();
+    private readonly HashSet<string> stoppedByHand = []; // chats whose run the person stopped, so the result says so and not "time limit"
+    private void CancelTask(object sender, RoutedEventArgs e) { if (project is { } p && activeRun is { } run) { stoppedByHand.Add(p.Id); run.Cancel(); } }
 
     private void UpdateRun(RunRecord run)
     {

@@ -122,7 +122,7 @@ public partial class MainWindow
         var mode = Pick(Coordinator.Modes, settings.Mode);
         var manualLabel = new TextBlock { Text = "Agent for manual assignment" };
         var manual = Pick(new[] { Agent.Codex, Agent.Claude, Agent.Ollama }, settings.ManualAgent);
-        var model = Pick(roster.Models.Select(x => x.Label).Prepend("Automatic").ToArray(), roster.Models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel)?.Label ?? "Automatic");
+        var model = Pick(roster.Models.Where(m => m.Source == "local" || m.Id == settings.LocalModel || m.Name == settings.LocalModel).Select(x => x.Label).Prepend("Automatic").ToArray(), roster.Models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel)?.Label ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
         var escalate = new CheckBox { Content = Wrapped("When a model fails at a task, hand it to a better-suited model automatically"), IsChecked = settings.AutoEscalation,
             ToolTip = "Missing tools, answers without acting, or a context limit move the task on. Permission denials and refusals never do. An agent you named with /delegate is never swapped." };
@@ -536,7 +536,7 @@ public partial class MainWindow
 
         var findModels = new Button { Content = "Find and download models\u2026", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         findModels.Click += (_, _) => ShowModelSearch(null);
-        Section(Page("Local models", "\uE7F8", () => model.SelectedItem is "Automatic" or null ? "Automatic model pick" : $"{model.SelectedItem}"), "Models on this PC",
+        Section(Page("Local models", "\uE7F8", () => model.SelectedItem is "Automatic" or null ? "Automatic model pick" : $"{model.SelectedItem}"), "Local and connected models",
             new TextBlock { Text = "Default local model" }, model, findModels, llm[3], llm[4], probe, localFirst,
             Fold("Ollama", "Free local models, served on this PC", OllamaCheck(), OllamaGet()),
             Fold("Local servers", "LM Studio, Lemonade, llama.cpp or Magnitude on this PC", LocalServersCheck(), servers, detect, serversNote));

@@ -238,11 +238,12 @@ internal static partial class GitWorkspace
     private static async Task VerifyRoot(string project, CancellationToken ct)
     {
         if (!Directory.Exists(project) || !CapabilityRegistry.SafePath(project))
-            throw new UnauthorizedAccessException("The selected project directory must exist and use a direct path.");
+            throw new UnauthorizedAccessException(!Directory.Exists(project) ? "The selected project folder no longer exists."
+                : "This folder is reached through a link or a synced folder (OneDrive moves Desktop, Documents and Downloads this way), which Git workspace controls do not follow. Choose a folder outside it, such as C:\\Projects.");
         var root = (await RunAsync(project, ["rev-parse", "--show-toplevel"], ct)).Trim();
         if (!string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(project)),
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException("Select the root of the Git repository to use Git workspace controls.");
+            throw new UnauthorizedAccessException($"This folder is inside a Git repository whose top folder is {root}. Choose that folder to use Git workspace controls, or run git init here to make this one its own repository.");
     }
 
     private static async Task<string> RunAsync(string cwd, string[] args, CancellationToken ct)
