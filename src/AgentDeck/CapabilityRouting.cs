@@ -300,6 +300,13 @@ internal static class CapabilityRouter
     internal static bool UsesThisGpu(LocalModel model) => model.Device == "This computer" ||
         model.Server is { Key: null } server && server.Base.IsLoopback;
 
+    internal static Roster RefreshOllama(Roster roster, string[] loaded) => roster with
+    {
+        Models = roster.Models.Select(m => m.Source == "local" && m.ViaOllama
+            ? m with { Loaded = loaded.Contains(m.Name, StringComparer.OrdinalIgnoreCase) }
+            : m).ToArray()
+    };
+
     internal static Roster FitsGpu(Roster roster, double freeVramGb, bool cloud)
     {
         if (freeVramGb < 0) return roster; // no reading (CPU-only or non-NVIDIA): leave the choice alone

@@ -77,6 +77,9 @@ internal static class CapabilityChecks
             && TaskNeeds.Analyze("continue", "Build a video game", false).Tier == Tier.Heavy,
             "Session retries retain the task and effort while a new topic drops old connector requirements");
         var localVl = tool with { Name = "qwen3-vl:8b", Bytes = 7_884_931_239 };
+        var warm = CapabilityRouter.RefreshOllama(new Roster(false, false, [localVl, localVl with { Source = "rental", Device = "rented" }]), [localVl.Name]);
+        Check(warm.Models[0].Loaded && !warm.Models[1].Loaded && CapabilityRouter.FitsGpu(warm, .6, true).Models.Contains(warm.Models[0])
+            && !CapabilityRouter.RefreshOllama(warm, []).Models[0].Loaded, "Switching agents reuses the resident Ollama model without counting VRAM twice and respects later unloads");
         var pageNeeds = TaskNeeds.Analyze("Open youtube.com", null, false);
         Check(HermesClient.PreferNative(localVl, TaskNeeds.Analyze("Translate hello", null, false), 48)
             && HermesClient.PreferNative(localVl, pageNeeds, 10) && !HermesClient.PreferNative(localVl, pageNeeds, 48)

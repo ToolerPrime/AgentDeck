@@ -333,9 +333,10 @@ public partial class MainWindow
         }
     }
 
-    internal string FitAgentSkills(AgentProfile agent, string prelude, string prompt, int contextLength, HashSet<string> everywhere)
+    internal string FitAgentSkills(AgentProfile agent, string prelude, string prompt, int contextLength, HashSet<string> everywhere, int? targetChars = null)
     {
-        if (contextLength + prelude.Length > CapabilityRegistry.ChatChars && agent.Skills is { Length: > 0 } assigned)
+        var budget = targetChars ?? CapabilityRegistry.ChatChars;
+        if (contextLength + prelude.Length > budget && agent.Skills is { Length: > 0 } assigned)
         {
             // Keep the saved profile intact. On overflow keep baseline instructions, pinned
             // skills and relevant matches, without cutting a skill in the middle.
@@ -348,11 +349,11 @@ public partial class MainWindow
             foreach (var match in AutoSkills.Pick(prompt, available, required, 3))
             {
                 var candidate = AgentPrelude(agent with { Skills = [.. paths, match.Path] });
-                if (candidate.Length + contextLength > CapabilityRegistry.ChatChars) continue;
+                if (candidate.Length + contextLength > budget) continue;
                 prelude = candidate;
                 paths.Add(match.Path);
             }
-            routeTrace?.Ok($"Profile exceeds the message limit. Included {paths.Count} of {assigned.Length} assigned skills for this request.");
+            routeTrace?.Ok($"Profile adjusted for this turn. Included {paths.Count} of {assigned.Length} assigned skills for this request.");
         }
         return prelude;
     }
@@ -513,8 +514,13 @@ public partial class MainWindow
                 context += "\n\n" + (speaker == "Ultron" ? UltronBrief : JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null));
             }
             if (GoingDark.BrowserTor(settings)) context += "\n\n" + GoingDark.OnionBrief;
-            if (agent != null) prelude = FitAgentSkills(agent, prelude, prompt, context.Length, everywhere);
-            if (settings.AutoSkills && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
+            var shortText = !needs.Tools && !needs.Vision && needs.Tier != Tier.Heavy && !worktreeRun &&
+                !planOnly && !swarm && !jarvisWorking && sent.Length == 0 && prompt.Length < 400;
+            // Keep explicit, global and baseline skills intact. Spare a short chat the
+            // context cost of unrelated skill bodies without changing the saved profile.
+            var skillBudget = shortText ? 20000 : CapabilityRegistry.ChatChars;
+            if (agent != null) prelude = FitAgentSkills(agent, prelude, prompt, context.Length, everywhere, skillBudget);
+            if (settings.AutoSkills && context.Length + prelude.Length < skillBudget && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
             {
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
                 var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);
@@ -527,7 +533,7 @@ public partial class MainWindow
                     try
                     {
                         var text = CapabilityRegistry.Instructions(skill);
-                        if (context.Length + prelude.Length + text.Length + 64 > CapabilityRegistry.ChatChars) continue;
+                        if (context.Length + prelude.Length + text.Length + 64 > skillBudget) continue;
                         context += (used.Count == 0 ? "\n\nSkills matched to this task:\n" : "\n\n") + text;
                         used.Add(skill.Name);
                     }
@@ -621,6 +627,10 @@ public partial class MainWindow
                 access = WorkspaceAccessFor(project.Root);
                 CapabilityRouter.CheckAccess(needs, access);
                 var inventory = EffectiveRoster();
+                // Models can load and expire between turns and across agents. The
+                // discovery snapshot alone double-counts a warm model's own VRAM.
+                if (inventory.Models.Any(m => m.Source == "local" && m.ViaOllama))
+                    inventory = CapabilityRouter.RefreshOllama(inventory, await OllamaClient.LoadedModelsAsync(CancellationToken.None));
                 var beforeFit = inventory;
                 Hardware? currentHardware = null;
                 // Other apps can hold the GPU: a model that cannot fit in the memory free right now is skipped up front instead of failing to load.
