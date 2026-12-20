@@ -27,6 +27,8 @@ public partial class MainWindow
         public bool Locked { get; } = locked; // modes whose review cards live on screen keep the chat list locked
         public WorkspaceSession? Session { get; set; }
         public UIElement? Row { get; set; } // the streaming reply, re-attached when you come back to the chat
+        public long Tokens;
+        public int Reports;
         public List<ToolProgress> Steps { get; } = [];
         public List<UIElement> PendingCards { get; } = [];
     }
@@ -461,6 +463,9 @@ public partial class MainWindow
         if (preferred is not null) routeTrace.Ok($"Saved preference: {preferred.Agent} for \"{preferred.Topic}\" (capability checks still apply)");
         // "/delegate codex …" picks the agent for this one run; a saved preference is the weakest pick and never counts as a named one.
         var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
+        var ponyMode = store.Load("pony-mode:" + project.Id, "");
+        if (ponyMode.Length > 0 && agent?.Skills is { } pinned)
+            agent = agent with { Skills = pinned.Where(path => !PonyPath(path)).ToArray() };
         // "make it darker" right after a ComfyUI picture changes that picture.
         var alone = TaskNeeds.Analyze(ask, null, images.Length > 0);
         var change = agent is null && answerPrompt is null && images.Length == 0 && !(alone with { ImageGeneration = false }).Tools && !alone.Edits && !alone.CodeRun && !ComfyUi.Asks(ask) ? ComfyUi.FollowUp(ask, entries) : null;
@@ -494,10 +499,10 @@ public partial class MainWindow
                 throw new InvalidOperationException("A run can use up to six images totaling 24 MB.");
             if (images.Any(x => Path.GetExtension(x.Path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg")))
                 throw new InvalidOperationException("Model input supports PNG and JPEG. You can preview other image formats in AgentDeck.");
-            var everywhere = GlobalSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var everywhere = GlobalSkillPaths.Where(path => ponyMode.Length == 0 || !PonyPath(path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var prelude = agent is null ? "" : AgentPrelude(agent);
             var attached = (agent?.Skills ?? []).Concat(everywhere).Concat(selectedSkills.Select(s => s.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path)))
+            var skillText = selectedSkills.Where(s => ponyMode.Length == 0 || s.Name != "ponytail").Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path)))
                 .Where(s => agent?.Skills?.Contains(s.Path, StringComparer.OrdinalIgnoreCase) != true).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             await TranscribeAttachments(sent, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
@@ -533,7 +538,7 @@ public partial class MainWindow
                 var hiddenSkills = HiddenSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var catalog = await AutoSkills.CatalogAsync(project.Root, SkillVault);
                 var already = catalog.Where(s => attached.Contains(s.Path)).Concat(selectedSkills);
-                var matched = AutoSkills.Pick(prompt, catalog.Where(s => !hiddenSkills.Contains(s.Path)), already, room);
+                var matched = AutoSkills.Pick(prompt, catalog.Where(s => !hiddenSkills.Contains(s.Path) && (ponyMode.Length == 0 || s.Name != "ponytail")), already, room);
                 var used = new List<string>();
                 foreach (var skill in matched)
                     try
@@ -545,6 +550,13 @@ public partial class MainWindow
                     }
                     catch (InvalidOperationException) { } // changed or unreadable since discovery: skip it, the run goes on
                 if (used.Count > 0) ComposerStatus.Text = "Skills: " + string.Join(", ", used);
+            }
+            if (ponyMode is "lite" or "full" or "ultra" && !translation && !routineRunning && !jarvisWorking &&
+                (needs.Work == "coding" || project.Root is not null || System.Text.RegularExpressions.Regex.IsMatch(prompt, @"(?i)\b(code|coding|function|refactor|debug|programming|implement|algorithm|build|bug|pull request)\b")))
+            {
+                var rules = PonyInstructions(ponyMode);
+                context += "\n\n" + rules;
+                contextParts.Add(("Ponytail", rules.Length));
             }
             contextParts.Add(("Skills", skillText.Sum(s => s.Length)));
             if (agent is not null) contextParts.Add(("Agent profile and memory", prelude.Length));
@@ -1138,6 +1150,7 @@ public partial class MainWindow
             {
                 ToolProgress.Current.Value = null; session.Dispose(); if (workspaceSession == session) workspaceSession = null; Smart.Current.Value = null; CodexClient.UserInput.Value = null; CodexClient.McpApproval.Value = null;
                 EndRun(project.Id);
+                SavePonyUsage(project.Id, DateTimeOffset.Now - runStart, chat.Tokens, chat.Reports);
                 if (chat.Locked) ProjectsList.IsEnabled = !ChatListLocked;
             }
         }
@@ -1575,6 +1588,11 @@ public partial class MainWindow
 
     private void RecordAssignment(Assignment item)
     {
+        if (RunChat.Value is { } id && live.TryGetValue(id, out var running) && (item.Input.HasValue || item.Output.HasValue))
+        {
+            running.Tokens += (long)(item.Input ?? 0) + (item.Output ?? 0);
+            running.Reports++;
+        }
         usage.Add(item);
         usage.RemoveAll(x => x.At < DateTimeOffset.Now.AddDays(-30));
         store.Save("assignments", usage);

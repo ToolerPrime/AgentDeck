@@ -511,6 +511,27 @@ internal static class WorkspaceUiChecks
             encoder.Save(file);
         }
         ((StackPanel)window.FindName("Conversation")).Children.Clear();
+        var feed = (StackPanel)window.FindName("Conversation");
+        var render = typeof(MainWindow).GetMethod("RenderEntry", flags)!;
+        render.Invoke(window, [new Entry("You", "Find the latest offer and check the property photos.", [])]);
+        var linked = (TextBox)render.Invoke(window, [new Entry("Victoria", "**Property photos are missing.**\n\n| Detail | Verified result |\n|---|---|\n| Asking price | $180,000 |\n| Offer | $165,352 |\n| Status | Accepted online |\n\n[Submission email](https://mail.google.com/mail/u/0/#all/one) · [Acceptance email](https://mail.google.com/mail/u/0/#all/two)", [])])!;
+        Require(linked.Text.Contains("Acceptance email [2]"), "Two Gmail thread fragments stay separate in a real reply");
+        var busy = typeof(MainWindow).GetMethod("SetBusy", flags)!;
+        busy.Invoke(window, [true]);
+        var draw = typeof(MainWindow).GetMethod("DrawProgress", flags)!;
+        draw.Invoke(window, [new ToolProgress("Gmail", "Searching Gmail")]);
+        draw.Invoke(window, [new ToolProgress("Gmail", "Reading Gmail threads")]);
+        var toggle = (ToggleButton)window.FindName("ProgressToggle");
+        toggle.IsChecked = true;
+        Layout(1440);
+        Require(((StackPanel)window.FindName("ProgressSteps")).Children.Count == 2 &&
+            ((ContentControl)window.FindName("StepLogo")).Content is FrameworkElement &&
+            ((TextBlock)window.FindName("ThinkingLabel")).Text == "Reading Gmail threads", "Expandable progress shows a service logo and ordered steps");
+        Capture("gmail-activity", 1440);
+        busy.Invoke(window, [false]);
+        Require(((StackPanel)window.FindName("ProgressSteps")).Children.Count == 0 && toggle.IsChecked == false,
+            "Task completion clears the live activity strip");
+        feed.Children.Clear();
         var sample = "Review the strongest real estate videos for investors and wholesalers. Compare the opening hook, the questions viewers ask, and the evidence behind each claim. Build a useful shortlist with clear sources and a concrete angle for the next video.";
         var human = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("You", sample, [])])!;
         var answer = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("Ollama", sample + "\n\n" + sample, [])])!;

@@ -116,6 +116,7 @@ public partial class MainWindow : Window
             AgentPick.SelectedItem = SmartRouting;
         ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
+        ShowPony(store.Load("pony-open:" + selected.Id, false), false);
         RefreshChips();
         RefreshModeHint();
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";

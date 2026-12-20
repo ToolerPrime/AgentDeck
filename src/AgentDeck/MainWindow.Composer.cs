@@ -126,6 +126,9 @@ public partial class MainWindow
         paste.Click += (_, _) => PasteImage(this, new RoutedEventArgs());
         var compare = new MenuItem { Header = "Compare images" };
         compare.Click += (_, _) => CompareImages(this, new RoutedEventArgs());
+        var pony = new MenuItem { Header = "Ponytail modes and usage" };
+        pony.Click += (_, _) => ShowPony(true);
+        menu.Items.Add(pony);
         menu.Items.Add(delegateItem);
         menu.Items.Add(attach);
         menu.Items.Add(paste);

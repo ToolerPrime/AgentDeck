@@ -231,6 +231,14 @@
           </ScrollViewer>
         </Grid>
         <StackPanel x:Name="ComposerPanel" Grid.Row="2" Margin="0,12,0,0">
+          <Border x:Name="PonyPanel" Visibility="Collapsed" CornerRadius="16" Background="{DynamicResource Control}" Padding="12,8" Margin="0,0,0,8">
+            <StackPanel>
+              <WrapPanel x:Name="PonyButtons" VerticalAlignment="Center"/>
+              <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="4,6,4,0">
+                <TextBlock x:Name="PonyStats" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Muted}" />
+              </Border>
+            </StackPanel>
+          </Border>
           <Border BorderBrush="{DynamicResource GlassRim}" BorderThickness="1" Background="{DynamicResource GlassCard}" CornerRadius="24" Padding="10,8,8,8">
             <StackPanel>
               <TextBlock x:Name="SelectedSkillsText" Style="{StaticResource HideWhenEmpty}" Foreground="{DynamicResource Mint}" TextWrapping="Wrap" Margin="8,0,0,0"/>

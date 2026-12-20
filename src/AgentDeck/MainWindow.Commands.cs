@@ -16,6 +16,7 @@ public partial class MainWindow
 {
     internal static readonly (string Name, string What)[] Commands =
     [
+        ("/ponytail", "Ponytail coding mode for this chat · off, lite, full, ultra"),
         ("/compact", "Summarize older messages to save context"),
         ("/clear", "Start fresh: the next message ignores earlier ones"),
         ("/fork", "Copy this chat into a new session and keep going there"),
@@ -53,7 +54,7 @@ public partial class MainWindow
         }
         var items = slash
             ? Commands.Where(c => c.Name.StartsWith(token, StringComparison.OrdinalIgnoreCase)).Select(c => (Key: c.Name, Title: c.Name, Detail: c.What, Glyph: "/", On: true))
-                .Concat(shortcuts.Where(s => s.Portable && s.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(12)
+                .Concat(shortcuts.Where(s => s.Portable && s.Name != "ponytail" && s.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(12)
                     .Select(s => (Key: "skill:" + s.Path, Title: s.Name, Detail: "Skill · " + (s.Description.Length > 70 ? s.Description[..70] + "…" : s.Description), Glyph: "S", On: true))).ToList()
             : token.StartsWith('@')
                 ? Connectors.All.Where(c => c.Name.StartsWith(token[1..], StringComparison.OrdinalIgnoreCase))
@@ -170,11 +171,13 @@ public partial class MainWindow
         if (ConnectGitPhrase().IsMatch(prompt.Trim())) { Prompt.Clear(); _ = ConnectGitFromChatAsync(prompt.Trim()); return true; }
         var name = prompt.Split(' ', 2)[0].ToLowerInvariant();
         var rest = prompt.Length > name.Length ? prompt[name.Length..].Trim() : "";
+        if (prompt.Trim().Equals("stop ponytail", StringComparison.OrdinalIgnoreCase)) { name = "/ponytail"; rest = "off"; }
         if (Commands.All(c => c.Name != name)) return false;
         Prompt.Clear();
         CloseSuggest();
         switch (name)
         {
+            case "/ponytail": SetPony(rest.Length == 0 ? "full" : rest.ToLowerInvariant()); break;
             case "/compact": Compact(0); break;
             case "/fork": ForkChat(); break;
             case "/clear":
