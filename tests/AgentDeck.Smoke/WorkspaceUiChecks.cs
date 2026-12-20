@@ -528,6 +528,14 @@ internal static class WorkspaceUiChecks
             ((ContentControl)window.FindName("StepLogo")).Content is FrameworkElement &&
             ((TextBlock)window.FindName("ThinkingLabel")).Text == "Reading Gmail threads", "Expandable progress shows a service logo and ordered steps");
         Capture("gmail-activity", 1440);
+        var pony = (Border)window.FindName("PonyPanel");
+        Require(window.RunCommand("/ponytail lite") && pony.Visibility == Visibility.Visible &&
+            ((WrapPanel)window.FindName("PonyButtons")).Children.OfType<Button>().Any(b => b.Content?.ToString() == "ultra"),
+            "The Ponytail command opens the mode controls inside the current chat");
+        Layout(1440);
+        Capture("pony-activity", 1440);
+        Require(window.RunCommand("stop ponytail"), "Stop Ponytail is a local command without a model call");
+        typeof(MainWindow).GetMethod("ShowPony", flags)!.Invoke(window, [false, true]);
         busy.Invoke(window, [false]);
         Require(((StackPanel)window.FindName("ProgressSteps")).Children.Count == 0 && toggle.IsChecked == false,
             "Task completion clears the live activity strip");

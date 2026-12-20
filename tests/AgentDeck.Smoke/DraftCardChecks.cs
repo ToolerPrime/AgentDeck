@@ -41,6 +41,18 @@ internal static class DraftCardChecks
         Require(!discarded, "Discard sends nothing");
         var download = Answer(new JsonObject { ["url"] = "https://example.com/a.pdf" }, card => Press(card, "Allow once"));
         Require(download, "Other approvals are an Allow once / Decline card in the chat");
+        var reviewCard = typeof(MainWindow).GetMethod("ReviewCard", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var grant = false;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        timer.Tick += (_, _) =>
+        {
+            if (content.Children.OfType<Border>().LastOrDefault() is not { } card) return;
+            timer.Stop();
+            Press(card, "Allow Gmail reads for this task");
+        };
+        timer.Start();
+        var consent = (bool)reviewCard.Invoke(window, ["Read Gmail", "Read for this task?", new JsonObject(), "{}", CancellationToken.None, (Action)(() => grant = true)])!;
+        Require(consent && grant, "Gmail read access for this task has a separate explicit approval button");
         window.Close();
     }
 

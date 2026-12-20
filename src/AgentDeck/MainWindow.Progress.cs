@@ -38,7 +38,11 @@ public partial class MainWindow
     private void Track(string id, ToolProgress step)
     {
         if (!live.TryGetValue(id, out var chat)) return;
-        if (chat.Steps.LastOrDefault() == step) return;
+        if (chat.Steps.LastOrDefault() == step)
+        {
+            if (project?.Id == id) ThinkingLabel.Text = step.Label;
+            return;
+        }
         chat.Steps.Add(step);
         if (chat.Steps.Count > 80) chat.Steps.RemoveAt(0);
         if (project?.Id == id && ThinkingRow.Visibility == Visibility.Visible) DrawProgress(step);

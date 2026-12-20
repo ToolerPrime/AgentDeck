@@ -364,6 +364,9 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
-    private void RefreshSkillsLabel() => SelectedSkillsText.Text = selectedSkills.Length == 0
-        ? "" : "Skills · " + string.Join(", ", selectedSkills.Select(x => x.Name));
+    private void RefreshSkillsLabel()
+    {
+        SelectedSkillsText.Text = selectedSkills.Length == 0 ? "" : "Skills · " + string.Join(", ", selectedSkills.Select(x => x.Name));
+        if (selectedSkills.Any(s => s.Name == "ponytail") && PonyPanel.Visibility != Visibility.Visible) ShowPony(true);
+    }
 }

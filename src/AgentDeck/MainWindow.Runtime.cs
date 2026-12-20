@@ -552,7 +552,7 @@ public partial class MainWindow
                 if (used.Count > 0) ComposerStatus.Text = "Skills: " + string.Join(", ", used);
             }
             if (ponyMode is "lite" or "full" or "ultra" && !translation && !routineRunning && !jarvisWorking &&
-                (needs.Work == "coding" || project.Root is not null || System.Text.RegularExpressions.Regex.IsMatch(prompt, @"(?i)\b(code|coding|function|refactor|debug|programming|implement|algorithm|build|bug|pull request)\b")))
+                (needs.Work == "coding" || System.Text.RegularExpressions.Regex.IsMatch(prompt, @"(?i)\b(code|coding|function|refactor|debug|programming|implement|algorithm|bug|pull request|compile|lint|test suite|fix the build)\b")))
             {
                 var rules = PonyInstructions(ponyMode);
                 context += "\n\n" + rules;
@@ -1197,6 +1197,14 @@ public partial class MainWindow
             if (history is not null && chat.Row is StackPanel reply) reply.Children.Insert(1, StepSummary(history));
             entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary, Steps: history)));
             chat.Steps.Clear();
+            if (Visible())
+            {
+                ProgressSteps.Children.Clear();
+                ProgressToggle.IsChecked = false;
+                StepLogo.Visibility = Visibility.Collapsed;
+                ThinkingDots.Visibility = Visibility.Visible;
+                ThinkingLabel.Text = "Thinking";
+            }
             if (!translation && agent is not null) Remember(agent, item.Output);
             if (!translation && !lessonOnly) Learn(item.Output, run.Project);
             SaveEntries(run.Project);
