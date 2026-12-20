@@ -53,6 +53,7 @@
                   <TextBlock Text="Automatic routing" FontSize="13" FontWeight="SemiBold"/>
                   <CheckBox x:Name="UsagePreferSubscriptions" Margin="0,6,0,0" Click="SaveUsagePreference" Content="Prefer Codex or Claude plans over local"/>
                   <CheckBox x:Name="UsageAllowPaidApi" Margin="0,6,0,0" Click="SaveUsagePreference" Content="Allow paid API models in Auto"/>
+                  <CheckBox x:Name="CompactMailToggle" Margin="0,6,0,0" Click="ToggleCompactMail" Content="Cloudflare Code Mode for Gmail lookups" ToolTip="Filter Gmail results locally in this app. No Cloudflare account or upload required."/>
                   <CheckBox x:Name="WeeklyModelUpdates" Margin="0,6,0,0" Click="ToggleModelUpdates" Content="Weekly Ollama downloads (one up to 6 GiB)"/>
                   <TextBlock x:Name="UsagePreferenceNote" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
                 </StackPanel>

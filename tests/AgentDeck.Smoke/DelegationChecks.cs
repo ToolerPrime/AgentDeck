@@ -30,9 +30,38 @@ internal static class DelegationChecks
             "Runs in a local-only chat mark their child agents, and escalation picks its senior from Effective settings");
         Check(Source("MainWindow.Objective.cs").Contains("var snapshot = Effective();"), "Orchestrate picks providers from Effective settings, so local-only keeps Codex and Claude out");
         Check(Source("MainWindow.Agents.cs").Contains("if (LocalOnly && IsCloudPick(agent.Thinker))"), "Saved agents and Swarm members on a cloud model are refused in a local-only chat");
-        Check(Source("MainWindow.Llm.cs").Contains(".Where(m => !LocalOnly || m.Source == \"local\" || DarkRental && m.Source != OpenRouter.Source)") && Source("MainWindow.Cloud.cs").Contains("var local = LocalOnly || PreferredDevice()") &&
+        Check(Source("MainWindow.Llm.cs").Contains("GoingDark.OnPc(m) || rental is not null && m.Source == rental") &&
+            Source("MainWindow.Cloud.cs").Contains("var local = LocalOnly || PreferredDevice()") &&
             Source("MainWindow.Cloud.cs").Contains("var elsewhere = local ? null") && Source("MainWindow.Cloud.cs").Contains("choice == \"connected\" && !LocalOnly"),
-            "Local-only leaves out other computers and rented GPUs (Going Dark lets rentals and Venice in only when allowed, never OpenRouter), and never moves a big model off this PC");
+            "A local-only run can never be moved to another device without approval");
+        Check(!GoingDark.OnPc(new LocalModel("model", ["completion"], Source: "rental")) &&
+            !GoingDark.OnPc(new LocalModel("model:cloud", ["completion"])) &&
+            !GoingDark.OnPc(new LocalModel("model", ["completion"]) { Server = new("Hosted", new Uri("https://example.org/"), "model") }),
+            "A remote device, cloud Ollama tag or off-PC server is never a local model");
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<bool> stale;
+        using (var turn = new GoingDark.Turn("chat", true))
+        {
+            turn.Approve("chat", true);
+            Check(GoingDark.Turn.Local("chat", false, false), "Strict chats cannot grant access and toggling off cannot unseal an active run");
+            turn.Approve("other", false);
+            Check(!GoingDark.Turn.Cloud("chat"), "A different chat cannot authorize this turn");
+            turn.Approve("chat", false);
+            Check(!GoingDark.Turn.Local("chat", true, false) && GoingDark.Turn.Local("other", true, false) &&
+                GoingDark.Turn.Local("chat", true, true), "Approval is scoped to one chat and never overrides a strict local setting");
+            using (new GoingDark.Turn("chat", true))
+                Check(GoingDark.Turn.Local("chat", true, false), "A nested turn never inherits approval");
+            stale = Task.Run(async () => { await release.Task; return GoingDark.Turn.Cloud("chat"); });
+        }
+        release.SetResult(true);
+        Check(!await stale && !GoingDark.Turn.Cloud("chat"), "Late continuations lose the grant when the submission exits");
+        using (var turn = new GoingDark.Turn("chat", true))
+        {
+            turn.Approve("chat", false, "gpu-1");
+            Check(!GoingDark.Turn.Cloud("chat") && GoingDark.Turn.Device("chat") == "gpu-1" && GoingDark.Turn.Device("other") is null,
+                "Rental permission covers only one named device and never unlocks cloud models");
+        }
+        Check(GoingDark.Turn.Device("chat") is null, "A rental approval ends with the turn");
         var ollama = new HermesOptions(On: true, Model: "qwen3.5:9b", BaseUrl: "http://127.0.0.1:11434/v1");
         var listeners = RuntimeAttestation.ListenersOn;
         RuntimeAttestation.ListenersOn = port => port == 11434 ? [new(77, "ollama")] : []; // scripted: Ollama holds its port (ScopeChecks covers the real lookup)

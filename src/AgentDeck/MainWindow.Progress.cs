@@ -10,6 +10,7 @@ public partial class MainWindow
     internal static ToolProgress NativeProgress(string name, JsonObject args)
     {
         string? Arg(string key) => args[key] is JsonValue v && v.TryGetValue<string>(out var value) ? value : null;
+        if (name == "gmail_lookup") return new("Gmail", "Filtering Gmail results locally");
         if (name == "terminal_run") return ToolProgress.Command(Arg("command") ?? "");
         var brand = name.Split('_')[0] switch
         {

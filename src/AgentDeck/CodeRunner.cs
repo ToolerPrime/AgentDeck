@@ -11,12 +11,19 @@ namespace AgentDeck;
 /// access of its own; every tool it calls goes through WorkspaceSession.CallAsync, so the task's tool list and approvals still apply.</summary>
 internal static class CodeRunner
 {
+#if !JEV_CORE
+    private static readonly Lazy<string> Library = new(() =>
+    {
+        using var reader = new System.IO.StreamReader(typeof(CodeRunner).Assembly.GetManifestResourceStream("AgentDeck.CodeMode.js")!);
+        return reader.ReadToEnd();
+    });
+#endif
     public const string Tool = "run_code";
     public const int MaxCalls = 30, MaxOutput = 14000;
     public static readonly TimeSpan Limit = TimeSpan.FromMinutes(2);
 
     public static string Describe(IEnumerable<string> tools) =>
-        "Run a short JavaScript program (ES2020, synchronous) that calls this task's tools as functions and returns one combined result. " +
+        "Run a short JavaScript program (plain JS or Cloudflare Code Mode async () => { ... }) that calls this task's tools as functions and returns one combined result. " +
         "Use it for batches: opening several pages, reading many files, checking a list. Each tool is tools.<name>(args) with the same arguments " +
         "as calling it directly, and returns its result (parsed JSON when the result is JSON, else text). A failed tool returns a string starting " +
         "with \"Error:\". console.log adds a line to the output. The script's last expression, or the value of return in a top-level function " +
@@ -80,9 +87,20 @@ internal static class CodeRunner
         string outcome;
         try
         {
-            var value = engine.Evaluate(code);
+            JsValue value;
+#if !JEV_CORE
+            if (code.TrimStart().StartsWith("async ", StringComparison.Ordinal) || code.TrimStart().StartsWith("async(", StringComparison.Ordinal))
+            {
+                if (code.Length > 16000) return "Error: Code Mode script exceeds 16000 characters.";
+                engine.Execute(Library.Value);
+                value = engine.Invoke("deckRun", code).UnwrapIfPromise(TimeSpan.FromSeconds(1));
+            }
+            else
+#endif
+                value = engine.Evaluate(code);
             outcome = value.IsUndefined() ? "(no result)" : value.IsString() ? value.AsString() : Stringify(engine, value);
         }
+        catch (PromiseRejectedException) { outcome = "Error: Cloudflare Code Mode rejected the script."; }
         catch (JavaScriptException ex) { outcome = "Error: " + ex.Message; }
         catch (Acornima.ParseErrorException ex) { outcome = "Error: the script did not parse: " + ex.Message; }
         catch (Exception ex) when (ex is TimeoutException or JintException or OperationCanceledException)

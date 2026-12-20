@@ -22,7 +22,7 @@ public partial class MainWindow
         // Swapping to or from the Tor profile closes the browser tabs; a closing WebView takes focus with it and Windows hands it to another app.
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Dispatcher.BeginInvoke(() => Activate(), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        ComposerStatus.Text = settings.GoingDark ? GoingDark.Summary + " Pick Claude, Codex or Grok in the agent menu to send one chat to the cloud." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
+        ComposerStatus.Text = settings.GoingDark ? GoingDark.Summary + " Cloud requests need approval each turn." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
     }
 
     private void DarkRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -39,21 +39,47 @@ public partial class MainWindow
         AutomationProperties.SetItemStatus(DarkButton, on ? "On" : "Off");
     }
 
-    /// <summary>
-    /// Going Dark with Claude, Codex, Grok or another cloud engine picked in the agent menu: that pick runs in the cloud, with connectors and
-    /// cloud tools, and is not forced uncensored. Smart routing and local models stay local and uncensored. Kept in a field so background calls
-    /// (MCP, delegation) never read the WPF dropdown off its thread.
-    /// </summary>
-    private bool darkCloudPick;
-
-    /// <summary>Chats whose current message needs a connected app in Going Dark: that one run goes to Claude or Codex (cleared when it ends).</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> connectorCloud = new(); // read off the UI thread by tool calls
+    // Callbacks originating outside the request ExecutionContext inherit only
+    // this deny guard, never the approval. A toggle mid-run cannot unseal them.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> darkRuns = new();
 
     private void UpdateDarkCloudPick()
     {
-        var was = darkCloudPick;
-        darkCloudPick = settings.GoingDark && ActiveAgent is { } a && Thinker.Parse(a.Thinker) is { Cloud: true };
-        if (darkCloudPick && !was) ComposerStatus.Text = $"Going Dark: {AgentPick.SelectedItem} runs in the cloud, so this chat's messages leave this PC. Pick Smart routing to stay local.";
+        if (settings.GoingDark && ActiveAgent is { } agent && Thinker.Parse(agent.Thinker) is { Cloud: true })
+            ComposerStatus.Text = $"{agent.Name} uses a cloud model. Going Dark will ask before each off-PC request.";
+    }
+
+    private bool ConfirmDarkTurn(GoingDark.Turn turn, Project chat, string? thinker, bool apps)
+    {
+        if (!GoingDark.Turn.Dark(settings.GoingDark) || GoingDark.Turn.Cloud(chat.Id)) return true;
+        var selected = Thinker.Parse(thinker);
+        var remote = selected?.Cloud == true || thinker == "Hermes" && !HermesClient.OnThisPc(HermesSettings)
+            || thinker == "Ultron" && !UltronClient.OnThisPc(UltronSettings);
+        var named = selected?.Model is { } model ? roster.Models.FirstOrDefault(m => m.Name == model || m.Label == model || m.Id == model) : null;
+        var device = named is { Source: not "local" } && !remote ? named.Source : PreferredDevice();
+        if (named is { Source: "local" } && !GoingDark.OnPc(named)) remote = true;
+        var rental = !remote && !apps && settings.GoingDarkAllowRental && device.Length > 0 && device != "local" &&
+            device != OpenRouter.Source && roster.Models.Any(m => m.Source == device) ? device : null;
+        if (!remote && !apps && (rental is null || GoingDark.Turn.Device(chat.Id) == rental)) return true;
+        if (ChatLocalOnly(chat.Id) || LeadershipFor(chat.Id).Local == LocalPolicy.Strict || DelegationChain.Current.LocalOnly ||
+            routineRunning || silentPrompt || jarvisWorking || project?.Id != chat.Id || GoingDark.Turn.Owner != chat.Id)
+        {
+            ComposerStatus.Text = "This request must stay on this PC. Choose a local model without connected apps.";
+            return false;
+        }
+        var target = rental is not null ? roster.Models.First(m => m.Source == rental).Device :
+            apps ? "a connected app and a cloud model" : thinker;
+        var detail = $"This request would use {target}. The prompt, relevant conversation history, instructions, attachments and tool results may leave this PC. " +
+            (rental is null ? "Routing may use another eligible cloud provider if the first is unavailable. " : "Only this selected remote device is allowed. ") +
+            "Provider charges may apply. Allow this one request? The next message starts local again.";
+        if (DeckBox.Show(this, detail, "Going Dark · allow once?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes ||
+            project?.Id != chat.Id || !settings.GoingDark)
+        {
+            ComposerStatus.Text = "Cloud access declined. No request was sent.";
+            return false;
+        }
+        turn.Approve(chat.Id, ChatLocalOnly(chat.Id) || LeadershipFor(chat.Id).Local == LocalPolicy.Strict, rental);
+        return GoingDark.Turn.Cloud(chat.Id) || rental is not null && GoingDark.Turn.Device(chat.Id) == rental;
     }
 
     internal void ApplyGoingDark()

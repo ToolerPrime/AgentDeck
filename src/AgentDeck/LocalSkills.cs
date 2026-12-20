@@ -101,9 +101,11 @@ internal static class LocalSkills
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or System.Security.SecurityException) { return []; }
     }
 
-    public static string Augment(string prompt, string? root = null)
+    public static string Augment(string prompt, string? root = null, LocalModel? student = null)
     {
         if (prompt.Length > 20000) return prompt;
+        if (student is not null && SkillDistill.Find(prompt, student, root) is { } approved)
+            return SkillDistill.WithSkill(prompt, approved);
         var skills = Select(prompt, root);
         return skills.Length == 0 ? prompt : prompt + "\n\n<local_skill_guidance>\n" +
             "The requested output format and task scope take precedence. Apply relevant procedures only; " +

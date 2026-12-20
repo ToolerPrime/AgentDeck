@@ -33,6 +33,49 @@ internal static partial class GoingDark
 
     internal static bool LocalOnly(Settings s, bool chatLocalOnly) => s.GoingDark || chatLocalOnly;
 
+    // Async continuations inherit the same revocable grant. A nested submission
+    // gets a fresh scope, even if it runs in the same chat as a live parent.
+    internal sealed class Turn : IDisposable
+    {
+        private static readonly AsyncLocal<Turn?> current = new();
+        private readonly Turn? previous = current.Value;
+        private readonly string owner;
+        private readonly bool startedDark;
+        private volatile bool ended;
+        private bool cloud;
+        private string? device;
+
+        internal Turn(string id, bool dark)
+        {
+            owner = id;
+            startedDark = dark;
+            current.Value = this;
+        }
+
+        internal static string? Owner => current.Value?.owner;
+        internal static bool Dark(bool enabled) => enabled || current.Value?.startedDark == true;
+        internal static bool Cloud(string id) => current.Value is { ended: false, cloud: true } t && t.owner == id;
+        internal static string? Device(string id) => current.Value is { ended: false } t && t.owner == id ? t.device : null;
+        internal static bool Local(string id, bool enabled, bool strict) => strict || (Dark(enabled) && !Cloud(id));
+
+        internal void Approve(string id, bool strict, string? rental = null)
+        {
+            if (ended || current.Value != this || !startedDark || id != owner || strict) return;
+            cloud = rental is null;
+            device = rental;
+        }
+
+        public void Dispose()
+        {
+            ended = true;
+            if (current.Value == this) current.Value = previous;
+        }
+    }
+
+    internal static bool OnPc(LocalModel model) => model.Source == "local" &&
+        (model.GgufPath is not null || (model.Server is { } server ? server.Base.IsLoopback
+            : OllamaClient.Address.IsLoopback && !RuntimeAttestation.RemoteModelName(model.Name)));
+
     /// <summary>"auto" (the default): Tor Browser's port when it is running, otherwise AgentDeck's own tor.exe (installed on first use).</summary>
     internal static int TorPort(Settings s, Func<bool>? torBrowserUp = null) => s.TorMode switch
     {

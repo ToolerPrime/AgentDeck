@@ -20,7 +20,7 @@ public partial class MainWindow
             session.Needs.Connector && (session.ConnectionIds is null || session.ConnectionIds.Contains(server)) && Connectors.CodexIds.Contains(server) || session.Needs.Target == ToolTarget.PersonalBrowser && settings.BrowserAccess && server == BrowserTool.Server;
         if (!allowed) return false;
         // Native communication tools review the exact outbound transaction themselves; avoid two dialogs.
-        if (server == DeckTools.Server && tool == "communications") return true;
+        if (server == DeckTools.Server && tool is ("communications" or "gmail_lookup")) return true;
         var parameters = metadata.Get("tool_params");
         var gmail = session.Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
             ? GmailRead.Parse(server, tool, parameters) : null;
@@ -211,6 +211,8 @@ public partial class MainWindow
                     AgentActivity.Report(ActivityKind.File, Path.GetRelativePath(root, path)); ShowTool("Files"); OpenFile(path);
                     return await File.ReadAllTextAsync(path, ct);
                 }
+                case "gmail_lookup":
+                    return await CompactLookupAsync(session, args, ct);
                 case "web_image":
                     try { return await WebSearch.ReadImageAsync(args["url"]?.ToString() ?? "", ct); }
                     catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or IOException or TaskCanceledException && !ct.IsCancellationRequested)

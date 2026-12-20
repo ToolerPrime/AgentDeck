@@ -38,6 +38,7 @@
     <Content Include="$(NuGetPackageRoot)kokorosharp\0.8.5\content\voices\bm_*.npy" Link="voices\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="CodeMode/runtime.js" LogicalName="AgentDeck.CodeMode.js" />
     <Resource Include="AgentDeck.ico" />
     <Resource Include="artwork\codex.png" />
     <Resource Include="artwork\local-models.png" />

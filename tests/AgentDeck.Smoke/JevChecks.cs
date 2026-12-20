@@ -66,6 +66,10 @@ internal static class JevChecks
 #if !JEV_CORE // the Linux harness compiles Jev.cs and CodeRunner.cs alone; these need the whole app
         static TaskNeeds FilesOnly() => new(false, false, true, false, false, false, false, Tier.Light, ToolTarget.Embedded);
         var plain = new WorkspaceSession { Needs = FilesOnly(), Root = System.IO.Path.GetTempPath(), Invoke = (_, _, _) => Task.FromResult("") };
+        var compact = await CompactGmail.ProjectAsync("""{"results":[{"data":{"messages":[{"messageId":"123","threadId":"789","messageText":"price: 140000 https://example.org/1.jpg","payload":"secret"}],"nextPageToken":"page2"}}]}""", default);
+        Require(compact.Contains("140000") && compact.Contains("1.jpg") && !compact.Contains("secret") && compact.Contains("page2"), "Cloudflare Code Mode projects only Gmail evidence in Jint: " + compact[..Math.Min(compact.Length,160)]);
+        Require(CompactGmail.Request(new JsonObject { ["query"] = "from:x", ["action"] = "send" }) is null &&
+            CompactGmail.Request(new JsonObject { ["query"] = "from:x" })?["tool_slug"]?.ToString() == "GMAIL_FETCH_EMAILS", "Compact connector only constructs read operations");
         var coded = new WorkspaceSession { Needs = FilesOnly(), Root = System.IO.Path.GetTempPath(), CodeMode = true, Invoke = (n, a, c) => Fake(n, a, c) };
         Require(!plain.Allowed.Contains(CodeRunner.Tool) && coded.Allowed.Contains(CodeRunner.Tool), "run_code is offered only when code mode is on");
         var shots = new WorkspaceSession { Needs = new(true, false, false, false, false, false, false, Tier.Light, ToolTarget.Embedded), CodeMode = true, Invoke = (n, a, c) => Fake(n, a, c) };

@@ -163,7 +163,7 @@ public partial class MainWindow
 
     private async void PushSpace(string team, List<Entry> list)
     {
-        if (Cloud.Session is not { } account || !RoomAccountMatches(team)) return;
+        if (settings.GoingDark || Cloud.Session is not { } account || !RoomAccountMatches(team)) return;
         var space = SpaceId(team);
         var guest = IsRoom(team) && !team.StartsWith(RoomPrefix + account.UserId + ":", StringComparison.Ordinal);
         if (!pushing.Add(space)) { pushAgain.Add(space); return; }
@@ -179,7 +179,7 @@ public partial class MainWindow
                 await Cloud.SendAsync(HttpMethod.Post, "rest/v1/messages?on_conflict=id", fresh.Select(e => new { id = e.Id, space_id = space, entry = e with { Attachments = [], Steps = null } }).ToArray(),
                     CancellationToken.None, "resolution=merge-duplicates,return=minimal");
                 foreach (var e in fresh) cloudSent[e.Id!] = e.Text.GetHashCode();
-            } while (pushAgain.Contains(space) && Cloud.Session?.UserId == account.UserId);
+            } while (!settings.GoingDark && pushAgain.Contains(space) && Cloud.Session?.UserId == account.UserId);
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException)
         {

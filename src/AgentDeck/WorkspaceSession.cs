@@ -111,12 +111,17 @@ internal sealed class WorkspaceSession : IDisposable
     public Func<bool>? IsReadOnly { get; init; }
     public string? CapturedImage { get; set; }
     /// <summary>Code mode (Settings, off by default): adds run_code when the task has at least two other tools to chain.</summary>
+    public bool CloudApproved { get; init; }
+    public bool CompactMail { get; init; }
     public bool CodeMode { get; init; }
     public string[] Allowed
     {
         get
         {
             var names = Names(ToolNeeds ?? Needs, Root).Where(n => RestrictTools is null || RestrictTools.Contains(n)).ToArray();
+            if (CompactMail && Needs.Connector && Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
+                && (ConnectionIds is null || ConnectionIds.Contains("composio")) && (RestrictTools is null || RestrictTools.Contains("gmail_lookup")))
+                names = [.. names, "gmail_lookup"];
             return CodeMode && names.Length >= 2 ? [.. names, CodeRunner.Tool] : names;
         }
     }
@@ -161,7 +166,7 @@ internal sealed class WorkspaceSession : IDisposable
         {
             // Each tool the script calls comes back through this method, so it is counted, scoped and approved like a direct call.
             // Screenshots stay direct calls: their image rides on the call that took it, which a script's text result cannot carry.
-            var inner = Allowed.Where(n => n is not CodeRunner.Tool and not "browser_screenshot").ToArray();
+            var inner = Allowed.Where(n => n is not CodeRunner.Tool and not "browser_screenshot" and not "web_image").ToArray();
             var code = arguments["code"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : "";
             if (code.Trim().Length == 0) return "Error: run_code needs a code string.";
             return await CodeRunner.RunAsync(code, inner, (tool, args, token) => tool == CodeRunner.Tool

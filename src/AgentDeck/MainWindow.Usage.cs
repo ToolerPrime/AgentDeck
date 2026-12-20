@@ -25,6 +25,7 @@ public partial class MainWindow
 
     private void ToggleUsage(object sender, RoutedEventArgs e)
     {
+        CompactMailToggle.IsChecked = store.Load("compact-gmail", true);
         RenderUsage();
         // The composer ring opens the same limits window (5-hour and weekly bars) above itself; the header button drops it below.
         var ring = sender == UsageRing;

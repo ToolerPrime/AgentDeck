@@ -179,7 +179,7 @@ public partial class MainWindow
         var vpn = VpnPick();
         var wgConf = new TextBox { Text = settings.WireguardConf, Tag = "WireGuard .conf path (WireGuard only)", Margin = new Thickness(0, 4, 0, 6), ToolTip = "WireGuard tunnel .conf path (wireguard only). AgentDeck passes the path to WireGuard and never reads the file." };
         AutomationProperties.SetName(wgConf, "WireGuard config file");
-        var darkRental = new CheckBox { Content = Wrapped("Allow rented and borrowed GPUs (Vast.ai, RunPod) and Venice in Going Dark. Warning: your prompts then leave this PC for that provider."), IsChecked = settings.GoingDarkAllowRental };
+        var darkRental = new CheckBox { Content = Wrapped("Offer one-turn approval for a selected rented or borrowed GPU in Going Dark. Nothing is sent automatically."), IsChecked = settings.GoingDarkAllowRental };
         var telemetryOff = new CheckBox { Content = Wrapped("Stop AgentDeck's run recorder from writing flight logs"), IsChecked = settings.TelemetryOff };
         var captureChats = new CheckBox { Content = Wrapped("Save chats to the second brain's raw/ folder (agents turn them into wiki notes when asked)"), IsChecked = settings.CaptureChats };
         var brainSearch = new CheckBox { Content = Wrapped("Second brain search: run qmd on this PC so agents can search the wiki (free, no key)"), IsChecked = settings.BrainSearch };

@@ -40,7 +40,8 @@ internal static class BrowserTool
     internal static bool AttachChrome => WorkspaceSession.Current.Value is { } session
         ? Enabled && session.Needs.Target == ToolTarget.PersonalBrowser && session.IsReadOnly?.Invoke() != true
         : Enabled;
-    internal static bool IncludeConnectors => WorkspaceSession.Current.Value?.Needs.Connector != false;
+    internal static bool IncludeConnectors => WorkspaceSession.Current.Value?.Needs.Connector != false &&
+        WorkspaceSession.Current.Value?.CompactMail != true;
     private const string Arg = "--autoConnect";
 
     private static string ClaudeChrome => !AttachChrome ? ""

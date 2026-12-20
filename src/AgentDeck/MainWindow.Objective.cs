@@ -35,7 +35,7 @@ public partial class MainWindow
     }
 
     // The chat's own local-only switch, or a project set to run on local models only.
-    internal bool IsLocalOnly(string id) => GoingDark.LocalOnly(settings with { GoingDark = settings.GoingDark && !darkCloudPick && !connectorCloud.ContainsKey(id) }, ChatLocalOnly(id));
+    internal bool IsLocalOnly(string id) => GoingDark.Turn.Local(id, settings.GoingDark || darkRuns.ContainsKey(id), id.Length > 0 && ChatLocalOnly(id));
     internal bool ChatLocalOnly(string id) => localOnlyChats.Contains(id) || RunSettingsFor(id).Execution == "Local only";
 
     private async void ResumeObjective(object sender, RoutedEventArgs e)
@@ -63,6 +63,7 @@ public partial class MainWindow
 
     private async Task RunObjectiveAsync(Project owner, string? context)
     {
+        using var turn = context is not null && GoingDark.Turn.Owner == owner.Id ? null : new GoingDark.Turn(owner.Id, settings.GoingDark);
         objectivesRunning++;
         try { await RunObjectiveCoreAsync(owner, context); }
         finally { objectivesRunning--; }
@@ -336,7 +337,7 @@ public partial class MainWindow
         WorkspaceSession session = null!;
         session = new WorkspaceSession
         {
-            ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = agent?.Connections, Goal = goal,
+            ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = IsLocalOnly(owner.Id) && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Goal = goal,
             Needs = needs ?? TextOnly, Permission = settings.PermissionMode, CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
             Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(agent?.Id, owner.Id + (step is null ? "" : ":" + step.Task.Id)) : null,
             Ultron = ultron, UltronHome = ultron is null ? null : UltronHome, UltronPicks = ultron is null ? null : UltronClient.Picks(ultron, settings, (needs ?? TextOnly).Tier),
@@ -393,7 +394,7 @@ public partial class MainWindow
 
     /// <summary>Why a call to this provider could leave this PC, or null when it stays here. Looks at the endpoint behind the name, not the name.</summary>
     internal string? LocalBlocker(ObjectiveProvider p) =>
-        p.Cloud || p.Model is { Source: not "local" } ? $"{p.Name} runs off this PC and this project is local only."
+        p.Cloud || p.Model is { } model && !GoingDark.OnPc(model) ? $"{p.Name} runs off this PC and this project is local only."
         : p.Agent == Agent.Ultron ? UltronClient.Blocker(UltronSettings, Effective(), true)
         : p.Agent == Agent.Hermes ? HermesClient.Blocker(HermesSettings, Effective(), true) : null;
 

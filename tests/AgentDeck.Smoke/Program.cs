@@ -94,6 +94,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
         if (args.Contains("--browser-live")) { ReleaseBrowserChecks.Run(); return 0; }
+        if (args.Contains("--codemode")) { await JevChecks.RunAsync(); return 0; }
         if (args.Contains("--all")) return await SuiteRunner.RunAsync(args);
         if (args.Contains("--suites")) { SuiteRunnerChecks.Run(); LiveBenchChecks.Run(); return 0; }
         if (args.Contains("--probe-checks")) { await ProbeChecks.RunAsync(); return 0; }

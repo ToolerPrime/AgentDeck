@@ -17,6 +17,7 @@ public partial class MainWindow
     internal static readonly (string Name, string What)[] Commands =
     [
         ("/ponytail", "Ponytail coding mode for this chat · off, lite, full, ultra"),
+        ("/distill", "Teach a local Ollama model from a good text reply and compare three trials"),
         ("/compact", "Summarize older messages to save context"),
         ("/clear", "Start fresh: the next message ignores earlier ones"),
         ("/fork", "Copy this chat into a new session and keep going there"),
@@ -178,6 +179,7 @@ public partial class MainWindow
         switch (name)
         {
             case "/ponytail": SetPony(rest.Length == 0 ? "full" : rest.ToLowerInvariant()); break;
+            case "/distill": ShowDistill(); break;
             case "/compact": Compact(0); break;
             case "/fork": ForkChat(); break;
             case "/clear":

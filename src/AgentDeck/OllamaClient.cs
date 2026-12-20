@@ -333,7 +333,7 @@ internal static class OllamaClient
         if (model.Source == "local" && ModelCatalog.RentalGb(model.Name) > 0) throw new InvalidOperationException("Choose a rented GPU for this model.");
         if (!model.Completion || (images.Length > 0 && !model.Vision))
             throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
-        if (includeLocalSkills) prompt = LocalSkills.Augment(prompt);
+        if (includeLocalSkills) prompt = LocalSkills.Augment(prompt, student: model);
         var encoded = new List<string>();
         foreach (var image in images)
             encoded.Add(Convert.ToBase64String(await File.ReadAllBytesAsync(image.Path, ct)));

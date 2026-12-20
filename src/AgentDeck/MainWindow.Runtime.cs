@@ -41,8 +41,9 @@ public partial class MainWindow
     {
         var chat = live[owner.Id] = new LiveChat(stop, chatEntries, locked);
         RunChat.Value = owner.Id;
+        if (GoingDark.Turn.Dark(settings.GoingDark)) darkRuns[owner.Id] = 0;
         DelegationChain.LocalOnlyRun.Value = IsLocalOnly(owner.Id); // child agents and their MCP calls stay local
-        DelegationChain.RentalsAllowed.Value = DarkRental; // Going Dark with rentals allowed: rented GPUs and Venice pass the dispatch check
+        DelegationChain.RentalsAllowed.Value = DarkRental; // only after approval for this request and device
         SetBusy(true);
         return chat;
     }
@@ -65,7 +66,7 @@ public partial class MainWindow
     private void EndRun(string id)
     {
         live.Remove(id);
-        connectorCloud.TryRemove(id, out _);
+        darkRuns.TryRemove(id, out _);
         if (project?.Id == id) SetBusy(false);
         else SetBusy(activeRun is not null);
     }
@@ -377,6 +378,12 @@ public partial class MainWindow
         if (!jarvisWorking && !routineRunning) StopVoice(); // a new typed message ends an answer still being read out
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; ClaudeClient.Effort.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(source.Trim());
+        using var darkTurn = new GoingDark.Turn(project.Id, settings.GoingDark);
+        if (settings.GoingDark && !string.IsNullOrEmpty(project.Team))
+        {
+            ComposerStatus.Text = "Shared chats sync off this PC. Open a private local chat or turn off Going Dark.";
+            return;
+        }
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
         if (answerPrompt is null && !routineRunning && !jarvisWorking && HandleSharedMessage(ref prompt)) return;
         bool OwnEntry(Entry entry) => !IsCloud(this.project?.Team) || entry.Origin == machine;
@@ -384,6 +391,11 @@ public partial class MainWindow
         var led = ApplyOrchestrationIntent(prompt);
         if (led.Stop) return;
         prompt = led.Prompt;
+        // Explicit delegation is checked before the normal named-model blocker.
+        // Switching the picker by itself never grants permission for later turns.
+        if (settings.GoingDark && RoutingIntent.Parse(prompt, RoutingChoices()) is
+            { Action: RoutingIntent.Delegate or RoutingIntent.Review, Target: { } target } &&
+            !ConfirmDarkTurn(darkTurn, project, ProfileFor(target).Thinker, false)) return;
         var routed = ApplyRoutingIntent(prompt);
         if (routed.Stop) return;
         prompt = routed.Prompt;
@@ -415,17 +427,14 @@ public partial class MainWindow
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         // Going Dark routes every chat to the uncensored local model; the minors stop above and below is never relaxed.
-        // Going Dark: uncensored local models first for everything; another local model only when no uncensored one can do the task (an explicit
-        // prompt or an uncensored chat never falls back). Effective() and EffectiveRoster() keep it on this PC. A cloud pick is the person's choice.
-        // Going Dark: connected apps (Gmail, Slack, ...) and Gods Eye run only in Claude or Codex, so this one message goes to them; the chat stays local.
-        connectorCloud.TryRemove(project.Id, out _);
-        if (settings.GoingDark && !darkCloudPick && (needs.Connector || needs.Globe) && !ChatLocalOnly(project.Id))
+        if (GoingDark.Turn.Dark(settings.GoingDark))
         {
-            connectorCloud[project.Id] = true;
-            routeTrace.Ok("Going Dark: connected apps need Claude or Codex, so this one message goes to the cloud");
-            ComposerStatus.Text = "Going Dark: connected apps need Claude or Codex, so this one message goes to the cloud. Everything else stays local.";
+            var thinker = routed.Pick is { } requested ? ProfileFor(requested).Thinker : ActiveAgent?.Thinker;
+            if (!ConfirmDarkTurn(darkTurn, project, thinker, needs.Connector || needs.Globe || needs.GitHub)) return;
+            routeTrace.Ok(GoingDark.Turn.Cloud(project.Id) ? "Cloud access approved for this request only" :
+                DarkRental ? "Selected device approved for this request only" : "Going Dark · local models only");
         }
-        if (GoingDark.Uncensored(settings with { GoingDark = settings.GoingDark && !darkCloudPick && !connectorCloud.ContainsKey(project.Id) }, uncensoredChats.Contains(project.Id), prompt))
+        if (GoingDark.Uncensored(settings with { GoingDark = GoingDark.Turn.Dark(settings.GoingDark) && !GoingDark.Turn.Cloud(project.Id) }, uncensoredChats.Contains(project.Id), prompt))
             needs = needs with { Explicit = true, PreferUncensored = !uncensoredChats.Contains(project.Id) && !ModelCatalog.Explicit().IsMatch(prompt) };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
@@ -510,7 +519,7 @@ public partial class MainWindow
                 .Where(s => agent?.Skills?.Contains(s.Path, StringComparer.OrdinalIgnoreCase) != true).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             await TranscribeAttachments(sent, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
-            context = ConnectorReplyHint(needs) + BuildContext(prompt, [.. sent]);
+            context = (!LocalOnly && UseCompactMail(needs, ask, agent?.Connections) ? CompactGmail.Hint : "") + ConnectorReplyHint(needs) + BuildContext(prompt, [.. sent]);
             Capability[]? blogCatalog = null;
             if (!routineRunning && !jarvisWorking && !silentPrompt && answerPrompt is null &&
                 BlogWorkflow.Plan(prompt, sent) is not null)
@@ -836,10 +845,10 @@ public partial class MainWindow
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
         using var cancellation = new CancellationTokenSource(RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : needs));
         WorkspaceSession? session = null;
-        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
+        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
             ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : null, DownloadsUnreviewed = needs.SkipDownloadReview,
             Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
-            Communications = CommunicationSnapshot(agent), Attachments = sent, Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
+            CloudApproved = GoingDark.Turn.Cloud(project.Id), CompactMail = UseCompactMail(needs, ask, agent?.Connections), Communications = CommunicationSnapshot(agent), Attachments = sent, Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -934,7 +943,7 @@ public partial class MainWindow
                     route = researcher.Choice;
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
                     WorkspaceSession? research = null;
-                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = sent, Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(research),
+                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Attachments = sent, Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(research),
                         Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, research!, ct)).Task.Unwrap() };
                     workspaceSession = research; WorkspaceSession.Current.Value = research;
                     var findings = "";

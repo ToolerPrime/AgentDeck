@@ -10,7 +10,7 @@ public partial class MainWindow
     private readonly HashSet<string> privacyAnswered = [];
 
     /// <summary>This chat is limited to local models ("use only local models"), until /routing auto.</summary>
-    internal bool LocalOnly => project is { } p && IsLocalOnly(p.Id);
+    internal bool LocalOnly => IsLocalOnly(GoingDark.Turn.Owner ?? project?.Id ?? "");
 
     internal string[] RoutingChoices() => agentProfiles.Where(a => !a.Archived).Select(a => a.Name).Concat(ModelChoices()).Distinct().ToArray();
 

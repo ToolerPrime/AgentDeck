@@ -23,12 +23,26 @@ public partial class MainWindow
         return UsagePreference.Apply(settings with { CodexPaused = settings.CodexPaused || codexOver || LocalOnly, ClaudePaused = settings.ClaudePaused || claudeOver || LocalOnly }, LocalOnly, DarkRental);
     }
 
-    // Local-only keeps work on this PC: other computers, borrowed devices and rented GPUs are left out too.
-    internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Where(OnPreferredDevice)
-        .Where(m => !LocalOnly || m.Source == "local" || DarkRental && m.Source != OpenRouter.Source).ToArray(), Gemini = roster.Gemini && !LocalOnly, Grok = roster.Grok && !LocalOnly };
+    // A pinned device cannot remove the local roster or authorize sending a request.
+    // Cloud consent covers hosted APIs, not unrelated borrowed computers.
+    internal Roster EffectiveRoster()
+    {
+        var local = LocalOnly;
+        var dark = GoingDark.Turn.Dark(settings.GoingDark);
+        var rental = DarkRental && GoingDark.Turn.Owner is { } id ? GoingDark.Turn.Device(id) : null;
+        bool Eligible(LocalModel m) => local
+            ? GoingDark.OnPc(m) || rental is not null && m.Source == rental
+            : !dark || m.Source is "local" or Venice.Source or OpenRouter.Source;
+        var models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true)
+            .Where(Eligible).ToArray();
+        if (rental is not null) models = models.Where(m => m.Source == rental).ToArray();
+        else if (!local && !dark) models = models.Where(OnPreferredDevice).ToArray();
+        return roster with { Models = models, Codex = roster.Codex && !local, Claude = roster.Claude && !local,
+            Gemini = roster.Gemini && !local, Grok = roster.Grok && !local };
+    }
 
-    // Going Dark with rentals allowed: rented and borrowed GPUs (Vast.ai, RunPod) and Venice's no-log API count (OpenRouter never: its providers may log), unless this chat itself is set to local only. Cloud agents stay out.
-    private bool DarkRental => settings is { GoingDark: true, GoingDarkAllowRental: true } && !(project is { } p && ChatLocalOnly(p.Id));
+    private bool DarkRental => settings is { GoingDark: true, GoingDarkAllowRental: true } &&
+        GoingDark.Turn.Owner is { } id && !ChatLocalOnly(id) && GoingDark.Turn.Device(id) is { } device && device != OpenRouter.Source;
 
     /// <summary>Says which providers are out and why, in place of a bare "no available agent".</summary>
     internal string NoAgentReason()

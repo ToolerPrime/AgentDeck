@@ -10,6 +10,36 @@ internal static class LocalSkillChecks
     {
         var root = Path.Combine(Path.GetTempPath(), "AgentDeck-local-skills", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
+        var student = new LocalModel("example:4b", ["completion"]) { Digest = "local-version-a" };
+        var candidate = new SkillDistill(student, "Draft a short project summary", "Outcome: moved ahead. Next steps: contact the team.",
+            "project summary", "Describe the decision first, then add a short action list.", ["Outcome:", "Next steps:"]);
+        bool Blocked(Action action)
+        {
+            try { action(); return false; }
+            catch (InvalidOperationException) { return true; }
+        }
+        var result = "Outcome: approved. Next steps: launch.";
+        Require(Blocked(() => (candidate with { Checks = ["Absent"] }).Validate()) &&
+            Blocked(() => (candidate with { Procedure = candidate.Reference }).Validate()) &&
+            Blocked(() => (candidate with { Student = student with { Source = "remote" } }).Validate()),
+            "Distillation requires reference-valid evidence and a local student without a copied answer");
+        Require(Blocked(() => candidate.Accept([result, result], [true, true], root)) &&
+            Blocked(() => candidate.Accept([result, result, "Outcome:"], [true, true, true], root)) &&
+            Blocked(() => candidate.Accept([result, result, result], [true, false, true], root)),
+            "Distillation blocks missing, failed and unreviewed trials");
+        var installed = candidate.Accept([result, result, result], [true, true, true], root);
+        Require(!File.ReadAllText(installed).Contains(candidate.Reference) &&
+            !SkillDistill.WithSkill(candidate.Prompt, candidate.Procedure).Contains(candidate.Reference),
+            "Student trial and installed skill omit reference output");
+        if (OllamaClient.Address.IsLoopback)
+        {
+            Require(LocalSkills.Augment(candidate.Prompt, root, student).Contains(candidate.Procedure) &&
+                !LocalSkills.Augment(candidate.Prompt, root, student with { Digest = "changed" }).Contains(candidate.Procedure) &&
+                !LocalSkills.Augment("Other task\n\nFile notes:\nproject summary", root, student).Contains(candidate.Procedure),
+                "Distilled procedure matches its approved local model build and request only");
+            File.AppendAllText(installed, "Edited.");
+            Require(!LocalSkills.Augment(candidate.Prompt, root, student).Contains(candidate.Procedure), "Changed distilled skill is ignored");
+        }
         var definitions = new List<object>();
         Add("qwen-review", ["review"], "Report a concrete defect with an exact source quote.");
         Add("qwen-python", ["python"], "Prefer standard-library Python and explicit exceptions.");
