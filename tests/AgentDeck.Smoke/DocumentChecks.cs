@@ -1,11 +1,12 @@
 using System.IO;
+using System.Text.Json;
 using System.IO.Compression;
 using AgentDeck;
 
 /// <summary>document_create's files, and the everyday wording that should reach it, image generation, the browser and screen control.</summary>
 internal static class DocumentChecks
 {
-    public static Task RunAsync()
+    public static async Task RunAsync()
     {
         const string md = "# Q4\n\nSales **up** 12%.\n\n| Region | Sales | Code |\n|---|---:|---|\n| North | 1,200 | 007 |\n\n- one\n1. first\n\n```\nx < 2\n```\n";
         static string Part(byte[] zip, string name)
@@ -39,7 +40,60 @@ internal static class DocumentChecks
             Require(Needs(ask).Browser, "Site request opens the browser: " + ask);
         foreach (var ask in new[] { "take over my screen and open spotify", "control my pc", "click around in Photoshop" })
             Require(Needs(ask).Desktop, "Screen request is detected: " + ask);
-        return Task.CompletedTask;
+        Require(Needs("save this as a PDF").Tools, "A standalone document request requires a tool-capable route");
+        Require(DocumentMaker.Csv("| Name | Total |\n|---|---|\n| A \"B\" | 1,200 |") == "Name,Total\r\n\"A \"\"B\"\"\",\"1,200\"", "CSV export converts Markdown and quotes embedded punctuation");
+        const string csv = "id,name\r\n007,\"one\ntwo\"";
+        Require(DocumentMaker.Csv(csv) == csv, "CSV export preserves native multiline fields");
+        Require(!Needs("Write a summary of this PDF").Document && !Needs("Send the PDF to my team").Document, "Existing input documents do not require a fresh export");
+        await ExportAfterReadAsync();
+        using var blocked = new WorkspaceSession
+        {
+            Needs = Needs("Create a PDF"), IsReadOnly = () => true,
+            Invoke = (_, _, _) => throw new InvalidOperationException("Read-only export reached the writer")
+        };
+        var denied = await blocked.CallAsync("document_create", [], CancellationToken.None);
+        Require(denied.StartsWith("Error:") && blocked.DocumentMissing, "A blocked export stays unverified");
+    }
+
+    private static async Task ExportAfterReadAsync()
+    {
+        const string goal = "Read the project files and export a CSV";
+        var needs = TaskNeeds.Analyze(goal, null, false);
+        var called = new List<string>();
+        var output = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".csv");
+        using var session = new WorkspaceSession
+        {
+            Needs = needs, Root = Path.GetTempPath(),
+            Invoke = async (name, args, ct) =>
+            {
+                called.Add(name);
+                if (name == "file_read") return "North,12";
+                await File.WriteAllTextAsync(output, DocumentMaker.Csv(args["content"]!.ToString()), ct);
+                return "Saved";
+            }
+        };
+        var previous = WorkspaceSession.Current.Value;
+        WorkspaceSession.Current.Value = session;
+        try
+        {
+            var step = 0;
+            await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), goal, [], _ => { }, CancellationToken.None,
+                (_, messages, _, _) =>
+                {
+                    var reply = step++ switch
+                    {
+                        0 => """{"tool_calls":[{"function":{"name":"file_read","arguments":{"path":"input.txt"}}}]}""",
+                        1 => """{"content":"Export complete."}""",
+                        2 when JsonSerializer.Serialize(messages).Contains("document_create") =>
+                            """{"tool_calls":[{"function":{"name":"document_create","arguments":{"format":"csv","content":"|Region|Total|\n|---|---|\n|North|12|"}}}]}""",
+                        _ => """{"content":"Done."}"""
+                    };
+                    return Task.FromResult((JsonDocument.Parse(reply).RootElement.Clone(), (int?)1, (int?)1));
+                });
+            Require(!session.DocumentMissing && await File.ReadAllTextAsync(output) == "Region,Total\r\nNorth,12", "CSV export produces the expected file after a premature answer");
+            Require(called.SequenceEqual(["file_read", "document_create"]), "A premature completion after reading triggers the missing export exactly once");
+        }
+        finally { WorkspaceSession.Current.Value = previous; File.Delete(output); }
     }
 
     static void Require(bool condition, string message)

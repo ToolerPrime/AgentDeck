@@ -95,6 +95,16 @@ internal sealed class WorkspaceSession : IDisposable
         Downloads.Where(ArtifactLedger.StillValid).ToArray());
     /// <summary>The task asked for a file and not every expected file has a matching, still valid receipt.</summary>
     public bool DownloadMissing => Needs is { Download: true, ExecutionRequired: true } && MissingArtifacts.Length > 0;
+    /// <summary>Successful prerequisite calls do not prove that the requested document was saved.</summary>
+    public bool DocumentMissing
+    {
+        get
+        {
+            if (!Needs.Document || !Needs.ExecutionRequired) return false;
+            lock (steps) return !steps.Contains("document_create");
+        }
+    }
+
     /// <summary>Successful calls to tools that are not read-only. Reading a file or a page does not prove that something was changed.</summary>
     public int SuccessfulActions { get; private set; }
     /// <summary>True while this task's agent is in read-only approval mode. Checked on every call, so a mode change applies at once.</summary>
@@ -306,7 +316,16 @@ internal static class LocalWorkspace
             {
                 var answer = TextSafety.Answer(message.Str("content") ?? "").Trim();
                 if (answer.Length == 0) throw new InvalidOperationException("The model returned no answer. Choose another eligible model or retry.");
-                if (session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !answer.Contains("```question", StringComparison.Ordinal) && !(answer.EndsWith('?') && answer.Length < 1800))
+                // A successful read or search is only a prerequisite for an export. Never repeat a denied action.
+                if (session.DocumentMissing && !refused && !corrected && session.IsReadOnly?.Invoke() != true && session.Allowed.Contains("document_create")
+                    && !answer.EndsWith('?') && !answer.Contains("```question", StringComparison.Ordinal))
+                {
+                    corrected = true;
+                    messages.Add(new { role = "assistant", content = answer });
+                    messages.Add(new { role = "user", content = "The requested document has not been saved. Use document_create with the requested format and full content now. Do not repeat earlier actions. If blocked, explain what is missing." });
+                    continue;
+                }
+                if (!session.DocumentMissing && session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !answer.Contains("```question", StringComparison.Ordinal) && !(answer.EndsWith('?') && answer.Length < 1800))
                 {
                     if (corrected) throw new UnexecutedToolTaskException("The model returned an action claim without executing a workspace tool. No success has been recorded; switching to a compatible adapter is required.");
                     corrected = true;

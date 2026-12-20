@@ -929,7 +929,7 @@ public partial class MainWindow
                 if (needs.Browser)
                 {
                     var workerRoute = route;
-                    var researchNeeds = needs with { Files = false, Terminal = false, ImageGeneration = false, Routines = false, Edits = false, Connector = false };
+                    var researchNeeds = needs with { Document = false, CodeRun = false, Files = false, Terminal = false, ImageGeneration = false, Routines = false, Edits = false, Connector = false };
                     var researcher = CapabilityRouter.Select(Effective(), EffectiveRoster(), researchNeeds, WorkspaceAccessFor(project.Root), usage, DateTimeOffset.Now);
                     route = researcher.Choice;
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
@@ -1141,10 +1141,13 @@ public partial class MainWindow
                     // Files are checked again here: a receipt whose file was deleted or changed since does not count, and every expected file needs its own.
                     var missing = completed && needs.Download ? session.MissingArtifacts : Array.Empty<ArtifactExpectation>();
                     var judged = spokenDesktop && session.SuccessfulActions == 0 ? needs with { Desktop = false } : needs; // screen tools Jarvis offered but never used do not make a plain answer unverified
-                    var verified = completed && (judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
+                    var documentMissing = completed && session.DocumentMissing;
+                    var downloadMissing = completed && needs.ExecutionRequired && missing.Length > 0;
+                    var finished = completed && !documentMissing && !downloadMissing;
+                    var verified = completed && !documentMissing && (judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
-                    RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, completed, verified, failure, runClock.Elapsed.TotalSeconds, spent, needs.Work);
-                    if (completed && needs is { Download: true, ExecutionRequired: true } && missing.Length > 0)
+                    RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, finished, verified, failure, runClock.Elapsed.TotalSeconds, spent, needs.Work);
+                    if (downloadMissing)
                     {
                         // Not a success: the run asked for a file AgentDeck cannot show it has.
                         status = "Needs review: download not verified";
@@ -1152,8 +1155,14 @@ public partial class MainWindow
                         taskTrace.Fail("Not verified: " + which);
                         AddEntry(new Entry("AgentDeck", $"Heads up: AgentDeck did not verify {which} in this run. If the answer above says a file was saved, check the folder before relying on it.", []));
                     }
-                    else if (completed) taskTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : judged.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
-                    taskTrace.Finish(!completed ? "NOT COMPLETED" : verified ? "COMPLETED and verified" : "COMPLETED, unverified", spent);
+                    if (documentMissing)
+                    {
+                        status = "Needs review: document not verified";
+                        taskTrace.Fail("No successful document export was recorded.");
+                        AddEntry(new Entry("AgentDeck", "I couldn't verify that the requested document was saved. Check the output before relying on it.", []));
+                    }
+                    else if (finished) taskTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : judged.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
+                    taskTrace.Finish(!finished ? "NOT COMPLETED" : verified ? "COMPLETED and verified" : "COMPLETED, unverified", spent);
                 }
                 else taskTrace.Finish(status.ToUpperInvariant());
                 UpdateRun(run with { Status = status, Updated = DateTimeOffset.Now });

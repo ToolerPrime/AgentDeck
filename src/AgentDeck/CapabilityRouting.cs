@@ -7,10 +7,11 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null, bool Globe = false, bool AppOnly = false,
     bool Settings = false, bool SkipDownloadReview = false, bool VideoGeneration = false, bool Seo = false, bool PreferUncensored = false, bool Brain = false)
 {
+    public bool Document { get; init; }
     public string Subject { get; init; } = "general";
     public string Work => VideoGeneration || NoExecutor == "video generation" ? "video" : ImageGeneration ? "image" : Speech ? "speech" : Research ? "research"
         : Terminal || Edits || CodeRun ? "coding" : Connector || Communications ? "apps" : Browser ? "browser" : Vision ? "vision" : Subject;
-    public bool Tools => Brain || Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    public bool Tools => Document || Brain || Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public string[] RequiredApps { get; private init; } = App is null ? [] : [App];
@@ -83,6 +84,9 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         // A document to hand over (PDF, Word, Excel, CSV): document_create makes it directly. "create a Word document file" is not a code edit.
         var document = Has(@"\b(create|make|build|generate|export|convert|give|send|save|turn|put|write|draft|produce|prepare|compile|format)\b.{0,60}\b(spreadsheets?|excel|xlsx|csv|word doc(ument)?s?|word files?|docx|pdfs?|documents?)\b")
             || Has(@"\b(as|into|in|to) an? (pdf|word doc(ument)?|word file|docx|spreadsheet|excel (file|sheet|workbook)|xlsx|csv)\b");
+        // An input document is not a promised export. Keep the tool available for ambiguous requests.
+        var export = document && !Has(@"\b(?:summary|chart|graph|analysis|report|list|overview|description|presentation|slides?)\b.{0,20}\b(?:of|from|using|about|based on)\b.{0,30}\b(?:pdf|csv|xlsx|spreadsheet|document)s?\b|\b(?:send|give)\s+(?:me\s+)?(?:the|my|this|that|existing)\s+(?:pdf|csv|xlsx|document)s?\b")
+            && (!Has(@"\bdownload\b") || Has(@"\b(?:export|convert|create|generate|compile)\b"));
         if (document && !Has(@"\b(code|app|component|repo|script|function|website|frontend|backend|class|module)\b")) edit = false;
         var generate = mixedMedia || !edit && !scriptDraft && (Has(@"\blocal image creation\b|\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|portrait|headshot|comic strip|cartoon(?! (?:video|clip|movie|animation))|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b")
             || Has(@"^\s*(please )?(draw|paint|sketch) (me )?(a|an|the|my)\b(?! (conclusion|comparison|distinction|line between|blank))"));
@@ -184,7 +188,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
             apps.FirstOrDefault(), lead)
             // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
-            { Subject = scriptDraft ? "writing" : TaskFit.Subject(text), RequiredApps = apps, VideoGeneration = video, Seo = seo, Brain = brain && !routines,
+            { Document = export && !routines && !edit, Subject = scriptDraft ? "writing" : TaskFit.Subject(text), RequiredApps = apps, VideoGeneration = video, Seo = seo, Brain = brain && !routines,
               // Only starting or closing one app: no screen or mouse needed.
               AppOnly = !browser && !connector && Regex.IsMatch(prompt, @"^\s*(please |can you |could you )?(open|launch|start|close|quit) (the |up |my )?[\w+.-]+( [\w+.-]+){0,2}[.!?]*\s*$", RegexOptions.IgnoreCase) && !Regex.IsMatch(prompt, @"\b(and|then|in|on|my (screen|desktop|computer|pc))\b", RegexOptions.IgnoreCase),
               // AgentDeck's own settings, named or implied: "add nexusmods to the trusted list", "turn off Jarvis", "trust nexusmods for downloads".

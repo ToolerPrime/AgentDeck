@@ -23,6 +23,7 @@ internal static class SuiteRunner
             "HermesChecks", "ComputeChecks", "VaultChecks", "KeyChecks", "BrowserControlChecks", "ObjectiveChecks", "SchedulerChecks", "OrchestrationChecks",
             "LeadershipChecks", "OrchestrationIntentChecks", "RuntimePlanChecks", "AttestationChecks", "LifecycleChecks", "BuildInfoChecks", "ArenaChecks"]),
         new("--routing", "unit", ["GgufRuntimeChecks"]),
+        new("--tray", "windows", ["TrayChecks"]),
         new("--agent-chats", "windows", ["AgentChatChecks"]),
         new("--browser-live", "windows", ["ReleaseBrowserChecks"]),
         new("--assets", "windows", ["AssetChecks"]),
