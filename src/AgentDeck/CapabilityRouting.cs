@@ -5,9 +5,9 @@ namespace AgentDeck;
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
 internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false,
     bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null, bool Globe = false, bool AppOnly = false,
-    bool Settings = false, bool SkipDownloadReview = false, bool VideoGeneration = false, bool Seo = false, bool PreferUncensored = false)
+    bool Settings = false, bool SkipDownloadReview = false, bool VideoGeneration = false, bool Seo = false, bool PreferUncensored = false, bool Brain = false)
 {
-    public bool Tools => Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    public bool Tools => Brain || Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
@@ -22,7 +22,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var document = Has(@"\b(create|make|build|generate|export|convert|give|send|save|turn|put|write|draft|produce|prepare|compile|format)\b.{0,60}\b(spreadsheets?|excel|xlsx|csv|word doc(ument)?s?|word files?|docx|pdfs?|documents?)\b")
             || Has(@"\b(as|into|in|to) an? (pdf|word doc(ument)?|word file|docx|spreadsheet|excel (file|sheet|workbook)|xlsx|csv)\b");
         if (document && !Has(@"\b(code|app|component|repo|script|function|website|frontend|backend|class|module)\b")) edit = false;
-        var generate = !edit && (Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b")
+        var generate = !edit && (Has(@"\blocal image creation\b|\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b")
             || Has(@"^\s*(please )?(draw|paint|sketch) (me )?(a|an|the|my)\b(?! (conclusion|comparison|distinction|line between|blank))"));
         var browser = Has(@"\b(scrape|browse|look up|look online|search online|find online|google|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
             || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |your |agentdeck'?s? )*(browser|br(?:ow|wo|o)s?w?e?r|site|website)\b")
@@ -48,7 +48,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var scheduledRequest = Has(@"^\s*(schedule|remind me|(?:create|make|set up) (?:a |an |the )?routine(?: to | for | that |$))");
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
         var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
-        var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => text.Contains(c.Name, StringComparison.OrdinalIgnoreCase))
+        var brain = Has(@"\bbrain_search\b|\b(search|look up|find|check|query|do you have|in your|in my)\b.{0,70}\b(second brain|my wiki|my vault)\b");
+        var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => !(brain && c.Id == "brain") && text.Contains(c.Name, StringComparison.OrdinalIgnoreCase))
             || Has(@"\b(connect|link|hook up|sign in to|log ?in to)\b.{0,20}\b(my|an?|the|our)\b") || Connectors.ConnectedNames.Any(n => n.Length > 2 && Regex.IsMatch(text, @"\b" + Regex.Escape(n) + @"\b", RegexOptions.IgnoreCase));
         var desktop = Has(@"\b(remote into|control my (computer|desktop|pc|screen|mouse)|use my (computer|desktop|pc)|take over my (screen|computer|desktop|pc|mouse)|computer use|on my (screen|desktop|pc)|click.{0,35}desktop|open.{0,35}desktop app|(in|using|open) (the )?(excel|word|powerpoint|outlook|notepad|file explorer|quickbooks|photoshop|paint|teams desktop|calculator|settings app)\b)");
         // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
@@ -98,7 +99,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
             personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null, lead)
             // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
-            { VideoGeneration = video, Seo = seo,
+            { VideoGeneration = video, Seo = seo, Brain = brain && !routines,
               // Only starting or closing one app: no screen or mouse needed.
               AppOnly = Regex.IsMatch(prompt, @"^\s*(please |can you |could you )?(open|launch|start|close|quit) (the |up |my )?[\w+.-]+( [\w+.-]+){0,2}[.!?]*\s*$", RegexOptions.IgnoreCase) && !Regex.IsMatch(prompt, @"\b(and|then|in|on|my (screen|desktop|computer|pc))\b", RegexOptions.IgnoreCase),
               // AgentDeck's own settings, named or implied: "add nexusmods to the trusted list", "turn off Jarvis", "trust nexusmods for downloads".
@@ -112,7 +113,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
                       || Has(@"\bdownload\w*\b.{0,200}\bwithout (asking|(my )?review(ing)?|(my )?approval|confirm\w*|prompting|checking with me)\b")),
               Globe = Has(@"\bgod'?s?.?eye\b|\bon the globe\b|\b(aircraft|flights?|planes?|ships?|vessels?|satellites?|wildfires?|earthquakes?|live traffic)\b.{0,80}\b(near|over|overhead|around|above|my area|right now|passing|flying)\b") };
     }
-    public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, VideoGeneration ? "video generation" : null, Seo ? "SEO harvest" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null, Globe ? "Gods Eye" : null,
+    public string Describe() => string.Join(", ", new[] { Brain ? "Second Brain search" : null, Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, VideoGeneration ? "video generation" : null, Seo ? "SEO harvest" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null, Globe ? "Gods Eye" : null,
         Research ? "deep research" : null, Settings ? "AgentDeck settings" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
 }
 internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false, bool Desktop = false);

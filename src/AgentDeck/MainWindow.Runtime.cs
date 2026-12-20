@@ -279,6 +279,40 @@ public partial class MainWindow
     /// <summary>How long one run may take. Browsing and downloading on a local model takes a minute or more per step, so 8 minutes cut those tasks off half way.</summary>
     internal static TimeSpan RunLimit(bool worktree, TaskNeeds tools) => TimeSpan.FromMinutes(worktree || tools.Browser || tools.Download ? 30 : 8);
 
+    // A preview is display-only. Failed setup must never become model history.
+    private sealed class SendPreview(MainWindow window, string source, Attachment[] attachments) : IDisposable
+    {
+        private UIElement? row;
+
+        public void Show(string text)
+        {
+            window.RenderEntry(new Entry("You", text, attachments));
+            row = window.Conversation.Children[^1];
+            window.ConversationScroll.ScrollToEnd();
+            window.Prompt.Clear();
+            window.draft.Clear();
+            window.RefreshDraft();
+        }
+
+        public void Remove()
+        {
+            if (row is null) return;
+            window.Conversation.Children.Remove(row);
+            row = null;
+        }
+
+        public void Dispose()
+        {
+            if (row is null) return;
+            Remove();
+            var next = window.Prompt.Text;
+            window.Prompt.Text = next.Length == 0 ? source : source + Environment.NewLine + next;
+            window.Prompt.CaretIndex = window.Prompt.Text.Length;
+            window.draft.InsertRange(0, attachments);
+            window.RefreshDraft();
+        }
+    }
+
     private async Task SubmitPromptAsync()
     {
         // Locals on purpose: the run keeps its own chat and message list even after you switch to another chat.
@@ -357,6 +391,13 @@ public partial class MainWindow
             orchestrate = true;
             routeTrace.Ok("Leadership set in this message: the project scheduler runs it");
         }
+        using var preview = new SendPreview(this, source, sent);
+        var previewing = !orchestrate && !silentPrompt && answerPrompt is null && !routineRunning && !jarvisWorking;
+        if (previewing)
+        {
+            preview.Show(typed);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+        }
         var planOnly = mode == "Plan";
         var worktreeRun = mode is "Build" or "Full";
         var delegated = DelegateTask.IsChecked == true || worktreeRun || planOnly;
@@ -405,8 +446,8 @@ public partial class MainWindow
             var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path)))
                 .Where(s => agent?.Skills?.Contains(s.Path, StringComparer.OrdinalIgnoreCase) != true).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
-            await TranscribeAttachments(draft, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
-            context = BuildContext(prompt, answerPrompt is null ? draft : []);
+            await TranscribeAttachments(sent, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
+            context = BuildContext(prompt, [.. sent]);
             if (largePdf) needs = needs with { Pdf = true };
             freshContext = false;
             if (needs.Browser || BrowserTool.Active && BrowserTool.VaultEntries > 0)
@@ -534,7 +575,7 @@ public partial class MainWindow
                     throw new InvalidOperationException("Ultron cannot take this task: it needs " + needs.Describe() + ". Name another agent, or send it without one so Smart routing picks one that can.");
                 // A chat model in between adds a GPU swap and can describe the image instead of calling the tool.
                 directImage = needs.ImageGeneration && agent is null && routed.Pick is null && !strict
-                    && !(needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
+                    && !(needs.Brain || needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
                 if (directImage) routeLine = "Image provider · direct, no chat model";
                 else if (agent?.Thinker == "Ultron" && !strict && UltronClient.Supports(needs, ultronOptions))
                 {
@@ -638,6 +679,7 @@ public partial class MainWindow
         catch (AppNotConnectedException missing)
         {
             ComposerStatus.Text = $"{missing.App} is not connected yet. Connect it in the chat; your message sends once it is connected.";
+            preview.Dispose();
             _ = ConnectThenResendAsync(missing.App, Prompt.Text);
             return;
         }
@@ -649,7 +691,7 @@ public partial class MainWindow
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
             ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : null, DownloadsUnreviewed = needs.SkipDownloadReview,
             Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
-            Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
+            Communications = CommunicationSnapshot(agent), Attachments = sent, Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -673,17 +715,21 @@ public partial class MainWindow
         try
         {
             UpdateRun(run);
+            preview.Remove();
             if (!silentPrompt || answerPrompt is not null) AddEntry(new Entry("You", typed, sent, Answer: answerPrompt is not null));
             StartActivity();
             foreach (var skill in selectedSkills.Select(s => s.Name).Concat(agent?.Skills ?? []))
                 AgentActivity.Report(ActivityKind.Skill, skill);
             if (answerPrompt is null) // an answer leaves whatever you are writing in the composer alone
             {
-                Prompt.Clear();
+                if (!previewing)
+                {
+                    Prompt.Clear();
+                    draft.Clear();
+                    RefreshDraft();
+                }
                 selectedSkills = [];
                 RefreshSkillsLabel();
-                draft.Clear();
-                RefreshDraft();
             }
             if (planOnly)
             {
@@ -718,7 +764,7 @@ public partial class MainWindow
                     route = researcher.Choice;
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
                     WorkspaceSession? research = null;
-                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(research),
+                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = sent, Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(research),
                         Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, research!, ct)).Task.Unwrap() };
                     workspaceSession = research; WorkspaceSession.Current.Value = research;
                     var findings = "";

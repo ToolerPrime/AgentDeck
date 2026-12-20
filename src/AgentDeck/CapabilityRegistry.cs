@@ -70,10 +70,11 @@ internal static partial class CapabilityRegistry
             throw new InvalidOperationException($"Review {selected.Name} again. Its source or requirements changed.");
         var text = ReadSmall(selected.Path, SkillFileBytes) ?? throw new InvalidOperationException("The selected skill cannot be read.");
         var body = Split(text).Body;
+        if (current.Compatibility == "Instructions only") body = TextSafety.Clean(body);
         if (body.Length > InstructionChars || TextSafety.Clean(body) != body)
             throw new InvalidOperationException($"The selected skill {selected.Name} exceeds the context limit or contains credential-like text.");
         var scope = current.Compatibility == "Instructions only"
-            ? "Instructions only. External resources are not attached. Use only available, authorized tools and report missing dependencies.\n" : "";
+            ? "Instructions only. Native hooks, scripts, tool permissions and supporting files are not imported. Use only authorized tools. Report missing requirements. Never use redacted values as credentials.\n" : "";
         return $"## {selected.Name}\n{scope}{body}";
     }
 
@@ -116,9 +117,15 @@ internal static partial class CapabilityRegistry
             ? "Requires adaptation" : "Portable";
         // The chosen vault can contribute the markdown of a resource-backed skill.
         // No script, hook, provider directive or tool grant is imported with it.
-        if (ecosystem == "Second Brain" && !native && tools.Length == 0 && compatibility.Length == 0 && resources.Length > 0)
-            classification = "Instructions only";
-        if (classification is "Portable" or "Instructions only" && (body.Length > InstructionChars || TextSafety.Clean(body) != body))
+        var sanitized = TextSafety.Clean(body);
+        if (ecosystem == "Second Brain" && !Regex.IsMatch(header,
+            @"(?im)^(?:disable-model-invocation:\s*true|user-invocable:\s*false|context:|agent:|model:)"))
+        {
+            if (classification != "Portable" || sanitized != body) classification = "Instructions only";
+            if (sanitized != body) dependencies = "Credential-like text redacted. " + dependencies;
+        }
+        if (classification is "Portable" or "Instructions only" && (sanitized.Length > InstructionChars
+            || body.Length > InstructionChars || classification == "Portable" && sanitized != body))
             classification = "Requires adaptation";
         return new Capability(name, description, ecosystem, "Skill", classification, file,
             dependencies.Length == 0 ? "None declared" : dependencies, tools.Length == 0 ? "None declared" : tools);

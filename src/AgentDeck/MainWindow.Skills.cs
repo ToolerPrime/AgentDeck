@@ -210,6 +210,9 @@ public partial class MainWindow
             title.Children.Add(Chip(skill.Ecosystem));
             if (skill.Compatibility != "Portable") title.Children.Add(Chip(skill.Compatibility));
             text.Children.Add(title);
+            if (skill.Compatibility == "Instructions only")
+                text.Children.Add(new TextBlock { Text = "Markdown only · external tools require setup", ToolTip = skill.Dependencies,
+                    FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = B("Muted") });
             text.Children.Add(new TextBlock { Text = skill.Description.Length > 0 ? skill.Description : "No description.", TextWrapping = TextWrapping.Wrap, MaxHeight = 40,
                 TextTrimming = TextTrimming.CharacterEllipsis, Foreground = B("Muted"), FontSize = 12.5, Margin = new Thickness(0, 6, 0, 0), ToolTip = skill.Description });
             row.Children.Add(text);

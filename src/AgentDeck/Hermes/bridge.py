@@ -24,7 +24,12 @@ try:
         from tools.mcp.manager import discover_mcp_tools, shutdown_all_managers
         discovered = discover_mcp_tools(allowed_mcp_names=["agentdeck"])
         if options["required_tools"] and not discovered:
-            raise RuntimeError("Hermes did not discover AgentDeck's task-scoped MCP tools.")
+            # Retry only discovery, before any model or tool can act.
+            import time
+            time.sleep(0.5)
+            discovered = discover_mcp_tools(allowed_mcp_names=["agentdeck"])
+            if not discovered:
+                raise RuntimeError("Hermes did not discover AgentDeck's task-scoped MCP tools after two attempts. No task was run.")
         def progress(kind, tool_name=None, preview=None, args=None, **kwargs):
             if kind in ("tool.started", "tool.completed"):
                 emit({"type": "activity", "name": tool_name, "stage": kind})

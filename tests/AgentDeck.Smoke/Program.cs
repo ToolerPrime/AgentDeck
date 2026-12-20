@@ -42,6 +42,11 @@ static async Task<int> RunAsync(string[] args)
         }
         if (Array.IndexOf(args, "--comfy") is var at and >= 0) { await ComfyChecks.RunAsync(args.ElementAtOrDefault(at + 1)?.Split(',')); return 0; }
         if (args.Contains("--github")) { await GitHubChecks.RunAsync(); await ModelInstallChecks.RunAsync(); return 0; }
+        if (args is ["--live-tools", var engine, var localName, var testCase])
+        {
+            LiveToolChecks.Run(engine, localName, testCase);
+            return 0;
+        }
         if (args.Contains("--dictation-check"))
         {
             using var fixtureAudio = new MemoryStream();

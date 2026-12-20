@@ -149,6 +149,11 @@ public partial class MainWindow
                 case "browser_ask_login": return await AskLoginAsync(args, session, ct);
                 case "browser_hand_off": return await HandOffBrowserAsync(args, ct);
                 case "settings_list" or "settings_update": return await SettingsToolAsync(name, args);
+                case "brain_search":
+                    if (!GoingDark.Effective(settings).BrainSearch || !connectors.Any(c => c.Id == "brain" && c.On)
+                        || session.ConnectionIds is { } ids && !ids.Contains("brain"))
+                        return "Error: enable Second Brain search and allow its connector for this agent.";
+                    return await BrainConnector.SearchAsync(args["query"]?.ToString(), ct);
                 case "app_connect": return await AppConnectToolAsync(args, ct);
                 case "key_request": return await KeyRequestToolAsync(args, session, ct);
                 case "files_list":

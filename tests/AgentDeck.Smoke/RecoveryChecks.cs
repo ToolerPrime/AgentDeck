@@ -121,7 +121,16 @@ internal static class RecoveryChecks
                     window.Field("roster", new Roster(true, true, [Model, new("gemma:12b", ["completion", "tools"])]));
                     window.Field<System.Collections.IList>("entries").Clear();
                     ((TextBox)window.FindName("Prompt")).Text = "Read the file notes.txt in this folder and tell me the answer in it";
-                    await (Task)window.Invoke("SubmitPromptAsync")!;
+                    var chat = (Panel)window.FindName("Conversation");
+                    var before = chat.Children.Count;
+                    var send = (Task)window.Invoke("SubmitPromptAsync")!;
+                    var composer = (TextBox)window.FindName("Prompt");
+                    Check(!send.IsCompleted && chat.Children.Count > before && composer.Text == "" && sent.Count == 0,
+                        "The message appears and the composer clears before routing starts");
+                    composer.Text = "Next draft";
+                    await send;
+                    Check(composer.Text == "Next draft" && window.Field<System.Collections.IList>("entries").Cast<Entry>().Count(e => e.Author == "You") == 1,
+                        "The completed send keeps the next draft and records the message once");
                     return string.Join("\n", window.Field<System.Collections.IList>("entries").Cast<Entry>().Where(e => e.Author != "You").Select(e => e.Author + ": " + e.Text));
                 }
                 string Who() => string.Join(", ", sent.Select(s => s.Agent + "/" + s.Model));
