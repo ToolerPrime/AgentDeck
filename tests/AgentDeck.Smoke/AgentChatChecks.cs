@@ -11,6 +11,25 @@ internal static class AgentChatChecks
         var folder = Directory.CreateTempSubdirectory("agentdeck-chats-").FullName;
         TestWindow.Run(folder, async (w, store) =>
         {
+            var drive = TaskNeeds.Analyze("can you sign into my drive and see the videos I uploaded for the vsl?", null, false);
+            if (!drive.Connector || drive.App != "Google Drive" || !drive.Tools || HermesClient.Supports(drive)
+                || TaskNeeds.Analyze("how full is my drive?", null, false).Connector)
+                throw new Exception("Drive routing failed");
+            Console.WriteLine("PASS Drive connector intent and local disk distinction");
+            var events = new List<RunEvent>();
+            var previous = Coordinator.Transport;
+            try
+            {
+                Coordinator.Transport = (agent, model, prompt, schema, ct) => Task.FromResult(new AgentResult(
+                    agent == Agent.Claude ? """{"objective":"Write a short answer","acceptance":"Complete","exactResponse":null}""" :
+                    prompt.Contains("Write a short answer") ? "Worker response" : "Missing assignment", null, null));
+                await Coordinator.RunAsync(folder, (Agent.Claude, new LocalModel("test", ["completion"])), "Test", [], true,
+                    events.Add, _ => { }, CancellationToken.None);
+                if (!events.Where(e => e.Output != null).Select(e => e.Output).SequenceEqual(["Worker response"]))
+                    throw new Exception("Handoff leaked to chat or the worker did not receive it");
+                Console.WriteLine("PASS only worker output appears in chat");
+            }
+            finally { Coordinator.Transport = previous; }
             var people = w.Field<List<AgentProfile>>("agentProfiles");
             people.Add(new AgentProfile("searchlight1", "Searchlight", "Hermes"));
             people.Add(new AgentProfile("victoria1", "Victoria", "Claude", "Auto"));

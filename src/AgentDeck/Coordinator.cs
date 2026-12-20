@@ -115,8 +115,10 @@ internal static class Coordinator
             Return only a JSON object with objective, acceptance, and exactResponse. Set exactResponse to null unless
             the user explicitly requested a short literal answer. Do not perform the task yourself.
             """;
+        // The planning JSON is a worker input. Keep it out of chat, streaming, and saved history.
+        notify(new RunEvent(route.Agent, "Preparing worker assignment", Final: true));
         var plan = await ExecuteAsync(route.Agent, null, "Senior handoff", $"{handoffRequest}\n\n{prompt}", images,
-            schema, workspace, notify, record, ct);
+            schema, workspace, _ => { }, record, ct);
         var handoff = JsonSerializer.Deserialize<Handoff>(plan.Text, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
         if (handoff is null || string.IsNullOrWhiteSpace(handoff.Objective) || handoff.Objective.Length > 12000 ||
             string.IsNullOrWhiteSpace(handoff.Acceptance) || handoff.Acceptance.Length > 3000)

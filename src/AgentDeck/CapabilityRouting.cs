@@ -52,7 +52,11 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
         var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
         var brain = Has(@"\bbrain_search\b|\b(search|look up|find|check|query|do you have|in your|in my)\b.{0,70}\b(second brain|my wiki|my vault)\b");
-        var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => !(brain && c.Id == "brain") && text.Contains(c.Name, StringComparison.OrdinalIgnoreCase))
+        // "my drive" alone could mean a local disk. Require a cloud action or an explicit service.
+        var drive = !explains && (Has(@"\b(?:sign|log)\s*in(?:to| to)?\s+(?:(?:my|our|the)\s+)?(?:google\s+)?drive\b")
+            || Has(@"\b(?:search|list|open|read|find|check|access|browse|show|view|see|upload|download|look)\b.{0,90}\b(?:google\s+drive|drive\.google\.com)\b")
+            || Has(@"\b(?:my|our)\s+drive\b.{0,70}\b(?:uploaded|shared|shared with me)\b|\b(?:uploaded|shared)\b.{0,70}\b(?:my|our)\s+drive\b"));
+        var connector = drive || Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => !(brain && c.Id == "brain") && text.Contains(c.Name, StringComparison.OrdinalIgnoreCase))
             || Has(@"\b(connect|link|hook up|sign in to|log ?in to)\b.{0,20}\b(my|an?|the|our)\b") || Connectors.ConnectedNames.Any(n => n.Length > 2 && Regex.IsMatch(text, @"\b" + Regex.Escape(n) + @"\b", RegexOptions.IgnoreCase));
         var desktop = Has(@"\b(remote into|control my (computer|desktop|pc|screen|mouse)|use my (computer|desktop|pc)|take over my (screen|computer|desktop|pc|mouse)|computer use|on my (screen|desktop|pc)|click.{0,35}desktop|open.{0,35}desktop app|(in|using|open) (the )?(excel|word|powerpoint|outlook|notepad|file explorer|quickbooks|photoshop|paint|teams desktop|calculator|settings app)\b)");
         // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
@@ -91,7 +95,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         // "my email", "my inbox": the person's own mailbox, which needs an app connector (AgentMail is the agent's own inbox).
         var personalMail = !routines && !Has(@"\bagentmail\b") && Has(@"\b(my|our)\s+(e-?mails?|gmail|inbox|outlook|mail)\b");
         if (personalMail) connector = true;
-        var communications = !personalMail && !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
+        var communications = !personalMail && !drive && !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
         // A category with a clear leader in the 2026-12 model study (ModelCatalog.Leaders). Coding, browsing and general chat have none.
         string? lead = reasoning ? "math"
             : !generate && Has(@"\b(design|redesign|restyle|mock ?up|wireframe)\b.{0,60}\b(page|screen|ui|ux|interface|layout|website|site|app|component|dashboard)\b|\b(landing page|user interface|ui/ux)\b") ? "design"
@@ -100,7 +104,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         return new(browser || target != ToolTarget.Embedded, images || desktop, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !explains, desktop,
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
-            personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null, lead)
+            personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : drive && connector && !management ? "Google Drive" : null, lead)
             // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
             { VideoGeneration = video, Seo = seo, Brain = brain && !routines,
               // Only starting or closing one app: no screen or mouse needed.
