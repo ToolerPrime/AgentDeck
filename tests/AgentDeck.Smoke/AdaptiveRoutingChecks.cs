@@ -27,11 +27,22 @@ internal static class AdaptiveRoutingChecks
             }
             foreach (var domain in new[] { "client", "a", "b" })
                 evidence.Record("browser_read", $"Page\nhttps://{domain}.test/\n\n" + new string('a', 160));
-            foreach (var path in new[] { "first.png", "second.png" })
-                evidence.Record("image_generate", System.Text.Json.JsonSerializer.Serialize(new { path }));
+            Check(evidence.BeforeRender("Exterior") != null, "Rendering waits for the vault search");
             evidence.Record("brain_search", "No matching notes.");
+            Check(evidence.BeforeRender("Exterior") != null, "No matches cannot unlock rendering");
+            var pending = new ResearchDrafts();
+            pending.Record("brain_search", "Competitor map");
+            pending.Record("browser_read", $"Page\\nhttps://a.test/\\n\\n" + new string('a', 160));
+            pending.Record("browser_read", $"Page\nhttps://b.test/\n\n" + new string('b', 160));
+            pending.Record("browser_read", $"404 Page Not Found\nhttps://c.test/\n\n" + new string('c', 160));
+            Check(pending.BeforeRender("House") != null, "Error pages cannot unlock rendering");
             Check(Rejects(answer), "Empty vault hits cannot verify a competitor list");
             evidence.Record("brain_search", "Competitor map");
+            Check(evidence.BeforeRender("Exterior") == null, "Completed research allows images");
+            evidence.Record("image_generate", """{"path":"first.png"}""", "Exterior");
+            Check(evidence.BeforeRender(" EXTERIOR. ") != null && evidence.BeforeRender("Kitchen") == null, "Duplicate scenes are caught before rendering");
+            evidence.Record("image_generate", """{"path":"second.png"}""", "Kitchen");
+            Check(evidence.BeforeRender("Third") != null, "Two saved images stop unnecessary renders");
             Check(Rejects(answer.Replace("b.test", "unknown.test")), "Unvisited citations cannot satisfy a research request");
             Check(Rejects(answer.Replace("first.png", "second.png")), "Repeated image paths do not count twice");
             Check(!Rejects(answer), "Distinct read sources and generated images match the response");

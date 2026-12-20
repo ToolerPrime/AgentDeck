@@ -164,9 +164,16 @@ internal sealed class WorkspaceSession : IDisposable
         var ok = false;
         try
         {
+            var drafts = Drafts;
+            var scene = drafts != null && name == "image_generate" ? arguments["prompt"]?.ToString() ?? "" : "";
+            if (name == "image_generate" && drafts?.BeforeRender(scene) is { } missing) return missing;
             var result = await Invoke(name, arguments, linked.Token);
             ok = !result.StartsWith("Error:", StringComparison.Ordinal);
-            if (ok) Drafts?.Record(name, result);
+            if (ok && drafts != null)
+            {
+                drafts.Record(name, result, scene);
+                if (name == "image_generate") result += drafts.Summary();
+            }
             if (ok) lock (steps) steps.Add(Step(name, result));
             if (ok) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
             return result;
