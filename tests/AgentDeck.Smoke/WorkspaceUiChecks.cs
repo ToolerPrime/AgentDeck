@@ -528,6 +528,9 @@ internal static class WorkspaceUiChecks
             ((ContentControl)window.FindName("StepLogo")).Content is FrameworkElement &&
             ((TextBlock)window.FindName("ThinkingLabel")).Text == "Reading Gmail threads", "Expandable progress shows a service logo and ordered steps");
         Capture("gmail-activity", 1440);
+        draw.Invoke(window, [new ToolProgress("Tools", "Finding connected tools")]);
+        Require(((ContentControl)window.FindName("StepLogo")).Content is TextBlock { Text.Length: 1 },
+            "Generic progress icons render as one glyph, never a six-character escape");
         var pony = (Border)window.FindName("PonyPanel");
         Require(window.RunCommand("/ponytail lite") && pony.Visibility == Visibility.Visible &&
             ((WrapPanel)window.FindName("PonyButtons")).Children.OfType<Button>().Any(b => b.Content?.ToString() == "ultra"),

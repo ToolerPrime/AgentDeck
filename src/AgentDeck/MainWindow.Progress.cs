@@ -51,7 +51,7 @@ public partial class MainWindow
     private FrameworkElement ProgressIcon(string brand, double size)
     {
         if (Brand.Slug(brand) is not null) return Brand.Badge(brand, size);
-        var glyph = brand switch { "Terminal" => "\\uE756", "Files" => "\\uE8B7", "Desktop" => "\\uE7F4", "Tools" => "\\uE713", _ => "\\uE774" };
+        var glyph = brand switch { "Terminal" => "\uE756", "Files" => "\uE8B7", "Desktop" => "\uE7F4", "Tools" => "\uE713", _ => "\uE774" };
         return new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = size - 2,
             VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("Muted") };
     }
