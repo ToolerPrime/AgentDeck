@@ -595,6 +595,7 @@ public partial class MainWindow
         Section(lookPage, "Message colors", Fold("My messages", "Follows your theme unless you pick a color", "", userBubble), Fold("Agent messages", "Follows your theme unless you pick a color", "", agentBubble),
             Note("Set a background picture per project: Project settings in the left panel."));
         Section(lookPage, "Sounds and alerts", notifyUi);
+        Section(lookPage, "Closing the window", new TextBlock { Text = "When I click the X" }, CloseBehaviorPick(), Note("In the tray, routines, running tasks and Jarvis carry on. Right-click the tray icon to quit."));
 
         Section(Page("Second brain", "\uE8F1", () => (library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder") + (brainSearch.IsChecked == true ? ", search on" : "")), "Markdown library folder", library,
             Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
