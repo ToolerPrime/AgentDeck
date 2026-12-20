@@ -102,8 +102,10 @@ public partial class MainWindow : Window
         if (changing) routeTrace = null;
         project = selected;
         if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
+        RefreshTeamHeader();
         // A direct conversation restores its owner. Team projects keep their orchestrator.
-        if (selected is { Archived: false, Hidden: false, Agents: [var owner] } && string.IsNullOrEmpty(selected.Team) &&
+        if (TeamScoped(selected.Id)) AgentPick.SelectedItem = SmartRouting;
+        else if (selected is { Archived: false, Hidden: false, Agents: [var owner] } && string.IsNullOrEmpty(selected.Team) &&
             agentProfiles.FirstOrDefault(a => !a.Archived && a.Id == owner) is { } contact &&
             (selected.Root == null || store.Load("agent-chat:" + owner, "") == selected.Id || ActiveAgent is { Id: not "model" }))
         {
@@ -416,11 +418,65 @@ public partial class MainWindow : Window
 
     internal sealed record Question(string Text, string[] Options, bool Multi);
 
-    // A model that writes "Which one?\nA) Red\nB) Blue" in plain text instead of a question block still gets the clickable card.
-    // Only lettered options right after a line ending in "?" count, so numbered steps in an ordinary answer stay text.
+    // Normalize display only. Learning still consumes the original answer.
+    internal static string VisibleReply(string text)
+    {
+        var clean = CodeBlocks().Replace(text, block =>
+        {
+            var language = block.Groups[1].Value.ToLowerInvariant();
+            if (language is "field_guide" or "field-guide" or "decision" or "finding" or "issue") return "";
+            var body = block.Groups[2].Value;
+            return (language is "" or "text" or "plaintext") && NamedChoices(body.Split('\n')) is not null
+                ? body.TrimEnd() : block.Value;
+        });
+        return clean.Trim().Length > 0 ? clean : CodeBlocks().Replace(text, block => block.Groups[2].Value.TrimEnd());
+    }
+
+    // Explicit labels ("Option A (Lease): ...") suffice even without a question.
+    // Leave code examples and multiple unrelated sets alone.
+    private static (Question, string)? NamedChoices(string[] lines)
+    {
+        var options = new List<string>();
+        var fenced = false;
+        var first = -1;
+        var last = -1;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i].Trim();
+            if (line.StartsWith("```", StringComparison.Ordinal)) { fenced = !fenced; continue; }
+            if (fenced || line.Length == 0) continue;
+            var match = NamedOption().Match(line);
+            if (!match.Success) continue;
+            if (options.Count == 6 || char.ToUpperInvariant(match.Groups[1].Value[0]) != 'A' + options.Count) return null;
+            if (first < 0) first = i;
+            else if (lines[(last + 1)..i].Any(l => !string.IsNullOrWhiteSpace(l))) return null;
+            var title = match.Groups[2].Value.Trim();
+            var description = match.Groups[3].Value.Trim().Trim('*').Trim();
+            if (description.Length == 0) return null;
+            options.Add(title.Length == 0 ? description : $"{title}: {description}");
+            last = i;
+        }
+        if (options.Count < 2 || options.Distinct().Count() != options.Count) return null;
+        var ask = first - 1;
+        while (ask >= 0 && string.IsNullOrWhiteSpace(lines[ask])) ask--;
+        var question = "Which option would you like to explore?";
+        if (ask >= 0 && lines[ask].Trim().Trim('*').EndsWith('?'))
+        {
+            question = lines[ask].Trim().Trim('*');
+            first = ask;
+        }
+        var rest = string.Join('\n', lines.Take(first).Concat(lines.Skip(last + 1))).Trim();
+        return (new Question(question, options.ToArray(), false), rest);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?:[-*]\s+)?\*{0,2}Option\s+([A-Z])\*{0,2}(?:\s+\(([^()\r\n]+)\))?\*{0,2}\s*[:.)-]\*{0,2}\s+(.+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex NamedOption();
+
+    // Bare letters still need a preceding question.
     internal static (Question, string)? PlainChoices(string text)
     {
         var lines = text.TrimEnd().Split('\n');
+        if (NamedChoices(lines) is { } named) return named;
         var end = lines.Length;
         if (end > 0 && !LetterOption().IsMatch(lines[end - 1]) && lines[end - 1].Trim().Length is > 0 and < 40) end--; // a closing "(Pick one!)"
         while (end > 0 && lines[end - 1].Trim().Length == 0) end--;
@@ -459,7 +515,7 @@ public partial class MainWindow : Window
         return new Fade(reveal.Marks.Select(m => m.At).ToArray(), reveal.Marks.Select(m => Age(m.Ticks)).ToArray(), color.Color);
     }
 
-    private void ShowAnswer(TextBox content, string raw, Reveal? reveal = null)
+    private void ShowAnswer(TextBox content, string raw, Reveal? reveal = null, bool human = false)
     {
         // While a reply streams, an opened code fence is held back until it closes, so raw backticks never flash and then jump into a card.
         if (reveal is not null && raw.Split("```").Length % 2 == 0) raw = raw[..raw.LastIndexOf("```", StringComparison.Ordinal)];
@@ -472,7 +528,8 @@ public partial class MainWindow : Window
         Question? question = null;
         var admin = new List<string>();
         (string Text, string Status)[]? tasks = null;
-        var answer = TaskBlocks().Replace(MemoryBlocks().Replace(TextSafety.Answer(raw), ""), match =>
+        var visible = MemoryBlocks().Replace(TextSafety.Answer(raw), "");
+        var answer = TaskBlocks().Replace(human ? visible : VisibleReply(visible), match =>
         {
             try
             {
@@ -506,7 +563,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) when (ex is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { return match.Value; }
         }).TrimEnd();
-        if (question is null && reveal is null && PlainChoices(text) is { } plain) (question, text) = plain;
+        if (!human && question is null && reveal is null && PlainChoices(text) is { } plain) (question, text) = plain;
         text = CodeBlocks().Replace(text, match =>
         {
             var body = match.Groups[2].Value.Trim();
@@ -986,7 +1043,7 @@ public partial class MainWindow : Window
         row.MouseLeave += (_, _) => Show();
         row.IsKeyboardFocusWithinChanged += (_, _) => Show();
         Conversation.Children.Add(row);
-        ShowAnswer(content, entry.Text);
+        ShowAnswer(content, entry.Text, human: human);
         ShowWhenText(content);
         return content;
     }

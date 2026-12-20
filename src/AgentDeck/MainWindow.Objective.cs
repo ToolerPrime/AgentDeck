@@ -100,7 +100,9 @@ public partial class MainWindow
             var ultron = UltronSettings;
             // A project with assigned agents is an orchestration chat: those agents are the only workers. Otherwise the scheduler draws
             // its pool from the roster. Who leads, advises and reviews follows one set of rules for both (LeadRun).
-            var team = owner.Agents is { Length: > 0 } assigned ? PlanTeam(assigned, policy, snapshot, localOnly) : PlanPool(policy, snapshot, localOnly);
+            var assigned = ProjectRoster(owner);
+            var team = assigned.Length > 0 || TeamScoped(owner.Id)
+                ? PlanTeam(assigned, policy, snapshot, localOnly, owner.Id) : PlanPool(policy, snapshot, localOnly);
             if (team.Refusal is { } refusal)
             {
                 foreach (var line in team.Notes) Note(line);
@@ -121,11 +123,7 @@ public partial class MainWindow
             foreach (var line in leadNotes) Note(line);
 
             var family = FamilyOf(owner.Id) ?? owner.Id;
-            if (context is not null)
-            {
-                var memory = ProjectMemory.Context(store, family, context);
-                context = context.Length + memory.Length <= 20000 ? context + memory : context;
-            }
+            // BuildContext already included the family goal and project memory. Resume keeps the original snapshot.
             var current = context is null ? previous! : new ObjectiveRun(Guid.NewGuid().ToString("N"), context, [], []);
             if (context is not null) store.Save(RunLeadershipKey(current.Id), policy);
             if (context is not null && previous is not null)
@@ -307,6 +305,14 @@ public partial class MainWindow
             // Each task proves its own download. A page that was read, or a file another task saved, is not this task's file.
             if (step is not null && OwesDownload(code, step) && tools?.DownloadMissing != false)
                 throw new DownloadVerificationException($"No file was downloaded and verified in this task{(tools is { Downloads.Length: > 0 } ? " (missing: " + string.Join(", ", tools.MissingArtifacts.Select(m => m.ToString())) + ")" : "")}, so it is not done. {provider.Name} answered: {result.Text[..Math.Min(300, result.Text.Length)]}");
+            if (schema is null && provider.AgentId != null && TeamScoped(owner.Id) && MemoryBlocks().IsMatch(result.Text))
+            {
+                var shared = MemoryBlocks().Replace(result.Text, "").Trim();
+                if (shared.Length == 0) throw new InvalidOperationException("The worker returned only private memory and no task result.");
+                if (agentProfiles.FirstOrDefault(a => a.Id == provider.AgentId) is { } member)
+                    RememberTeam(member, result.Text, owner.Id);
+                result = result with { Text = shared };
+            }
             return result;
         }
         catch (Exception ex)
@@ -339,7 +345,7 @@ public partial class MainWindow
         {
             ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = IsLocalOnly(owner.Id) && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Goal = goal,
             Needs = needs ?? TextOnly, Permission = settings.PermissionMode, CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
-            Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(agent?.Id, owner.Id + (step is null ? "" : ":" + step.Task.Id)) : null,
+            Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(ScopedAgentId(agent?.Id, owner.Id), owner.Id + (step is null ? "" : ":" + step.Task.Id)) : null,
             Ultron = ultron, UltronHome = ultron is null ? null : UltronHome, UltronPicks = ultron is null ? null : UltronClient.Picks(ultron, settings, (needs ?? TextOnly).Tier),
             Approve = text ? (_, _, _) => Task.FromResult((false, "Error: this step only writes text, so it may not act.")) : (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session, title, detail, ask)).Task.Unwrap(),
             Invoke = (name, args, ict) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session, ict)).Task.Unwrap(),
@@ -415,26 +421,51 @@ public partial class MainWindow
         return new(providers, null, providers.FirstOrDefault(p => p.Agent == Agent.Ultron)?.Name, led, refusal, notes);
     }
 
+    // Resolve Auto once from the already local-only, mode and availability filtered run pool.
+    // Preserve the worker identity for approvals and keep planning seats independent.
+    internal static ObjectiveProvider? AutomaticWorker(ObjectiveProvider[] pool, Settings snapshot, ProjectLeadership policy)
+    {
+        var preferLocal = policy.Local == LocalPolicy.Prefer || snapshot.Mode is "Local-first" or "Subscription-saving";
+        return pool.Where(p => !policy.Stops(p.Family) && ModeAllows(snapshot, p.Agent) &&
+                (p.Model is not { } m || (snapshot.AllowPaidApiAuto || !UsagePreference.PaidApi(m)) &&
+                 CapabilityRouter.Exclusion(m, snapshot, TextOnly) == null &&
+                 (m.Source != "local" || ModelCatalog.RentalGb(m.Name) == 0)))
+            .OrderByDescending(p => preferLocal && p.Model is { } m && GoingDark.OnPc(m))
+            .ThenByDescending(p => p.Model?.Loaded == true && !snapshot.PreferSubscriptions)
+            .FirstOrDefault();
+    }
+
     /// <summary>A project's assigned agents as this run's workers. Agents that cannot run are named with the reason. The seats a person chose
     /// follow the same rules as any project run. With no lead chosen, Codex, Claude or Ultron plans first and the team can take over the
     /// planning if it cannot answer. Nobody outside the team ever takes a task.</summary>
-    internal RunTeam PlanTeam(string[] assigned, ProjectLeadership policy, Settings snapshot, bool localOnly)
+    internal RunTeam PlanTeam(string[] assigned, ProjectLeadership policy, Settings snapshot, bool localOnly, string? projectId = null)
     {
         RunTeam Refuse(string why, IEnumerable<string> notes) => new([], null, null, new(), why, notes.ToArray());
         var notes = new List<string>();
         var known = assigned.Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)).OfType<AgentProfile>().ToArray();
         if (known.Length == 0) return Refuse("Not sent: the agents assigned to this project no longer exist. Right-click the chat and choose Agents in this chat to assign others.", notes);
         if (known.Length < assigned.Length) notes.Add($"{assigned.Length - known.Length} of this project's {assigned.Length} assigned agents no longer exist and take no part.");
+        var pool = RunPool(snapshot, localOnly);
         var workers = new List<ObjectiveProvider>();
         foreach (var a in known)
-            if (!TryAgentProvider(a, localOnly, out var p, out var why)) notes.Add($"{a.Name} sits out this run: {why!.TrimEnd('.')}.");
-            else if (localOnly && LocalBlocker(p!) is { } leaves) notes.Add($"{a.Name} sits out this run: {leaves.TrimEnd('.')}.");
+        {
+            ObjectiveProvider? p;
+            if (!a.Archived && Thinker.Parse(a.Thinker) is { Auto: true })
+            {
+                var pick = AutomaticWorker(pool, snapshot, policy);
+                if (pick is null) { notes.Add($"{a.Name} sits out this run: no allowed provider is available for Auto."); continue; }
+                p = pick with { AgentId = a.Id, Name = a.Name, Persona = a.Role };
+                notes.Add($"{a.Name} uses {pick.Name} for this run.");
+            }
+            else if (!TryAgentProvider(a, localOnly, out p, out var why)) { notes.Add($"{a.Name} sits out this run: {why!.TrimEnd('.')}."); continue; }
+            if (localOnly && LocalBlocker(p!) is { } leaves) notes.Add($"{a.Name} sits out this run: {leaves.TrimEnd('.')}.");
             else if (policy.Stops(p!.Family)) notes.Add($"{a.Name} sits out this run: you stopped {p.Family} for this project.");
             else if (!ModeAllows(snapshot, p.Agent)) notes.Add($"{a.Name} sits out this run: the {snapshot.Mode} setting leaves it out.");
-            else workers.Add(p);
+            else workers.Add(projectId != null && TeamScoped(projectId) ? p with { Persona = TeamPersona(a, projectId) } : p);
+        }
         if (workers.Count == 0) return Refuse("Not sent: none of this project's agents can run right now. Check Settings, or assign agents whose models are available.", notes);
 
-        var (seated, led, refusal, seatNotes) = LeadRun(policy with { Workers = null }, RunPool(snapshot, localOnly), snapshot, localOnly, LeadershipCatalog());
+        var (seated, led, refusal, seatNotes) = LeadRun(policy with { Workers = null }, pool, snapshot, localOnly, LeadershipCatalog());
         if (refusal is not null) return Refuse(refusal, notes);
         notes.AddRange(seatNotes);
         if (policy.Workers is { Length: > 0 }) notes.Add("This project's assigned agents do the work, so the preferred-worker setting is not used.");

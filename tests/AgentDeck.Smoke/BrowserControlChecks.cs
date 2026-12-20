@@ -114,6 +114,15 @@ internal static class BrowserControlChecks
         var plain = MainWindow.PlainChoices("Sure!\n\nWhat's your favorite color?\nA) Red\nB) Blue\nC) Green\nD) Yellow\n\n(Pick one!)");
         Require(plain is ({ Text: "What's your favorite color?", Options.Length: 4 }, "Sure!") && MainWindow.PlainChoices("Steps:\n1. Open it\n2. Close it") is null
             && MainWindow.PlainChoices("Options here.\nA) Red\nB) Blue") is null, "Plain-text lettered choices after a question become a question card; numbered steps stay text");
+        var zephyr = MainWindow.VisibleReply("```text\r\nOption A (lease): Space to verify.\r\nOption B (FHWA RFP): Registration needed.\r\nOption C (NIH SBIR): Investigator needed.\r\nMissing: Space proof.\r\n```\n```field_guide\ninternal note\n```\n```decision\ninternal choice\n```");
+        Require(MainWindow.PlainChoices(zephyr) is ({ Options: ["lease: Space to verify.", "FHWA RFP: Registration needed.", "NIH SBIR: Investigator needed."], Multi: false }, "Missing: Space proof."),
+            "Fenced Zephyr options become clickable with the missing-evidence note preserved and internal blocks hidden");
+        Require(MainWindow.PlainChoices("Summary\nWhich route?\n- **Option A:** Red\n- **Option B:** Blue\nStill missing proof.") is
+            ({ Text: "Which route?", Options: ["Red", "Blue"] }, "Summary\nStill missing proof."), "Explicit choices preserve surrounding text and the original question");
+        const string codeOptions = "```python\nOption A: Red\nOption B: Blue\n```";
+        Require(MainWindow.VisibleReply(codeOptions) == codeOptions && MainWindow.PlainChoices(codeOptions) is null &&
+            MainWindow.PlainChoices("Option A: Red\nOption C: Blue") is null && MainWindow.PlainChoices("Option A: Red\nInterlude\nOption B: Blue") is null &&
+            MainWindow.VisibleReply("```text\nCopy this note.\n```") == "```text\nCopy this note.\n```", "Code, unrelated options and copyable text keep their original presentation");
         var npm = Directory.CreateTempSubdirectory("agentdeck-npm").FullName;
         var savedPath = Environment.GetEnvironmentVariable("PATH");
         try

@@ -59,7 +59,7 @@ public partial class MainWindow
             SidebarState.Preview[p.Id] = (p.Archived ? "Archived \u00b7 " : "") + (list.LastOrDefault(e => e.Text.Trim().Length > 0) is { } last ? PreviewOf(last) : p.Root ?? p.Profile);
             if (list.Count > 0) talked.Add(p.Id);
             if (LatestPull(list) is { } pull) SidebarState.Pulls[p.Id] = pull; else SidebarState.Pulls.Remove(p.Id);
-            SidebarState.AgentNames[p.Id] = string.Join(", ", (p.Agents ?? []).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)?.Name).OfType<string>());
+            SidebarState.AgentNames[p.Id] = string.Join(", ", ProjectRoster(p).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)?.Name).OfType<string>());
         }
         // Sessions sit right under their project; a session whose project is gone shows as a plain chat.
         SidebarState.Sessions.Clear(); SidebarState.Folders.Clear();
@@ -186,7 +186,7 @@ public partial class MainWindow
             ComposerStatus.Text = "Wait for the current step to finish before switching chats.";
             return false;
         }
-        bool Owns(Project p) => !p.Archived && !p.Hidden && string.IsNullOrEmpty(p.Team)
+        bool Owns(Project p) => !TeamScoped(p.Id) && !p.Archived && !p.Hidden && string.IsNullOrEmpty(p.Team)
             && p.Agents is [var id] && id == contact.Id;
         var last = store.Load("agent-chat:" + contact.Id, "");
         var target = projects.FirstOrDefault(p => p.Id == last && Owns(p))
@@ -200,7 +200,7 @@ public partial class MainWindow
             projects.Insert(0, target);
             store.Save("projects", projects);
         }
-        if (project is { Archived: false, Hidden: false, Agents: [var previous] } current && string.IsNullOrEmpty(current.Team))
+        if (project is { Archived: false, Hidden: false, Agents: [var previous] } current && !TeamScoped(current.Id) && string.IsNullOrEmpty(current.Team))
             store.Save("agent-chat:" + previous, current.Id);
         SidebarState.UnreadAgents.Remove(contact.Id);
         if (project?.Id != target.Id)
@@ -315,14 +315,14 @@ public partial class MainWindow
         var agentsItem = new MenuItem { Header = "Agents in this chat" };
         foreach (var agent in agentProfiles)
         {
-            var item = new MenuItem { Header = agent.Name, IsCheckable = true, IsChecked = selected.Agents?.Contains(agent.Id) == true, StaysOpenOnClick = true };
+            var item = new MenuItem { Header = agent.Name, IsCheckable = true, IsChecked = ProjectRoster(selected).Contains(agent.Id), StaysOpenOnClick = true };
             var id = agent.Id;
-            item.Click += (_, _) => SetProjectAgents(selected.Id, item.IsChecked ? (Current(selected.Id).Agents ?? []).Append(id).Distinct().ToArray() : (Current(selected.Id).Agents ?? []).Where(x => x != id).ToArray());
+            item.Click += (_, _) => SetProjectAgents(selected.Id, item.IsChecked ? ProjectRoster(Current(selected.Id)).Append(id).Distinct().ToArray() : ProjectRoster(Current(selected.Id)).Where(x => x != id).ToArray());
             agentsItem.Items.Add(item);
         }
         if (agentProfiles.Count == 0) agentsItem.Items.Add(new MenuItem { Header = "Make an agent first (+ above)", IsEnabled = false });
         var suggest = new MenuItem { Header = "Suggest agents for this chat" };
-        suggest.Click += (_, _) => SetProjectAgents(selected.Id, SuggestAgents(Current(selected.Id)));
+        suggest.Click += (_, _) => SetProjectAgents(selected.Id, ProjectRoster(Current(selected.Id)).Concat(SuggestAgents(Current(selected.Id))).Distinct().ToArray());
         var rename = new MenuItem { Header = "Rename…" };
         rename.Click += (_, _) => RenameProject(selected.Id);
         var tags = new MenuItem { Header = "Tags…" };
@@ -367,6 +367,14 @@ public partial class MainWindow
     internal void SetProjectAgents(string id, string[] agents)
     {
         var current = Current(id);
+        if (TeamFor(id) is { } team)
+        {
+            if (agents.Length > 0) SaveProjectTeam(id, team with { Members = agents.Distinct().ToArray() });
+            else ComposerStatus.Text = "Keep at least one worker or stop using the team from Team.";
+            return;
+        }
+        // A deliberate assignment differs from the owner recorded for a direct chat.
+        store.Save("assigned-workers:" + id, agents.Length > 0);
         var next = current with { Agents = agents.Length == 0 ? null : agents };
         projects[projects.IndexOf(current)] = next;
         store.Save("projects", projects);
@@ -392,7 +400,7 @@ public partial class MainWindow
     {
         if (!e.Data.GetDataPresent("agent-id") || e.Data.GetData("agent-id") is not string agentId || ProjectUnder(e) is not { } target) return;
         if (agentProfiles.FirstOrDefault(a => a.Id == agentId) is not { } who) return; // ignore a drop that does not resolve to a real agent
-        var next = (target.Agents ?? []).ToList();
+        var next = ProjectRoster(target).ToList();
         if (next.Contains(agentId)) return;
         next.Add(agentId);
         SetProjectAgents(target.Id, next.ToArray());

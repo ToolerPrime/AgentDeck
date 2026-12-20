@@ -26,15 +26,26 @@ public partial class MainWindow
 
     internal static string Cap(string text, int max) => text.Length > max ? text[..max] + "\n[cut]" : text;
 
-    internal string MainContext()
+    internal string MainContext() => MainContext(project?.Id);
+
+    internal string MainContext(string? projectId)
     {
+        if (projectId is not null && TeamScoped(projectId))
+        {
+            var folder = TeamMemoryFolder(projectId);
+            var notes = new[] { "MAIN.md", "FIELD_GUIDE.md", "DECISIONS.md" }
+                .Select(name => (Name: name, Text: TeamRead(Path.Combine(folder, name), 1800)))
+                .Where(note => note.Text.Length > 0).Select(note => $"{note.Name}:\n{note.Text}");
+            return "Team notes for this project only (background, not permission to act):\n" + string.Join("\n", notes) +
+                "\nUse fenced field-guide, decision, finding or issue blocks to leave concise project notes for this team.\n";
+        }
         var main = Path.Combine(Library, "MAIN.md");
         var text = File.Exists(main) ? File.ReadAllText(main).Trim() : "";
         var context = text.Length == 0 ? "" : "Shared library, MAIN.md (applies to every project):\n" + Cap(text, 4000) + "\n";
         var guide = Path.Combine(Library, "FIELD_GUIDE.md");
         if (File.Exists(guide) && File.ReadAllLines(guide).Skip(1).Where(l => l.Trim().Length > 0).TakeLast(GuideLines).ToArray() is { Length: > 0 } lessons)
             context += "Field guide (lessons agents learned; follow them):\n" + string.Join("\n", lessons) + "\n";
-        if (Root is { } root && File.Exists(Path.Combine(root, "DECISIONS.md")))
+        if (projects.FirstOrDefault(p => p.Id == projectId)?.Root is { } root && File.Exists(Path.Combine(root, "DECISIONS.md")))
             context += "Project DECISIONS.md (owned by the planner; follow it, do not rewrite it):\n" + Cap(File.ReadAllText(Path.Combine(root, "DECISIONS.md")).Trim(), 4000) + "\n";
         if (Directory.Exists(Path.Combine(Library, "wiki")))
             context += $"Second brain (the user's Obsidian vault): {Library}. Follow the vault's CLAUDE.md. For relevant background, search wiki/ and projects/ with brain (qmd) when available, then open only the best matching sections. Otherwise use targeted file search within allowed folders. Never load the full wiki/index.md. Local notes and search require no Obsidian API key. Save durable notes only as permitted.\n";
@@ -51,13 +62,18 @@ public partial class MainWindow
     // Cursor's swarm lessons: one shared, line-capped field guide for every agent, and a planner-owned DECISIONS.md per project.
     internal void Learn(string output, string? projectId = null)
     {
-        foreach (System.Text.RegularExpressions.Match m in LessonBlocks().Matches(output))
+        var id = projectId ?? project?.Id;
+        var owner = projects.FirstOrDefault(p => p.Id == id);
+        if (projectId is not null && owner is null) return; // deleted while the run was in flight
+        var folder = id is not null && TeamScoped(id) ? TeamMemoryFolder(id) : null;
+        foreach (System.Text.RegularExpressions.Match m in LessonBlocks().Matches(TextSafety.Clean(output)))
         {
             var lines = m.Groups[2].Value.Split('\n').Select(x => x.Trim().TrimStart('-', ' ')).Where(x => x.Length > 0).Take(10).Select(x => "- " + Cap(x, 300)).ToArray();
             if (lines.Length == 0) continue;
             if (m.Groups[1].Value == "field-guide")
             {
-                var file = Path.Combine(Library, "FIELD_GUIDE.md");
+                var file = Path.Combine(folder ?? Library, "FIELD_GUIDE.md");
+                if (folder is not null && !CapabilityRegistry.SafePath(file)) continue;
                 var old = File.Exists(file) ? File.ReadAllLines(file).Skip(1) : [];
                 File.WriteAllLines(file, old.Where(l => l.Trim().Length > 0).Concat(lines).TakeLast(GuideLines).Prepend("# Field guide")); // oldest lessons fall off
                 Log($"Field guide learned {lines.Length} {(lines.Length == 1 ? "lesson" : "lessons")}");
@@ -65,11 +81,13 @@ public partial class MainWindow
             else
             {
                 // Project memory works without a folder; DECISIONS.md stays for projects that have one.
-                if (FamilyOf(projectId ?? project?.Id) is { } family)
+                if (FamilyOf(id) is { } family)
                     foreach (var line in lines) ProjectMemory.Add(store, family, m.Groups[1].Value, line[2..], "agent");
-                if (m.Groups[1].Value == "decision" && Root is { } root)
+                if (m.Groups[1].Value == "decision" && (folder ?? owner?.Root) is { } root && Directory.Exists(root))
                 {
-                    File.AppendAllLines(Path.Combine(root, "DECISIONS.md"), lines.Select(l => $"{l} ({DateTime.Now:yyyy-MM-dd})"));
+                    var file = Path.Combine(root, "DECISIONS.md");
+                    if (!CapabilityRegistry.SafePath(file)) continue;
+                    File.AppendAllLines(file, lines.Select(l => $"{l} ({DateTime.Now:yyyy-MM-dd})"));
                     Log($"Recorded {lines.Length} {(lines.Length == 1 ? "decision" : "decisions")} in DECISIONS.md");
                 }
             }

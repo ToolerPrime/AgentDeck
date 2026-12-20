@@ -120,10 +120,11 @@ public partial class MainWindow
         Section(body, "Zephyr Bid Command Center", status, actions);
     }
 
-    private void BuilderPanel(Panel body, Capability[] available, Action<AgentDesign, bool> apply)
+    private void BuilderPanel(Panel body, Capability[] available, Action<AgentDesign, bool> apply, string? projectBrief = null)
     {
         var brief = new TextBox { MinHeight = 86, MaxHeight = 160, MaxLength = 3000, AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 6, 0, 10) };
+        brief.Text = projectBrief ?? "";
         AutomationProperties.SetName(brief, "Describe the agent you need");
         var provider = new ComboBox { Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 0, 0, 8) };
         AutomationProperties.SetName(provider, "Builder model");
@@ -155,7 +156,7 @@ public partial class MainWindow
             zephyr = isZephyr;
             review.Children.Clear();
             var use = Quiet("Use this design");
-            use.Click += (_, _) => { apply(design, isZephyr); status.Text = "Applied below. Review the fields, then choose Create and chat."; };
+            use.Click += (_, _) => { apply(design, isZephyr); status.Text = "Applied below. Review the fields and connections before saving."; };
             var details = new Expander { Header = "Soul, memory and workflow", Content = Muted(design.Soul + "\n\n" + design.Memory + "\n\n" + design.Workflow) };
             review.Children.Add(new TextBlock { Text = design.Name, FontWeight = FontWeights.SemiBold, FontSize = 16, Margin = new Thickness(0, 10, 0, 4) });
             review.Children.Add(Muted(design.Role + "\n\nSkills: custom workflow + baseline" + (design.Skills.Length == 0 ? "" : ", " + string.Join(", ", design.Skills)) +

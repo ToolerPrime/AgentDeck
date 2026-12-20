@@ -15,7 +15,8 @@ public partial class MainWindow
     {
         var folder = Path.Combine(data, "swarm");
         Directory.CreateDirectory(folder);
-        return Path.Combine(folder, projectId + ".jsonl");
+        var thread = TeamScoped(projectId) ? FamilyOf(projectId) ?? projectId : projectId;
+        return Path.Combine(folder, thread + ".jsonl");
     }
 
     internal void SwarmPost(string projectId, string from, string type, string text) =>
@@ -36,5 +37,11 @@ public partial class MainWindow
             (lines.Count == 0 ? "(The thread is empty.)" : string.Join("\n", lines));
     }
 
-    internal AgentProfile[] SwarmMembers() => agentProfiles.Take(Math.Max(2, Smart.Agents(settings, SwarmSize))).ToArray(); // effort Low still swarms with two
+    internal AgentProfile[] SwarmMembers()
+    {
+        var assigned = project is null ? [] : ProjectRoster(project);
+        if (assigned.Length > 0 || TeamScoped(project?.Id))
+            return assigned.Distinct().Select(id => agentProfiles.FirstOrDefault(a => a.Id == id && !a.Archived)).OfType<AgentProfile>().ToArray();
+        return agentProfiles.Where(a => !a.Archived).Take(Math.Max(2, Smart.Agents(settings, SwarmSize))).ToArray();
+    }
 }

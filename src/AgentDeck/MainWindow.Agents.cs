@@ -185,7 +185,7 @@ public partial class MainWindow
 
     private void NewAgent(object sender, RoutedEventArgs e) => EditAgent(null);
 
-    internal void EditAgent(AgentProfile? existing)
+    internal void EditAgent(AgentProfile? existing, string? projectBrief = null, Action<AgentProfile, string>? onProjectSave = null)
     {
         SettingsTitle.Text = existing is null ? "New agent" : $"Edit {existing.Name}";
         var body = SettingsBody;
@@ -315,7 +315,7 @@ public partial class MainWindow
         Section(more, "Library files", Hint("Notes from the shared library this agent always reads. Extra .md files in its own folder are read too. MAIN.md goes to every agent."),
             new ScrollViewer { MaxHeight = 220, Content = files, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, openLibrary);
         var error = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
-        var save = new Button { Content = existing is null ? "Create and chat" : "Save agent", Background = (Brush)FindResource("Mint"),
+        var save = new Button { Content = onProjectSave != null ? "Create and add to team" : existing is null ? "Create and chat" : "Save agent", Background = (Brush)FindResource("Mint"),
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
         bool SaveDraft(bool beginChat)
         {
@@ -338,7 +338,7 @@ public partial class MainWindow
                 AllowRules = Approvals.Rules(allowRules.Text), BlockRules = Approvals.Rules(blockRules.Text) };
             Directory.CreateDirectory(folder);
             File.WriteAllText(System.IO.Path.Combine(folder, "SOUL.md"), soul.Text);
-            File.WriteAllText(System.IO.Path.Combine(folder, "MEMORY.md"), memory.Text);
+            File.WriteAllText(System.IO.Path.Combine(folder, "MEMORY.md"), onProjectSave == null ? memory.Text : "");
             if (picture is not null)
             {
                 foreach (var old in Directory.GetFiles(folder, "avatar.*")) File.Delete(old);
@@ -346,7 +346,8 @@ public partial class MainWindow
             }
             saved = PrepareAgent(saved); SaveAgent(saved);
             CloseSettings(this, new RoutedEventArgs());
-            if (existing is null && beginChat) BeginAgentChat(saved);
+            if (onProjectSave != null) onProjectSave(saved, memory.Text);
+            else if (existing is null && beginChat) BeginAgentChat(saved);
             return true;
         }
         save.Click += (_, _) => SaveDraft(true);
@@ -383,7 +384,7 @@ public partial class MainWindow
                 }
                 name.Focus();
                 bidPanel.BringIntoView();
-            });
+            }, projectBrief);
         }
         SettingsPanel.Visibility = Visibility.Visible;
         Motion.SlideIn(SettingsPanel);
@@ -495,8 +496,9 @@ public partial class MainWindow
     /// <summary>A specific cloud model picked in the composer's model picker.</summary>
     internal static bool PickedModel(string pick) => pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");
 
-    internal string AgentPrelude(AgentProfile agent)
+    internal string AgentPrelude(AgentProfile agent, string? owner = null)
     {
+        if ((owner ?? project?.Id) is { } id && TeamScoped(id)) return TeamPersona(agent, id);
         string Read(string file, int max)
         {
             var path = System.IO.Path.Combine(AgentFolder(agent), file);

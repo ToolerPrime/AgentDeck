@@ -10,6 +10,9 @@ using System.Windows.Controls;
 
 internal static class GeneralWorkspaceChecks
 {
+    // Scripted transport has no GPU. Keep the broker tests independent of live Ollama headroom.
+    private static readonly LocalModel Fixture = new("fixture", ["completion", "tools"], ContextTokens: 8192) { Source = "fixture" };
+
     private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
     private static void Check(bool ok, string text) { if (!ok) throw new InvalidOperationException(text); Console.WriteLine("PASS: " + text); }
     public static async Task RunAsync()
@@ -46,7 +49,7 @@ internal static class GeneralWorkspaceChecks
         using var session = new WorkspaceSession { Needs = needs, Root = "C:/fixture", Invoke = (name, _, _) => { calls.Add(name); return Task.FromResult("ACTUAL_FILE_RESULT"); } };
         WorkspaceSession.Current.Value = session;
         var step = 0;
-        var result = await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Inspect files", [], _ => { }, CancellationToken.None,
+        var result = await LocalWorkspace.RunAsync(Fixture, "Inspect files", [], _ => { }, CancellationToken.None,
             (_, messages, tools, _) =>
             {
                 Check(tools.Any(t => JsonSerializer.Serialize(t).Contains("file_read")), "A general file task receives actual file tools");
@@ -67,7 +70,7 @@ internal static class GeneralWorkspaceChecks
         {
             WorkspaceSession.Current.Value = download;
             var downloadStep = 0;
-            var downloaded = await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Download the mod", [], _ => { }, CancellationToken.None,
+            var downloaded = await LocalWorkspace.RunAsync(Fixture, "Download the mod", [], _ => { }, CancellationToken.None,
                 (_, _, tools, _) =>
                 {
                     Check(tools.Any(t => JsonSerializer.Serialize(t).Contains("nexus_download")), "A download task offers a local model the nexus_download tool");
@@ -83,7 +86,7 @@ internal static class GeneralWorkspaceChecks
             WorkspaceSession.Current.Value = unexecuted;
             try
             {
-                await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Create a routine", [], _ => { }, CancellationToken.None,
+                await LocalWorkspace.RunAsync(Fixture, "Create a routine", [], _ => { }, CancellationToken.None,
                     (_, _, _, _) => Task.FromResult((JsonDocument.Parse("""{"content":"I saved the routine successfully."}""").RootElement.Clone(), (int?)1, (int?)1)));
                 Check(false, "false action claim");
             }
@@ -177,7 +180,7 @@ internal static class GeneralWorkspaceChecks
             using (session)
             {
                 WorkspaceSession.Current.Value = session;
-                await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Work", [], _ => { }, CancellationToken.None, (_, messages, _, _) =>
+                await LocalWorkspace.RunAsync(Fixture, "Work", [], _ => { }, CancellationToken.None, (_, messages, _, _) =>
                 {
                     seen = JsonSerializer.Serialize(messages);
                     var json = next < plan.Length ? "{\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"" + plan[next++] + "\",\"arguments\":{}}}]}" : """{"content":"Finished."}""";

@@ -185,9 +185,11 @@
         </Grid.RowDefinitions>
         <StackPanel Margin="0,0,0,20">
           <DockPanel>
+            <Button x:Name="TeamButton" DockPanel.Dock="Right" Click="OpenProjectTeam" Style="{StaticResource QuietButton}" Padding="10,3" Content="Team" ToolTip="Manage workers, project goals and shared notes" AutomationProperties.Name="Project team"/>
             <Button DockPanel.Dock="Right" Click="InviteFriend" Style="{StaticResource QuietButton}" Padding="10,3" Content="Invite" ToolTip="Invite a friend or open your private rooms" AutomationProperties.Name="Invite a friend or open private rooms"/>
             <TextBlock x:Name="ProjectTitle" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
           </DockPanel>
+          <ContentControl x:Name="TeamSuggestion" HorizontalContentAlignment="Stretch" AutomationProperties.LiveSetting="Polite"/>
           <TextBlock x:Name="ProjectDetail" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
         <Grid Grid.Row="1">

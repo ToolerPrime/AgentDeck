@@ -113,6 +113,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--recovery")) { await RecoveryChecks.RunAsync(); return 0; }
         if (args.Contains("--providers")) { ProviderChecks.Run(); return 0; }
         if (args.Contains("--assets")) { await AssetChecks.RunAsync(); return 0; }
+        if (args.Contains("--project-team")) { ProjectWorkerChecks.Run(); ProjectTeamChecks.Run(); return 0; }
         if (args.Contains("--team")) { TeamRoutingChecks.Run(); return 0; }
         if (args.Contains("--build-info")) { BuildInfoChecks.Run(); return 0; }
         if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
