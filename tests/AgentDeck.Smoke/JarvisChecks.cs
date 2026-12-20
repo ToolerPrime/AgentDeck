@@ -108,7 +108,7 @@ internal static class JarvisChecks
         Require(QuickReplies.Answer("Hey Jarvis, how are you?", noon) is { } fine && fine.Length > 0 && QuickReplies.Answer("what time is it", noon) == "It's 12:05 PM, sir."
             && QuickReplies.Answer("search my gmail for the Patel contract", noon) is null && QuickReplies.Answer("how are you handling the deploy", noon) is null,
             "Small talk is answered instantly; real tasks still go to a model");
-        Require(new[] { "how are you buddy", "Hey, Searchlight! How are ya?", "Hi bro", "hello there", "How’s it going, dude?" }
+        Require(new[] { "how are you buddy", "how are you girl", "Hey, Searchlight! How are ya?", "Hi bro", "hello there", "How’s it going, dude?" }
             .All(s => QuickReplies.Answer(s, noon, agentName: "Searchlight") != null), "Friendly greetings skip model startup");
         Require(new[] { "hi buddy, research Compr", "how are you handling the deploy", "hey, delete this file", "history", "how are you buddy? open my inbox" }
             .All(s => QuickReplies.Answer(s, noon, agentName: "Searchlight") == null), "Greetings never swallow a follow-up task");

@@ -63,7 +63,7 @@ internal static partial class QuickReplies
         var text = Regex.Replace(prompt.Trim().ToLowerInvariant().Replace('’', '\''), @"\s+", " ").TrimEnd('!', '?', '.', ',', ' ');
         if (text.Length == 0) return null;
         // Remove only whole greeting words. "history" and "hi, review this" are tasks.
-        var addressed = "jarvis|agentdeck|buddy|bud|bro|man|mate|dude|friend|there";
+        var addressed = "jarvis|agentdeck|buddy|bud|bro|man|mate|dude|girl|friend|there";
         if (!string.IsNullOrWhiteSpace(agentName))
             addressed += "|" + Regex.Escape(agentName.Trim().ToLowerInvariant());
         var rest = Regex.Replace(text, @"^(?:hey|hi|hello|yo|ok|okay)\b[\s,!]*", "");

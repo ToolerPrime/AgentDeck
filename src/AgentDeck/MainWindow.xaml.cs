@@ -94,11 +94,22 @@ public partial class MainWindow : Window
             try { TeamWorkers.Withdraw(previous.Folder, machine); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log(ShortError(ex)); }
         }
+        var changing = project?.Id != selected.Id;
+        if (changing && project is { Hidden: false } previousChat && !routineRunning && !silentPrompt &&
+            (Prompt.Text.Length > 0 || draft.Count > 0 || selectedSkills.Length > 0))
+            chatDrafts[previousChat.Id] = (Prompt.Text, [.. draft], [.. selectedSkills]);
+        if (changing) routeTrace = null;
         project = selected;
         if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
-        // A project with assigned agents is an orchestration chat: default to smart routing so the orchestrator plans and
-        // delegates to the whole team, rather than addressing one agent.
-        if (selected.Agents is { Length: > 0 } && ActiveAgent?.Id is { } active && !selected.Agents.Contains(active))
+        // A direct conversation restores its owner. Team projects keep their orchestrator.
+        if (selected is { Archived: false, Hidden: false, Agents: [var owner] } && string.IsNullOrEmpty(selected.Team) &&
+            agentProfiles.FirstOrDefault(a => !a.Archived && a.Id == owner) is { } contact &&
+            (selected.Root == null || store.Load("agent-chat:" + owner, "") == selected.Id || ActiveAgent is { Id: not "model" }))
+        {
+            store.Save("agent-chat:" + owner, selected.Id);
+            AgentPick.SelectedItem = contact.Name;
+        }
+        else if (selected.Agents is { Length: > 0 } && ActiveAgent?.Id is { } active && !selected.Agents.Contains(active))
             AgentPick.SelectedItem = SmartRouting;
         ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
@@ -112,10 +123,19 @@ public partial class MainWindow : Window
         RenderAll();
         SetBusy(activeRun is not null);
         if (activeRun is null) { routeLine = ""; ComposerStatus.Text = ""; } // the last chat's route line is not this chat's
-        selectedSkills = [];
+        if (changing)
+        {
+            selectedSkills = [];
+            draft.Clear();
+            Prompt.Clear();
+            if (chatDrafts.Remove(selected.Id, out var saved))
+            {
+                Prompt.Text = saved.Text;
+                draft.AddRange(saved.Files);
+                selectedSkills = saved.Skills;
+            }
+        }
         RefreshSkillsLabel();
-        draft.Clear();
-        Prompt.Clear();
         RefreshDraft();
         RefreshTool();
         _ = RefreshEnvironmentAsync();

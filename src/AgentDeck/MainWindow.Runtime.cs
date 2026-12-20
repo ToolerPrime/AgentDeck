@@ -314,6 +314,30 @@ public partial class MainWindow
         }
     }
 
+    internal string FitAgentSkills(AgentProfile agent, string prelude, string prompt, int contextLength, HashSet<string> everywhere)
+    {
+        if (contextLength + prelude.Length > CapabilityRegistry.ChatChars && agent.Skills is { Length: > 0 } assigned)
+        {
+            // Keep the saved profile intact. On overflow keep baseline instructions, pinned
+            // skills and relevant matches, without cutting a skill in the middle.
+            var available = AgentSkills(agent).Where(s => assigned.Contains(s.Path, StringComparer.OrdinalIgnoreCase)).ToArray();
+            var required = available.Where(s => s.Name.StartsWith("agentdeck-", StringComparison.OrdinalIgnoreCase)
+                || everywhere.Contains(s.Path) || selectedSkills.Any(p => p.Path.Equals(s.Path, StringComparison.OrdinalIgnoreCase))
+                || prompt.Contains(s.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var paths = required.Select(s => s.Path).ToList();
+            prelude = AgentPrelude(agent with { Skills = paths.ToArray() });
+            foreach (var match in AutoSkills.Pick(prompt, available, required, 3))
+            {
+                var candidate = AgentPrelude(agent with { Skills = [.. paths, match.Path] });
+                if (candidate.Length + contextLength > CapabilityRegistry.ChatChars) continue;
+                prelude = candidate;
+                paths.Add(match.Path);
+            }
+            routeTrace?.Ok($"Profile exceeds the message limit. Included {paths.Count} of {assigned.Length} assigned skills for this request.");
+        }
+        return prelude;
+    }
+
     private async Task SubmitPromptAsync()
     {
         // Locals on purpose: the run keeps its own chat and message list even after you switch to another chat.
@@ -468,6 +492,7 @@ public partial class MainWindow
                 context += "\n\n" + (speaker == "Ultron" ? UltronBrief : JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null));
             }
             if (GoingDark.BrowserTor(settings)) context += "\n\n" + GoingDark.OnionBrief;
+            if (agent != null) prelude = FitAgentSkills(agent, prelude, prompt, context.Length, everywhere);
             if (settings.AutoSkills && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
             {
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.

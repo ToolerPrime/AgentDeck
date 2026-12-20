@@ -175,6 +175,46 @@ public partial class MainWindow
         return menu;
     }
 
+    // Only explicit clicks open a conversation. Refreshes, routines and model changes also
+    // set AgentPick and must never move the user into a different chat.
+    private readonly Dictionary<string, (string Text, Attachment[] Files, Capability[] Skills)> chatDrafts = new();
+
+    private bool OpenAgentConversation(AgentProfile contact)
+    {
+        if (preparing || ChatListLocked || routineRunning || answerPrompt != null)
+        {
+            ComposerStatus.Text = "Wait for the current step to finish before switching chats.";
+            return false;
+        }
+        bool Owns(Project p) => !p.Archived && !p.Hidden && string.IsNullOrEmpty(p.Team)
+            && p.Agents is [var id] && id == contact.Id;
+        var last = store.Load("agent-chat:" + contact.Id, "");
+        var target = projects.FirstOrDefault(p => p.Id == last && Owns(p))
+            ?? projects.FirstOrDefault(p => p.Id == project?.Id && Owns(p))
+            ?? projects.FirstOrDefault(Owns);
+        if (target == null)
+        {
+            target = new Project(Guid.NewGuid().ToString("N"), $"Chat {DateTime.Now:MMM d, h:mm tt}", null, "General", Agents: [contact.Id]);
+            if (GitLinks.FirstOrDefault(r => r.Id == contact.Repository) is { } repo)
+                target = target with { Repository = repo.Id, Root = repo.Folder };
+            projects.Insert(0, target);
+            store.Save("projects", projects);
+        }
+        if (project is { Archived: false, Hidden: false, Agents: [var previous] } current && string.IsNullOrEmpty(current.Team))
+            store.Save("agent-chat:" + previous, current.Id);
+        SidebarState.UnreadAgents.Remove(contact.Id);
+        if (project?.Id != target.Id)
+        {
+            SidebarSearch.Clear();
+            if (target.Parent is { } parent) SidebarState.Collapsed.Remove(parent);
+            RefreshSidebar();
+            ProjectsList.SelectedItem = Current(target.Id);
+            if (project?.Id != target.Id) return false;
+        }
+        store.Save("agent-chat:" + contact.Id, target.Id);
+        return true;
+    }
+
     // A chat without a folder, for one-off tasks; it asks for the goal first.
     internal void NewChat()
     {

@@ -141,8 +141,9 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(row, $"Agent {agent.Name}, {Stack(agent)}");
         row.Click += (_, _) =>
         {
-            SidebarState.UnreadAgents.Remove(agent.Id);
-            AgentPick.SelectedItem = ActiveAgent?.Id == agent.Id ? SmartRouting : agent.Name;
+            if (ActiveAgent?.Id == agent.Id && project?.Agents is [var owner] && owner == agent.Id)
+                SelectChoice(SmartRouting);
+            else SelectChoice(agent.Name);
         };
         var menu = new ContextMenu();
         void Add(string header, Action act) { var item = new MenuItem { Header = header }; item.Click += (_, _) => act(); menu.Items.Add(item); }

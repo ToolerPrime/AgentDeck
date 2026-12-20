@@ -116,6 +116,8 @@ public partial class MainWindow
 
     internal void SelectChoice(string choice)
     {
+        if (agentProfiles.FirstOrDefault(a => !a.Archived && a.Name == choice) is { } contact &&
+            !OpenAgentConversation(contact)) return;
         if (AgentPick.ItemsSource is string[] items && !items.Contains(choice)) AgentPick.ItemsSource = items.Append(choice).ToArray();
         AgentPick.SelectedItem = choice;
         if (choice != SmartRouting && agentProfiles.All(a => a.Name != choice)) store.Save("llm-model:" + ProviderOfChoice(choice), choice);
