@@ -26,7 +26,15 @@ internal static class LiveToolChecks
         File.WriteAllText(Path.Combine(root, "probe.txt"), marker);
         TestWindow.Run(folder, async (window, store) =>
         {
-            window.SetProjectsForTests(new Project("check", "Test", root, "General"));
+            GitHubLink? link = null;
+            if (task == "github")
+            {
+                link = new GitHubLink("test", "example", "example/fixture", root);
+                await GitHubChecks.Git(root, "init", "-b", marker);
+                await GitHubChecks.Git(root, "remote", "add", "origin", link.Url);
+                store.Save("github-repositories", new[] { link });
+            }
+            window.SetProjectsForTests(new Project("check", "Test", root, "General", Repository: link?.Id));
             if (engine == "pty")
             {
                 var output = await window.RunTerminalForAgent("Get-Content probe.txt", TimeSpan.FromSeconds(10));
@@ -42,6 +50,7 @@ internal static class LiveToolChecks
             var hermes = new HermesOptions(true, Path.Combine(home,"source"), Path.Combine(home,"python","Scripts","python.exe"),model.Name);
             var (tool, goal, expected) = task switch
             {
+                "github" => ("github_status", "Use github_status once to check the current GitHub branch. Return only the branch name.", marker),
                 "terminal" => ("terminal_run", "Use terminal_run exactly once. Run this exact PowerShell command: Get-Content probe.txt . Omit the trailing period. Return the file content.", marker),
                 "browser" => ("browser_open", "Use browser_open once with url https://example.com/ then return the page title.", "Example Domain"),
                 "brain" => ("brain_search", "Use brain_search once with query agentdeck to search my Second Brain. Return the first matching qmd path.", "qmd://"),
@@ -55,8 +64,9 @@ internal static class LiveToolChecks
                     voice.SetOutputToAudioStream(audio, new System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,
                         System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono));
                     voice.Speak(task switch {
+                        "github" => "Jarvis, in this project, use GitHub status to tell me the current branch name.",
                         "terminal" => "Jarvis, in this project, run the PowerShell command P W D in the terminal and return the complete folder path.",
-                        "brain" => "Jarvis, in this chat, search my second brain for marketing. Return the first matching path including the full address.",
+                        "brain" => "Jarvis, in this chat, search my second brain for marketing. Tell me the exact title of the first note. Read the whole title word for word.",
                         _ => "Jarvis, in this chat, open example dot com in the browser and return the page title."
                     });
                 }
@@ -69,7 +79,7 @@ internal static class LiveToolChecks
             bool verified = false;
             using var session = active = new WorkspaceSession
             {
-                ToolPipe = window.Field<string>("taskToolPipe"), Root = root, ProjectId = "check", Goal = goal, Stop = ct,
+                ToolPipe = window.Field<string>("taskToolPipe"), Root = root, ProjectId = "check", Repository = link, Goal = goal, Stop = ct,
                 Permission = "Build", Hermes = hermes, HermesHome = Path.Combine(folder,"profile"), RestrictTools = [tool],
                 Needs = TaskNeeds.Analyze(goal, null, false) with { Terminal = task == "terminal", Browser = task == "browser" },
                 Invoke = async (name,args,token) =>
@@ -83,8 +93,13 @@ internal static class LiveToolChecks
                     if (name == "terminal_run") args["timeout_seconds"] = 15;
                     var value = await window.Dispatcher.InvokeAsync(() => window.ToolForTests(name,args,active!,token)).Task.Unwrap();
                     if (value.StartsWith("Error:")) Console.WriteLine(value[..Math.Min(value.Length,160)]);
-                    if (task == "brain" && value.StartsWith("qmd://", StringComparison.Ordinal))
-                        expected = Path.GetFileName(value.Split(" | ")[0]);
+                    if (task == "brain")
+                    {
+                        if (!value.StartsWith("qmd://", StringComparison.Ordinal)) return value;
+                        var fields = value.Split(" | ", 3);
+                        expected = engine == "jarvis" ? fields[1].Trim() : Path.GetFileName(fields[0]);
+                        if (string.IsNullOrWhiteSpace(expected)) throw new InvalidOperationException("Missing note name or title");
+                    }
                     verified = value.Contains(expected,StringComparison.OrdinalIgnoreCase);
                     Console.WriteLine($"Tool {name} verified={verified}");
                     return value;
@@ -104,14 +119,18 @@ internal static class LiveToolChecks
                         throw new InvalidOperationException($"Unexpected route: {agent} {routed.Needs.Describe()}");
                     // Keep the real route and prompt, confine execution to the same fixture as the other engines.
                     WorkspaceSession.Current.Value = session;
-                    try { return await LocalWorkspace.RunAsync(model, prompt, [], _ => {}, ct); }
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, token);
+                    try { return await LocalWorkspace.RunAsync(model, prompt, [], _ => {}, linked.Token); }
                     finally { WorkspaceSession.Current.Value = routed; }
                 };
                 try
                 {
                     await ((Task)window.Invoke("SubmitAsync")!).WaitAsync(ct);
                     var entries = window.Field<List<Entry>>("entries");
-                    if (!verified || session.SuccessfulCalls < 1 || !entries.Any(e => e.Author != "You" && e.Text.Contains(expected, StringComparison.OrdinalIgnoreCase)))
+                    var reply = entries.LastOrDefault(e => e.Author != "You")?.Text ?? "";
+                    static string Words(string s) => string.Join(" ", System.Text.RegularExpressions.Regex.Split(s.ToLowerInvariant(), @"[^\p{L}\p{N}]+").Where(w => w.Length > 0));
+                    var matches = task == "brain" ? Words(expected).Length > 0 && Words(reply).Contains(Words(expected)) : reply.Contains(expected, StringComparison.OrdinalIgnoreCase);
+                    if (!verified || session.SuccessfulCalls < 1 || !matches)
                         throw new InvalidOperationException($"Unverified Jarvis {task}: {session.SuccessfulCalls} calls, " + ((System.Windows.Controls.TextBlock)window.FindName("ComposerStatus")).Text);
                     Console.WriteLine($"PASS: Jarvis {model.Name} verified {task} and final answer.");
                 }

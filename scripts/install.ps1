@@ -37,7 +37,7 @@ if ($commit -eq 'unknown' -and -not $AllowDirty) { throw 'Could not read the git
 Write-Output "Source commit: $commit"
 
 # (c) A running AgentDeck is never killed by surprise. Checked before the slow publish so the answer comes fast.
-$running = @(Get-Process AgentDeck -ErrorAction SilentlyContinue)
+$running = @(Get-Process AgentDeck -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $target 'AgentDeck.exe') })
 if ($running.Count -gt 0 -and -not $CloseRunning) {
   throw 'AgentDeck is running. Close it (File > Exit, or the window close button) and run this again, or run this with -CloseRunning to ask it to close gracefully first. Nothing was changed.'
 }
@@ -48,7 +48,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed; the installed AgentDeck was not 
 if (-not $SkipEngines) { try { & (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1') } catch { Write-Warning "Local GGUF runtime not installed: $_" } }
 # -CloseRunning: ask the window to close and give it time to save, and only then stop what is left.
 # /T takes Jarvis's voice server down with it; left running, it locks the voice file and the copy below fails.
-foreach ($process in @(Get-Process AgentDeck -ErrorAction SilentlyContinue)) {
+# Only close the installed instance when requested. Other checkouts can be serving isolated MCP tasks.
+$running = @(Get-Process AgentDeck -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $target 'AgentDeck.exe') })
+if ($running.Count -gt 0 -and -not $CloseRunning) { throw 'AgentDeck opened while publishing. Close it and retry.' }
+foreach ($process in $running) {
   Write-Output "Asking AgentDeck (pid $($process.Id)) to close..."
   [void]$process.CloseMainWindow()
   if (-not $process.WaitForExit(30000)) {
@@ -73,6 +76,7 @@ function Copy-Backup([string]$From, [string]$To, [bool]$Filter) {
   New-Item -ItemType Directory -Force $To | Out-Null
   $prefix = (Resolve-Path -LiteralPath $From).Path.TrimEnd('\') + '\'
   $count = 0
+  $lastParent = $null
   # Skipped folders are listed once, not walked: walking backups/ and worktrees/ wrote a 23 MB SKIPPED.txt on every install.
   $files = foreach ($item in Get-ChildItem -LiteralPath $From -Force -ErrorAction SilentlyContinue) {
     if ($item.PSIsContainer -and $Filter -and $skipDirs -contains $item.Name.ToLowerInvariant()) { $skipped.Add($item.Name + '\ (folder)'); continue }
@@ -81,12 +85,18 @@ function Copy-Backup([string]$From, [string]$To, [bool]$Filter) {
   foreach ($file in $files) {
     $relative = $file.FullName.Substring($prefix.Length)
     if ($Filter) {
+      # SQLite rebuilds the shared-memory index. It vanishes when the last reader closes.
+      if ($relative -eq 'agentdeck.db-shm') { $skipped.Add($relative); continue }
       $top = $relative.Split('\')[0]
       if (($relative.Contains('\') -and $skipDirs -contains $top.ToLowerInvariant()) -or $skipExt -contains $file.Extension.ToLowerInvariant() -or $file.Length -gt $skipOver) { $skipped.Add($relative); continue }
     }
     $destination = Join-Path $To $relative
     # Avoid PowerShell provider lookups for every file in large Hermes profiles.
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
+    $parent = [IO.Path]::GetDirectoryName($destination)
+    if ($parent -ne $lastParent) {
+      [void][IO.Directory]::CreateDirectory($parent)
+      $lastParent = $parent
+    }
     [IO.File]::Copy($file.FullName, $destination, $true)
     $count++
   }
