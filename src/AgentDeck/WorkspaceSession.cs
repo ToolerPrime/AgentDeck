@@ -18,6 +18,7 @@ internal sealed class WorkspaceSession : IDisposable
     public HermesOptions? Hermes { get; init; }
     // Tool callbacks arrive on a different thread while the Hermes process owns Ollama.
     internal volatile bool HermesHoldsInference;
+    internal ResearchDrafts? Drafts { get; set; }
     public string? HermesHome { get; init; }
     public UltronOptions? Ultron { get; init; }
     public string? UltronHome { get; init; }
@@ -165,6 +166,7 @@ internal sealed class WorkspaceSession : IDisposable
         {
             var result = await Invoke(name, arguments, linked.Token);
             ok = !result.StartsWith("Error:", StringComparison.Ordinal);
+            if (ok) Drafts?.Record(name, result);
             if (ok) lock (steps) steps.Add(Step(name, result));
             if (ok) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
             return result;

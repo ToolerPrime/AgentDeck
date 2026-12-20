@@ -16,6 +16,26 @@ internal static class AdaptiveRoutingChecks
         Check(combined.Brain && combined.Browser && combined.ImageGeneration, "A mixed research request keeps Second Brain, browsing and image tools");
         var article = TaskNeeds.Analyze("Research my competitors in your Second Brain. Write two blog posts and generate images using local ComfyUI.", null, false);
         Check(article.Brain && article.Browser && article.ImageGeneration, "Naming ComfyUI preserves research and vault search for illustrated articles");
+        using (var job = new WorkspaceSession { Needs = article, Goal = "Compare competitors. Cite sources for two blog posts with image paths.", Invoke = (_, _, _) => throw new InvalidOperationException() })
+        {
+            var evidence = ResearchDrafts.For(job)!;
+            const string answer = "https://client.test/ https://a.test/ https://b.test/ first.png second.png";
+            bool Rejects(string text)
+            {
+                try { evidence.Verify(text); return false; }
+                catch (UnexecutedToolTaskException) { return true; }
+            }
+            foreach (var domain in new[] { "client", "a", "b" })
+                evidence.Record("browser_read", $"Page\nhttps://{domain}.test/\n\n" + new string('a', 160));
+            foreach (var path in new[] { "first.png", "second.png" })
+                evidence.Record("image_generate", System.Text.Json.JsonSerializer.Serialize(new { path }));
+            evidence.Record("brain_search", "No matching notes.");
+            Check(Rejects(answer), "Empty vault hits cannot verify a competitor list");
+            evidence.Record("brain_search", "Competitor map");
+            Check(Rejects(answer.Replace("b.test", "unknown.test")), "Unvisited citations cannot satisfy a research request");
+            Check(Rejects(answer.Replace("first.png", "second.png")), "Repeated image paths do not count twice");
+            Check(!Rejects(answer), "Distinct read sources and generated images match the response");
+        }
         var draft = TaskNeeds.Analyze("Write an SEO blog post about home design", null, false);
         Check(draft.Tier == Tier.Standard && !draft.Browser && !draft.Seo, "SEO copy alone skips live search and premium effort");
         var study = TaskNeeds.Analyze("Do in depth analysis and research, then write an SEO blog", null, false);

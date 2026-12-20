@@ -87,9 +87,11 @@ internal static class HermesClient
         using var lease = await LocalLease.AcquireAsync(Path.Combine(home, "agentdeck-runtime.lock"), ct);
         var localOllama = new Uri(options.BaseUrl).IsLoopback && new Uri(options.BaseUrl).Port == 11434;
         using var inference = localOllama ? await OllamaClient.AcquireInferenceSlotAsync(ct) : null;
+        session.Drafts = ResearchDrafts.For(session);
+        if (session.Drafts != null) prompt += ResearchDrafts.Guide(prompt, session.Goal);
         session.HermesHoldsInference = localOllama;
         try { return await RunBridgeAsync(session, options, home, localOllama, prompt, delta, ct); }
-        finally { session.HermesHoldsInference = false; }
+        finally { session.HermesHoldsInference = false; session.Drafts = null; }
     }
 
     private static async Task<AgentResult> RunBridgeAsync(WorkspaceSession session, HermesOptions options, string home,
@@ -136,6 +138,7 @@ internal static class HermesClient
             throw new InvalidOperationException("Hermes: " + Redact(details, options));
         }
         if (session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !final.TrimEnd().EndsWith('?')) throw new UnexecutedToolTaskException("Hermes returned an action claim without executing an AgentDeck tool. No success was recorded.");
+        session.Drafts?.Verify(final);
         if (localOllama) await OllamaClient.VerifyHermesContextAsync(runtimeModel, ct);
         return new AgentResult(Redact(final, options), input, output);
     }
