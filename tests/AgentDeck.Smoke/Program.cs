@@ -90,6 +90,7 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--jarvis-live") is var j and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.Live(args[j + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--ultron")) { RunUltron(); return 0; }
         if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
+        if (args.Contains("--tray")) { TrayChecks.Run(); return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
         if (args.Contains("--browser-live")) { ReleaseBrowserChecks.Run(); return 0; }

@@ -109,8 +109,11 @@ public partial class MainWindow
         if (live.Count > 0)
         {
             e.Cancel = true;
+            // This quit was interrupted. A later close must honor the current preference.
+            quitting = false;
+            unloadedOnExit = false;
             foreach (var chat in live.Values) chat.Stop.Cancel();
-            ExecutionStatus.Text = "Cancelling. Close again after the run stops.";
+            ExecutionStatus.Text = "Cancelling. To exit, choose Quit again after the run stops.";
             return;
         }
         CaptureAllChats();
