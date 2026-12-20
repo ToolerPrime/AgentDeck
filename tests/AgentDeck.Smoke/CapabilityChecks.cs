@@ -146,7 +146,15 @@ internal static class CapabilityChecks
         catch (InvalidOperationException) { Check(true, "Capability switching respects explicit provider restrictions and paused providers"); }
         var email = TaskNeeds.Analyze("Search Gmail for the weekly inventory email", null, false);
         var cloud = new Settings(CodexPaused: false, ClaudePaused: true);
-        Check(CapabilityRouter.Select(cloud, roster with { Codex = true }, email, available with { Connectors = true }, [], DateTimeOffset.Now).Agent == Agent.Codex, "Connected-app work selects an adapter with connector tools instead of an unconnected local worker");
+        try
+        {
+            Connectors.Apply([]);
+            try { CapabilityRouter.CheckAccess(email, available with { Connectors = true }); Check(false, "Missing Gmail"); }
+            catch (AppNotConnectedException ex) { Check(ex.App == "Gmail", "A generic connector cannot stand in for Gmail"); }
+            Connectors.Apply([new("gmail-fixture", true, null, "https://example.invalid/mcp", SignedIn: true, Name: "Gmail", OAuthProviders: ["Codex"])]);
+            Check(CapabilityRouter.Select(cloud, roster with { Codex = true }, email, available with { Connectors = true }, [], DateTimeOffset.Now).Agent == Agent.Codex, "Connected-app work selects an adapter with connector tools instead of an unconnected local worker");
+        }
+        finally { Connectors.Apply([]); }
         var shims = Path.Combine(Path.GetTempPath(), "AgentDeck-cli-shims", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(shims);
         var path = Environment.GetEnvironmentVariable("PATH");
