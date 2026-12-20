@@ -277,6 +277,8 @@ public partial class MainWindow
     private Task<ConnStatus> ConnectorCheck(ConnectorDef def)
     {
         static Task<ConnStatus> Now(ConnState state, string text) => Task.FromResult(new ConnStatus(state, text));
+        if (def.Id == "obsidian" && !connectors.Any(c => c.Id == def.Id && c.On && c.Secret is not null))
+            return Now(ConnState.NotConnected, "Optional plugin off");
         if (connectorProblems.TryGetValue(def.Id, out var problem)) return Now(ConnState.Failed, problem);
         if (def.Keyless) return !settings.BrainSearch ? Now(ConnState.NotConnected, "Off") : Connectors.BrainUp ? Now(ConnState.Connected, "Running")
             : Connectors.BrainChecked ? Now(ConnState.Failed, "Search is not running") : Now(ConnState.Checking, StatusPill.Checking);

@@ -757,6 +757,15 @@ internal static class WorkspaceUiChecks
         Require(window.AgentRoute(solo, false, ref delegated) is (Agent.Ollama, { Name: "qwen3.5:9b" }) && !delegated, "A single local model agent runs on its own");
         Require(window.AgentPrelude(felix).Contains("You are Felix") && window.AgentPrelude(felix).Contains("Ship small changes"), "The agent's soul and memory open every chat");
         var lib = window.Library;
+        Directory.CreateDirectory(Path.Combine(lib, "wiki"));
+        Require(window.MainContext().Contains("Never load the full wiki/index.md") && window.MainContext().Contains("no Obsidian API key"),
+            "Local vault instructions search first without requiring a plugin");
+        using (var localSession = new WorkspaceSession { Needs = TaskNeeds.Analyze("search my vault", null, false), Invoke = (_, _, _) => throw new InvalidOperationException() })
+        {
+            var method = typeof(MainWindow).GetMethod("KeyRequestToolAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var skipped = (Task<string>)method.Invoke(window, [new System.Text.Json.Nodes.JsonObject { ["name"] = "OBSIDIAN_API_KEY" }, localSession, CancellationToken.None])!;
+            Require(skipped.IsCompletedSuccessfully && skipped.Result.Contains("require no key"), "A model requesting an Obsidian key gets local guidance without a prompt");
+        }
         File.WriteAllText(Path.Combine(lib, "MAIN.md"), "Always use wrangler for Cloudflare.");
         Directory.CreateDirectory(Path.Combine(lib, "clozr"));
         File.WriteAllText(Path.Combine(lib, "clozr", "deploy.md"), "Clozr deploys from main.");

@@ -177,7 +177,7 @@ public partial class MainWindow
             if (text.Length == 0 || TextSafety.Clean(text) != text) { status.Text = "Enter a goal or revision without credentials."; return; }
             var mode = provider.SelectedItem as string ?? "";
             var skills = AutoSkills.Pick(text, available, [], 35, threshold: 1).Select(s => s.Name).Distinct().ToArray();
-            var connections = Connectors.All.Select(c => c.Id).ToArray();
+            var connections = Connectors.All.Where(c => c.Id != "obsidian" || Connectors.Active.Any(a => a.Id == c.Id)).Select(c => c.Id).ToArray();
             var prompt = AgentDesign.Brief(text, skills, connections, draftDesign);
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
             pending = timeout;

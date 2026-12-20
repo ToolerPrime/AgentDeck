@@ -272,6 +272,7 @@ public partial class MainWindow
 
         void Save()
         {
+            var previousLibrary = settings.LibraryPath;
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
                 LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
                 GoingDarkTor = darkTor.IsChecked == true, TorMode = (string)torMode.SelectedItem, TorDir = torDir.Text.Trim(),
@@ -304,7 +305,7 @@ public partial class MainWindow
             ApplyJarvis();
             ApplyGoingDark();
             FollowBrainSwitch();
-            if (GoingDark.Effective(settings).BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
+            if (GoingDark.Effective(settings).BrainSearch && (!Connectors.BrainUp || previousLibrary != settings.LibraryPath)) _ = StartBrainSearch(Library);
             BrowserTool.Enabled = settings.BrowserAccess && !settings.GoingDark;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             CliAgent.GrokTools = settings.GrokTools;
@@ -598,7 +599,7 @@ public partial class MainWindow
         Section(lookPage, "Closing the window", new TextBlock { Text = "When I click the X" }, CloseBehaviorPick(), Note("In the tray, routines, running tasks and Jarvis carry on. Right-click the tray icon to quit."));
 
         Section(Page("Second brain", "\uE8F1", () => (library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder") + (brainSearch.IsChecked == true ? ", search on" : "")), "Markdown library folder", library,
-            Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
+            Note("Choose your vault folder to share notes across projects. Local search needs no Obsidian API key. Keep MAIN.md short because every chat receives it."), browse, captureChats, brainSearch);
 
         // Account, sharing and paired devices on one page; each part saves with its own button, so Save above leaves them alone.
         var devicesPage = Page("Devices and sharing", "\uE77B", AccountSummary);

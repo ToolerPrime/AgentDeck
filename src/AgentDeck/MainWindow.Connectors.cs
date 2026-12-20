@@ -183,6 +183,10 @@ public partial class MainWindow
         {
             var old = saved.FirstOrDefault(c => c.Id == def.Id);
             var state = typed.Length > 0 ? new ConnectorState(def.Id, on, Connectors.Protect(typed)) : old is null ? new ConnectorState(def.Id, on, null) : old with { On = on };
+            // Local vault access never needs the optional REST bridge. Keep an unconfigured
+            // bridge off, even when an older preferences file marked it on.
+            if (def.Id == "obsidian" && state.Secret is null && !state.SignedIn)
+                state = state with { On = false };
             if (state.On && state.Secret is null && !state.SignedIn && !def.Keyless)
             {
                 problems[def.Id] = def.SignIn is null ? $"Paste the {def.KeyLabel} to turn {def.Name} on." : $"Press Connect Codex or Connect Claude, or paste a key, to turn {def.Name} on.";
@@ -301,7 +305,14 @@ public partial class MainWindow
             items.Add(new TextBlock { Text = (def.SignIn is null ? "" : "Or paste an API key: ") + (saved?.Secret is null ? def.KeyLabel : def.KeyLabel + " (saved; leave empty to keep it)"), FontSize = 12, TextWrapping = TextWrapping.Wrap });
             items.Add(key);
             items.Add(Link("Get a key", def.Signup));
-            Section(body, def.Name, items.ToArray());
+            if (def.Id == "obsidian")
+            {
+                var details = new StackPanel();
+                foreach (var item in items) details.Children.Add(item);
+                Section(body, def.Name, Muted("Use Settings > Second brain for local notes and search. No API key required."),
+                    new Expander { Header = "Optional Local REST API plugin", Content = details, IsExpanded = saved?.Secret is not null });
+            }
+            else Section(body, def.Name, items.ToArray());
         }
         var remoteOn = store.Load("remote", false);
         var remoteState = Muted(remoteOn ? "Open the address below on any device signed in to your tailnet." : "");

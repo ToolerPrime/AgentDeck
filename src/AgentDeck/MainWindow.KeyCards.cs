@@ -132,6 +132,11 @@ public partial class MainWindow
     {
         var name = args["name"]?.GetValue<string>()?.Trim() ?? "";
         var why = args["reason"]?.GetValue<string>() is { Length: > 0 } reason ? TextSafety.Clean(reason) : "Needed for the task you asked for.";
+        if (name.Contains("OBSIDIAN", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("QMD_API_KEY", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("SECOND_BRAIN_API_KEY", StringComparison.OrdinalIgnoreCase) ||
+            (name.Equals("LOCAL_REST_API_KEY", StringComparison.OrdinalIgnoreCase) && why.Contains("Obsidian", StringComparison.OrdinalIgnoreCase)))
+            return "Local Second Brain notes and qmd search require no key. Use the permitted vault folder or brain search. If unavailable, report the access gap. Do not request credentials. Live Obsidian plugin operations require separate opt-in under Connectors.";
         if (name.Contains("AGENTPHONE", StringComparison.OrdinalIgnoreCase) || name.Contains("AGENTMAIL", StringComparison.OrdinalIgnoreCase))
         {
             var service = name.Contains("AGENTPHONE", StringComparison.OrdinalIgnoreCase) ? "phone" : "email";
