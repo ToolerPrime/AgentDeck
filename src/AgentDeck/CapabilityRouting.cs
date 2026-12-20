@@ -176,7 +176,10 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (tier == Tier.Standard && (connector || browser) && apps.Length <= 1 && !research && !edit && !generate && !video &&
             !terminal && !routines && !download && !desktop && !seo && !files && !document && !images && TaskFit.Lookup(text))
             tier = Tier.Light;
-        return new(browser || target != ToolTarget.Embedded, images || desktop, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
+        var inspectPhotos = connector && !generate && !routines &&
+            Has(@"\b(open|inspect|view|verify|confirm|look at|review|check)\b.{0,65}\b(photos?|images?|pictures?)\b") &&
+            !Has(@"\b(metadata only|filenames? only|count only|do not open|don't open)\b");
+        return new(browser || target != ToolTarget.Embedded, images || desktop || inspectPhotos, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !explains, desktop,
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
             apps.FirstOrDefault(), lead)
@@ -223,9 +226,10 @@ internal static class CapabilityRouter
         };
     }
 
-    public static CapabilityRoute Select(Settings settings, Roster roster, TaskNeeds needs, WorkspaceAccess access, IReadOnlyList<Assignment> history, DateTimeOffset now)
+    public static CapabilityRoute Select(Settings settings, Roster roster, TaskNeeds needs, WorkspaceAccess access, IReadOnlyList<Assignment> history, DateTimeOffset now, bool explicitPick = false)
     {
         CheckAccess(needs, access);
+        if (!explicitPick && settings.Mode != "Manual assignment") roster = UsagePreference.ForAuto(settings, roster);
         return SelectEligible(settings, roster, needs, history, now);
     }
     internal static void CheckAccess(TaskNeeds needs, WorkspaceAccess access)
@@ -371,6 +375,11 @@ internal static class CapabilityRouter
             var pinned = able.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel);
             if (pinned is null) throw new InvalidOperationException("The manually selected model lacks a required capability, is disabled, or is unavailable. Choose a compatible model or Smart routing.");
             return new(Agent.Ollama, pinned, needs.Describe() + "; explicit compatible model");
+        }
+        if (!strict && needs.Tier != Tier.Heavy && UsagePreference.PlansAvailable(settings, roster, needs))
+        {
+            var plan = Coordinator.Route(settings, roster with { Models = [], Gemini = false, Grok = false }, history, needs.Vision, false, false, now);
+            return new(plan.Agent, null, needs.Describe() + "; preferred signed-in plan");
         }
         // A category with a clear leader goes to it, ahead of the cheapest local model. Saving modes keep their own rules.
         if (!strict && settings.Mode is not ("Local-first" or "Subscription-saving") && Lead(settings, roster, needs) is { } led) return led;

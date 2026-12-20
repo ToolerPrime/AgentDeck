@@ -20,7 +20,7 @@ public partial class MainWindow
         var codexOver = LimitHandoff.AtLimit(CodexUsedPercent, limit);
         var claudeOver = LimitHandoff.AtLimit(ClaudeUsedPercent, limit);
         // "Use only local models" in this chat counts the cloud providers as paused, so every routing path honors it.
-        return settings with { CodexPaused = settings.CodexPaused || codexOver || LocalOnly, ClaudePaused = settings.ClaudePaused || claudeOver || LocalOnly };
+        return UsagePreference.Apply(settings with { CodexPaused = settings.CodexPaused || codexOver || LocalOnly, ClaudePaused = settings.ClaudePaused || claudeOver || LocalOnly }, LocalOnly, DarkRental);
     }
 
     // Local-only keeps work on this PC: other computers, borrowed devices and rented GPUs are left out too.
@@ -55,7 +55,7 @@ public partial class MainWindow
         WorkspaceAccess access, int calls, bool pinned)
     {
         if (original is null) return null;
-        var current = EffectiveRoster();
+        var current = UsagePreference.ForAuto(Effective(), EffectiveRoster());
         // A chat may be in the background when its provider reports a limit. Intersect
         // the original task's device and account permissions with current availability.
         var available = original with

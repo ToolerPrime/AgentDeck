@@ -10,7 +10,7 @@ public partial class MainWindow
 {
     // Folders AgentDeck installs updates or runs programs from stay out of an agent's reach: one approved card would let it run anything.
     // Going Dark is the person's own switch in Settings: an agent never turns it on (it changes routing and capture) or reads the tunnel path.
-    private static readonly string[] HiddenSettings = ["SetupComplete", "UpdateFolder", "GodsEyeDir", "WorldMonitorDir", "GoingDark", "GoingDarkTor", "TorMode", "TorDir", "VpnClient", "WireguardConf", "GoingDarkAllowRental", "TelemetryOff"];
+    private static readonly string[] HiddenSettings = ["SetupComplete", "UpdateFolder", "GodsEyeDir", "WorldMonitorDir", "GoingDark", "GoingDarkTor", "TorMode", "TorDir", "VpnClient", "WireguardConf", "GoingDarkAllowRental", "TelemetryOff", "AllowPaidApiAuto"];
 
     internal static Dictionary<string, string[]> SettingChoices() => new()
     {

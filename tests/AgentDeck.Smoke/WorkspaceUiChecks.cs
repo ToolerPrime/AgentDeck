@@ -886,6 +886,12 @@ internal static class WorkspaceUiChecks
         // Who sent it and when: my messages carry my name and the time above them; a teammate's land on the left with their name.
         var at = new DateTimeOffset(2026, 12, 9, 8, 32, 0, TimeSpan.Zero).ToLocalTime();
         Require(MainWindow.Header(new Entry("You", "hi", [], at, Sender: "Trevor Rice")).EndsWith("Trevor Rice · Dec 9, " + at.ToString("h:mm tt")) || at.Date == DateTime.Today, "Message header reads name and time");
+        var samBubble = Appearance.ParticipantBubble("Sam");
+        Require(samBubble == Appearance.ParticipantBubble("sam") && samBubble != Appearance.ParticipantBubble("Jordan") &&
+            Appearance.ReadableOn(samBubble) == System.Windows.Media.Brushes.White, "Shared chat colors are stable by participant with readable text");
+        Require(MainWindow.MentionHandle("sam-dev") == "@sam-dev" && MainWindow.MentionHandle("Agent") is null &&
+            MainWindow.MentionHandle("sam\n@agent") is null && MainWindow.MentionHandle(null) is null,
+            "Participant mentions cannot insert agent commands or extra lines");
         var theme = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"];
         var before = theme.Color;
         Appearance.Apply(window, "Claude", null);
@@ -1059,6 +1065,22 @@ internal static class WorkspaceUiChecks
         card.UpdateLayout();
         var rows = (StackPanel)window.FindName("UsageRows");
         Require(rows.Children.Count == 3, "Usage panel lists Claude, Codex and local models");
+        var plans = (CheckBox)window.FindName("UsagePreferSubscriptions");
+        var paid = (CheckBox)window.FindName("UsageAllowPaidApi");
+        var before = store.Load("settings", new Settings());
+        void Toggle(CheckBox box)
+        {
+            box.IsChecked = box.IsChecked != true;
+            box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        Toggle(plans);
+        var after = store.Load("settings", new Settings());
+        Require(after.PreferSubscriptions != before.PreferSubscriptions && after.AllowPaidApiAuto == before.AllowPaidApiAuto
+            && after.ClaudeCreditsOff == before.ClaudeCreditsOff, "Changing subscription priority preserves spend controls");
+        Toggle(paid);
+        Require(store.Load("settings", new Settings()).AllowPaidApiAuto != before.AllowPaidApiAuto, "Paid API permission saves independently");
+        Toggle(paid);
+        Toggle(plans);
         Require(card.DesiredSize.Width <= 400, "Usage card fits beside the header at the 960 DIP minimum");
         Require(((Button)window.FindName("UsageButton")).Content as string == "Usage · Codex 93%", "Usage button shows the highest Codex limit");
         if (Environment.GetEnvironmentVariable("AGENTDECK_USAGE_PNG") is { Length: > 0 } png)

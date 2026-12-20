@@ -345,7 +345,7 @@ public partial class MainWindow
         menu.Items.Add(rename);
         menu.Items.Add(tags);
         menu.Items.Add(tools);
-        var share = new MenuItem { Header = IsCloud(selected.Team) ? "Shared publicly" : "Share publicly…", IsEnabled = !IsCloud(selected.Team) };
+        var share = new MenuItem { Header = IsRoom(selected.Team) ? "Private room" : IsCloud(selected.Team) ? "Shared publicly" : "Share publicly…", IsEnabled = !IsCloud(selected.Team) };
         share.Click += async (_, _) => await ShareChatAsync(selected.Id);
         menu.Items.Add(share);
         menu.Items.Add(DeviceMenu(selected.Id));

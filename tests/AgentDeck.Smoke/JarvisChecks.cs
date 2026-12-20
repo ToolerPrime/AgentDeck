@@ -112,6 +112,14 @@ internal static class JarvisChecks
             .All(s => QuickReplies.Answer(s, noon, agentName: "Searchlight") != null), "Friendly greetings skip model startup");
         Require(new[] { "hi buddy, research Compr", "how are you handling the deploy", "hey, delete this file", "history", "how are you buddy? open my inbox" }
             .All(s => QuickReplies.Answer(s, noon, agentName: "Searchlight") == null), "Greetings never swallow a follow-up task");
+        Require(QuickReplies.Answer("What is 17 plus 6? Reply with just the number. No tools.", noon) == "23"
+            && QuickReplies.Answer("17 plus 6", noon) == "23" && QuickReplies.Answer("12+19", noon) == "31"
+            && QuickReplies.Answer("5 divided by 2", noon) == "2.5" && QuickReplies.Answer("12/3", noon) == "4"
+            && QuickReplies.Answer("8 times 7", noon) == "56" && QuickReplies.Answer("3.2 * 4", noon) == "12.8"
+            && QuickReplies.Answer("2 - 5", noon) == "-3" && QuickReplies.Answer("4 / 0", noon) == "Division by zero is undefined.",
+            "Bounded arithmetic answers instantly without model or tool startup");
+        Require(new[] { "What is 2+3? Email my team", "2+3*4", "delete 5 / 2", "3/4/2026", "12plus2", "calculate 5 + 2 using Python" }
+            .All(s => QuickReplies.Answer(s, noon) == null), "Arithmetic never swallows compound requests or evaluates code");
         // Every line Ack can pick for a mail request talks about mail; two random picks with different words flaked 2 runs in 3.
         Require(Enumerable.Range(0, 200).Select(_ => QuickReplies.Ack("search my gmail for invoices"))
                 .All(line => new[] { "mail", "inbox", "messages" }.Any(w => line.Contains(w, StringComparison.OrdinalIgnoreCase))),

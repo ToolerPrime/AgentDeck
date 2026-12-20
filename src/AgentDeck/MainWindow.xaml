@@ -49,7 +49,15 @@
                     <TextBlock x:Name="UsageUpdated" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,2,0,0"/>
                   </StackPanel>
                 </DockPanel>
-                <StackPanel x:Name="UsageRows"/>
+                <StackPanel Margin="0,0,0,14">
+                  <TextBlock Text="Automatic routing" FontSize="13" FontWeight="SemiBold"/>
+                  <CheckBox x:Name="UsagePreferSubscriptions" Margin="0,6,0,0" Click="SaveUsagePreference" Content="Prefer Codex or Claude plans over local"/>
+                  <CheckBox x:Name="UsageAllowPaidApi" Margin="0,6,0,0" Click="SaveUsagePreference" Content="Allow paid API models in Auto"/>
+                  <TextBlock x:Name="UsagePreferenceNote" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                </StackPanel>
+                <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel x:Name="UsageRows"/>
+                </ScrollViewer>
                 <TextBlock Text="Requests and tokens cover the last 7 days of AgentDeck runs." Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,16,0,0"/>
               </StackPanel>
             </Border>
@@ -174,7 +182,10 @@
           <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <StackPanel Margin="0,0,0,20">
-          <TextBlock x:Name="ProjectTitle" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Click="InviteFriend" Style="{StaticResource QuietButton}" Padding="10,3" Content="Invite" ToolTip="Invite a friend or open your private rooms" AutomationProperties.Name="Invite a friend or open private rooms"/>
+            <TextBlock x:Name="ProjectTitle" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          </DockPanel>
           <TextBlock x:Name="ProjectDetail" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
         <Grid Grid.Row="1">

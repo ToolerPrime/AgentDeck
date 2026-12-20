@@ -75,6 +75,13 @@ internal static class BrowserControlChecks
         Directory.CreateDirectory(shared);
         var t0 = DateTimeOffset.Now;
         var mine = new List<Entry> { new("You", "from A", [], t0, Id: "a1", Origin: "pcA", Sender: "Trevor Rice") };
+        const string privateRoom = "cloud:private:owner:viewer:room";
+        Require(new[] { "hello", "@agent find my files", "/run task", "@person hey" }.All(prompt => MainWindow.SharedPostOnly(privateRoom, false, prompt)),
+            "Guest messages and requests never launch the host agent or a local model");
+        Require(MainWindow.SharedPostOnly(privateRoom, true, "@agent-smith hi") && MainWindow.SharedPostOnly(privateRoom, true, "@sam please read") &&
+            !MainWindow.SharedPostOnly(privateRoom, true, "@AGENT: summarize") && !MainWindow.SharedPostOnly(privateRoom, true, "hello") &&
+            MainWindow.AgentRequest("@agent hello") && !MainWindow.AgentRequest("@sam ask @agent"),
+            "Only the host can invoke the agent and similarly named participants remain human mentions");
         TeamChat.Write(shared, "pcA", mine);
         TeamChat.Write(shared, "pcB", [new Entry("You", "from B", [], t0.AddSeconds(5), Id: "b1", Origin: "pcB", Sender: "Sam"), new Entry("Codex", "reply", [], t0.AddSeconds(9), Id: "b2", Origin: "pcB")]);
         Require(TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && mine.Select(e => e.Id).SequenceEqual(["a1", "b1", "b2"]), "Team chat merges the other PC's messages in time order");

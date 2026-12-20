@@ -109,6 +109,9 @@ public partial class MainWindow : Window
             store.Save("agent-chat:" + owner, selected.Id);
             AgentPick.SelectedItem = contact.Name;
         }
+        else if (IsCloud(selected.Team) && selected is { Archived: false, Hidden: false, Agents: [var sharedAgent] } &&
+            agentProfiles.FirstOrDefault(a => !a.Archived && a.Id == sharedAgent) is { } hostAgent)
+            AgentPick.SelectedItem = hostAgent.Name;
         else if (selected.Agents is { Length: > 0 } && ActiveAgent?.Id is { } active && !selected.Agents.Contains(active))
             AgentPick.SelectedItem = SmartRouting;
         ObjectiveTasks.Text = "";
@@ -118,7 +121,7 @@ public partial class MainWindow : Window
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
         store.Save("selected-project", selected.Id);
         entries = live.TryGetValue(selected.Id, out var running) ? running.Entries : store.Load<List<Entry>>($"entries:{selected.Id}", []);
-        if (selected.Team is { Length: > 0 } shared) TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));
+        if (selected.Team is { Length: > 0 } shared && !IsCloud(shared)) TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));
         ApplyAppearance();
         RenderAll();
         SetBusy(activeRun is not null);
@@ -909,27 +912,33 @@ public partial class MainWindow : Window
     private TextBox RenderEntry(Entry entry)
     {
         WelcomePanel.Visibility = Visibility.Collapsed;
-        if (entry.Answer && lastQuestion is { } asked) { MarkAnswered(asked, AnswerOf(entry.Text) ?? entry.Text); return new TextBox(); } // no bubble: the card shows it
         var human = entry.Author == "You";
-        if (human && entry.At is not null && lastQuestion is { } superseded) // a temporary send preview must not retire the question
+        var shared = project?.Team is { Length: > 0 };
+        var mine = human && (shared && entry.Origin is { Length: > 0 }
+            ? entry.Origin == machine : entry.Sender is null || entry.Sender == settings.UserName);
+        if (mine && entry.Answer && lastQuestion is { } asked) { MarkAnswered(asked, AnswerOf(entry.Text) ?? entry.Text); return new TextBox(); } // no bubble: the card shows it
+        if (mine && entry.At is not null && lastQuestion is { } superseded) // a temporary send preview must not retire the question
         {
             superseded.IsEnabled = false;
             lastQuestion = null;
         }
-        var mine = human && (entry.Sender is null || entry.Sender == settings.UserName);
         var row = new StackPanel { Margin = new Thickness(0, 0, 0, 16), HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };
         if (human)
-            row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = Header(entry with { Sender = entry.Sender ?? settings.UserName }), FontSize = 12, Margin = new Thickness(14, 0, 14, 6),
-                HorizontalAlignment = row.HorizontalAlignment }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
+            row.Children.Add(HumanHeader(entry, mine));
         else
             row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatSize,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
         TextBlock.SetLineHeight(content, ChatSize * 1.5);
-        // iPhone-style contrast: my messages are a solid color with readable text, everyone else's sit on the neutral panel color.
-        // With no custom color, both bubbles take the theme's own colors (mine: accent; agents: control), as live references so a theme switch repaints them.
+        // Preserve personal colors and distinguish other people and named agents in shared conversations.
         var custom = mine ? Appearance.Parse(settings.UserBubble) : Appearance.Parse(settings.AgentBubble);
+        if (shared && !mine)
+        {
+            if (human) custom = Appearance.ParticipantBubble(entry.Sender is { Length: > 0 } name ? name : entry.Origin ?? "Participant");
+            else if (custom is null && entry.Author.Contains(" · "))
+                custom = Appearance.ParticipantBubble("agent:" + entry.Author.Split(" · ", 2)[0]);
+        }
         Brush? bubble = custom is { } own ? new SolidColorBrush(own) : null;
         if (custom is { } fixedColor) content.Foreground = Appearance.ReadableOn(fixedColor);
         else content.SetResourceReference(Control.ForegroundProperty, mine ? "Canvas" : "Text");
@@ -955,7 +964,7 @@ public partial class MainWindow : Window
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = row.HorizontalAlignment, Margin = new Thickness(8, 2, 8, 0), Opacity = 0 };
         actions.Children.Add(MessageActions(entry));
         if (entry.At is { } sentAt) actions.Children.Add(new TextBlock { Text = Ago(sentAt), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) }.Themed(TextBlock.ForegroundProperty, "Muted"));
-        if (!mine) actions.Children.Add(EntryToolbar(row, entry, content));
+        if (!human) actions.Children.Add(EntryToolbar(row, entry, content));
         var line = new StackPanel { HorizontalAlignment = row.HorizontalAlignment };
         line.Children.Add(bubbleBox); line.Children.Add(actions);
         // Hover anywhere on a message to see exactly when it was sent, like Claude.

@@ -6,6 +6,10 @@ namespace AgentDeck;
 /// Small talk ("how are you", "thanks", "what time is it") is answered here outright, with no model call at all.</summary>
 internal static partial class QuickReplies
 {
+    internal static bool WordTranslation(string prompt) => Regex.IsMatch(prompt.Trim(),
+        @"^translate (?:the word )?['“”""]?[\p{L}-]+['“”""]? (?:into|to) [\p{L}-]+[.!?]?(?: (?:reply|answer) (?:with|in) one word[.!]?)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     static readonly (Regex When, string[] Lines)[] Acks =
     [
         (new(@"\b(e-?mail|gmail|inbox|outlook|unread)\b", RegexOptions.IgnoreCase), [
@@ -56,7 +60,29 @@ internal static partial class QuickReplies
         return last = pick;
     }
 
-    /// <summary>A whole answer for small talk, or null when the prompt needs a model.</summary>
+    // One bounded binary operation only. Additional requests and unsupported syntax stay with the router.
+    [GeneratedRegex(@"\A(?:(?:what is|what's|whats|how much is|calculate) )?(?<a>-?[0-9]{1,8}(?:\.[0-9]{1,4})?)(?: ?(?<op>[+*/÷×−-]) ?| (?<op>plus|minus|times|multiplied by|divided by) )(?<b>-?[0-9]{1,8}(?:\.[0-9]{1,4})?)(?:[?.!,]? (?:reply|respond|answer) with (?:just |only )?(?:the )?(?:number|answer))?(?:[?.!,]? no tools)?\z")]
+    private static partial Regex Arithmetic();
+
+    private static string? Calculate(string text)
+    {
+        var match = Arithmetic().Match(text);
+        if (!match.Success) return null;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var a = decimal.Parse(match.Groups["a"].Value, culture);
+        var b = decimal.Parse(match.Groups["b"].Value, culture);
+        decimal? result = match.Groups["op"].Value switch
+        {
+            "+" or "plus" => a + b,
+            "-" or "−" or "minus" => a - b,
+            "*" or "×" or "times" or "multiplied by" => a * b,
+            "/" or "÷" or "divided by" => b == 0 ? null : a / b,
+            _ => null
+        };
+        return result?.ToString("0.############################", culture) ?? "Division by zero is undefined.";
+    }
+
+    /// <summary>A whole answer for small talk or arithmetic, or null when the prompt needs a model.</summary>
     public static string? Answer(string prompt, DateTimeOffset now, string name = "", string? agentName = null)
     {
         if (prompt.Length > 96) return null;
@@ -76,6 +102,7 @@ internal static partial class QuickReplies
             or "what's up" or "whats up" or "sup" or "thanks" or "thank you" or "good morning" or "good evening" or "good afternoon")
             rest = casual;
         text = rest;
+        if (Calculate(text) is { } answer) return answer;
         var you = name.Length > 0 ? name : "sir";
         string One(params string[] options) => options[rng.Next(options.Length)];
         return text switch

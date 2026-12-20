@@ -372,6 +372,8 @@ public partial class MainWindow
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; ClaudeClient.Effort.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(source.Trim());
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
+        if (answerPrompt is null && !routineRunning && !jarvisWorking && HandleSharedMessage(ref prompt)) return;
+        bool OwnEntry(Entry entry) => !IsCloud(this.project?.Team) || entry.Origin == machine;
         // "Have Opus orchestrate this", "use Codex to review", "don't spend more Claude usage": the project's leadership policy.
         var led = ApplyOrchestrationIntent(prompt);
         if (led.Stop) return;
@@ -385,7 +387,7 @@ public partial class MainWindow
             && System.Text.RegularExpressions.Regex.IsMatch(prompt, $@"\b{System.Text.RegularExpressions.Regex.Escape(d.Name)}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
             Conversation.Children.Add(ConnectCard(def));
         // What the user wants, in their own words. A question card's text is the model's: "create ... a file?" must not turn an image request into file work.
-        var ask = answerPrompt is null ? prompt : AnswerAsk(entries.LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text, prompt);
+        var ask = answerPrompt is null ? prompt : AnswerAsk(entries.Where(OwnEntry).LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text, prompt);
         if (!AskForFolder(ask)) return;
         project = this.project ?? project; // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
         // Like Grok and Jarvis: small talk is answered at once with no model, and every task gets a line the moment you send it.
@@ -401,7 +403,7 @@ public partial class MainWindow
         ComposerStatus.Text = QuickReplies.Ack(prompt);
         Attachment[] sent = answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
-        var needs = TaskNeeds.Analyze(ask, routineRunning || freshContext ? null : Goal?.EndGoal ?? TaskNeeds.PreviousTask(entries), images.Length > 0);
+        var needs = TaskNeeds.Analyze(ask, routineRunning || freshContext ? null : Goal?.EndGoal ?? TaskNeeds.PreviousTask(entries.Where(OwnEntry)), images.Length > 0);
         if (answerPrompt is not null && needs.Tools) prompt = prompt.Replace(AnswerBrief, AnswerFinish); // a brief reply would leave the task undone
         routeTrace = new RouteTrace(prompt);
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
@@ -482,6 +484,7 @@ public partial class MainWindow
         WorkspaceAccess access = new();
         Roster? capabilityRoster = null;
         var directImage = false; // an image-only ask goes straight to the image provider, with no chat model in between
+        var translation = false;
         var autoUltron = false; // Ultron took this as the primary agent, so a failure before any action moves the task on
         var autoCli = false; // Smart routing chose Gemini CLI or Grok Build as a category leader, so a failure may move the task on
         try
@@ -518,9 +521,11 @@ public partial class MainWindow
                 !planOnly && !swarm && !jarvisWorking && sent.Length == 0 && prompt.Length < 400;
             // Keep explicit, global and baseline skills intact. Spare a short chat the
             // context cost of unrelated skill bodies without changing the saved profile.
+            translation = shortText && !routineRunning && answerPrompt is null && selectedSkills.Length == 0 &&
+                everywhere.Count == 0 && !delegated && QuickReplies.WordTranslation(prompt);
             var skillBudget = shortText ? 20000 : CapabilityRegistry.ChatChars;
             if (agent != null) prelude = FitAgentSkills(agent, prelude, prompt, context.Length, everywhere, skillBudget);
-            if (settings.AutoSkills && context.Length + prelude.Length < skillBudget && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
+            if (!translation && settings.AutoSkills && context.Length + prelude.Length < skillBudget && !jarvisWorking && selectedSkills.Length < 3 && images.Length == 0)
             {
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
                 var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);
@@ -604,7 +609,7 @@ public partial class MainWindow
                 if (plan is not null && turnSettings.Effort == "Auto" && plan.Tier < needs.Tier)
                     plan = Smart.Decide(turnSettings, needs.Tier, needs.Work, false, false) with { Private = plan.Private, Script = plan.Script };
                 Smart.Current.Value = plan;
-                try { route = Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now); }
+                try { route = Coordinator.Route(Effective(), UsagePreference.ForAuto(Effective(), EffectiveRoster()), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now); }
                 // Ultron can be the only ready agent (say, GPT on a plan that also holds credits): let it take what it leads on below.
                 catch (InvalidOperationException ex) when (ex.Message.StartsWith("No available agent", StringComparison.Ordinal) && !delegated && (!jarvisWorking || speaker == "Ultron")
                     && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly)) { route = default; }
@@ -626,7 +631,8 @@ public partial class MainWindow
             {
                 access = WorkspaceAccessFor(project.Root);
                 CapabilityRouter.CheckAccess(needs, access);
-                var inventory = EffectiveRoster();
+                var automatic = routed.Pick is null && agent?.Id != "model" && settings.Mode != "Manual assignment";
+                var inventory = automatic ? UsagePreference.ForAuto(Effective(), EffectiveRoster()) : EffectiveRoster();
                 // Models can load and expire between turns and across agents. The
                 // discovery snapshot alone double-counts a warm model's own VRAM.
                 if (inventory.Models.Any(m => m.Source == "local" && m.ViaOllama))
@@ -652,6 +658,9 @@ public partial class MainWindow
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
                 if (routed.Pick == "Ultron" && !UltronClient.Supports(needs, ultronOptions))
                     throw new InvalidOperationException("Ultron cannot take this task: it needs " + needs.Describe() + ". Name another agent, or send it without one so Smart routing picks one that can.");
+                var preferHosted = automatic && !delegated && !strict && !needs.Explicit && !jarvisWorking &&
+                    !prompt.Contains("Hermes", StringComparison.OrdinalIgnoreCase) &&
+                    UsagePreference.PlansAvailable(Effective(), inventory, needs);
                 var gpuBudget = currentHardware ?? hardware;
                 var bridgeGb = gpuBudget is { AvailableVram: >= 0 } sampled ? sampled.AvailableVram : gpuBudget?.VramGb ?? 0;
                 // A chat model in between adds a GPU swap and can describe the image instead of calling the tool.
@@ -663,11 +672,11 @@ public partial class MainWindow
                     if (UltronClient.Blocker(ultronOptions, Effective(), LocalOnly) is { } off) throw new InvalidOperationException(off);
                     route = (Agent.Ultron, null); routeLine = "Ultron · " + ultronOptions.Model;
                 }
-                else if (agent is null && !delegated && !strict && (!jarvisWorking || speaker == "Ultron") && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly))
+                else if (!preferHosted && agent is null && !delegated && !strict && (!jarvisWorking || speaker == "Ultron") && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly))
                 {
                     route = (Agent.Ultron, null); autoUltron = true; routeLine = "Ultron · " + ultronOptions.Model + " · primary agent";
                 }
-                else if ((agent?.Thinker == "Hermes" || agent?.Thinker.StartsWith("Grok · ") == true) && !needs.Explicit && !needs.Pdf && !strict && HermesClient.Supports(needs))
+                else if ((agent?.Thinker == "Hermes" && !preferHosted || agent?.Thinker.StartsWith("Grok · ") == true) && !needs.Explicit && !needs.Pdf && !strict && HermesClient.Supports(needs))
                 {
                     HermesClient.Validate(hermesOptions);
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
@@ -706,7 +715,7 @@ public partial class MainWindow
                 {
                     var selection = CapabilityRouter.ForSavedTools(Effective(), inventory, needs,
                         !LocalOnly && agent is { Id: not "model" } && routed.Pick is null ? agent.Thinker : null);
-                    var eligible = CapabilityRouter.Select(selection, inventory, needs, access, usage, DateTimeOffset.Now);
+                    var eligible = CapabilityRouter.Select(selection, inventory, needs, access, usage, DateTimeOffset.Now, !automatic);
                     // A model picked in the composer keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
                     var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && inventory.Codex && !Effective().CodexPaused && !needs.Explicit
                         || route.Agent == Agent.Claude && inventory.Claude && !Effective().ClaudePaused && Effective().ClaudeCreditsOff && !needs.Explicit && !needs.Vision && !needs.Pdf
@@ -723,7 +732,7 @@ public partial class MainWindow
                     // A local model picked in the composer is never swapped for one that runs off this PC without a word: the chip kept showing the local pick while the task went to a cloud key.
                     if (agent is { Id: "model" } && route is (Agent.Ollama, { Source: "local" } chosen) && CapabilityRouter.Exclusion(chosen, Effective(), needs) is { } unfit && eligible.Choice is not (Agent.Ollama, { Source: "local" }))
                         throw new InvalidOperationException($"{chosen.Label} cannot take this task ({unfit}), and the next choice runs off this PC, so nothing was sent. Pick a model that can, or Smart routing to let AgentDeck choose.");
-                    if (!keepPick && (planExhausted || ((agent is null || agent.Thinker == AgentKit.Auto) && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
+                    if (!keepPick && (preferHosted && agent?.Thinker == "Hermes" || planExhausted || ((agent is null || agent.Thinker == AgentKit.Auto) && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
                     autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
                     routeLine = handoff + (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
                     if (needs.Tools && !strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, bridgeGb))
@@ -910,7 +919,9 @@ public partial class MainWindow
                 var canReplay = !needs.Connector;
                 try
                 {
-                    context = ChatContext(context, route.Agent, prompt);
+                    context = translation && route.Agent == Agent.Ollama
+                        ? "Translate the exact source word accurately. Return only the translation, without notes or memory.\n" + prompt
+                        : ChatContext(context, route.Agent, prompt);
                     // A provider's safeguard block arrives as an error, not an answer; it is handed off the same way a refusal is.
                     InvalidOperationException? blocked = null;
                     if (directImage)
@@ -1150,6 +1161,12 @@ public partial class MainWindow
                 return;
             }
             if (streaming is null) return;
+            if (translation)
+            {
+                var clean = MemoryBlocks().Replace(LessonBlocks().Replace(item.Output, ""), "");
+                var fence = clean.IndexOf("```", StringComparison.Ordinal);
+                item = item with { Output = (fence < 0 ? clean : clean[..fence]).Trim() };
+            }
             if (!item.Final)
             {
                 if (item.Stage != "Worktree plan") Type(streaming, HideOpenThinking(label, item.Output, false));
@@ -1160,8 +1177,8 @@ public partial class MainWindow
             FinishAnswer(streaming, HideOpenThinking(label, item.Output, true));
             // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
             entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary)));
-            if (agent is not null) Remember(agent, item.Output);
-            if (!lessonOnly) Learn(item.Output, run.Project);
+            if (!translation && agent is not null) Remember(agent, item.Output);
+            if (!translation && !lessonOnly) Learn(item.Output, run.Project);
             SaveEntries(run.Project);
             streaming = null;
             if (liveRow == chat.Row) liveRow = null;
@@ -1463,7 +1480,7 @@ public partial class MainWindow
         contextParts.Add(("Project sessions", context.Length - mark));
         mark = context.Length;
         if (!routineRunning) { context.Append(GoalContext()); context.Append(CompactedSummary()); }
-        foreach (var entry in entries.TakeLast(freshContext ? 0 : 4))
+        foreach (var entry in entries.Where(e => !IsCloud(project?.Team) || e.Origin == machine).TakeLast(freshContext ? 0 : 4))
         {
             if (entry.Text.Length == 0) continue;
             context.AppendLine($"{entry.Author}: {entry.Text[..Math.Min(900, entry.Text.Length)]}");

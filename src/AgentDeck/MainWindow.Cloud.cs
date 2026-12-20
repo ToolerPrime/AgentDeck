@@ -18,7 +18,8 @@ internal sealed record DeviceListing(bool Public = false, string Name = "", bool
 public partial class MainWindow
 {
     private DispatcherTimer? cloudTimer;
-    private bool cloudPolling, pushing, pushAgain;
+    private bool cloudPolling;
+    private readonly HashSet<string> pushing = [], pushAgain = [];
     private int cloudTicks;
     private string lastCloudError = "";
     private readonly Dictionary<string, string> cloudSeen = [];
@@ -28,7 +29,7 @@ public partial class MainWindow
 
     private static string Shorten(string text, int max) => text.Length > max ? text[..max] : text;
     private static bool IsCloud(string? team) => team?.StartsWith("cloud:", StringComparison.Ordinal) == true;
-    private static string SpaceId(string team) => team["cloud:".Length..];
+    private static string SpaceId(string team) => team[(team.LastIndexOf(':') + 1)..];
     private List<BorrowGrant> BorrowGrants() => store.Load<List<BorrowGrant>>("borrow-grants", []);
     private List<RentedGpu> Rentals() => store.Load<List<RentedGpu>>("gpu-rentals", []);
     private DateTimeOffset lastActive = DateTimeOffset.Now;
@@ -104,7 +105,11 @@ public partial class MainWindow
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-            if (project is { Team: { } team } current && IsCloud(team) && activeRun is null) await PullSpaceAsync(current, timeout.Token);
+            if (project is { Hidden: false, Team: { } team } current && IsCloud(team) && RoomAccountMatches(team) && activeRun is null)
+            {
+                await PullSpaceAsync(current, timeout.Token);
+                if (IsRoom(team) && project?.Id == current.Id && !project.Hidden) PushSpace(team, entries);
+            }
             if (cloudTicks++ % 4 == 0) await PollBorrowsAsync(timeout.Token);
             if (cloudTicks % 15 == 1) await PublishDeviceAsync(timeout.Token);
             lastCloudError = "";
@@ -121,11 +126,32 @@ public partial class MainWindow
     {
         var space = SpaceId(shared.Team!);
         var since = cloudSeen.GetValueOrDefault(space, "1970-01-01T00:00:00Z");
-        var rows = await Cloud.GetAsync($"rest/v1/messages?space_id=eq.{Cloud.Id(space)}&at=gt.{Cloud.Id(since)}&order=at.asc&limit=500&select=entry,at", ct) as JsonArray ?? new JsonArray();
+        var rows = await Cloud.GetAsync($"rest/v1/messages?space_id=eq.{Cloud.Id(space)}&at=gt.{Cloud.Id(since)}&order=at.asc&limit=500&select=id,author,entry,at,profiles!messages_author_fkey(github_login)", ct) as JsonArray ?? new JsonArray();
         if (rows.Count == 0) return;
+        if (project?.Id != shared.Id || project.Hidden || activeRun is not null) return;
+        var incoming = new List<Entry>();
+        foreach (var row in rows.OfType<JsonObject>())
+        {
+            Entry? entry;
+            try { entry = row["entry"]?.Deserialize<Entry>(); }
+            catch (JsonException) { continue; }
+            if (entry is not { Text: not null, Author: not null } || row["id"]?.ToString() is not { } id ||
+                row["author"]?.ToString() is not { } author) continue;
+            if (entry.Origin == machine && author == Cloud.Session?.UserId)
+            {
+                cloudSent.TryAdd(id, entry.Text.GetHashCode());
+                continue;
+            }
+            var login = row["profiles"]?["github_login"]?.ToString() ?? "member";
+            // Only trust server-owned identity and row ids. No local file paths or
+            // agent metadata from a guest, even if a custom client supplies them.
+            var guest = IsRoom(shared.Team) && !shared.Team!.StartsWith(RoomPrefix + author + ":", StringComparison.Ordinal);
+            var person = guest || entry.Author == "You";
+            incoming.Add(new Entry(person ? "You" : entry.Author, entry.Text, [], entry.At, Id: id,
+                Origin: "cloud:" + author, Sender: person ? login : null));
+        }
         cloudSeen[space] = rows[^1]!["at"]!.ToString();
-        var incoming = rows.Select(r => r?["entry"]?.Deserialize<Entry>()).OfType<Entry>().Where(e => e.Id is not null && e.Origin != machine).ToList();
-        if (project?.Id != shared.Id || incoming.Count == 0) return;
+        if (incoming.Count == 0) return;
         var changed = false;
         foreach (var entry in incoming)
             if (entries.FindIndex(e => e.Id == entry.Id) is >= 0 and var at && entries[at].Text != entry.Text) { entries[at] = entry; changed = true; }
@@ -135,26 +161,32 @@ public partial class MainWindow
         RenderAll();
     }
 
-    private async void PushSpace(string space, List<Entry> list)
+    private async void PushSpace(string team, List<Entry> list)
     {
-        if (Cloud.Session is null) return;
-        if (pushing) { pushAgain = true; return; }
-        pushing = true;
+        if (Cloud.Session is not { } account || !RoomAccountMatches(team)) return;
+        var space = SpaceId(team);
+        var guest = IsRoom(team) && !team.StartsWith(RoomPrefix + account.UserId + ":", StringComparison.Ordinal);
+        if (!pushing.Add(space)) { pushAgain.Add(space); return; }
         try
         {
             do
             {
-                pushAgain = false;
-                var fresh = list.Where(e => e.Origin == machine && e.Id is not null && cloudSent.GetValueOrDefault(e.Id) != e.Text.GetHashCode()).ToArray();
+                pushAgain.Remove(space);
+                var fresh = list.Where(e => e.Origin == machine && (!guest || e.Author == "You") &&
+                    e.Id is not null && (!cloudSent.TryGetValue(e.Id, out var hash) || hash != e.Text.GetHashCode())).ToArray();
                 if (fresh.Length == 0) break;
                 // Attachments stay on this PC: their paths mean nothing elsewhere.
                 await Cloud.SendAsync(HttpMethod.Post, "rest/v1/messages?on_conflict=id", fresh.Select(e => new { id = e.Id, space_id = space, entry = e with { Attachments = [] } }).ToArray(),
                     CancellationToken.None, "resolution=merge-duplicates,return=minimal");
                 foreach (var e in fresh) cloudSent[e.Id!] = e.Text.GetHashCode();
-            } while (pushAgain);
+            } while (pushAgain.Contains(space) && Cloud.Session?.UserId == account.UserId);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException) { Log("Shared chat did not send: " + ShortError(ex)); }
-        finally { pushing = false; }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException)
+        {
+            Log("Shared chat did not send: " + ShortError(ex));
+            if (project?.Team == team) ComposerStatus.Text = "Room message saved locally. Sync failed. " + ShortError(ex);
+        }
+        finally { pushing.Remove(space); }
     }
 
     private void ReplaceProject(Project updated)
@@ -171,6 +203,7 @@ public partial class MainWindow
         if (!await EnsureSignedInAsync()) return;
         var chat = Current(projectId);
         if (chat.Hidden) { ComposerStatus.Text = "Hidden chats are never shared. Unhide it first."; return; }
+        if (IsRoom(chat.Team)) { ComposerStatus.Text = "Use Invite to add someone to this private room."; return; }
         if (IsCloud(chat.Team)) { ComposerStatus.Text = chat.Name + " is already shared. Others find it in Settings > Devices and sharing > Browse."; return; }
         try
         {

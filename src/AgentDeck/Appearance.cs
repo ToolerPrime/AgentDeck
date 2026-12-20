@@ -117,6 +117,26 @@ internal static class Appearance
 
     public static Color UserBubble(Settings settings) => Parse(settings.UserBubble) ?? Parse(Palette(settings.Theme)[6])!.Value; // no custom color: the theme accent
 
+    // Stable between devices and launches. All stops and interpolated shades support white text.
+    private static readonly Color[] ParticipantPalette =
+    [
+        Color.FromRgb(143, 54, 81), Color.FromRgb(146, 73, 28), Color.FromRgb(94, 101, 35),
+        Color.FromRgb(24, 104, 73), Color.FromRgb(18, 97, 119), Color.FromRgb(47, 79, 149),
+        Color.FromRgb(93, 63, 146), Color.FromRgb(130, 53, 126)
+    ];
+
+    internal static Color ParticipantBubble(string identity)
+    {
+        uint hash = 2166136261;
+        foreach (var c in identity.Trim()) hash = unchecked((hash ^ char.ToUpperInvariant(c)) * 16777619);
+        var index = (int)(hash % ParticipantPalette.Length);
+        var first = ParticipantPalette[index];
+        var second = ParticipantPalette[(index + 1) % ParticipantPalette.Length];
+        var fraction = (hash >> 8 & 255) / 255d;
+        byte Mix(byte a, byte b) => (byte)Math.Round(a + (b - a) * fraction);
+        return Color.FromRgb(Mix(first.R, second.R), Mix(first.G, second.G), Mix(first.B, second.B));
+    }
+
     /// <summary>Black or white, whichever reads better on this background.</summary>
     public static Brush ReadableOn(Color background) =>
         0.299 * background.R + 0.587 * background.G + 0.114 * background.B > 150 ? Brushes.Black : Brushes.White;

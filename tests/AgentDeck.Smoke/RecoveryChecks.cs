@@ -87,6 +87,26 @@ internal static class RecoveryChecks
 
     public static async Task RunAsync()
     {
+        var defaults = new Settings();
+        var plans = defaults with { PreferSubscriptions = true };
+        var inspect = TaskNeeds.Analyze("Search my Gmail for an offer. Open the linked photos to verify actual property pictures.", null, false);
+        Check(inspect.Connector && inspect.Vision && !TaskNeeds.Analyze("Search my Gmail for photos, count only.", null, false).Vision,
+            "Visual connector verification needs vision while metadata stays lightweight");
+        Check(QuickReplies.WordTranslation("Translate the word sunrise into Spanish. Reply with one word.") &&
+            !QuickReplies.WordTranslation("Translate this into Spanish and email it"), "Short word requests stay separate from workflow prompts");
+        Check(CapabilityRouter.Select(plans, new Roster(true, false, [Model]), TaskNeeds.Analyze("Tell a joke", null, false),
+            new WorkspaceAccess(), [], DateTimeOffset.Now).Agent == Agent.Codex, "Plan preference beats an eligible local chat model");
+        var paid = plans with { AllowPaidApiAuto = true };
+        var apiRoster = new Roster(true, false, [Model, Model with { Source = OpenRouter.Source }, Model with { Source = Venice.Source }]);
+        Check(!defaults.AllowPaidApiAuto && !defaults.PreferSubscriptions &&
+            UsagePreference.ForAuto(plans, apiRoster).Models is [{ Source: "local" }] &&
+            UsagePreference.ForAuto(paid, apiRoster) == apiRoster && apiRoster.Models.Length == 3,
+            "Subscription preference leaves paid APIs out by default and preserves explicit choices");
+        Check(UsagePreference.Apply(plans, false) is { PreferSubscriptions: true, ClaudePaused: true, ClaudeCreditsOff: false }
+            && UsagePreference.Apply(paid, true) is { PreferSubscriptions: false, AllowPaidApiAuto: false }
+            && !UsagePreference.Apply(plans with { Mode = "Local-first" }, false).PreferSubscriptions
+            && MainWindow.ChangeSetting(defaults, "AllowPaidApiAuto", "true", null).Error is not null,
+            "Preference cannot unpause accounts, override local-only or let an agent enable API charges");
         Quota();
         LocalFirst();
         var same =await Play(["A", "A", "A", "A", "A", "A", "A", "A"], (_, _) => "Clicked. Page: same");
