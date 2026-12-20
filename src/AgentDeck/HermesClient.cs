@@ -120,6 +120,8 @@ internal static class HermesClient
             try { parsed = JsonDocument.Parse(line); } catch (JsonException) { continue; }
             using (parsed)
             {
+                if (session.Drafts?.Stuck == true)
+                    throw new UnexecutedToolTaskException("Hermes repeated rejected image requests three times. Stopped before any more renders.");
                 var item = parsed.RootElement;
                 switch (item.Str("type"))
                 {

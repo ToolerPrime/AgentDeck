@@ -10,13 +10,25 @@ internal sealed class ResearchDrafts
     readonly HashSet<string> scenes = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> images = new(StringComparer.OrdinalIgnoreCase);
     bool searched;
+    bool allowInterface;
+    int rejectedScenes;
+    internal bool Stuck { get { lock (pages) return rejectedScenes >= 3; } }
+
+    static bool InterfaceScene(string text) => Regex.IsMatch(text,
+        @"(?i)\b(?:dashboards?|screenshots?|user interfaces?|UI mockups?|app screens?|software interfaces?)\b");
+
+    string RejectScene(string reason)
+    {
+        rejectedScenes++;
+        return "Error: " + reason + " Describe a different physical subject in a real setting. Do not retry the same scene.";
+    }
 
     internal static ResearchDrafts? For(WorkspaceSession session)
     {
         bool Has(string pattern) => Regex.IsMatch(session.Goal, pattern, RegexOptions.IgnoreCase);
         return session.Needs is { Brain: true, Browser: true, ImageGeneration: true }
             && Has(@"\bcompetitors?\b") && Has(@"\b(?:two|2) (?:complete )?(?:blog posts|articles|blogs)\b")
-            && Has(@"\b(?:cite|citations|source links)\b") && Has(@"\bimage paths\b") ? new() : null;
+            && Has(@"\b(?:cite|citations|source links)\b") && Has(@"\bimage paths\b") ? new() { allowInterface = InterfaceScene(session.Goal) } : null;
     }
 
     internal static string Guide(string context, string goal)
@@ -52,7 +64,11 @@ internal sealed class ResearchDrafts
             if (sites.Length < 3)
                 return $"Error: no image generated. Read {3-sites.Length} more distinct official sites with browser_open then browser_read. Already read: {string.Join(", ", sites)}. Pick another direct competitor from the vault if a site fails.";
             if (images.Count >= 2) return "Error: both images already exist. Finish the two articles now." + Summary();
-            if (scenes.Contains(Scene(prompt))) return "Error: that scene is already rendered. Pick a different subject for the other article." + Summary();
+            if (Stuck) return "Error: stopped after three rejected scenes.";
+            if (scenes.Contains(Scene(prompt))) return RejectScene("That scene was already rendered.");
+            var subject = Regex.Replace(prompt, @"(?i)\b(?:no|without|exclude|avoid)\s+[^.;\n]*", "");
+            if (!allowInterface && InterfaceScene(subject))
+                return RejectScene("A simulated product screen could misrepresent the product.");
             return null;
         }
     }
@@ -90,7 +106,11 @@ internal sealed class ResearchDrafts
                 try
                 {
                     using var doc = JsonDocument.Parse(result);
-                    if (doc.RootElement.Str("path") is { Length: > 0 } path && images.Add(path)) scenes.Add(Scene(prompt));
+                    if (doc.RootElement.Str("path") is { Length: > 0 } path && images.Add(path))
+                    {
+                        scenes.Add(Scene(prompt));
+                        rejectedScenes = 0;
+                    }
                 }
                 catch (JsonException) { }
             }
