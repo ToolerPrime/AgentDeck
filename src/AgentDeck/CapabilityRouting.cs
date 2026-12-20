@@ -134,7 +134,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         // A document alone needs document_create, not a shell: CodeRun offers the tool, terminal stays as the request had it.
         if (document && !routines) codeRun = true;
         if (research || reasoning) tier = Tier.Heavy;
-        var github = Has(@"\b(github|git (status|fetch|pull|push)|(?:sync|pull|push|fetch) (?:the |this |my )?(?:repo|repository|commits|changes))\b");
+        var github = Regex.IsMatch(Regex.Replace(text, @"https?://\S+", "", RegexOptions.IgnoreCase),
+            @"\b(github|git (status|fetch|pull|push)|(?:sync|pull|push|fetch) (?:the |this |my )?(?:repo|repository|commits|changes))\b", RegexOptions.IgnoreCase);
         // "my email", "my inbox": the person's own mailbox, which needs an app connector (AgentMail is the agent's own inbox).
         var personalMail = !routines && !Has(@"\bagentmail\b") && Has(@"\b(my|our)\s+(e-?mails?|gmail|inbox|outlook|mail)\b");
         string[] apps = explains || management || routines || intents.Any(i => i.Name == "connector")
@@ -185,6 +186,22 @@ internal sealed record CapabilityRoute(Agent Agent, LocalModel? Model, string Re
 
 internal static class CapabilityRouter
 {
+    // A saved agent's tool-capable provider runs its own browser and app work.
+    // Keep automatic selection for unavailable providers and explicit routing modes.
+    internal static Settings ForSavedTools(Settings settings, Roster roster, TaskNeeds needs, string? thinker)
+    {
+        if (!(needs.Browser || needs.Connector) || needs.Explicit ||
+            settings.Mode is "Manual assignment" or "GPT only" or "Claude only" or "Local-first" or "Subscription-saving")
+            return settings;
+        return Thinker.Parse(thinker)?.Agent switch
+        {
+            Agent.Claude when roster.Claude && !settings.ClaudePaused && !needs.Vision && !needs.Pdf && settings.ClaudeCreditsOff
+                => settings with { Mode = "Claude only" },
+            Agent.Codex when roster.Codex && !settings.CodexPaused => settings with { Mode = "GPT only" },
+            _ => settings
+        };
+    }
+
     public static CapabilityRoute Select(Settings settings, Roster roster, TaskNeeds needs, WorkspaceAccess access, IReadOnlyList<Assignment> history, DateTimeOffset now)
     {
         CheckAccess(needs, access);
@@ -259,10 +276,13 @@ internal static class CapabilityRouter
     }
 
     /// <summary>Drops this PC's unloaded models that will not fit in the GPU memory free right now, when anything else can take the task.</summary>
+    internal static bool UsesThisGpu(LocalModel model) => model.Device == "This computer" ||
+        model.Server is { Key: null } server && server.Base.IsLoopback;
+
     internal static Roster FitsGpu(Roster roster, double freeVramGb, bool cloud)
     {
         if (freeVramGb < 0) return roster; // no reading (CPU-only or non-NVIDIA): leave the choice alone
-        var fits = roster.Models.Where(m => m.Device != "This computer" || m.Loaded || m.Bytes == 0 || m.Bytes / 1073741824d + 1 <= freeVramGb).ToArray();
+        var fits = roster.Models.Where(m => !UsesThisGpu(m) || m.Loaded || m.Bytes == 0 || m.Bytes / 1073741824d + 1 <= freeVramGb).ToArray();
         return cloud || fits.Any(m => m.Completion) ? roster with { Models = fits } : roster;
     }
 
@@ -315,6 +335,11 @@ internal static class CapabilityRouter
         if (!strict && settings.Mode is not ("Local-first" or "Subscription-saving") && Lead(settings, roster, needs) is { } led) return led;
         // Using this PC's apps means a screenshot every step: a local model's context fills in a few turns and it stops halfway, so with Codex
         // or Claude on, screen work goes to them. Local-first and Subscription-saving keep local models.
+        // A routine page lookup should not cold-start a 20B+ model when an enabled
+        // provider can browse. Respect deliberate manual, quality and local choices.
+        if (cloud && !strict && settings.Mode != "Quality-first" && needs.Browser && needs.Tier != Tier.Heavy)
+            candidate = capable.Where(m => !UsesThisGpu(m) || m.Loaded || (m.Parameters < 20 && m.Bytes < 16L * 1024 * 1024 * 1024))
+                .OrderByDescending(m => m.Loaded).ThenBy(m => m.Bytes > 0 ? m.Bytes : long.MaxValue).FirstOrDefault();
         var screenToCloud = needs.Desktop && cloud;
         if (!strict && settings.Mode != "Quality-first" && candidate is not null && !screenToCloud && (needs.Tier != Tier.Heavy || !roster.Codex && !roster.Claude || settings.Mode is "Local-first" or "Subscription-saving"))
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; smallest eligible available model");

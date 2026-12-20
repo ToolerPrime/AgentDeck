@@ -43,9 +43,12 @@ public partial class MainWindow
     // Everyday words (file, folder, project, script, build) never ask: "download this to my Downloads folder" must just run.
     internal static readonly Regex NeedsFolder = new(@"\b(github|repo|repository|codebase|branch|commit|pull request|refactor)\b", RegexOptions.IgnoreCase);
 
+    internal static bool RequestsProject(string prompt) =>
+        NeedsFolder.IsMatch(Regex.Replace(prompt, @"https?://\S+", "", RegexOptions.IgnoreCase));
+
     private bool AskForFolder(string prompt)
     {
-        if (project is null || project.Root is not null || !NeedsFolder.IsMatch(prompt) || !askedFolder.Add(project.Id)) return true;
+        if (project is null || project.Root is not null || !RequestsProject(prompt) || !askedFolder.Add(project.Id)) return true;
         if (routineRunning) { ComposerStatus.Text = "Routine needs a project folder. Choose it before the next run."; return false; }
         // One click picks the project: a connected repository, a folder, or GitHub sign-in when nothing is connected yet.
         var links = GitLinks;

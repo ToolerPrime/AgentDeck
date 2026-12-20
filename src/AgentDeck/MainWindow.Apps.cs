@@ -125,7 +125,7 @@ public partial class MainWindow
     }
 
     // Consent, then the app's own sign-in page; done once the backend sees the connection (5 minutes at most).
-    private async Task<bool> ConnectAppAsync(AppInfo app, Window owner, CancellationToken stop = default)
+    private async Task<bool> ConnectAppAsync(AppInfo app, Window owner, CancellationToken stop = default, bool chat = false)
     {
         if (!AskConsent(app, owner)) return false;
         try
@@ -136,10 +136,12 @@ public partial class MainWindow
             {
                 stop.ThrowIfCancellationRequested();
                 before = (await Connectors.AccountsAsync(app.Slug, t.Token)).Active; // another account counts as done only once the count goes up
+                if (chat && before > 0) return true;
                 var link = await Connectors.AppLinkAsync(app.Slug, t.Token);
                 stop.ThrowIfCancellationRequested();
                 Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
             }
+            if (chat) return false; // the card watches for activation, even after this handler returns
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(stop);
             wait.CancelAfter(TimeSpan.FromMinutes(5));
             while (true)
@@ -434,7 +436,29 @@ public partial class MainWindow
             || reply.StartsWith($"{app} is already connected.", StringComparison.OrdinalIgnoreCase);
     }
 
-    // app_connect: the Connect card in chat. It waits for the person (10 minutes at most) and tells the agent what happened.
+    internal static readonly TimeSpan AppWaitLimit = TimeSpan.FromMinutes(30);
+
+    // One observer per card, including sign-ins completed from another window.
+    internal static async Task<bool> WaitForAccountAsync(Task<bool> decision, Func<CancellationToken, Task<bool>> active,
+        TimeSpan interval, CancellationToken ct)
+    {
+        while (!decision.IsCompleted)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (await Task.WhenAny(decision, Task.Delay(interval, ct)) == decision) break;
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var connected = await active(ct);
+                ct.ThrowIfCancellationRequested();
+                if (connected && !decision.IsCompleted) return true;
+            }
+            catch (HttpRequestException) { } // retry transient network failures until the card expires
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+        return await decision;
+    }
+
     private async Task<string> AppConnectToolAsync(JsonObject args, CancellationToken ct)
     {
         var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
@@ -465,25 +489,48 @@ public partial class MainWindow
         stack.Children.Add(line);
         stack.Children.Add(new TextBlock { Text = "AgentDeck always asks before making changes. Disconnect at any time.", Foreground = Res("Muted"), FontSize = 11.5, Margin = new Thickness(56, 10, 0, 0), TextWrapping = TextWrapping.Wrap });
         card.Child = stack;
-        void Settle(bool connected, string text) { actions.Children.Clear(); actions.Children.Add(new TextBlock { Text = text, Foreground = Res("Muted"), VerticalAlignment = VerticalAlignment.Center }); done.TrySetResult(connected); }
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lifetime.CancelAfter(AppWaitLimit);
+        var token = lifetime.Token;
+        void Settle(bool connected, string text)
+        {
+            if (!done.TrySetResult(connected)) return;
+            actions.Children.Clear();
+            actions.Children.Add(new TextBlock { Text = text, Foreground = Res("Muted"), VerticalAlignment = VerticalAlignment.Center });
+            lifetime.Cancel();
+        }
         later.Click += (_, _) => Settle(false, "Not now");
         connect.Click += async (_, _) =>
         {
             connect.IsEnabled = later.IsEnabled = false; connect.Content = "Waiting…";
-            if (await ConnectAppAsync(app, this, ct)) { Settle(true, "✓ Connected"); return; }
+            if (await ConnectAppAsync(app, this, token, chat: true)) { Settle(true, "✓ Connected"); return; }
+            if (done.Task.IsCompleted) return;
             connect.IsEnabled = later.IsEnabled = true; connect.Content = "Connect";
         };
         ct.ThrowIfCancellationRequested();
         var detach = AttachPendingCard(card, owner);
         try
         {
-            using var stop = ct.Register(() => done.TrySetCanceled());
-            return await done.Task.WaitAsync(TimeSpan.FromMinutes(9))
-                ? $"{app.Name} is connected. Use it now through the {Connectors.AppsServer} server's tools."
-                : $"The person chose not to connect {app.Name} now. Continue without it, and do not ask again unless they bring it up.";
+            var connected = await WaitForAccountAsync(done.Task,
+                async cancel => (await Connectors.AccountsAsync(app.Slug, cancel)).Active > 0,
+                TimeSpan.FromSeconds(5), token);
+            ct.ThrowIfCancellationRequested();
+            if (!connected) return $"The person chose not to connect {app.Name} now. Continue without it, and do not ask again unless they bring it up.";
+            Settle(true, "✓ Connected");
+            Log("Connected " + app.Name);
+            RefreshOverview();
+            return $"{app.Name} is connected. Use it now through the {Connectors.AppsServer} server's tools.";
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && done.Task.IsCompletedSuccessfully)
+        {
+            return done.Task.Result ? $"{app.Name} is connected." : $"The person chose not to connect {app.Name} now.";
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Settle(false, "Timed out");
+            return $"The person did not connect {app.Name} yet. Tell them they can connect it any time from Connect apps.";
         }
         catch (OperationCanceledException) { Settle(false, "Stopped"); throw; }
-        catch (TimeoutException) { Settle(false, "Timed out"); return $"The person did not connect {app.Name} yet. Tell them they can connect it any time from Connect apps."; }
         finally { detach(); }
     }
 

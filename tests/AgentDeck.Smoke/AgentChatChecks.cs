@@ -61,6 +61,26 @@ internal static class AgentChatChecks
                     request.Contains("Gmail") && !task.RequiredApps.Contains("Gmail")) throw new Exception("Unexpected tools: " + request + " " + task.Describe());
             }
             Console.WriteLine("PASS explicit MCP, Drive-first and cloud file prompts");
+            const string browse = "Browse https://example.com and check the public API https://api.github.com/repos/octocat/Hello-World";
+            var web = TaskNeeds.Analyze(browse, null, false);
+            var roster = new Roster(true, true, [new LocalModel("qwen4:35b", ["completion", "tools"])]);
+            var balanced = new Settings(ClaudePaused: false, ClaudeCreditsOff: true);
+            var saved = CapabilityRouter.ForSavedTools(balanced, roster, web, "Claude");
+            if (!web.Browser || web.GitHub || MainWindow.RequestsProject(browse) ||
+                CapabilityRouter.Select(saved, roster, web, new WorkspaceAccess(Browser: true), [], DateTimeOffset.Now).Agent != Agent.Claude ||
+                CapabilityRouter.ForSavedTools(balanced, roster with { Claude = false }, web, "Claude") != balanced ||
+                CapabilityRouter.ForSavedTools(balanced with { Mode = "Local-first" }, roster, web, "Claude").Mode != "Local-first")
+                throw new Exception("Saved browser route or URL misclassification");
+            Console.WriteLine("PASS browser API URL, saved provider, unavailability and local-first");
+            var decision = new TaskCompletionSource<bool>();
+            int probes = 0;
+            if (!await MainWindow.WaitForAccountAsync(decision.Task, _ => ++probes == 1 ? throw new System.Net.Http.HttpRequestException() :
+                Task.FromResult(probes == 3), TimeSpan.FromMilliseconds(1), CancellationToken.None) || probes != 3)
+                throw new Exception("Delayed authorization failed");
+            decision.SetResult(false);
+            if (await MainWindow.WaitForAccountAsync(decision.Task, _ => throw new Exception("Unexpected poll"), TimeSpan.Zero, CancellationToken.None))
+                throw new Exception("Declined card resumed");
+            Console.WriteLine("PASS delayed activation, transient failure and decline");
             ConnectorChecks.Run();
             var events = new List<RunEvent>();
             var previous = Coordinator.Transport;

@@ -266,7 +266,15 @@ public partial class MainWindow
             core.NewWindowRequested += (_, e) => BrowserPopup(tab, e);
             core.WindowCloseRequested += (_, _) => Dispatcher.InvokeAsync(async () =>
             {
-                if (tab.Watch is { Refuse: false } watch && watch.Seen.Task.IsCompleted) await watch.Result.Task; // the page closes its window as soon as the file starts; the file goes first
+                if (tab.Watch is { Refuse: false } watch)
+                {
+                    // A popup can request close while WebView2 is still dispatching DownloadStarting.
+                    // Only defer scripted closes for the original task's download popup.
+                    if (watch.Popups.Contains(tab) && !watch.Seen.Task.IsCompleted)
+                        await Task.WhenAny(watch.Seen.Task, watch.Result.Task, Task.Delay(TimeSpan.FromSeconds(2), watch.Stop));
+                    if (!browserTabs.Contains(tab) || tab.Watch is { } current && current != watch) return;
+                    if (watch.Seen.Task.IsCompleted) await watch.Result.Task;
+                }
                 CloseBrowserTab(browserTabs.IndexOf(tab));
             });
             core.DownloadStarting += (_, e) => BrowserDownloadStarting(tab, e);

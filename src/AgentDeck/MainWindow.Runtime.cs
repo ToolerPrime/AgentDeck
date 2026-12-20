@@ -616,7 +616,7 @@ public partial class MainWindow
                 CapabilityRouter.CheckAccess(needs, access);
                 var inventory = EffectiveRoster();
                 // Other apps can hold the GPU: a model that cannot fit in the memory free right now is skipped up front instead of failing to load.
-                if (inventory.Models.Any(m => m is { Device: "This computer", Loaded: false, Bytes: > 0 }))
+                if (inventory.Models.Any(m => CapabilityRouter.UsesThisGpu(m) && !m.Loaded && m.Bytes > 0))
                     inventory = CapabilityRouter.FitsGpu(inventory, (await Task.Run(DetectHardware)).AvailableVram, inventory.Codex && !Effective().CodexPaused || inventory.Claude && !Effective().ClaudePaused);
                 if (needs.Connector)
                 {
@@ -669,9 +669,12 @@ public partial class MainWindow
                         : $"{agent.Thinker} cannot take this task: it needs {needs.Describe()}, which AgentDeck does not give it. Pick another agent, or Smart routing to let AgentDeck choose.");
                 else
                 {
-                    var eligible = CapabilityRouter.Select(Effective(), inventory, needs, access, usage, DateTimeOffset.Now);
+                    var selection = CapabilityRouter.ForSavedTools(Effective(), inventory, needs,
+                        !LocalOnly && agent is { Id: not "model" } && routed.Pick is null ? agent.Thinker : null);
+                    var eligible = CapabilityRouter.Select(selection, inventory, needs, access, usage, DateTimeOffset.Now);
                     // A model picked in the composer keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
-                    var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && !needs.Explicit || route.Agent == Agent.Claude && !needs.Explicit && !needs.Vision && !needs.Pdf
+                    var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && inventory.Codex && !needs.Explicit
+                        || route.Agent == Agent.Claude && inventory.Claude && !needs.Explicit && !needs.Vision && !needs.Pdf
                         || route is (Agent.Ollama, { } picked) && CapabilityRouter.Exclusion(picked, Effective(), needs) is null);
                     // Only delegate tool gaps. A model pin never overrides a capability or privacy check.
                     string? handoff = null;
@@ -802,7 +805,7 @@ public partial class MainWindow
                 if (Connectors.Dedicated(requiredApp, session.ConnectionIds, route.Agent.ToString())) continue;
                 if (session.ConnectionIds is { } allowed && !allowed.Contains(Connectors.AppsServer))
                     throw new InvalidOperationException($"Allow {Connectors.NameOf(Connectors.AppsServer)} for this agent to use {requiredApp}.");
-                cancellation.CancelAfter(TimeSpan.FromMinutes(10));
+                cancellation.CancelAfter(AppWaitLimit + TimeSpan.FromMinutes(1));
                 if (!await EnsureTaskAppAsync(session, requiredApp, cancellation.Token))
                 {
                     status = "Cancelled or timed out";
@@ -864,6 +867,9 @@ public partial class MainWindow
             else
             {
                 string? answer = null, partial = null;
+                // External MCP actions are not counted in session.Calls. Once dispatched,
+                // connector work cannot safely be replayed, even when no text streamed.
+                var canReplay = !needs.Connector;
                 try
                 {
                     context = ChatContext(context, route.Agent, prompt);
@@ -877,11 +883,11 @@ public partial class MainWindow
                         answer = "Here's your image.";
                     }
                     else try { await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token); }
-                    catch (InvalidOperationException ex) when (answer is null && Coordinator.IsSafeguardBlock(ex.Message)) { blocked = ex; }
+                    catch (InvalidOperationException ex) when (canReplay && answer is null && Coordinator.IsSafeguardBlock(ex.Message)) { blocked = ex; }
                     // A cloud model's safety refusal is handed to the best local uncensored model so the turn isn't wasted, which is the
                     // point of running one. The absolute hard stop (minors) is never re-routed anywhere, and with no uncensored model the
                     // refusal stands. The route trace records the hand-off for "why did you choose that model?".
-                    if (blocked is not null || Coordinator.LooksLikeRefusal(answer))
+                    if (canReplay && (blocked is not null || Coordinator.LooksLikeRefusal(answer)))
                     {
                         (Agent Agent, LocalModel? Model)? unc = null;
                         if (route.Agent is Agent.Codex or Agent.Claude or Agent.Gemini or Agent.Grok && !ModelCatalog.Minor().IsMatch(prompt))
@@ -904,7 +910,7 @@ public partial class MainWindow
                 }
                 // Codex's config default (or a picked model) that this sign-in can't run: the best model the sign-in does list takes it, and
                 // stays the default for the session so the next turn doesn't fail first.
-                catch (Exception ex) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex && answer is null && CodexClient.IsUnsupportedModel(ex.Message) &&
+                catch (Exception ex) when (canReplay && !cancellation.IsCancellationRequested && route.Agent is Agent.Codex && answer is null && CodexClient.IsUnsupportedModel(ex.Message) &&
                     codexModels.Where(m => !ex.Message.Contains(m.Id, StringComparison.OrdinalIgnoreCase)).MaxBy(m => ModelCatalog.CodexScore(m.Id)) is { Id.Length: > 0 } ok)
                 {
                     CodexClient.Fallback = CodexClient.Model.Value = ok.Id;
@@ -913,7 +919,7 @@ public partial class MainWindow
                     await Coordinator.RunAsync(Workspace, route, context, images, delegated, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 // Codex or Claude ran out of plan usage mid-run: the other one (or a local model) finishes from where it stopped.
-                catch (InvalidOperationException ex) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&
+                catch (InvalidOperationException ex) when (canReplay && !cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&
                     LimitHandoff.IsUsageLimit(ex.Message) && LimitBackup(route.Agent) is { } backup)
                 {
                     routeLine = $"{route.Agent} hit its usage limit · handed off to {backup.Model?.Label ?? backup.Agent.ToString()}";
@@ -922,7 +928,7 @@ public partial class MainWindow
                     await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 // Ultron leads by default, so when its model fails the usual route takes the task. Only while nothing has run: a retry must not repeat an action.
-                catch (Exception ex) when (autoUltron && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && session.Calls == 0)
+                catch (Exception ex) when (canReplay && autoUltron && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && session.Calls == 0)
                 {
                     var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, needs, access, usage, DateTimeOffset.Now);
                     taskTrace.Fail("Ultron failed: " + ShortError(ex));
@@ -934,7 +940,7 @@ public partial class MainWindow
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 // A leader Smart routing picked (Gemini CLI, Grok Build) that fails before answering, often a lapsed sign-in: the next route takes it.
-                catch (Exception ex) when (autoCli && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && partial is null)
+                catch (Exception ex) when (canReplay && autoCli && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && partial is null)
                 {
                     var failed = route.Agent;
                     capabilityRoster = capabilityRoster with { Gemini = capabilityRoster.Gemini && failed != Agent.Gemini, Grok = capabilityRoster.Grok && failed != Agent.Grok };
@@ -945,7 +951,7 @@ public partial class MainWindow
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
-                catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && (session.Calls == 0 || ex is StalledException) && !delegated && settings.Mode != "Manual assignment" &&
+                catch (Exception ex) when (canReplay && capabilityRoster is not null && route.Model is not null && (session.Calls == 0 || ex is StalledException) && !delegated && settings.Mode != "Manual assignment" &&
                     settings.AutoEscalation && routed.Pick is null && RouteFailure.Next(RouteFailure.Classify(ex), 0, 1, settings.MaxFailedAttemptsPerAgent, settings.MaxTotalAttempts) != NextStep.Stop)
                 {
                     // Small local models often say they did something without calling a tool, or cannot take the tools at all. A passing

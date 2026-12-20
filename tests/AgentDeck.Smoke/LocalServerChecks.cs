@@ -20,6 +20,19 @@ internal static class LocalServerChecks
             && LocalServers.Parse("http://user:pw@127.0.0.1:1234/v1") is null && LocalServers.Parse("file:///C:/x") is null, "Cloud, LAN, tailnet, credential and file addresses are refused");
         Check(LocalServers.ProfileOf(LocalServers.Parse("http://127.0.0.1:1234/v1")!) == "LM Studio" && LocalServers.ProfileOf(LocalServers.Parse("http://127.0.0.1:9999/v1")!) == "Local server", "Known ports are named; others are a plain local server");
 
+        var detail = LocalServers.StudioDetails(JsonSerializer.SerializeToElement(new { models = new[] { new
+        {
+            key = "qwen4-35b-a3b", type = "llm", size_bytes = 32935823904L, loaded_instances = Array.Empty<string>(),
+            capabilities = new { trained_for_tool_use = false, vision = true }
+        } } }), false)["qwen4-35b-a3b"];
+        Check(!detail.Loaded && detail.Bytes == 32935823904L && !detail.Capabilities.Contains("tools") && detail.Capabilities.Contains("vision"),
+            "LM Studio preserves actual size, loaded state and capability flags");
+        var cold = new LocalModel("qwen4-35b-a3b", ["completion", "tools"], Device: "LM Studio on this PC", Bytes: detail.Bytes, Parameters: 35, ContextTokens: 65536)
+            { Server = new("LM Studio", new Uri("http://127.0.0.1:1234/v1/"), "qwen4-35b-a3b") };
+        var choices = new Roster(true, false, [cold]);
+        Check(CapabilityRouter.FitsGpu(choices, 16, true).Models.Length == 0 &&
+            CapabilityRouter.Select(new Settings(), choices, TaskNeeds.Analyze("Browse https://example.com", null, false),
+                new WorkspaceAccess(Browser: true), [], DateTimeOffset.Now).Agent == Agent.Codex, "Avoid a cold 35B local server for routine browsing");
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;

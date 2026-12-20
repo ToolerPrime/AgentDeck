@@ -59,28 +59,45 @@ internal static class LocalServers
             return [.. list.Get("data").Items().Select(m => m.Str("id")).OfType<string>().Where(id => id.Length is > 0 and <= 200).Distinct()
                 .Where(id => !details.TryGetValue(id, out var d) || d.Chat)
                 .Select(id => details.TryGetValue(id, out var d)
-                    ? new LocalModel($"{profile} · {id}", d.Capabilities, Device: profile + " on this PC", Parameters: Size(id), ContextTokens: d.Context) { Server = new(profile, server, id) }
+                    ? new LocalModel($"{profile} · {id}", d.Capabilities, Device: profile + " on this PC", Parameters: Size(id), ContextTokens: d.Context, Bytes: d.Bytes, Loaded: d.Loaded) { Server = new(profile, server, id) }
                     : new LocalModel($"{profile} · {id}", ["completion"], Device: profile + " on this PC") { Server = new(profile, server, id) })];
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or NotSupportedException or InvalidOperationException or OperationCanceledException) { return []; } // the caller checks its own cancellation
     }
 
-    // LM Studio's own endpoint says which models chat, see images and call tools. Its tool_use flag misses newer templates that call tools fine
-    // (Qwen4 reports none), so every chat model is offered tools and the router's size floor and failure stats sort out the weak ones.
-    // Context is offered up to MaxContext, the app-wide ceiling for local models; EnsureContextAsync loads the model at that length before it runs.
-    private static async Task<Dictionary<string, (bool Chat, string[] Capabilities, int Context)>> LmStudioDetailsAsync(HttpClient http, CancellationToken ct)
+    internal sealed record StudioModel(bool Chat, string[] Capabilities, int Context, long Bytes, bool Loaded);
+    internal static Dictionary<string, StudioModel> StudioDetails(JsonElement list, bool legacy)
     {
-        try
+        var result = new Dictionary<string, StudioModel>();
+        foreach (var m in list.Get(legacy ? "data" : "models").Items())
         {
-            var list = await http.GetFromJsonAsync<JsonElement>("../api/v0/models", ct);
-            return list.Get("data").Items().Where(m => m.Str("id") is not null).DistinctBy(m => m.Str("id")).ToDictionary(m => m.Str("id")!, m =>
-            {
-                var type = m.Str("type");
-                var context = m.Get("max_context_length").ValueKind == JsonValueKind.Number ? Math.Min(m.Get("max_context_length").GetInt32(), MaxContext) : 8192;
-                return (type is "llm" or "vlm", type == "vlm" ? new[] { "completion", "tools", "vision" } : ["completion", "tools"], context);
-            });
+            if (m.Str(legacy ? "id" : "key") is not { Length: > 0 } id) continue;
+            var type = m.Str("type");
+            var context = m.Get("max_context_length").ValueKind == JsonValueKind.Number ? Math.Min(m.Get("max_context_length").GetInt32(), MaxContext) : 8192;
+            var loaded = legacy ? m.Str("state") == "loaded" : m.Get("loaded_instances").Items().Any();
+            var size = m.Get("size_bytes");
+            var caps = new List<string> { "completion" };
+            if (legacy || m.Get("capabilities").True("trained_for_tool_use")) caps.Add("tools");
+            if (type == "vlm" || m.Get("capabilities").True("vision")) caps.Add("vision");
+            result.TryAdd(id, new StudioModel(type is "llm" or "vlm", caps.ToArray(), context,
+                size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var bytes) ? bytes : 0, loaded));
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or NotSupportedException or InvalidOperationException) { return []; }
+        return result;
+    }
+
+    private static async Task<Dictionary<string, StudioModel>> LmStudioDetailsAsync(HttpClient http, CancellationToken ct)
+    {
+        foreach (var legacy in new[] { false, true })
+        {
+            try
+            {
+                var list = await http.GetFromJsonAsync<JsonElement>(legacy ? "../api/v0/models" : "../api/v1/models", ct);
+                var models = StudioDetails(list, legacy);
+                if (models.Count > 0) return models;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or NotSupportedException or InvalidOperationException) { }
+        }
+        return [];
     }
 
     internal static double Size(string id) => System.Text.RegularExpressions.Regex.Match(id, @"(\d+(?:\.\d+)?)b\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
