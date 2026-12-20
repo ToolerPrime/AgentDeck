@@ -661,6 +661,21 @@ internal static class WorkspaceUiChecks
         var mdInlines = md.Blocks.OfType<System.Windows.Documents.Paragraph>().SelectMany(p => p.Inlines).ToArray();
         Require(mdInlines.OfType<System.Windows.Documents.Bold>().Count() == 2 && !new System.Windows.Documents.TextRange(md.ContentStart, md.ContentEnd).Text.Contains("**"),
             "Replies render **bold**, inline code and bullets instead of raw asterisks");
+        var tableDoc = Markdown.Render("Before\n|Model|Score|\n|:---|---:|\n|**Local** [1]|9|\n|Other [2]|8|\nAfter",
+            System.Windows.Media.Brushes.Black, sources: [("Local", new Uri("https://example.org")), ("Unsafe", new Uri("file:///C:/private"))],
+            openSource: _ => { });
+        var mdGrid = tableDoc.Blocks.OfType<System.Windows.Documents.Table>().Single();
+        var tableText = new System.Windows.Documents.TextRange(tableDoc.ContentStart, tableDoc.ContentEnd).Text;
+        var tableRuns = mdGrid.RowGroups[0].Rows.Cast<System.Windows.Documents.TableRow>().SelectMany(r => r.Cells.Cast<System.Windows.Documents.TableCell>())
+            .SelectMany(c => c.Blocks.OfType<System.Windows.Documents.Paragraph>()).SelectMany(p => p.Inlines).ToArray();
+        Require(mdGrid.Columns.Count == 2 && mdGrid.RowGroups[0].Rows.Count == 3 && !tableText.Contains('|')
+            && !tableText.Contains("---") && tableText.Contains("After") && tableRuns.OfType<System.Windows.Documents.Bold>().Any()
+            && tableRuns.OfType<System.Windows.Documents.Hyperlink>().Count() == 1,
+            "Tables render aligned cells, emphasis and only safe clickable source references");
+        var compactDoc = Markdown.Render("Name | Value\n--- | ---\nA\\|B | `a|b`", System.Windows.Media.Brushes.Black);
+        Require(compactDoc.Blocks.Single() is System.Windows.Documents.Table &&
+            new System.Windows.Documents.TextRange(compactDoc.ContentStart, compactDoc.ContentEnd).Text.Contains("A|B"),
+            "Tables without outer separators preserve literal pipes");
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_HF") is not null)
         {
             var live = MainWindow.SearchModels("coder", MainWindow.DetectHardware(), CancellationToken.None).GetAwaiter().GetResult();

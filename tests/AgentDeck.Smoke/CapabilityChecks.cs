@@ -99,6 +99,8 @@ internal static class CapabilityChecks
                 && CapabilityRouter.Select(settings, roster, fetch, available, [], DateTimeOffset.Now).Model == tool, "A download without a link gets the browser, both download tools and a tool model: " + prompt);
         }
         var small = new LocalModel("small-tools", ["completion", "tools"], Bytes: 2_500_000_000, Parameters: 8);
+        Check(CapabilityRouter.Select(settings, new Roster(false, false, [cold, small]), TaskNeeds.Analyze("Open youtube.com", null, false), available, [], DateTimeOffset.Now).Model == small,
+            "When both subscriptions are paused a simple page uses an eligible 8B before starting a cold 35B");
         var browsing = roster with { Models = [text, small, tool] };
         Check(CapabilityRouter.Select(settings, browsing, TaskNeeds.Analyze("Download the SMAPI installer", null, false), available, [], DateTimeOffset.Now).Model == tool,
             "Browser work skips a tool model below 9B in favor of a stronger one");

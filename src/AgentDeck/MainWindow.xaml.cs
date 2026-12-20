@@ -517,7 +517,7 @@ public partial class MainWindow : Window
             images.Add((match.Groups[1].Value, uri));
             return $"[image {images.Count}]";
         });
-        content.Text = Links().Replace(text, match =>
+        var displayed = Links().Replace(text, match =>
         {
             var url = match.Groups[2].Success ? match.Groups[2].Value : match.Value.TrimEnd('.', ',', ';', ':');
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -531,14 +531,19 @@ public partial class MainWindow : Window
             }
             return match.Groups[2].Success ? $"{label} [{index + 1}]" : $"{label} [{index + 1}]{match.Value[url.Length..]}";
         });
+        // Do not tear down and recreate the document for a withheld fence or reasoning token.
+        if (reveal is not null && displayed == content.Text) return;
+        content.Text = displayed;
         content.Visibility = Visibility.Collapsed; // the TextBox keeps the plain text; the rich view below shows it formatted
         if (content.Tag is RichTextBox rich)
         {
             // Inline code sits on a faint tint of the text colour, so it stays readable on any bubble (the fixed dark chip hid dark text on the blue one).
             var codeChip = rich.Foreground is SolidColorBrush ink ? new SolidColorBrush(Color.FromArgb(0x26, ink.Color.R, ink.Color.G, ink.Color.B)) : (Brush)FindResource("Control");
-            rich.Document = Markdown.Render(content.Text, codeChip, reveal is null ? null : FadeFor(reveal, content.Text, rich));
-            rich.Document.SubstituteGlyphs(); // color emoji from the system Segoe UI Emoji font, like Grok
+            rich.Document = Markdown.Render(content.Text, codeChip, reveal is null || !Motion.On ? null : FadeFor(reveal, content.Text, rich), sources: sources, openSource: OpenSource);
+            if (reveal is null) rich.Document.SubstituteGlyphs(); // color emoji from the system Segoe UI Emoji font, like Grok
             rich.Visibility = content.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            // Build buttons, images, file previews and questions once, on the final event.
+            if (reveal is not null) return;
             // A fenced block on its own line shows where it was written, as a box with a Copy button, like Claude and ChatGPT.
             foreach (var para in rich.Document.Blocks.OfType<System.Windows.Documents.Paragraph>().ToArray())
                 if (System.Text.RegularExpressions.Regex.Match(new System.Windows.Documents.TextRange(para.ContentStart, para.ContentEnd).Text.Trim(), @"^\[code (\d+)\]$") is { Success: true } at
@@ -843,12 +848,15 @@ public partial class MainWindow : Window
         line.Children.Add(text);
         var row = new Button { Content = line, Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 6, 10, 6), ToolTip = url.AbsoluteUri };
         System.Windows.Automation.AutomationProperties.SetName(row, $"Open source {number}: {title}");
-        row.Click += (_, _) =>
-        {
-            try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
-            catch (Exception ex) { ComposerStatus.Text = ex.Message; }
-        };
+        row.Click += (_, _) => OpenSource(url);
         return row;
+    }
+
+    private void OpenSource(Uri url)
+    {
+        if (!url.IsAbsoluteUri || url.Scheme is not ("https" or "http")) return;
+        try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+        catch (Exception ex) { ComposerStatus.Text = ex.Message; }
     }
 
     // A reply bubble stays hidden until it has answer text; the thinking indicator covers the wait.
@@ -858,7 +866,12 @@ public partial class MainWindow : Window
         var empty = content.Text.Length == 0 && card.Children.Count == 3 && ((Panel)card.Children[2]).Children.Count == 0;
         ((UIElement)((FrameworkElement)card.Parent).Parent).Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         if (empty) return;
-        if (content.Tag is RichTextBox { Visibility: Visibility.Visible } rich) HugRich(rich);
+        if (content.Tag is RichTextBox { Visibility: Visibility.Visible } rich)
+        {
+            // Do not repeatedly shrink and grow a wrapping paragraph while words arrive.
+            if (typing.ContainsKey(content) && content.Text.Length > 100) rich.Width = BubbleText;
+            else HugRich(rich);
+        }
         else Hug(content);
     }
 

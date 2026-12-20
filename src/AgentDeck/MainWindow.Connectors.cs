@@ -49,6 +49,15 @@ public partial class MainWindow
         Connectors.Apply(Connectors.ForAgents(connectors));
     }
 
+    internal static string ConnectorReplyHint(TaskNeeds needs)
+    {
+        if (!needs.Connector) return "";
+        const string brief = "For lookups, lead with the answer. Unless the user wants an exhaustive list or different format, give at most five relevant matches as short bullets with descriptive Markdown links using only URLs the tool returned. Summarize the rest. Don't print raw tool data, internal IDs, or unrelated results. State material search limits briefly.\n";
+        return needs.RequiredApps.Contains("Google Drive", StringComparer.OrdinalIgnoreCase)
+            ? brief + "For Drive searches, prioritize confirmed files of the requested type. Check parent folder names when useful and permitted. Group uncertain candidates into one sentence. Never infer file contents from names or dates, or claim a complete search from a partial page.\n"
+            : brief;
+    }
+
     internal string ConnectorHint()
     {
         var on = Connectors.Active.Where(a => ActiveAgent?.Connections is not { } ids || ids.Contains(a.Id)).Select(a => Connectors.NameOf(a.Id)).ToList();

@@ -39,6 +39,9 @@ internal static class ConnectorChecks
             if (!ok) throw new InvalidOperationException(message);
             Console.WriteLine("PASS: " + message);
         }
+        var driveReply = MainWindow.ConnectorReplyHint(TaskNeeds.Analyze("try again", "Find the videos in my Google Drive for the VSL", false));
+        Check(driveReply.Contains("confirmed files") && driveReply.Contains("at most five") && driveReply.Contains("partial page")
+            && MainWindow.ConnectorReplyHint(TaskNeeds.Analyze("Write a blog", null, false)) == "", "A Drive retry prioritizes verified files and concise links without adding instructions to ordinary chat");
         try
         {
             Connectors.Apply([new("composio", true, null, SignedIn: true, OAuthProviders: ["Codex"])]);

@@ -321,7 +321,7 @@ internal static class CapabilityRouter
         var minimum = autoFloor ? (needs.Browser ? 8.5 : 7) : 0;
         var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters == 0 || m.Parameters >= minimum || TaskFit.ProvenTool(m, needs, stats, now)).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
         if (capable.Length == 0 && !((needs.Tools || needs.Browser) && cloud)) capable = qualified;
-        bool Quick(LocalModel m) => !UsesThisGpu(m) || m.Loaded || m.Parameters < 20 && m.Bytes < 16L * 1024 * 1024 * 1024;
+        bool Quick(LocalModel m) => !UsesThisGpu(m) || m.Loaded || (m.Parameters > 0 || m.Bytes > 0) && m.Parameters < 20 && m.Bytes < 16L * 1024 * 1024 * 1024;
         if (needs.Explicit)
         {
             var routine = needs.Tier != Tier.Heavy && settings.Mode != "Quality-first";
@@ -343,6 +343,9 @@ internal static class CapabilityRouter
         if (needs.Tier != Tier.Heavy && settings.Mode != "Quality-first")
         {
             var quick = capable.Where(Quick).ToArray();
+            // A size preference for browser agents must not force a cold start when
+            // an eligible smaller worker is the only practical local route.
+            if (!cloud && quick.Length == 0) quick = local.Where(Quick).ToArray();
             if (cloud || quick.Length > 0) capable = quick;
         }
         var candidate = capable.OrderByDescending(m => TaskFit.Score(m, needs, stats, now, settings.Mode == "Quality-first")).FirstOrDefault();
@@ -367,6 +370,9 @@ internal static class CapabilityRouter
         }
         catch (InvalidOperationException) when (!strict && local.Length > 0)
         {
+            var quickBackup = local.Where(Quick).ToArray();
+            if (needs.Tier != Tier.Heavy && settings.Mode != "Quality-first" && quickBackup.Length > 0)
+                candidate ??= quickBackup.OrderByDescending(m => TaskFit.Score(m, needs, stats, now, false)).First();
             candidate ??= local.OrderByDescending(QualityFirst).First();
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; best eligible available model, quality review recommended");
         }

@@ -496,7 +496,7 @@ public partial class MainWindow
                 .Where(s => agent?.Skills?.Contains(s.Path, StringComparer.OrdinalIgnoreCase) != true).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             await TranscribeAttachments(sent, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
-            context = BuildContext(prompt, [.. sent]);
+            context = BuildContext(prompt, [.. sent], needs);
             if (largePdf) needs = needs with { Pdf = true };
             freshContext = false;
             if (needs.Browser || BrowserTool.Active && BrowserTool.VaultEntries > 0)
@@ -1021,7 +1021,7 @@ public partial class MainWindow
                         if (route.Model is { } next) tried.Add(next.Id);
                         routeLine = "Fallback: " + fallback.Describe() + " · prior model: " + RouteFailure.Label(kind);
                         ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
-                        if (streaming is not null) { ShowAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
+                        if (streaming is not null) { FinishAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
                         tries++;
                         // The next model hears what went wrong, so it does not repeat the same miss (prior attempts travel with the task).
                         var handoff = context + session.Checkpoint($"{RouteFailure.Label(kind)} ({failed?.Label ?? "local model"})", RunLimit(false, needs) - runClock.Elapsed, settings.MaxTotalAttempts - tries) + "\nDo the task with real actions and say what you checked.";
@@ -1049,8 +1049,12 @@ public partial class MainWindow
         {
             try
             {
-                if (streaming is not null && streaming.Text.Length == 0)
-                    streaming.Text = status;
+                if (streaming is not null)
+                {
+                    typing.Remove(streaming);
+                    StopIdleTyping();
+                    if (streaming.Text.Length == 0) FinishAnswer(streaming, status);
+                }
                 if (capabilityRoster is not null && status != "Cancelled or timed out")
                 {
                     // Only work AgentDeck saw happen counts as verified: a tool that really ran, or a download it checked itself.
@@ -1107,6 +1111,8 @@ public partial class MainWindow
                 if (Visible()) ExecutionStatus.Text = ThinkingLabel.Text = DisplayAuthor(item.Stage);
                 if (!item.Final)
                 {
+                    if (streaming is not null && typing.TryGetValue(streaming, out var prior))
+                        FinishAnswer(streaming, prior.Target);
                     streaming = RenderEntry(new Entry($"{label} · {item.Stage}", "", []));
                     chat.Row = Conversation.Children[^1];
                     if (Visible()) Motion.Enter(liveRow = chat.Row);
@@ -1115,17 +1121,14 @@ public partial class MainWindow
                 return;
             }
             if (streaming is null) return;
-            if (item.Stage == "Worktree plan")
+            if (!item.Final)
             {
-                if (!item.Final) return;
-                ShowAnswer(streaming, item.Output);
-                ShowWhenText(streaming);
+                if (item.Stage != "Worktree plan") Type(streaming, HideOpenThinking(label, item.Output, false));
+                return;
             }
-            else Type(streaming, HideOpenThinking(label, item.Output, item.Final));
-            if (!item.Final) return;
-            // A reply that is nothing but a lesson block is an answer the model mis-wrapped, not a lesson: show it as the answer and learn nothing.
             var lessonOnly = LessonBlocks().Replace(item.Output, "").Trim().Length == 0 && LessonBlocks().IsMatch(item.Output);
-            if (lessonOnly) { item = item with { Output = LessonBlocks().Replace(item.Output, m => m.Groups[2].Value.Trim()) }; Type(streaming, item.Output); }
+            if (lessonOnly) item = item with { Output = LessonBlocks().Replace(item.Output, m => m.Groups[2].Value.Trim()) };
+            FinishAnswer(streaming, HideOpenThinking(label, item.Output, true));
             // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
             entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary)));
             if (agent is not null) Remember(agent, item.Output);
@@ -1400,7 +1403,7 @@ public partial class MainWindow
     internal static string? AnswerOf(string text) => text.IndexOf(AnswerMark, StringComparison.Ordinal) is var mark and > 0 ? text[..mark]
         : text.IndexOf("\": ", StringComparison.Ordinal) is var at and >= 0 ? text[(at + 3)..] : null; // chats saved before the change
 
-    private string BuildContext(string prompt, List<Attachment> attachments)
+    private string BuildContext(string prompt, List<Attachment> attachments, TaskNeeds needs)
     {
         var context = new StringBuilder(ContextLead + "\n");
         context.AppendLine(QuestionFormat);
@@ -1416,7 +1419,7 @@ public partial class MainWindow
         context.Append(MainContext());
         contextParts.Add(("Library, field guide, decisions", context.Length - mark));
         mark = context.Length;
-        context.Append(ConnectorHint());
+        context.Append(ConnectorHint()).Append(ConnectorReplyHint(needs));
         if (ChatRepository is { } repository) context.Append($"\nThis chat is linked to GitHub repository {repository.Repo}, account {repository.Account}, checkout {repository.Folder}. Use this checkout for the task. Credentials are managed by AgentDeck; never request or print them. GitHub sync is available in the GitHub panel.\n");
         contextParts.Add(("Connectors", context.Length - mark));
         mark = context.Length;

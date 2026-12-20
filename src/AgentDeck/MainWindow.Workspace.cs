@@ -700,24 +700,32 @@ public partial class MainWindow
         Dispatcher.InvokeAsync(() => { if (terminalReady) PostToTerminal(bytes); else terminalPending.Add(bytes); });
     }
 
-    // Agent replies arrive in bursts. They are revealed at a steady pace that eases toward the newest text (never in jumps), snaps to word ends,
-    // and repaints at most about 30 times a second so long answers stay smooth.
+    // Coalesce token bursts. Catching up with the network is not the same as receiving
+    // a final answer. Only the provider's final event builds interactive content.
     private void Type(TextBox box, string text)
     {
-        if (!Motion.On)
-        {
-            ShowAnswer(box, text);
-            ShowWhenText(box);
-            FollowEnd();
-            return;
-        }
         if (!typing.TryGetValue(box, out var reveal)) typing[box] = reveal = new Reveal();
+        if (!text.StartsWith(reveal.Target, StringComparison.Ordinal)) reveal.Drawn = -1;
         reveal.Target = text;
         reveal.Shown = Math.Min(reveal.Shown, text.Length);
-        if (typing.Count == 1 && !tickOn) { tickOn = true; lastTick = System.Diagnostics.Stopwatch.GetTimestamp(); CompositionTarget.Rendering += TypeTick; }
+        if (!tickOn) { tickOn = true; lastTick = System.Diagnostics.Stopwatch.GetTimestamp(); CompositionTarget.Rendering += TypeTick; }
+    }
+
+    private void FinishAnswer(TextBox box, string text)
+    {
+        typing.Remove(box);
+        StopIdleTyping();
+        ShowAnswer(box, text);
+        ShowWhenText(box);
+        if (box.IsLoaded) FollowEnd();
     }
 
     private bool tickOn;
+
+    private void StopIdleTyping()
+    {
+        if (tickOn && typing.Values.All(r => r.Drawn == r.Target.Length)) { CompositionTarget.Rendering -= TypeTick; tickOn = false; }
+    }
 
     private void TypeTick(object? sender, EventArgs e)
     {
@@ -727,25 +735,27 @@ public partial class MainWindow
         var painted = false;
         foreach (var (box, reveal) in typing.ToArray())
         {
-            var gap = reveal.Target.Length - reveal.Shown;
-            reveal.Shown = Math.Min(reveal.Target.Length, reveal.Shown + Math.Max(70, gap * 5) * dt);
+            var target = reveal.Target;
+            var gap = target.Length - reveal.Shown;
+            reveal.Shown = Motion.On ? Math.Min(target.Length, reveal.Shown + Math.Max(90, gap * 7) * dt) : target.Length;
             var whole = (int)reveal.Shown;
-            var finished = whole >= reveal.Target.Length;
-            if (!finished)
-                while (whole > 0 && whole < reveal.Target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(reveal.Target[whole - 1])) whole++;
-            var due = (now - reveal.Painted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 50;
-            if (whole != reveal.Drawn && (due || finished))
+            if (Motion.On)
+                while (whole > 0 && whole < target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(target[whole - 1])) whole++;
+            if (whole > 0 && whole < target.Length && char.IsHighSurrogate(target[whole - 1])) whole--;
+            var due = (now - reveal.Painted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= (whole > 4000 ? 120 : 60);
+            if (whole != reveal.Drawn && due)
             {
-                ShowAnswer(box, reveal.Target[..Math.Min(whole, reveal.Target.Length)], finished ? null : reveal);
+                ShowAnswer(box, target[..whole], reveal);
                 ShowWhenText(box);
                 reveal.Drawn = whole;
                 reveal.Painted = now;
-                painted = true;
+                painted |= box.IsLoaded;
             }
-            if (finished) typing.Remove(box);
+            // Keep the cursor between token bursts so a pause never restarts the whole paragraph.
+            if (reveal.Drawn == target.Length && reveal.Target == target) reveal.Shown = target.Length;
         }
         if (painted) FollowEnd();
-        if (typing.Count == 0) { CompositionTarget.Rendering -= TypeTick; tickOn = false; }
+        StopIdleTyping();
     }
 
     // Keep following new output only while the reader is already at the bottom.

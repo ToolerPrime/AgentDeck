@@ -32,12 +32,21 @@ internal static partial class Markdown
     [GeneratedRegex(@"^(#{1,4})\s+(.*)$|^(\s*)([-*•]|\d+[.)])\s+(.*)$")]
     private static partial Regex Block();
 
-    public static FlowDocument Render(string text, Brush codeBackground, Fade? fade = null)
+    public static FlowDocument Render(string text, Brush codeBackground, Fade? fade = null,
+        IReadOnlyList<(string Title, Uri Url)>? sources = null, Action<Uri>? openSource = null)
     {
         var doc = new FlowDocument { PagePadding = new Thickness(0) };
         var offset = 0;
-        foreach (var line in text.Replace("\r", "").Split('\n'))
+        var lines = text.Replace("\r", "").Split('\n');
+        for (var i = 0; i < lines.Length; i++)
         {
+            var line = lines[i];
+            if (i + 1 < lines.Length && line.Contains('|') && lines[i + 1].Contains('-')
+                && ReadTable(lines, ref i, ref offset, codeBackground, fade, sources, openSource) is { } table)
+            {
+                doc.Blocks.Add(table);
+                continue;
+            }
             var lineStart = offset;
             offset += line.Length + 1;
             var p = new Paragraph { Margin = new Thickness(0) };
@@ -62,6 +71,96 @@ internal static partial class Markdown
             doc.Blocks.Add(p);
         }
         return doc;
+    }
+
+    [GeneratedRegex(@"^:?-{3,}:?$")]
+    private static partial Regex Divider();
+
+    // Keep the source position of each cell for the same streaming fade as normal paragraphs.
+    private static List<(string Body, int Start)> Cells(string line)
+    {
+        var cells = new List<(string, int)>();
+        var start = line.Length - line.TrimStart().Length;
+        var end = line.TrimEnd().Length;
+        if (start < end && line[start] == '|') start++;
+        for (var i = start; i <= end; i++)
+        {
+            if (i < end && line[i] == '\\') { i++; continue; }
+            if (i < end && line[i] == '`' && line.IndexOf('`', i + 1) is var close && close > i) { i = close; continue; }
+            if (i < end && line[i] != '|') continue;
+            if (i == end && i == start) break;
+            var raw = line[start..i];
+            cells.Add((raw.Trim().Replace(@"\|", "|"), start + raw.Length - raw.TrimStart().Length));
+            start = i + 1;
+        }
+        return cells;
+    }
+
+    private static Table? ReadTable(string[] lines, ref int index, ref int offset, Brush tint, Fade? fade,
+        IReadOnlyList<(string Title, Uri Url)>? sources, Action<Uri>? openSource)
+    {
+        var headings = Cells(lines[index]);
+        var rules = Cells(lines[index + 1]);
+        if (headings.Count == 0 || headings.Count != rules.Count || rules.Any(r => !Divider().IsMatch(r.Body))) return null;
+        var table = new Table { CellSpacing = 0, Margin = new Thickness(0, 6, 0, 6) };
+        var group = new TableRowGroup();
+        table.RowGroups.Add(group);
+        foreach (var _ in headings) table.Columns.Add(new TableColumn());
+
+        void Row(List<(string Body, int Start)> cells, int position, bool header)
+        {
+            var row = new TableRow();
+            group.Rows.Add(row);
+            if (header) { row.FontWeight = FontWeights.SemiBold; row.Background = tint; }
+            for (var col = 0; col < rules.Count; col++)
+            {
+                var rule = rules[col].Body;
+                var paragraph = new Paragraph { Margin = new Thickness(0), TextAlignment = !rule.EndsWith(':') ? TextAlignment.Left
+                    : rule.StartsWith(':') ? TextAlignment.Center : TextAlignment.Right };
+                if (col < cells.Count)
+                    CellInlines(paragraph.Inlines, cells[col].Body, tint, fade, position + cells[col].Start, sources, openSource);
+                row.Cells.Add(new TableCell(paragraph)
+                {
+                    Padding = new Thickness(6, 4, 6, 4), BorderBrush = tint, BorderThickness = new Thickness(0, 0, 0, 1)
+                });
+            }
+        }
+
+        Row(headings, offset, true);
+        offset += lines[index].Length + lines[index + 1].Length + 2;
+        index++;
+        while (index + 1 < lines.Length && lines[index + 1].Contains('|'))
+        {
+            var cells = Cells(lines[index + 1]);
+            if (cells.Count == 0 || cells.Count > headings.Count) break; // never discard extra content
+            Row(cells, offset, false);
+            offset += lines[++index].Length + 1;
+        }
+        return table;
+    }
+
+    // ShowAnswer has extracted links as numbered sources. Never launch a raw cell value.
+    [GeneratedRegex(@"\[(\d+)\]")]
+    private static partial Regex Reference();
+
+    private static void CellInlines(InlineCollection target, string text, Brush tint, Fade? fade, int start,
+        IReadOnlyList<(string Title, Uri Url)>? sources, Action<Uri>? openSource)
+    {
+        var at = 0;
+        if (sources is { Count: > 0 } && openSource is not null)
+            foreach (Match marker in Reference().Matches(text))
+            {
+                if (!int.TryParse(marker.Groups[1].Value, out var n) || n < 1 || n > sources.Count) continue;
+                var uri = sources[n - 1].Url;
+                if (!uri.IsAbsoluteUri || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0) continue;
+                AddInlines(target, text[at..marker.Index], tint, fade, start + at);
+                var link = new Hyperlink(new Run(marker.Value)) { ToolTip = uri.AbsoluteUri };
+                System.Windows.Automation.AutomationProperties.SetName(link, $"Open source {n}: {sources[n - 1].Title}");
+                link.Click += (_, e) => { e.Handled = true; openSource(uri); };
+                target.Add(link);
+                at = marker.Index + marker.Length;
+            }
+        AddInlines(target, text[at..], tint, fade, start + at);
     }
 
     internal static void AddInlines(InlineCollection inlines, string text, Brush codeBackground, Fade? fade = null, int start = 0)
