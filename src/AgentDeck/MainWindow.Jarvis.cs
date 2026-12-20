@@ -26,6 +26,7 @@ public partial class MainWindow
 
     private SpeechRecognitionEngine? wake;
     private JarvisPanel? jarvisUi;
+    private CancellationTokenSource? screenControlStop;
     private bool jarvisListening, jarvisWorking, jarvisAsleep; // asleep: the wake-word mic is closed until you turn it back on
     private WaveOutEvent? jarvisOut;
     private CancellationTokenSource? jarvisSpeech;
@@ -136,6 +137,87 @@ public partial class MainWindow
 
     private void UltronClick(object sender, RoutedEventArgs e) => Wake(null, "Ultron");
 
+    private async void StartScreenControl(object sender, RoutedEventArgs e) => await StartScreenControlAsync();
+
+    private void StopScreenControl(object sender, RoutedEventArgs e)
+    {
+        screenControlStop?.Cancel();
+        StopVoice();
+    }
+
+    internal static bool IsScreenControlTrigger(string who, string command) =>
+        who == "Ultron" && string.Equals(command, "navigate the display", StringComparison.OrdinalIgnoreCase);
+
+    internal async Task StartScreenControlAsync(Func<CancellationToken, Task<string>>? readRequest = null)
+    {
+        if (screenControlStop is not null || jarvisListening || jarvisWorking) return;
+        var options = UltronSettings;
+        if (settings.ComputerUse == "never" || !options.Desktop)
+        {
+            ComposerStatus.Text = "Enable computer use and Ultron desktop control in Settings.";
+            return;
+        }
+        if (UltronClient.Blocker(options, Effective(), LocalOnly) is { } blocked)
+        {
+            ComposerStatus.Text = blocked;
+            return;
+        }
+
+        using var stop = new CancellationTokenSource();
+        screenControlStop = stop;
+        ScreenControlButton.IsEnabled = false;
+        StopScreenControlButton.Visibility = Visibility.Visible;
+        speaker = "Ultron";
+        StopVoice();
+        StopVoiceControl();
+        JarvisPanel? ui = null;
+        try
+        {
+            ui = ShowJarvis();
+            ui.State("Listening", "Tell Ultron what to do on screen.");
+            ComposerStatus.Text = "Ultron is listening for a screen request.";
+            string command;
+            if (readRequest is not null) command = await readRequest(stop.Token);
+            else
+            {
+                Chime();
+                var audio = await ListenForCommandAsync(ui, stop.Token);
+                stop.Token.ThrowIfCancellationRequested();
+                if (audio.Length == 0)
+                {
+                    ComposerStatus.Text = "No screen request heard.";
+                    return;
+                }
+                ui.State("Thinking", "Transcribing…");
+                command = await TranscribeAsync(audio);
+            }
+            stop.Token.ThrowIfCancellationRequested();
+            command = SpokenCommand(command);
+            if (JarvisStopWords().IsMatch(command) || JarvisSleepWords().IsMatch(command)) stop.Cancel();
+            stop.Token.ThrowIfCancellationRequested();
+            if (!IsRequest(command))
+            {
+                ComposerStatus.Text = "No screen request heard.";
+                return;
+            }
+            ui.Heard(command);
+            await RunJarvisCommandAsync(command, ui, stop.Token);
+            stop.Token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            ComposerStatus.Text = "Screen control stopped.";
+        }
+        catch (Exception ex) { ComposerStatus.Text = "Screen control: " + ShortError(ex); }
+        finally
+        {
+            screenControlStop = null;
+            ScreenControlButton.IsEnabled = true;
+            StopScreenControlButton.Visibility = Visibility.Collapsed;
+            if (ui is { Gone: false }) { ui.State("Standing by"); ui.HideSoon(); }
+        }
+    }
+
     // Top of every Jarvis turn: a failure shows in the HUD and the status line instead of vanishing in a dropped task.
     private async void Wake(byte[]? said, string who = "Jarvis")
     {
@@ -163,6 +245,16 @@ public partial class MainWindow
 
     internal async Task WakeAsync(byte[]? said, string who = "Jarvis")
     {
+        if (screenControlStop is { } currentControl)
+        {
+            if (who == "Ultron" && said is not null && JarvisStopWords().IsMatch(SpokenCommand(await TranscribeAsync(said))) &&
+                ReferenceEquals(screenControlStop, currentControl))
+            {
+                currentControl.Cancel();
+                StopVoice();
+            }
+            return;
+        }
         if (jarvisListening) return;
         if (!jarvisWorking) speaker = who; // a running answer keeps its voice
         StopVoice(); // talking over Jarvis interrupts him
@@ -185,6 +277,7 @@ public partial class MainWindow
         if (ComposerStatus.Text == "Transcribing…") ComposerStatus.Text = "";
         if (command.Length == 0) { await SayAsync("Sorry, I didn't catch that."); return; }
         ui.Heard(command);
+        if (IsScreenControlTrigger(who, command)) { await StartScreenControlAsync(); return; }
         if (JarvisSleepWords().IsMatch(command))
         {
             JarvisSleep(true);
@@ -231,12 +324,13 @@ public partial class MainWindow
         ProjectsList.SelectedItem = chat;
     }
 
-    private async Task RunJarvisCommandAsync(string command, JarvisPanel ui)
+    private async Task RunJarvisCommandAsync(string command, JarvisPanel ui, CancellationToken screenControl = default)
     {
-        OpenJarvisChat(command);
+        OpenJarvisChat(screenControl.CanBeCanceled ? "" : command);
         if (project is null) { await SayAsync("Open a chat first, and I'll take it from there."); return; }
         if (preparing || activeRun is not null)
         {
+            if (screenControl.CanBeCanceled) { ComposerStatus.Text = "Finish the current Ultron task before starting screen control."; return; }
             var waiting = Prompt.Text; Prompt.Text = command;
             await SubmitAsync(); // queues behind the running task
             Prompt.Text = waiting;
@@ -254,16 +348,18 @@ public partial class MainWindow
         var before = log.Count;
         var typed = Prompt.Text;
         var pick = AgentPick.SelectedItem;
-        if (VoiceChoice(speaker, ActiveAgent) is { } choice) AgentPick.SelectedItem = choice;
+        if (!screenControl.CanBeCanceled && VoiceChoice(speaker, ActiveAgent) is { } choice) AgentPick.SelectedItem = choice;
         jarvisWorking = true;
         ui.State("Thinking", "Working on it…");
         _ = SayAsync(Acknowledge(command)); // speak right away; the real answer follows when the run finishes
         try
         {
             Prompt.Text = command;
-            await SubmitAsync();
+            if (screenControl.CanBeCanceled) await SubmitWithModeAsync(screenControl);
+            else await SubmitAsync();
         }
         finally { Prompt.Text = typed; AgentPick.SelectedItem = pick; jarvisWorking = false; }
+        screenControl.ThrowIfCancellationRequested();
         var reply = log.Skip(before).LastOrDefault(e => e.Author != "You")?.Text;
         if (reply?.StartsWith("Generated image", StringComparison.Ordinal) == true) reply = "Your picture is ready. It's in the chat."; // not its prompts and seed
         await SayAsync(reply is null ? ComposerStatus.Text is { Length: > 0 } status ? status : "That didn't start. Have a look at the chat." : Spoken(reply));
@@ -304,9 +400,9 @@ public partial class MainWindow
     }
 
     // Records until a pause after speech (or 6 s of silence, or 30 s in all) at 16 kHz mono for Whisper.
-    private static Task<byte[]> ListenForCommandAsync(JarvisPanel ui)
+    private static async Task<byte[]> ListenForCommandAsync(JarvisPanel ui, CancellationToken stop = default)
     {
-        var done = new TaskCompletionSource<byte[]>();
+        var done = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var heard = new MemoryStream();
         var input = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50 };
         double noise = 0, total = 0, quiet = 0;
@@ -322,10 +418,19 @@ public partial class MainWindow
             if (level > Math.Max(SpeechFloor, noise * 2.5)) { speech = true; quiet = 0; } else quiet += ms;
             if (speech && quiet > 1100 || !speech && total > 6000 || total > 30000) input.StopRecording();
         };
-        input.RecordingStopped += (_, _) => { input.Dispose(); done.TrySetResult(speech ? heard.ToArray() : []); };
+        input.RecordingStopped += (_, _) =>
+        {
+            input.Dispose();
+            if (stop.IsCancellationRequested) done.TrySetCanceled(stop);
+            else done.TrySetResult(speech ? heard.ToArray() : []);
+        };
         try { input.StartRecording(); }
         catch (NAudio.MmException) { input.Dispose(); done.TrySetResult([]); ui.State("Standing by", "No microphone found."); }
-        return done.Task;
+        using var registration = stop.Register(() =>
+        {
+            try { input.StopRecording(); } catch (ObjectDisposedException) { done.TrySetCanceled(stop); }
+        });
+        return await done.Task;
     }
 
     internal static double Rms(byte[] pcm, int count)

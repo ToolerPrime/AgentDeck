@@ -210,7 +210,9 @@ public partial class MainWindow
         }
     }
 
-    private async Task SubmitAsync()
+    private Task SubmitAsync() => SubmitWithModeAsync(default);
+
+    private async Task SubmitWithModeAsync(CancellationToken screenControl)
     {
         if ((preparing || activeRun is not null) && !silentPrompt && Prompt.Text.Trim() is { Length: > 0 } waiting && !waiting.StartsWith('/'))
         {
@@ -232,7 +234,7 @@ public partial class MainWindow
         if (preparing || activeRun is not null) return;
         preparing = true;
         RunButton.IsEnabled = ProjectsList.IsEnabled = false;
-        try { await SubmitPromptAsync(); }
+        try { await SubmitPromptCoreAsync(screenControl); }
         finally
         {
             preparing = false;
@@ -246,8 +248,12 @@ public partial class MainWindow
     /// <summary>How long one run may take. Browsing and downloading on a local model takes a minute or more per step, so 8 minutes cut those tasks off half way.</summary>
     internal static TimeSpan RunLimit(bool worktree, TaskNeeds tools) => TimeSpan.FromMinutes(worktree || tools.Browser || tools.Download ? 30 : 8);
 
-    private async Task SubmitPromptAsync()
+    private Task SubmitPromptAsync() => SubmitPromptCoreAsync(default);
+
+    private async Task SubmitPromptCoreAsync(CancellationToken screenControl)
     {
+        screenControl.ThrowIfCancellationRequested();
+        var screen = screenControl.CanBeCanceled;
         // Locals on purpose: the run keeps its own chat and message list even after you switch to another chat.
         var project = this.project;
         var entries = this.entries;
@@ -259,26 +265,26 @@ public partial class MainWindow
         var prompt = TextSafety.Clean(source.Trim());
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
         // "Have Opus orchestrate this", "use Codex to review", "don't spend more Claude usage": the project's leadership policy.
-        var led = ApplyOrchestrationIntent(prompt);
+        var led = screen ? (Stop: false, Prompt: prompt, Orchestrate: false) : ApplyOrchestrationIntent(prompt);
         if (led.Stop) return;
         prompt = led.Prompt;
-        var routed = ApplyRoutingIntent(prompt);
+        var routed = screen ? (Stop: false, Prompt: prompt, Pick: (string?)"Ultron", ReadOnly: false) : ApplyRoutingIntent(prompt);
         if (routed.Stop) return;
         prompt = routed.Prompt;
-        if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
+        if (!screen && (RunCommand(prompt) || HandleAgentSetup(prompt))) return;
         // What the user wants, in their own words. A question card's text is the model's: "create ... a file?" must not turn an image request into file work.
         var ask = answerPrompt is null ? prompt : AnswerAsk(entries.LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text, prompt);
-        if (!AskForFolder(ask)) return;
+        if (!screen && !AskForFolder(ask)) return;
         project = this.project ?? project; // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
         // Like Grok and Jarvis: small talk is answered at once with no model, and every task gets a line the moment you send it.
-        if (answerPrompt is null && !routineRunning && draft.Count == 0 && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName) is { } quick)
+        if (!screen && answerPrompt is null && !routineRunning && draft.Count == 0 && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName) is { } quick)
         {
             AddEntry(new Entry("You", typed, [])); AddEntry(new Entry("AgentDeck", quick, []));
             Prompt.Clear();
             return;
         }
         ComposerStatus.Text = QuickReplies.Ack(prompt);
-        Attachment[] sent = answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
+        Attachment[] sent = !screen && answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(ask, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
         if (answerPrompt is not null && needs.Tools) prompt = prompt.Replace(AnswerBrief, AnswerFinish); // a brief reply would leave the task undone
@@ -290,7 +296,7 @@ public partial class MainWindow
         // prompt or an uncensored chat never falls back). Effective() and EffectiveRoster() keep it on this PC. A cloud pick is the person's choice.
         // Going Dark: connected apps (Gmail, Slack, ...) and Gods Eye run only in Claude or Codex, so this one message goes to them; the chat stays local.
         connectorCloud.TryRemove(project.Id, out _);
-        if (settings.GoingDark && !darkCloudPick && (needs.Connector || needs.Globe) && !ChatLocalOnly(project.Id))
+        if (!screen && settings.GoingDark && !darkCloudPick && (needs.Connector || needs.Globe) && !ChatLocalOnly(project.Id))
         {
             connectorCloud[project.Id] = true;
             routeTrace.Ok("Going Dark: connected apps need Claude or Codex, so this one message goes to the cloud");
@@ -299,8 +305,8 @@ public partial class MainWindow
         if (GoingDark.Uncensored(settings with { GoingDark = settings.GoingDark && !darkCloudPick && !connectorCloud.ContainsKey(project.Id) }, uncensoredChats.Contains(project.Id), prompt))
             needs = needs with { Explicit = true, PreferUncensored = !uncensoredChats.Contains(project.Id) && !ModelCatalog.Explicit().IsMatch(prompt) };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
-        if (!routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
-        var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
+        if (!screen && !routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
+        var mode = screen || routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
         if (needs.Routines && !needs.Edits) mode = "Ask"; // One scheduler operation, including when a multi-agent mode was selected.
         var orchestrate = mode == "Orchestrate";
         var swarm = mode == "Swarm";
@@ -329,14 +335,14 @@ public partial class MainWindow
         var preferred = routineRunning ? null : PreferenceFor(prompt, routed.Pick is not null);
         if (preferred is not null) routeTrace.Ok($"Saved preference: {preferred.Agent} for \"{preferred.Topic}\" (capability checks still apply)");
         // "/delegate codex …" picks the agent for this one run; a saved preference is the weakest pick and never counts as a named one.
-        var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
+        var agent = screen ? null : routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
         // "make it darker" right after a ComfyUI picture changes that picture.
         var alone = TaskNeeds.Analyze(ask, null, images.Length > 0);
-        var change = agent is null && answerPrompt is null && images.Length == 0 && !(alone with { ImageGeneration = false }).Tools && !alone.Edits && !alone.CodeRun && !ComfyUi.Asks(ask) ? ComfyUi.FollowUp(ask, entries) : null;
+        var change = !screen && agent is null && answerPrompt is null && images.Length == 0 && !(alone with { ImageGeneration = false }).Tools && !alone.Edits && !alone.CodeRun && !ComfyUi.Asks(ask) ? ComfyUi.FollowUp(ask, entries) : null;
         if (change is not null) needs = alone with { ImageGeneration = true, Tier = Tier.Standard };
         // Spoken to Jarvis: the screen tools come with every command, as Ultron's own desktop control does, not only when the wording names the screen. Pictures still go straight to the provider.
         var spokenDesktop = jarvisWorking && speaker != "Ultron" && settings.ComputerUse != "never" && !needs.Desktop && !needs.ImageGeneration;
-        if (spokenDesktop) needs = needs with { Desktop = true };
+        if (spokenDesktop || screen) needs = needs with { Desktop = true };
         var hermesOptions = HermesSettings;
         // uv moved or removed the Python Hermes's environment was built on: rebuild it once (the pinned source and settings stay) instead of failing every run.
         if (hermesOptions.On && File.Exists(hermesOptions.Python) && !HermesClient.BaseInterpreter(hermesOptions.Python))
@@ -363,11 +369,11 @@ public partial class MainWindow
             if (images.Any(x => Path.GetExtension(x.Path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg")))
                 throw new InvalidOperationException("Model input supports PNG and JPEG. You can preview other image formats in AgentDeck.");
             var everywhere = GlobalSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path) && selectedSkills.All(x => x.Path != s.Path)))
+            var skillText = screen ? [] : selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path) && selectedSkills.All(x => x.Path != s.Path)))
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
-            await TranscribeAttachments(draft, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
-            context = BuildContext(prompt, answerPrompt is null ? draft : []);
-            if (largePdf) needs = needs with { Pdf = true };
+            if (!screen) await TranscribeAttachments(draft, CancellationToken.None); // capped at 90 minutes of audio
+            context = BuildContext(prompt, !screen && answerPrompt is null ? draft : []);
+            if (!screen && largePdf) needs = needs with { Pdf = true };
             freshContext = false;
             if (needs.Browser || BrowserTool.Active && BrowserTool.VaultEntries > 0)
                 context += Vault.Prompt(Vault.Load(store));
@@ -423,7 +429,13 @@ public partial class MainWindow
                 await RunObjectiveAsync(project, context);
                 return;
             }
-            if (agent is not null)
+            if (screen)
+            {
+                route = (Agent.Ultron, null);
+                delegated = false;
+                if (UltronClient.Blocker(ultronOptions, Effective(), LocalOnly) is { } blocked) throw new InvalidOperationException(blocked);
+            }
+            else if (agent is not null)
             {
                 route = !worktreeRun && !planOnly && (needs.Tools || needs.Vision) && agent.Id != "model" ? default : AgentRoute(agent, worktreeRun || planOnly, ref delegated);
                 ClaudeClient.Model.Value = ClaudeModel(agent);
@@ -480,7 +492,8 @@ public partial class MainWindow
                 // A chat model in between adds a GPU swap and can describe the image instead of calling the tool.
                 directImage = needs.ImageGeneration && agent is null && routed.Pick is null && !strict
                     && !(needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
-                if (directImage) routeLine = "Image provider · direct, no chat model";
+                if (screen) routeLine = "Ultron · Screen Control";
+                else if (directImage) routeLine = "Image provider · direct, no chat model";
                 else if (agent?.Thinker == "Ultron" && !strict && UltronClient.Supports(needs, ultronOptions))
                 {
                     if (UltronClient.Blocker(ultronOptions, Effective(), LocalOnly) is { } off) throw new InvalidOperationException(off);
@@ -560,15 +573,19 @@ public partial class MainWindow
                     return;
             }
         }
+        catch (OperationCanceledException) when (screenControl.IsCancellationRequested) { throw; }
         catch (Exception ex) { ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex); return; }
 
+        screenControl.ThrowIfCancellationRequested();
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
-        using var cancellation = new CancellationTokenSource(RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : needs));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(screenControl);
+        cancellation.CancelAfter(RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : needs));
         WorkspaceSession? session = null;
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
-            ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : null, DownloadsUnreviewed = needs.SkipDownloadReview,
-            Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
-            Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
+            ScreenControl = screen, ToolNeeds = route.Agent == Agent.Ultron && !screen ? UltronClient.Kit(needs) : null, DownloadsUnreviewed = needs.SkipDownloadReview,
+            RestrictTools = screen ? ["computer_windows", "computer_screenshot", "computer_elements", "computer_action"] : null,
+            Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = screen || LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
+            Communications = CommunicationSnapshot(agent), Attachments = !screen && answerPrompt is null ? draft.ToArray() : [], Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -596,7 +613,7 @@ public partial class MainWindow
             StartActivity();
             foreach (var skill in selectedSkills.Select(s => s.Name).Concat(agent?.Skills ?? []))
                 AgentActivity.Report(ActivityKind.Skill, skill);
-            if (answerPrompt is null) // an answer leaves whatever you are writing in the composer alone
+            if (!screen && answerPrompt is null) // voice screen requests and card answers leave the composer draft alone
             {
                 Prompt.Clear();
                 selectedSkills = [];

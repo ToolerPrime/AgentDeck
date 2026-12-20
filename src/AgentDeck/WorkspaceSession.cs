@@ -32,6 +32,7 @@ internal sealed class WorkspaceSession : IDisposable
     public Dictionary<string, CommunicationAccount> Communications { get; init; } = [];
     public Dictionary<string, string> OutboundAttempts { get; } = [];
     public string[]? RestrictTools { get; init; }
+    public bool ScreenControl { get; init; }
     public Attachment[] Attachments { get; init; } = [];
     public string Goal { get; init; } = "";
     public required TaskNeeds Needs { get; init; }

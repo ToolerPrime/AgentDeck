@@ -47,6 +47,7 @@ public partial class MainWindow
             typing.Clear(); tickOn = false;
             changeGeneration++; diffGeneration++;
             workspaceSession?.Dispose();
+            screenControlStop?.Cancel();
             StopRemote(); StopMic(); StopTerminal(); UltronClient.Stop(); fileWatch?.Dispose();
         };
         SettingsPanel.IsVisibleChanged += (_, _) =>

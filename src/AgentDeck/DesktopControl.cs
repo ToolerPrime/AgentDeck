@@ -168,7 +168,7 @@ internal static class DesktopControl
     internal static string Elements(long window, Frame frame, int max = 150) => ElementList(window, frame, max).Text;
 
     /// <summary>The same list with a number per control, so an action can name the control (its RuntimeId) instead of a pixel.</summary>
-    internal static (string Text, ElementRef[] Refs) ElementList(long window, Frame frame, int max = 150)
+    internal static (string Text, ElementRef[] Refs) ElementList(long window, Frame frame, int max = 150, bool includeText = false)
     {
         var refs = new List<ElementRef>();
         var root = AutomationElement.FromHandle((nint)window);
@@ -207,6 +207,23 @@ internal static class DesktopControl
                 lines.Add($"[{number}] {type} \"{name}\" at ({x}, {y}){(c.IsPassword ? " [password field]" : "")}{(c.IsEnabled ? "" : " [disabled]")}");
             }
             catch (ElementNotAvailableException) { }
+        }
+        if (includeText)
+        {
+            var visible = new HashSet<string>(StringComparer.Ordinal);
+            var labels = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
+            foreach (AutomationElement label in labels)
+            {
+                if (visible.Count >= 30 || stopwatch.ElapsedMilliseconds > 4000) break;
+                try
+                {
+                    var current = label.Current;
+                    if (!current.IsOffscreen && !current.IsPassword && !current.BoundingRectangle.IsEmpty && current.Name is { Length: > 0 } text)
+                        visible.Add(TextSafety.Clean(text[..Math.Min(text.Length, 200)]).ReplaceLineEndings(" "));
+                }
+                catch (ElementNotAvailableException) { }
+            }
+            if (visible.Count > 0) { lines.Add("Visible text:"); lines.AddRange(visible); }
         }
         return (lines.Count == 0 ? "This window exposes no named controls; use the screenshot to find where to click." : string.Join("\n", lines), [.. refs]);
     }

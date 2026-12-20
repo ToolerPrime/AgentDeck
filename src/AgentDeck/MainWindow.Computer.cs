@@ -34,7 +34,7 @@ public partial class MainWindow
                 var window = Window();
                 if (window == 0) return "Error: pass a window handle from computer_windows.";
                 var (path, frame, width, height) = DesktopControl.Capture(shots, window);
-                var (list, refs) = await Task.Run(() => DesktopControl.ElementList(window, frame));
+                var (list, refs) = await Task.Run(() => DesktopControl.ElementList(window, frame, includeText: scope.ScreenControl));
                 scope.Frame = frame with { Elements = refs };
                 return $"Window screenshot {width}x{height} saved at {path} (frame {frame.Id}). Controls ([number], then x, y in that screenshot's pixels; pass element: number to click or set_value):\n{list}";
             }

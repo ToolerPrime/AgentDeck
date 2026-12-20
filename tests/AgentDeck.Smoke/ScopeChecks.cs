@@ -21,6 +21,7 @@ internal static class ScopeChecks
     public static async Task RunAsync(string[] args)
     {
         if (Array.IndexOf(args, "--scope-window") is var w and >= 0) { ChildWindow(args[w + 1], int.Parse(args[w + 2]), int.Parse(args[w + 3]), args[w + 4] == "1"); return; }
+        if (Array.IndexOf(args, "--scope-screen-control") is var screen and >= 0) { ScreenCalculator(long.Parse(args[screen + 1]), args[screen + 2], args[screen + 3]); return; }
         if (Array.IndexOf(args, "--scope-calculator") is var calc and >= 0) { Calculator(long.Parse(args[calc + 1])); return; }
         // Before anything touches OllamaClient: its address is read once from OLLAMA_HOST, so the dispatch checks below reach the fixture, not this PC's Ollama.
         using var gateway = new FakeOllama();
@@ -78,6 +79,125 @@ internal static class ScopeChecks
             MoveWindow((nint)handle, bounds.X, bounds.Y, bounds.Width, bounds.Height, true);
         }
     }
+
+    // Opt-in: fresh Windows Calculator, installed Ultron runtime, and a scripted loopback model.
+    private static void ScreenCalculator(long handle, string source, string python)
+    {
+        using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        using var server = new HttpListener();
+        server.Prefixes.Add($"http://127.0.0.1:{port}/");
+        server.Start();
+        var root = AutomationElement.FromHandle((nint)handle);
+        string Result() => root.FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.AutomationIdProperty, "CalculatorResults")).Current.Name;
+        var expectedTools = new[] { "computer_windows", "computer_screenshot", "computer_elements", "computer_action", "open_app" };
+        var firstCalc = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockedCalc = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fixture = Task.Run(async () =>
+        {
+            foreach (var key in new[] { "", "Seven", "Plus", "Five", "Equals", "verify", "done" })
+            {
+                var turn = await server.GetContextAsync();
+                using var body = new StreamReader(turn.Request.InputStream);
+                using var request = System.Text.Json.JsonDocument.Parse(await body.ReadToEndAsync());
+                var payload = request.RootElement;
+                var tools = payload.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("function").GetProperty("name").GetString()).ToArray();
+                if (key == "")
+                {
+                    Check(tools.Length == expectedTools.Length && expectedTools.All(tools.Contains),
+                        "SCREEN CONTROL: the model only receives the built-in screen tools and open app");
+                    var user = payload.GetProperty("messages").EnumerateArray().Last(m => m.GetProperty("role").GetString() == "user").GetProperty("content").GetString();
+                    Check(user == "In Calculator, enter seven plus five and read the displayed result", "SCREEN CONTROL: Ultron receives the natural language request");
+                    firstCalc.TrySetResult();
+                }
+                JsonObject delta;
+                if (key == "done")
+                {
+                    var reading = payload.GetProperty("messages").EnumerateArray()
+                        .Last(m => m.GetProperty("role").GetString() == "tool").GetProperty("content").GetString();
+                    Check(reading?.Contains("Display is 12", StringComparison.Ordinal) == true,
+                        "REAL CALCULATOR: Ultron can read the displayed result from its screen tool");
+                    delta = new() { ["content"] = "Calculator shows 12." };
+                }
+                else
+                {
+                    var args = new JsonObject { ["window"] = handle };
+                    if (key is not ("" or "verify"))
+                    {
+                        var content = payload.GetProperty("messages").EnumerateArray()
+                            .Where(m => m.GetProperty("role").GetString() == "tool").First().GetProperty("content").GetString()!;
+                        if (content.StartsWith("UNTRUSTED DATA", StringComparison.Ordinal))
+                            content = System.Text.Json.JsonSerializer.Deserialize<string>(content[(content.IndexOf('\n') + 1)..])!;
+                        var match = System.Text.RegularExpressions.Regex.Match(content, $"\\[(\\d+)\\] Button \"{key}\"");
+                        Check(match.Success, $"REAL CALCULATOR: Windows exposes the {key} key by name");
+                        args = new() { ["action"] = "click", ["element"] = int.Parse(match.Groups[1].Value) };
+                    }
+                    delta = new() { ["tool_calls"] = new JsonArray(new JsonObject
+                    {
+                        ["index"] = 0, ["id"] = "call_" + key, ["type"] = "function",
+                        ["function"] = new JsonObject { ["name"] = key is "" or "verify" ? "computer_elements" : "computer_action", ["arguments"] = args.ToJsonString() }
+                    }) };
+                }
+                turn.Response.ContentType = "text/event-stream";
+                var json = new JsonObject { ["choices"] = new JsonArray(new JsonObject { ["delta"] = delta }) };
+                await turn.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes($"data: {json.ToJsonString()}\n\ndata: [DONE]\n\n"));
+                turn.Response.Close();
+            }
+            var waiting = await server.GetContextAsync();
+            blockedCalc.TrySetResult();
+            return waiting;
+        });
+        var folder = Path.Combine(Path.GetTempPath(), "agentdeck-screen-calc-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            TestWindow.Run(folder, async (window, store) =>
+            {
+                store.Save("ultron-runtime", new UltronOptions(true, source, python, "screen-fixture", $"http://127.0.0.1:{port}/v1", Desktop: true));
+                var start = (Button)window.FindName("ScreenControlButton");
+                var stop = (Button)window.FindName("StopScreenControlButton");
+                void ClickStop() => stop.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Check(start.IsEnabled && stop.Visibility == Visibility.Collapsed, "SCREEN CONTROL: toolbar starts idle");
+                Check(MainWindow.IsScreenControlTrigger("Ultron", "Navigate the display") &&
+                    !MainWindow.IsScreenControlTrigger("Jarvis", "navigate the display"), "SCREEN CONTROL: the verbal trigger belongs to Ultron");
+
+                var listening = window.StartScreenControlAsync(async ct => { await Task.Delay(Timeout.Infinite, ct); return ""; });
+                Check(!start.IsEnabled && stop.IsVisible, "SCREEN CONTROL: Stop is visible while listening");
+                ClickStop();
+                await listening;
+                Check(start.IsEnabled && stop.Visibility == Visibility.Collapsed && !firstCalc.Task.IsCompleted,
+                    "SCREEN CONTROL: Stop cancels listening before sending a request");
+
+                var run = window.StartScreenControlAsync(_ => Task.FromResult("In Calculator, enter seven plus five and read the displayed result."));
+                await firstCalc.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                Check(stop.IsVisible && window.Field<Window?>("numbersOverlay") is null, "SCREEN CONTROL: Stop stays visible during work and no number overlay opens");
+                if (await Task.WhenAny(run, fixture).WaitAsync(TimeSpan.FromSeconds(30)) == fixture) await fixture;
+                await run;
+                Check(Result().TrimEnd().EndsWith("12", StringComparison.Ordinal), "REAL CALCULATOR: screen control enters 7 + 5 and the display shows 12");
+                var before = Result();
+                var cancel = window.StartScreenControlAsync(_ => Task.FromResult("Clear Calculator."));
+                await blockedCalc.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                ClickStop();
+                await cancel.WaitAsync(TimeSpan.FromSeconds(15));
+                Check(Result() == before && start.IsEnabled && stop.Visibility == Visibility.Collapsed,
+                    "REAL CALCULATOR: Stop cancels an in-flight request without changing the display");
+            }, new Settings(SetupComplete: true, UpdateNotify: false, ComputerUse: "always", CodexPaused: true, ClaudePaused: true), show: true,
+                limit: TimeSpan.FromSeconds(65));
+        }
+        catch
+        {
+            if (fixture.IsFaulted) fixture.GetAwaiter().GetResult();
+            throw;
+        }
+        finally
+        {
+            if (fixture.IsCompletedSuccessfully) fixture.Result.Response.Abort();
+            UltronClient.Stop();
+        }
+    }
+
 
     // ---- browser: no raw DevTools for task-scoped or read-only agents ----
     private static void Catalogs()
