@@ -14,6 +14,8 @@ internal static class AdaptiveRoutingChecks
     {
         var combined = TaskNeeds.Analyze("Research competitors. Do you have my list in your Second Brain? Use local image creation for the blog.", null, false);
         Check(combined.Brain && combined.Browser && combined.ImageGeneration, "A mixed research request keeps Second Brain, browsing and image tools");
+        var article = TaskNeeds.Analyze("Research my competitors in your Second Brain. Write two blog posts and generate images using local ComfyUI.", null, false);
+        Check(article.Brain && article.Browser && article.ImageGeneration, "Naming ComfyUI preserves research and vault search for illustrated articles");
         var draft = TaskNeeds.Analyze("Write an SEO blog post about home design", null, false);
         Check(draft.Tier == Tier.Standard && !draft.Browser && !draft.Seo, "SEO copy alone skips live search and premium effort");
         var study = TaskNeeds.Analyze("Do in depth analysis and research, then write an SEO blog", null, false);

@@ -15,14 +15,17 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var text = prompt.Trim();
         if (goal is not null && Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|start|yes|pause it|resume it|change that|update it)\b", RegexOptions.IgnoreCase)) text += "\n" + goal;
         // A picture from ComfyUI is one job with words about anything in it ("a boy reading files"), so no other tool is read into them.
-        if (ComfyUi.Asks(text)) return new(false, images, false, false, true, false, false, Tier.Standard, ToolTarget.Embedded, (contextChars + 3) / 4, Explicit: ModelCatalog.Explicit().IsMatch(text));
+        var comfy = ComfyUi.Asks(text);
+        // A request for research and illustrated articles still needs the agent and its sources.
+        var mixedMedia = comfy && Has(@"\b(?:brain_search|second brain|search the web|browse|research (?:my |our |the )?competitors?|(?:write|draft|create|produce)\b.{0,48}\b(?:blog posts?|blogs?|articles?))\b");
+        if (comfy && !mixedMedia) return new(false, images, false, false, true, false, false, Tier.Standard, ToolTarget.Embedded, (contextChars + 3) / 4, Explicit: ModelCatalog.Explicit().IsMatch(text));
         bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline);
         var edit = Has(@"\b(fix|edit|change|implement|refactor|build|write|create)\b.{0,100}\b(code|app|component|repo|script|function|website|frontend|backend|file)\b");
         // A document to hand over (PDF, Word, Excel, CSV): document_create makes it directly. "create a Word document file" is not a code edit.
         var document = Has(@"\b(create|make|build|generate|export|convert|give|send|save|turn|put|write|draft|produce|prepare|compile|format)\b.{0,60}\b(spreadsheets?|excel|xlsx|csv|word doc(ument)?s?|word files?|docx|pdfs?|documents?)\b")
             || Has(@"\b(as|into|in|to) an? (pdf|word doc(ument)?|word file|docx|spreadsheet|excel (file|sheet|workbook)|xlsx|csv)\b");
         if (document && !Has(@"\b(code|app|component|repo|script|function|website|frontend|backend|class|module)\b")) edit = false;
-        var generate = !edit && (Has(@"\blocal image creation\b|\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b")
+        var generate = mixedMedia || !edit && (Has(@"\blocal image creation\b|\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b")
             || Has(@"^\s*(please )?(draw|paint|sketch) (me )?(a|an|the|my)\b(?! (conclusion|comparison|distinction|line between|blank))"));
         var browser = Has(@"\b(scrape|browse|look up|look online|search online|find online|google|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
             || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |your |agentdeck'?s? )*(browser|br(?:ow|wo|o)s?w?e?r|site|website)\b")

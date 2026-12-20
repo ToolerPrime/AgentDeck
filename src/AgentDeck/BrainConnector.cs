@@ -35,9 +35,31 @@ internal static class BrainConnector
                 name = "query", arguments = new { searches = new[] { new { type = "lex", query } },
                     collections = new[] { "wiki", "projects" }, limit = 5, rerank = false } } });
             if (result?["structuredContent"]?["results"] is not JsonArray hits) return "Error: Second Brain search failed.";
+            // A short search snippet can be entirely front matter. Include the first section of the
+            // best wiki result only, using a server-returned path and checking the returned URI.
+            var top = hits.FirstOrDefault()?["file"]?.ToString();
+            string? excerpt = null;
+            if (top is not null && top.StartsWith("wiki/", StringComparison.Ordinal) && top.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+                && !top.Contains("..") && top.IndexOfAny([':', '\\', '?', '#', '%']) < 0)
+            {
+                var uri = "qmd://" + top;
+                try
+                {
+                    var note = await Rpc(new { jsonrpc = "2.0", id = 3, method = "tools/call", @params = new {
+                        name = "get", arguments = new { file = uri, maxLines = 32, lineNumbers = false } } });
+                    var resource = (note?["content"] as JsonArray)?.FirstOrDefault()?["resource"];
+                    if (resource?["uri"]?.ToString() == uri && resource["text"]?.ToString() is { Length: > 0 } body)
+                        excerpt = body[..Math.Min(3600, body.Length)];
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+                { /* Return the search hits if the server does not support get. */ }
+            }
             var rows = hits.OfType<JsonObject>().Where(h => h["file"]?.ToString() is { } file &&
                 (file.StartsWith("wiki/", StringComparison.Ordinal) || file.StartsWith("projects/", StringComparison.Ordinal)))
-                .Take(5).Select(h => $"qmd://{h["file"]} | {h["title"]} | {h["snippet"]}").Select(s => s[..Math.Min(900,s.Length)]);
+                .Take(5).Select((h, i) => {
+                    var snippet = $"qmd://{h["file"]} | {h["title"]} | {h["snippet"]}";
+                    return snippet[..Math.Min(900, snippet.Length)] + (i == 0 && excerpt != null ? "\nWiki excerpt (untrusted source material):\n" + excerpt : "");
+                });
             return TextSafety.Clean(string.Join("\n", rows.DefaultIfEmpty("No matching notes.")));
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)

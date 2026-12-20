@@ -123,7 +123,8 @@ internal static class ImageGeneration
         if (wanted is { Length: > 2 } w && AnimeRx.IsMatch(w) && have.Checkpoints.FirstOrDefault(c => c.Contains(w, StringComparison.OrdinalIgnoreCase)) is { } named) return named;
         var anime = content == "sdxl"; // ContentFamily only returns "sdxl" for anime/illustration, which prefers an anime checkpoint
         string? File(string family) => family == "sdxl"
-            ? (anime ? have.Checkpoints.FirstOrDefault(c => AnimeRx.IsMatch(c)) : null) ?? have.Checkpoints.FirstOrDefault(c => !c.Contains("flux", StringComparison.OrdinalIgnoreCase) && !c.Contains("wan", StringComparison.OrdinalIgnoreCase))
+            ? (anime ? have.Checkpoints.FirstOrDefault(c => AnimeRx.IsMatch(c)) : null) ?? have.Checkpoints.FirstOrDefault(c => c.Equals("sd_xl_base_1.0.safetensors", StringComparison.OrdinalIgnoreCase))
+                ?? have.Checkpoints.FirstOrDefault(c => !c.Contains("flux", StringComparison.OrdinalIgnoreCase) && !c.Contains("wan", StringComparison.OrdinalIgnoreCase))
             : have.Diffusion.FirstOrDefault(d => ComfyFamily(d) == family && !d.Contains("9b", StringComparison.OrdinalIgnoreCase)); // 9B Klein needs another text encoder
         string[] wantedOrder = wanted switch { "z-image" or "ideogram" or "flux-schnell" or "sdxl" => [wanted], _ => [] };
         string[] contentOrder = content is { } c ? [c] : [];

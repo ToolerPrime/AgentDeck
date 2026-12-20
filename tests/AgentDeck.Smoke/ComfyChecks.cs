@@ -11,6 +11,10 @@ internal static class ComfyChecks
         Require(ImageGeneration.ComfyFamily("") == "klein" && ImageGeneration.ComfyFamily("auto") == "klein" && ImageGeneration.ComfyFamily("ideogram") == "ideogram"
             && ImageGeneration.ComfyFamily("flux-schnell") == "flux-schnell" && ImageGeneration.ComfyFamily("realisticStockPhoto_v10.safetensors") == "sdxl"
             && ImageGeneration.ComfyFamily("flux3-image-klein-nvfp4.safetensors") == "klein", "Image model names pick the right ComfyUI graph, FLUX 3 Klein by default");
+        var checkpoints = new ComfyModels([], ["custom.safetensors", "sd_xl_base_1.0.safetensors"]);
+        Require(ImageGeneration.ComfyPick("sdxl", null, checkpoints) == checkpoints.Checkpoints[1]
+            && ImageGeneration.ComfyPick("custom.safetensors", null, checkpoints) == checkpoints.Checkpoints[0],
+            "SDXL prefers the base checkpoint but still honors a named model");
         foreach (var family in new[] { "klein", "flux2-klein", "z-image", "ideogram", "flux-schnell", "sdxl" })
         {
             var graph = JsonSerializer.SerializeToNode(ImageGeneration.ComfyGraph(family, new("a red barn", "people", "landscape", 1)))!.AsObject();
