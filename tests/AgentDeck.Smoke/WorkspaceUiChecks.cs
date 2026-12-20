@@ -829,7 +829,9 @@ internal static class WorkspaceUiChecks
         Require(window.ActiveAgent is null && store.Load("active-agent", "") == MainWindow.SmartRouting, "Smart routing switches agents off");
         window.EditAgent(felix);
         Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 1
-            && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Expander>().Single() is { IsExpanded: true, Content: StackPanel folded } && folded.Children.OfType<Border>().Count() == 9,
+            && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Expander>().Single() is { IsExpanded: true, Content: StackPanel folded } && folded.Children.OfType<Border>().Count() == 10
+            && folded.Children.OfType<TextBlock>().Select(t => t.Text).ToHashSet().SetEquals(
+                ["Models", "Approvals", "Import", "Connections", "GitHub repository", "Soul (SOUL.md)", "Memory (MEMORY.md)", "Custom workflow", "Skills", "Library files"]),
             "Agent editor includes approvals, Markdown import, per-agent connections and a GitHub repository alongside its existing sections");
         window.Close();
         store.Save("agents", new List<AgentProfile>());

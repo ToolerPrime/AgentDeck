@@ -21,7 +21,7 @@ public partial class MainWindow
         .OrderByDescending(c => c.Name.StartsWith("agentdeck-", StringComparison.Ordinal)).ToArray();
     private AgentProfile PrepareAgent(AgentProfile agent)
     {
-        var baseline = AgentKit.Seed(AgentFolder(agent));
+        var baseline = AgentKit.Seed(AgentFolder(agent)).Concat(agent.Zephyr ? ZephyrPlaybook.Seed(AgentFolder(agent)) : []);
         var role = agent.Role.Length > 0 ? AutoSkills.Pick(AgentKit.RoleQuery(agent.Role), AttachableSkills(), [], 4, threshold: 2).Select(c => c.Path) : [];
         return agent with { Skills = (agent.Skills ?? []).Concat(baseline).Concat(role).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() };
     }
@@ -38,7 +38,9 @@ public partial class MainWindow
         store.Save("goal:" + project.Id, new ChatGoal("recurring", agent.Role));
         WelcomeGoal.Children.Clear();
         AddEntry(new Entry(agent.Name + " · Setup", agent.Onboarding ? "Hi! What would you like to call me, and what do you want me to help you achieve? You can describe it naturally, like ‘Be Searchlight, my SEO and AEO agent.’"
-            : $"I'm {agent.Name}. My goal is {agent.Role}. I've prepared my baseline skills and matched role skills. You can change my skills and connections here or in Edit agent.\n\n" + AgentConnectionStatus(agent) + "\n\nWhat should I work on first?", []));
+            : $"I'm {agent.Name}. My goal is {agent.Role}. I've prepared my baseline skills and matched role skills. You can change my skills and connections here or in Edit agent.\n\n" + AgentConnectionStatus(agent) +
+                (agent.Zephyr ? "\nUse /bids to refresh the website and /bid ID for details. Edit agent to exchange workspace JSON.\n/demand bridge inspection finds past buyers. /grants corrosion checks funding. Use public keywords only." : "") +
+                (string.IsNullOrWhiteSpace(agent.Starter) ? "\n\nWhat should I work on first?" : "\n\nSuggested first task: " + agent.Starter), []));
     }
     private string AgentConnectionStatus(AgentProfile agent) => string.Join("\n", (agent.Connections ?? AgentKit.Connections).Select(id =>
         (Connectors.All.FirstOrDefault(c => c.Id == id)?.Name ?? id) + ": " + (id is "agentmail" or "agentphone" ? CommunicationStatus(id == "agentmail" ? "email" : "phone", agent) : id == Connectors.PhoneHarness ? Connectors.OnPath(id) ? "Installed" : "Needs installation" : Connectors.Active.Any(c => c.Id == id) ? "Enabled; task adapter must have access" : "Needs sign-in or an API key")));

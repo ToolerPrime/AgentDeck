@@ -349,7 +349,7 @@ public partial class MainWindow
             // Keep the saved profile intact. On overflow keep baseline instructions, pinned
             // skills and relevant matches, without cutting a skill in the middle.
             var available = AgentSkills(agent).Where(s => assigned.Contains(s.Path, StringComparer.OrdinalIgnoreCase)).ToArray();
-            var required = available.Where(s => s.Name.StartsWith("agentdeck-", StringComparison.OrdinalIgnoreCase)
+            var required = available.Where(s => s.Name == "agent-workflow" || s.Name.StartsWith("agentdeck-", StringComparison.OrdinalIgnoreCase)
                 || everywhere.Contains(s.Path) || selectedSkills.Any(p => p.Path.Equals(s.Path, StringComparison.OrdinalIgnoreCase))
                 || prompt.Contains(s.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
             var paths = required.Select(s => s.Path).ToList();
@@ -385,6 +385,8 @@ public partial class MainWindow
             ComposerStatus.Text = "Shared chats sync off this PC. Open a private local chat or turn off Going Dark.";
             return;
         }
+        if (answerPrompt is null && !routineRunning && !jarvisWorking && ActiveAgent is { Zephyr: true } bidAgent &&
+            await HandleZephyrAsync(bidAgent, project.Id, prompt)) return;
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
         if (answerPrompt is null && !routineRunning && !jarvisWorking && HandleSharedMessage(ref prompt)) return;
         bool OwnEntry(Entry entry) => !IsCloud(this.project?.Team) || entry.Origin == machine;

@@ -26,7 +26,7 @@ internal sealed class CodexClient : IDisposable
         Directory.CreateDirectory(workspace);
         process = new ProviderProcess("codex", workspace,
             ["app-server", "--listen", "stdio://", .. Isolation, "-c", McpConfig(UserServers.Value, connector, useTools),
-             "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "force_login_method='chatgpt'"]);
+             "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "forced_login_method='chatgpt'"]);
     }
 
     internal static string McpConfig(IEnumerable<string> names, (string Id, string Url)? connector = null, bool useTools = true)
