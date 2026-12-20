@@ -637,7 +637,7 @@ public partial class MainWindow
         cancellation.CancelAfter(RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : needs));
         WorkspaceSession? session = null;
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
-            ScreenControl = screen, ToolNeeds = route.Agent == Agent.Ultron && !screen ? UltronClient.Kit(needs) : null, DownloadsUnreviewed = needs.SkipDownloadReview,
+            ScreenControl = screen, ToolNeeds = screen ? null : route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, agent, settings.ComputerUse, route.Agent, needs), DownloadsUnreviewed = needs.SkipDownloadReview,
             RestrictTools = screen ? ["computer_windows", "computer_screenshot", "computer_elements", "computer_action"] : null,
             Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = screen || LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
             Communications = CommunicationSnapshot(agent), Attachments = !screen && answerPrompt is null ? draft.ToArray() : [], Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
