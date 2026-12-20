@@ -34,7 +34,7 @@ internal static class Smart
     /// <summary>How many agents may work at once (objective workers, swarm members) at the chosen effort. Auto keeps the Settings number.</summary>
     public static int Agents(Settings s, int auto) => s.Effort switch { "Low" => 1, "Medium" => 2, "High" => 3, "Max" => 4, _ => auto };
 
-    static readonly string[] HeavyWords = ["refactor", "architect", "debug", "investigate", "migrate", "security", "race condition", "root cause", "design", "across the", "multi-file", "end to end", "performance"];
+    static readonly string[] HeavyWords = ["refactor", "architect", "debug", "investigate", "migrate", "security", "race condition", "root cause", "system design", "multi-file", "end to end", "performance bottleneck"];
     // Jev is called on TypeSafe's own API (api.typesafe.ai) through Jev.cs. The key comes from Settings > API keys, or the TYPESAFE_API_KEY environment variable.
     public static bool JevReady => Jev.Ready;
 
@@ -84,6 +84,22 @@ internal static class Smart
 
     public static SmartPlan Floor(SmartPlan p) => p with { ClaudeModel = ClaudeBySize[1], CodexEffort = EffortBySize[1], CodexModel = CodexBySize[1] };
 
+    // Only use a specialty model advertised by this sign-in. An explicit model always wins.
+    internal static string? VisualModel(TaskNeeds needs, IEnumerable<(string Id, string Label)> models, string? current) =>
+        (needs.Vision || needs.Desktop) && needs.Tier == Tier.Standard && current == CodexBySize[1] &&
+        models.Any(m => m.Id == "gpt-6.1-terra") ? "gpt-6.1-terra" : current;
+
+    internal static (string Id, string Label)? Alternative(IEnumerable<(string Id, string Label)> models, string? requested, string message, Tier tier)
+    {
+        static int Size(string id) => System.Text.RegularExpressions.Regex.IsMatch(id, "luna|mini|nano", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? 0
+            : System.Text.RegularExpressions.Regex.IsMatch(id, "astra|pro", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? 2 : 1;
+        foreach (var m in models.Where(m => !string.IsNullOrWhiteSpace(m.Id) && m.Id is not ("codex-auto-review" or "gpt-reserve") && !string.Equals(m.Id, requested, StringComparison.OrdinalIgnoreCase)
+                    && !message.Contains(m.Id, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(m => Math.Abs(Size(m.Id) - (int)tier)).ThenBy(m => Size(m.Id)))
+            return m;
+        return null;
+    }
+
     public static (Tier, string, bool) Heuristic(string prompt)
     {
         var text = prompt.TrimStart();
@@ -91,7 +107,10 @@ internal static class Smart
         // Copy alone does not need live ranking checks. Specific research or engineering still wins.
         if (DeepWork(lower)) return (Tier.Heavy, "in-depth request", false);
         if (DraftOnly(lower) && text.Length <= 4000) return (Tier.Standard, "content draft", false);
+        if (TaskFit.GameBuild(lower) || Regex.IsMatch(lower, @"\b(build|create|make|implement)\b.{0,50}\b(application|full.stack app)\b"))
+            return (Tier.Heavy, "application build", false);
         var heavy = text.Length > 4000 || HeavyWords.Any(lower.Contains);
+        if (!heavy && TaskFit.Subject(lower) is "writing" or "coding") return (Tier.Standard, "specialist task", false);
         var tier = Coordinator.IsSimple(prompt) ? Tier.Light : heavy ? Tier.Heavy : text.Length < 300 ? Tier.Light : Tier.Standard;
         return (tier, "rules", false);
     }

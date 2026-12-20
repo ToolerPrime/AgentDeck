@@ -60,8 +60,34 @@ internal static class RecoveryChecks
         Check(new Settings().LocalFirstRecovery, "Local-first recovery is on by default and can be turned off in settings");
     }
 
+    private static void Quota()
+    {
+        var settings = new Settings(ClaudePaused: false, ClaudeCreditsOff: true);
+        var roster = new Roster(true, true, []);
+        var task = TaskNeeds.Analyze("Summarize this note", null, false);
+        (Agent Agent, LocalModel? Model)? Next(Settings? s = null, Roster? available = null, TaskNeeds? needs = null, int calls = 0, bool pinned = false) =>
+            LimitHandoff.Backup(Agent.Codex, s ?? settings, available ?? roster, needs ?? task,
+                new WorkspaceAccess(Browser: true, Connectors: true), calls, pinned, [], DateTimeOffset.UtcNow);
+        Check(LimitHandoff.AtLimit(100, 100) && !LimitHandoff.AtLimit(99, 100) && LimitHandoff.AtLimit(90, 90)
+            && !LimitHandoff.AtLimit(null, 90), "Plan exhaustion applies even when early switching is off");
+        const string paused = "Subscription-only runs paused (limits unavailable, exhausted, or paid credits present).";
+        Check(LimitHandoff.IsUsageLimit("100% used (300 min window) · " + paused) && !LimitHandoff.IsUsageLimit(paused)
+            && LimitHandoff.IsUsageLimit("usage_limit_reached"), "Live account exhaustion is distinct from missing usage information");
+        Check(Next()?.Agent == Agent.Claude && Next(settings with { ClaudeCreditsOff = false }) is null
+            && Next(settings with { ClaudePaused = true }) is null, "An exhausted Codex plan only hands off to an eligible Claude subscription");
+        Check(Next(settings with { Mode = "GPT only" }) is null && Next(pinned: true) is null &&
+            Next(needs: task with { Connector = true }) is null && Next(calls: 1) is null,
+            "A quota switch respects provider pins and never replays connectors or tool actions");
+        var local = roster with { Claude = false, Models = [Model with { Source = "remote" }, Model] };
+        Check(Next(available: local)?.Model == Model && Next(available: local, needs: task with { Vision = true }) is null &&
+            Next(available: local, needs: task with { Pdf = true }) is null &&
+            Next(available: local with { Models = [Model with { Parameters = 35 }] }) is null,
+            "Quota handoff preserves device, memory, vision and document constraints");
+    }
+
     public static async Task RunAsync()
     {
+        Quota();
         LocalFirst();
         var same =await Play(["A", "A", "A", "A", "A", "A", "A", "A"], (_, _) => "Clicked. Page: same");
         Check(same.Ran.Count == 2 && same.End.StartsWith("Stalled"), $"SCRIPTED: two identical clicks without progress are the limit; the third does not run and the run ends as stalled, not completed ({same.End})");

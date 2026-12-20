@@ -50,9 +50,9 @@ public partial class MainWindow
         catch (InvalidOperationException) { } // a busy database leaves the active policy as it was
     }
 
-    private void RecordOutcome(string executor, string capability, bool completed, bool verified, FailureKind failure, double seconds, int? tokens)
+    private void RecordOutcome(string executor, string capability, bool completed, bool verified, FailureKind failure, double seconds, int? tokens, string? work = null)
     {
-        var outcome = new RouteOutcome(DateTimeOffset.Now, executor, capability, completed, verified, failure, seconds, tokens);
+        var outcome = new RouteOutcome(DateTimeOffset.Now, executor, capability, completed, verified, failure, seconds, tokens, work);
         RouteStats.Current.Add(outcome);
         try { store.Append("route-outcome", outcome); }
         catch (InvalidOperationException) { } // the record is a nicety; a busy database must not fail the run

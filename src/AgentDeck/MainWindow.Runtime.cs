@@ -556,9 +556,12 @@ public partial class MainWindow
                 return;
             }
             var turnSettings = Smart.ForTurn(LocalOnly ? settings with { JevRouting = false } : settings, ask);
+            var planExhausted = agent is not null && routed.Pick is null && PlanExhausted(agent.Thinker);
+            if (planExhausted) routeTrace.Skip($"{agent!.Thinker} reached its plan threshold");
             if (agent is not null)
             {
-                route = !worktreeRun && !planOnly && (needs.Tools || needs.Vision) && agent.Id != "model" ? default : AgentRoute(agent, worktreeRun || planOnly, ref delegated);
+                var single = !delegated && !worktreeRun && !planOnly && agent.Worker == AgentKit.Auto && needs.Tier != Tier.Heavy;
+                route = !worktreeRun && !planOnly && ((needs.Tools || needs.Vision) && agent.Id != "model" || planExhausted) ? default : AgentRoute(single ? agent with { Worker = null } : agent, worktreeRun || planOnly, ref delegated);
                 ClaudeClient.Model.Value = ClaudeModel(agent);
                 CodexClient.Model.Value = agent.Thinker.StartsWith("Codex · ") ? agent.Thinker[8..] : null;
                 context = prelude + context;
@@ -586,13 +589,14 @@ public partial class MainWindow
                 else
                 {
                     // Not in a Smart mode: still size the model to the task (or to the chosen effort) instead of every chat starting on the largest one.
-                    var (tier, _, mechanical) = Smart.Heuristic(prompt);
-                    var size = Smart.Decide(turnSettings, needs.Research ? Tier.Heavy : tier, "rules", mechanical, stageFloor: false);
+                    var size = Smart.Decide(turnSettings, needs.Tier, needs.Work, false, stageFloor: false);
                     ClaudeClient.Model.Value ??= size.ClaudeModel; CodexClient.Model.Value ??= size.CodexModel; CodexClient.Effort.Value ??= size.CodexEffort;
                     ClaudeClient.Effort.Value = size.CodexEffort;
                 }
                 if (plan is not null && turnSettings.Effort == "Auto" && needs.Research && plan.Tier != Tier.Heavy)
                     plan = Smart.Decide(turnSettings, Tier.Heavy, "research", false, false) with { Private = plan.Private, Script = plan.Script };
+                if (plan is not null && turnSettings.Effort == "Auto" && plan.Tier < needs.Tier)
+                    plan = Smart.Decide(turnSettings, needs.Tier, needs.Work, false, false) with { Private = plan.Private, Script = plan.Script };
                 Smart.Current.Value = plan;
                 try { route = Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now); }
                 // Ultron can be the only ready agent (say, GPT on a plan that also holds credits): let it take what it leads on below.
@@ -607,6 +611,8 @@ public partial class MainWindow
                 CodexClient.Model.Value ??= size.CodexModel;
                 ClaudeClient.Effort.Value = CodexClient.Effort.Value = size.CodexEffort;
             }
+            if (Smart.Current.Value is { } assessed && turnSettings.Effort == "Auto" && assessed.Tier > needs.Tier)
+                needs = needs with { Tier = assessed.Tier };
             if (turnSettings.Effort != "Auto")
                 needs = needs with { Tier = turnSettings.Effort switch { "Low" => Tier.Light, "Medium" => Tier.Standard, _ => Tier.Heavy } };
             needs = needs with { ContextTokens = context.Length > 30000 ? (context.Length + 2) / 3 : (context.Length + 3) / 4 };
@@ -630,7 +636,7 @@ public partial class MainWindow
                 if (routed.Pick == "Ultron" && !UltronClient.Supports(needs, ultronOptions))
                     throw new InvalidOperationException("Ultron cannot take this task: it needs " + needs.Describe() + ". Name another agent, or send it without one so Smart routing picks one that can.");
                 // A chat model in between adds a GPU swap and can describe the image instead of calling the tool.
-                directImage = needs.ImageGeneration && agent is null && routed.Pick is null && !strict
+                directImage = needs.ImageGeneration && !needs.VideoGeneration && !delegated && (agent is null || agent.Thinker == AgentKit.Auto) && routed.Pick is null && !strict
                     && !(needs.Brain || needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
                 if (directImage) routeLine = "Image provider · direct, no chat model";
                 else if (agent?.Thinker == "Ultron" && !strict && UltronClient.Supports(needs, ultronOptions))
@@ -673,8 +679,8 @@ public partial class MainWindow
                         !LocalOnly && agent is { Id: not "model" } && routed.Pick is null ? agent.Thinker : null);
                     var eligible = CapabilityRouter.Select(selection, inventory, needs, access, usage, DateTimeOffset.Now);
                     // A model picked in the composer keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
-                    var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && inventory.Codex && !needs.Explicit
-                        || route.Agent == Agent.Claude && inventory.Claude && !needs.Explicit && !needs.Vision && !needs.Pdf
+                    var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && inventory.Codex && !Effective().CodexPaused && !needs.Explicit
+                        || route.Agent == Agent.Claude && inventory.Claude && !Effective().ClaudePaused && Effective().ClaudeCreditsOff && !needs.Explicit && !needs.Vision && !needs.Pdf
                         || route is (Agent.Ollama, { } picked) && CapabilityRouter.Exclusion(picked, Effective(), needs) is null);
                     // Only delegate tool gaps. A model pin never overrides a capability or privacy check.
                     string? handoff = null;
@@ -688,7 +694,7 @@ public partial class MainWindow
                     // A local model picked in the composer is never swapped for one that runs off this PC without a word: the chip kept showing the local pick while the task went to a cloud key.
                     if (agent is { Id: "model" } && route is (Agent.Ollama, { Source: "local" } chosen) && CapabilityRouter.Exclusion(chosen, Effective(), needs) is { } unfit && eligible.Choice is not (Agent.Ollama, { Source: "local" }))
                         throw new InvalidOperationException($"{chosen.Label} cannot take this task ({unfit}), and the next choice runs off this PC, so nothing was sent. Pick a model that can, or Smart routing to let AgentDeck choose.");
-                    if (!keepPick && ((agent is null && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
+                    if (!keepPick && (planExhausted || ((agent is null || agent.Thinker == AgentKit.Auto) && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
                     autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
                     routeLine = handoff + (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
                     if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, (hardware ??= DetectHardware()).VramGb))
@@ -702,6 +708,9 @@ public partial class MainWindow
                     if (placed is null) { ComposerStatus.Text = "Not sent: the model is too big for this PC. " + ComposerStatus.Text; return; }
                     route = (Agent.Ollama, placed); routeLine = $"{placed.Label} · too big for this PC, running on {placed.Device}";
                 }
+                if (agent?.Thinker.StartsWith("Codex · ") != true && routed.Pick is null && turnSettings.Effort == "Auto" && !directImage)
+                    CodexClient.Model.Value = Smart.VisualModel(needs, codexModels, CodexClient.Model.Value ?? Smart.Current.Value?.CodexModel);
+                routeTrace.Ok($"Task: {needs.Work} · {needs.Tier} · {turnSettings.Effort} effort setting");
                 if (route.Agent == Agent.Codex && (CodexClient.Effort.Value ?? Smart.Current.Value?.CodexEffort) is { } effort)
                     routeLine += $" · {effort} effort";
                 if (route.Agent == Agent.Claude && (ClaudeClient.Model.Value ?? Smart.Current.Value?.ClaudeModel) is { } claudeSize)
@@ -908,22 +917,22 @@ public partial class MainWindow
                         }
                     }
                 }
-                // Codex's config default (or a picked model) that this sign-in can't run: the best model the sign-in does list takes it, and
-                // stays the default for the session so the next turn doesn't fail first.
-                catch (Exception ex) when (canReplay && !cancellation.IsCancellationRequested && route.Agent is Agent.Codex && answer is null && CodexClient.IsUnsupportedModel(ex.Message) &&
-                    codexModels.Where(m => !ex.Message.Contains(m.Id, StringComparison.OrdinalIgnoreCase)).MaxBy(m => ModelCatalog.CodexScore(m.Id)) is { Id.Length: > 0 } ok)
+                // Choose a nearby supported tier for this turn only.
+                catch (Exception ex) when (canReplay && session.Calls == 0 && !delegated && routed.Pick is null && !cancellation.IsCancellationRequested && route.Agent is Agent.Codex && answer is null && CodexClient.IsUnsupportedModel(ex.Message) &&
+                    Smart.Alternative(codexModels, CodexClient.Model.Value ?? Smart.Current.Value?.CodexModel, ex.Message, needs.Tier) is { Id.Length: > 0 } ok)
                 {
-                    CodexClient.Fallback = CodexClient.Model.Value = ok.Id;
+                    CodexClient.Model.Value = ok.Id;
                     routeLine = $"Codex model not available on this sign-in · using {ok.Label}";
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, context, images, delegated, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 // Codex or Claude ran out of plan usage mid-run: the other one (or a local model) finishes from where it stopped.
                 catch (InvalidOperationException ex) when (canReplay && !cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&
-                    LimitHandoff.IsUsageLimit(ex.Message) && LimitBackup(route.Agent) is { } backup)
+                    LimitHandoff.IsUsageLimit(ex.Message) && LimitBackup(route.Agent, capabilityRoster, needs, access, session.Calls, routed.Pick is not null || delegated || directImage) is { } backup)
                 {
                     routeLine = $"{route.Agent} hit its usage limit · handed off to {backup.Model?.Label ?? backup.Agent.ToString()}";
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
+                    taskTrace.Ok(routeLine);
                     route = backup;
                     await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
@@ -980,7 +989,7 @@ public partial class MainWindow
                             try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                             catch (Exception again) when (Retryable(again) || again is StalledException) { error = again; attempt--; continue; }
                         }
-                        RecordOutcome(RouteStats.Key(route.Agent, failed), needs.Primary, false, false, kind, runClock.Elapsed.TotalSeconds, null);
+                        RecordOutcome(RouteStats.Key(route.Agent, failed), needs.Primary, false, false, kind, runClock.Elapsed.TotalSeconds, null, needs.Work);
                         var remaining = capabilityRoster with { Models = capabilityRoster.Models.Where(m => !tried.Contains(m.Id) && (error is not System.Net.Http.HttpRequestException || failed?.Source == "local" || m.Source != failed?.Source)).ToArray() };
                         // A full GPU or a dead local service fails every model on it: go straight to Codex or Claude instead of spending the tries.
                         var localDown = kind is FailureKind.OutOfMemory or FailureKind.Network && failed?.Source == "local";
@@ -1052,7 +1061,7 @@ public partial class MainWindow
                     var judged = spokenDesktop && session.SuccessfulActions == 0 ? needs with { Desktop = false } : needs; // screen tools Jarvis offered but never used do not make a plain answer unverified
                     var verified = completed && (judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
-                    RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, completed, verified, failure, runClock.Elapsed.TotalSeconds, spent);
+                    RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, completed, verified, failure, runClock.Elapsed.TotalSeconds, spent, needs.Work);
                     if (completed && needs is { Download: true, ExecutionRequired: true } && missing.Length > 0)
                     {
                         // Not a success: the run asked for a file AgentDeck cannot show it has.

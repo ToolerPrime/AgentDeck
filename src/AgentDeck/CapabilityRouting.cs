@@ -7,6 +7,9 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null, bool Globe = false, bool AppOnly = false,
     bool Settings = false, bool SkipDownloadReview = false, bool VideoGeneration = false, bool Seo = false, bool PreferUncensored = false, bool Brain = false)
 {
+    public string Subject { get; init; } = "general";
+    public string Work => VideoGeneration || NoExecutor == "video generation" ? "video" : ImageGeneration ? "image" : Speech ? "speech" : Research ? "research"
+        : Terminal || Edits || CodeRun ? "coding" : Connector || Communications ? "apps" : Browser ? "browser" : Vision ? "vision" : Subject;
     public bool Tools => Brain || Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
@@ -63,11 +66,16 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (comfy && !mixedMedia) return new(false, images, false, false, true, false, false, Tier.Standard, ToolTarget.Embedded, (contextChars + 3) / 4, Explicit: ModelCatalog.Explicit().IsMatch(text));
         bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline);
         var edit = Has(@"\b(fix|edit|change|implement|refactor|build|write|create)\b.{0,100}\b(code|app|component|repo|script|function|website|frontend|backend|file)\b");
+        // A playable game is a software project. A trailer or script about one is a separate request.
+        if (TaskFit.GameBuild(text)) edit = true;
+        var scriptDraft = Has(@"\b(?:video|vsl|youtube|podcast|voiceover|ad|cartoon|film) scripts?\b|\bscript for (?:a |an |my |the )?(?:video|vsl|youtube|podcast|ad|film)\b")
+            && !Has(@"\b(code|python|powershell|javascript|run|execute|repo|file)\b");
+        if (scriptDraft) edit = false;
         // A document to hand over (PDF, Word, Excel, CSV): document_create makes it directly. "create a Word document file" is not a code edit.
         var document = Has(@"\b(create|make|build|generate|export|convert|give|send|save|turn|put|write|draft|produce|prepare|compile|format)\b.{0,60}\b(spreadsheets?|excel|xlsx|csv|word doc(ument)?s?|word files?|docx|pdfs?|documents?)\b")
             || Has(@"\b(as|into|in|to) an? (pdf|word doc(ument)?|word file|docx|spreadsheet|excel (file|sheet|workbook)|xlsx|csv)\b");
         if (document && !Has(@"\b(code|app|component|repo|script|function|website|frontend|backend|class|module)\b")) edit = false;
-        var generate = mixedMedia || !edit && (Has(@"\blocal image creation\b|\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b")
+        var generate = mixedMedia || !edit && !scriptDraft && (Has(@"\blocal image creation\b|\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|portrait|headshot|comic strip|cartoon(?! (?:video|clip|movie|animation))|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b")
             || Has(@"^\s*(please )?(draw|paint|sketch) (me )?(a|an|the|my)\b(?! (conclusion|comparison|distinction|line between|blank))"));
         var browser = Has(@"\b(scrape|browse|look up|look online|search online|find online|google|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
             || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |your |agentdeck'?s? )*(browser|br(?:ow|wo|o)s?w?e?r|site|website)\b")
@@ -117,7 +125,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var reasoning = Has(@"\b(prove|proof|derive|derivation|solve (this|the|for)|integral|equation|step.by.step|optimi[sz]e|big.o|complexity|puzzle|logic problem)\b");
         var speech = !routines && (Has(@"\b(read (this|it|that) (aloud|out loud)|text.to.speech|tts|voice ?over|narrat(e|ion)|say (this|it) out loud|audio version)\b")
             || Has(@"\b(make|create|generate|record|produce)\b.{0,40}\b(audio|voice|mp3|wav|spoken)\b.{0,30}\b(file|clip|recording|message|saying|that says|of)\b"));
-        var makeMedia = !edit && !routines;
+        var makeMedia = !edit && !routines && !scriptDraft;
         string? noExecutor = makeMedia && Has(@"\b(generate|make|create|render|produce|animate)\b.{0,60}\b(video|clip|animation|reel|short film|movie)\b") ? "video generation"
             : makeMedia && Has(@"\b(generate|make|create|compose|produce|write and produce)\b.{0,60}\b(song|music|beat|jingle|soundtrack|instrumental)\b") && !Has(@"\b(lyrics|playlist)\b") ? "music generation"
             : makeMedia && Has(@"\b(generate|make|create)\b.{0,40}\b(3d model|3d asset|mesh)\b") ? "3D generation" : null;
@@ -133,6 +141,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (codeRun) terminal = true;
         // A document alone needs document_create, not a shell: CodeRun offers the tool, terminal stays as the request had it.
         if (document && !routines) codeRun = true;
+        if (scriptDraft && tier == Tier.Light) tier = Tier.Standard;
         if (research || reasoning) tier = Tier.Heavy;
         var github = Regex.IsMatch(Regex.Replace(text, @"https?://\S+", "", RegexOptions.IgnoreCase),
             @"\b(github|git (status|fetch|pull|push)|(?:sync|pull|push|fetch) (?:the |this |my )?(?:repo|repository|commits|changes))\b", RegexOptions.IgnoreCase);
@@ -155,14 +164,17 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             : !generate && Has(@"\b(design|redesign|restyle|mock ?up|wireframe)\b.{0,60}\b(page|screen|ui|ux|interface|layout|website|site|app|component|dashboard)\b|\b(landing page|user interface|ui/ux)\b") ? "design"
             : Has(@"\b(twitter|tweets?|x\.com|x posts?|posts? on x|on x(?! ?axis))\b") ? "social"
             : Has(@"\b(fact.?check|is it true|true or false|debunk|verify (this|that|the|these) (claims?|statements?|facts?|quotes?))\b") ? "facts" : null;
+        if (tier == Tier.Standard && (connector || browser) && apps.Length <= 1 && !research && !edit && !generate && !video &&
+            !terminal && !routines && !download && !desktop && !seo && !files && !document && !images && TaskFit.Lookup(text))
+            tier = Tier.Light;
         return new(browser || target != ToolTarget.Embedded, images || desktop, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !explains, desktop,
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
             apps.FirstOrDefault(), lead)
             // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
-            { RequiredApps = apps, VideoGeneration = video, Seo = seo, Brain = brain && !routines,
+            { Subject = scriptDraft ? "writing" : TaskFit.Subject(text), RequiredApps = apps, VideoGeneration = video, Seo = seo, Brain = brain && !routines,
               // Only starting or closing one app: no screen or mouse needed.
-              AppOnly = Regex.IsMatch(prompt, @"^\s*(please |can you |could you )?(open|launch|start|close|quit) (the |up |my )?[\w+.-]+( [\w+.-]+){0,2}[.!?]*\s*$", RegexOptions.IgnoreCase) && !Regex.IsMatch(prompt, @"\b(and|then|in|on|my (screen|desktop|computer|pc))\b", RegexOptions.IgnoreCase),
+              AppOnly = !browser && !connector && Regex.IsMatch(prompt, @"^\s*(please |can you |could you )?(open|launch|start|close|quit) (the |up |my )?[\w+.-]+( [\w+.-]+){0,2}[.!?]*\s*$", RegexOptions.IgnoreCase) && !Regex.IsMatch(prompt, @"\b(and|then|in|on|my (screen|desktop|computer|pc))\b", RegexOptions.IgnoreCase),
               // AgentDeck's own settings, named or implied: "add nexusmods to the trusted list", "turn off Jarvis", "trust nexusmods for downloads".
               Settings = Has(@"\b(agentdeck'?s?|your|my|the app'?s?)\s+(settings?|preferences)\b|\b(trusted (download )?sites?|trusted list|trust list|allow ?list)\b")
                   || Has(@"\b(un)?trust\b.{0,40}\b(sites?|domains?|downloads?|[\w-]+\.(com|org|net|io|dev|gg))\b")
@@ -307,23 +319,33 @@ internal static class CapabilityRouter
         // pick, honor the user's model with no floor so a small local model actually runs. Cloud still wins by quality ranking elsewhere.
         var autoFloor = settings.Mode is not ("Local-first" or "Manual assignment");
         var minimum = autoFloor ? (needs.Browser ? 8.5 : 7) : 0;
-        var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters == 0 || m.Parameters >= minimum).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
+        var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters == 0 || m.Parameters >= minimum || TaskFit.ProvenTool(m, needs, stats, now)).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
         if (capable.Length == 0 && !((needs.Tools || needs.Browser) && cloud)) capable = qualified;
+        bool Quick(LocalModel m) => !UsesThisGpu(m) || m.Loaded || m.Parameters < 20 && m.Bytes < 16L * 1024 * 1024 * 1024;
         if (needs.Explicit)
-            return able.OrderByDescending(QualityFirst).FirstOrDefault() is { } open ? new(Agent.Ollama, open, needs.Describe() + "; uncensored model, quality first then cost and speed")
+        {
+            var routine = needs.Tier != Tier.Heavy && settings.Mode != "Quality-first";
+            var pool = local.Length > 0 ? local : able;
+            var quick = pool.Where(Quick).ToArray();
+            var best = routine && quick.Length > 0
+                ? quick.OrderByDescending(m => TaskFit.Score(m, needs, stats, now, false)).First()
+                : pool.OrderByDescending(QualityFirst).FirstOrDefault();
+            return best is { } open ? new(Agent.Ollama, open, needs.Describe() + $"; uncensored model, {needs.Work} fit")
                 // Going Dark prefers uncensored models; when none can do this task (vision, tools, context), another local model takes it rather than nothing.
                 : needs.PreferUncensored ? SelectEligible(settings, roster, needs with { Explicit = false, PreferUncensored = false }, history, now)
                 : throw new InvalidOperationException("No uncensored model can take this" + (roster.Models.Where(m => ModelCatalog.Uncensored(m.Name)).Select(m => Exclusion(m, settings, needs)).FirstOrDefault(r => r is not null) is { } why
                     ? $" (the uncensored ones here: {why})." : ". Install one in Ollama, for example: ollama pull huihui_ai/qwen3-abliterated:8b (it also handles browser tools)."));
+        }
         if (needs.Pdf)
             return roster.Codex && !settings.CodexPaused ? new(Agent.Codex, null, needs.Describe() + "; Codex opens the extracted PDF text")
                 : throw new InvalidOperationException("Long PDFs need Codex, which opens the extracted text file. Turn Codex on in Settings, or attach a shorter PDF.");
-        // Hard tasks take the smartest eligible model; everything else the cheapest that works.
-        // Browsing is many dependent steps (search, pick the link, open, check), where a small model loops, and small vision models misread
-        // screenshots: both take the strongest able model too.
-        var candidate = settings.Mode == "Quality-first" ? capable.OrderByDescending(QualityFirst).FirstOrDefault()
-            : needs.Tier == Tier.Heavy || needs.Browser || needs.Vision ? capable.OrderByDescending(ModelCatalog.Score).FirstOrDefault() : capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)
-            + (1 - stats.Score(m.Id, needs.Primary, now)) * 12).FirstOrDefault(); // what has actually worked here outweighs a few GB of size
+        // Don't wake a large GPU model for a routine task when a lighter route exists.
+        if (needs.Tier != Tier.Heavy && settings.Mode != "Quality-first")
+        {
+            var quick = capable.Where(Quick).ToArray();
+            if (cloud || quick.Length > 0) capable = quick;
+        }
+        var candidate = capable.OrderByDescending(m => TaskFit.Score(m, needs, stats, now, settings.Mode == "Quality-first")).FirstOrDefault();
         var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
         if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)
         {
@@ -335,14 +357,9 @@ internal static class CapabilityRouter
         if (!strict && settings.Mode is not ("Local-first" or "Subscription-saving") && Lead(settings, roster, needs) is { } led) return led;
         // Using this PC's apps means a screenshot every step: a local model's context fills in a few turns and it stops halfway, so with Codex
         // or Claude on, screen work goes to them. Local-first and Subscription-saving keep local models.
-        // A routine page lookup should not cold-start a 20B+ model when an enabled
-        // provider can browse. Respect deliberate manual, quality and local choices.
-        if (cloud && !strict && settings.Mode != "Quality-first" && needs.Browser && needs.Tier != Tier.Heavy)
-            candidate = capable.Where(m => !UsesThisGpu(m) || m.Loaded || (m.Parameters < 20 && m.Bytes < 16L * 1024 * 1024 * 1024))
-                .OrderByDescending(m => m.Loaded).ThenBy(m => m.Bytes > 0 ? m.Bytes : long.MaxValue).FirstOrDefault();
         var screenToCloud = needs.Desktop && cloud;
         if (!strict && settings.Mode != "Quality-first" && candidate is not null && !screenToCloud && (needs.Tier != Tier.Heavy || !roster.Codex && !roster.Claude || settings.Mode is "Local-first" or "Subscription-saving"))
-            return new(Agent.Ollama, candidate, $"{needs.Describe()}; smallest eligible available model");
+            return new(Agent.Ollama, candidate, $"{needs.Describe()}; {needs.Work} fit, reliability and load cost");
         try
         {
             var chosen = Coordinator.Route(settings, roster with { Models = [] }, history, needs.Vision, false, false, now);

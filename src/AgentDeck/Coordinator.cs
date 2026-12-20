@@ -304,7 +304,6 @@ internal static class Coordinator
             var skills = LocalSkills.Select(prompt);
             if (skills.Length > 0) stage += " · " + string.Join(", ", skills.Select(x => x.Name));
         }
-        notify(new RunEvent(agent, stage));
         if (Smart.Current.Value is { } smart)
         {
             prompt = Smart.Compact(prompt, aggressive: smart.Aggressive);
@@ -316,6 +315,7 @@ internal static class Coordinator
             if (agent == Agent.Claude && ClaudeClient.Model.Value is null) ClaudeClient.Model.Value = smart.ClaudeModel;
             if (agent == Agent.Codex) { CodexClient.Effort.Value = smart.CodexEffort; CodexClient.Model.Value ??= smart.CodexModel; }
         }
+        notify(new RunEvent(agent, stage));
         var partial = new StringBuilder();
         void Delta(string chunk)
         {

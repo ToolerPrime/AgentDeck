@@ -66,6 +66,30 @@ internal static class CapabilityChecks
         var tool = new LocalModel("worker", ["completion", "tools"], Bytes: 5_000_000_000, Parameters: 9);
         var roster = new Roster(false, false, [text, tool]);
         var available = new WorkspaceAccess(Browser: true, Files: true, Terminal: true, Routines: true);
+        Check(TaskNeeds.Analyze("Create a video script for a blog", null, false) is { Work: "writing", Edits: false, VideoGeneration: false, NoExecutor: null }, "Creative scripts require neither code edits nor rendering");
+        Check(TaskNeeds.Analyze("Make me a video game", null, false) is { Work: "coding", Edits: true, Files: true, Tier: Tier.Heavy, NoExecutor: null, VideoGeneration: false }
+            && !TaskNeeds.Analyze("Create a video game trailer", null, false).Edits, "A game build needs a project while a trailer is media");
+        Check(TaskNeeds.Analyze("List my Gmail messages", null, false) is { Connector: true, Tier: Tier.Light }
+            && TaskNeeds.Analyze("Can you sign into my drive and see the videos I uploaded for the VSL?", null, false) is { Connector: true, Tier: Tier.Standard, VideoGeneration: false }, "Inbox lists and authorized Drive searches get distinct effort without rendering");
+        var writing = TaskNeeds.Analyze("Write an SEO blog about dogs", null, false);
+        Check(writing.Work == "writing" && writing.Tier == Tier.Standard, "A blog draft gets medium effort and writing history");
+        Check(TaskNeeds.Analyze("Explain this Python code", null, false).Work == "coding", "Code explanations stay separate from writing");
+        Check(TaskNeeds.Analyze("Open youtube.com", null, false) is { Browser: true, Tier: Tier.Light, Terminal: false, AppOnly: false } && !TaskFit.Lookup("Open Gmail and send a reply"), "A single lookup keeps tools at low effort");
+        Check(TaskNeeds.Analyze("Make a cartoon fox", null, false).ImageGeneration && !TaskNeeds.Analyze("Make a cartoon video", null, false).ImageGeneration, "Still illustration and video have distinct routes");
+        Check(Smart.Alternative([("astra","A"),("sol","S"),("luna","L")], "luna", "unsupported luna", Tier.Light)?.Id == "sol", "Unavailable small model steps up one tier");
+        var visual = writing with { Vision = true };
+        Check(Smart.VisualModel(visual, [("gpt-6.1-terra","Terra")], "gpt-6.2-sol") == "gpt-6.1-terra"
+            && Smart.VisualModel(visual, [], "gpt-6.2-sol") == "gpt-6.2-sol", "Visual tasks use Terra only on sign-ins that list it");
+        Check(Smart.Alternative([("codex-auto-review", "review"), ("gpt-reserve","hidden")], null, "", Tier.Light) is null, "Internal review models cannot become chat backups");
+        var cold = tool with { Name = "qwen4", Parameters = 35, Bytes = 33000000000 };
+        Check(CapabilityRouter.Select(new Settings(), new Roster(true, true, [cold]), writing, available, [], DateTimeOffset.Now).Model is null, "A simple draft cannot wake a cold 35B when subscriptions are available");
+        var clock = DateTimeOffset.Now;
+        var author = tool with { Name = "qwen3-14b" };
+        var stats = new RouteStats([]);
+        double Rank(LocalModel m) => TaskFit.Score(m, writing, stats, clock, false);
+        Check(Rank(author) > Rank(tool), "Writing prior breaks a tie");
+        for (int i = 0; i < 3; i++) stats.Add(new(clock, tool.Id, "text", true, true, FailureKind.None, 2, null, "writing"));
+        Check(Rank(tool) > Rank(author), "Task results outweigh a family hint");
         Check(CapabilityRouter.Select(settings, roster, needs, available, [], DateTimeOffset.Now).Model == tool, "Browser work excludes a cheaper text-only model");
         Check(CapabilityRouter.Select(settings, roster, TaskNeeds.Analyze("Translate hello", null, false), available, [], DateTimeOffset.Now).Model == text, "Routine text uses the smaller eligible model");
         foreach (var prompt in new[] { "Download the SMAPI installer", "download the latest release of ripgrep" })

@@ -68,6 +68,13 @@ internal static class ComfyChecks
             "Content type picks the family: anime to sdxl, words to ideogram, photo to z-image");
         Require(ImageGeneration.ComfyPick(null, "sdxl", new(["flux-2-klein-4b.safetensors"], ["noobaiXL_v10.safetensors", "juggernaut.safetensors"])) == "noobaiXL_v10.safetensors"
             && ImageGeneration.ComfyPick("pony", null, new([], ["ponyDiffusionV6XL.safetensors"])) == "ponyDiffusionV6XL.safetensors", "Anime routes to an anime checkpoint, and a named anime model is honored");
+        var media = new ComfyModels(["Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf", "ltx-2.5.gguf", .. have.Diffusion], ["sd_xl_base_1.0.safetensors"]);
+        Require(ImageGeneration.ComfyPick(null, ImageGeneration.ContentFamily("cartoon fox"), media) == "sd_xl_base_1.0.safetensors"
+            && ImageGeneration.ComfyPick(null, ImageGeneration.ContentFamily("photorealistic fox"), media).StartsWith("z_image")
+            && ImageGeneration.ComfyPick("klein", "sdxl", media).StartsWith("flux-2")
+            && ImageGeneration.ComfyPick("auto", null, media).StartsWith("flux-2")
+            && ImageGeneration.ComfyPick("ltx-2.5.gguf", null, media).StartsWith("flux-2"),
+            "Cartoons, photorealism and named image models stay on compatible image graphs with mixed media installed");
         try { ImageGeneration.ComfyPick("auto", null, new(["Wan2.2.safetensors"], [])); Require(false, "A video model is never picked for a picture"); }
         catch (InvalidOperationException ex) when (ex.Message.Contains("no image model")) { Console.WriteLine("PASS A video model is never picked for a picture"); }
         string Json(ImagePrompts p) => JsonSerializer.Serialize(ImageGeneration.ComfyGraph("flux-2-klein-4b.safetensors", p));

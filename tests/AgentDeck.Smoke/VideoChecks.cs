@@ -51,6 +51,15 @@ internal static class VideoChecks
         Require(VideoGeneration.Pick(unets, "a cat") == "Wan2.2-TI2V-5B-Q8_0.gguf" && VideoGeneration.Pick(["flux.gguf"], "a cat") is null, "The Wan 2.2 TI2V model is picked; with none, no model is guessed");
         Require(VideoGeneration.Pick([.. unets, "Wan2.2-TI2V-5B-anime-Q8_0.gguf"], "an anime girl dancing") == "Wan2.2-TI2V-5B-anime-Q8_0.gguf", "An anime request prefers an anime Wan finetune when one is installed");
 
+        string[] styles = ["Wan2.2-TI2V-5B-cartoon.gguf", "Wan2.2-TI2V-5B-realistic.gguf", .. unets];
+        Require(VideoGeneration.Pick(styles, "a hand-drawn cartoon of a castle") == styles[0]
+            && VideoGeneration.Pick(styles, "a realistic clip of a castle") == styles[1]
+            && VideoGeneration.Pick(styles, "a castle") == unets[1]
+            && !VideoGeneration.PrefersLtx("auto", "silent clip of a talking bird")
+            && VideoGeneration.PrefersLtx("auto", "a cartoon with lip sync")
+            && !VideoGeneration.PrefersLtx("wan", "a cartoon with lip sync"),
+            "Video style honors matching installed weights, a neutral fallback, explicit silence and a named engine");
+
         var mp4 = new byte[64]; "ftypisom"u8.CopyTo(mp4.AsSpan(4));
         var fake = new FakeComfy(mp4);
         var folder = Path.Combine(Path.GetTempPath(), "agentdeck-video-" + Guid.NewGuid().ToString("N"));

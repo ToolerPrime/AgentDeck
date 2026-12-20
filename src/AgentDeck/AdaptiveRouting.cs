@@ -92,7 +92,7 @@ internal static class LocalFirstRecovery
 }
 
 /// <summary>One finished attempt. Verified means tools really ran or AgentDeck checked the result itself; a plain text answer is unverified.</summary>
-internal sealed record RouteOutcome(DateTimeOffset At, string Executor, string Capability, bool Completed, bool Verified, FailureKind Failure, double Seconds, int? Tokens);
+internal sealed record RouteOutcome(DateTimeOffset At, string Executor, string Capability, bool Completed, bool Verified, FailureKind Failure, double Seconds, int? Tokens, string? Work = null);
 
 /// <summary>What each executor has actually managed on this PC, per kind of task. Kept in the SQLite journal.</summary>
 internal sealed class RouteStats(IEnumerable<RouteOutcome> saved)

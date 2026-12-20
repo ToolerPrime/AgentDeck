@@ -17,8 +17,8 @@ public partial class MainWindow
     internal Settings Effective()
     {
         var limit = settings.SwitchAtPercent;
-        var codexOver = limit < 100 && CodexUsedPercent >= limit;
-        var claudeOver = limit < 100 && ClaudeUsedPercent >= limit;
+        var codexOver = LimitHandoff.AtLimit(CodexUsedPercent, limit);
+        var claudeOver = LimitHandoff.AtLimit(ClaudeUsedPercent, limit);
         // "Use only local models" in this chat counts the cloud providers as paused, so every routing path honors it.
         return settings with { CodexPaused = settings.CodexPaused || codexOver || LocalOnly, ClaudePaused = settings.ClaudePaused || claudeOver || LocalOnly };
     }
@@ -37,34 +37,39 @@ public partial class MainWindow
         string? Cloud(string name, bool paused, bool ready, double? used, bool needsCredits = false) =>
             paused ? $"{name} is paused" :
             needsCredits ? $"{name} needs the usage credits box ticked" :
-            limit < 100 && used >= limit ? $"{name} is at {used:0}% of its plan and auto-switch is set to {limit}%" :
+            LimitHandoff.AtLimit(used, limit) ? $"{name} is at {used:0}% of its plan and auto-switch is set to {limit}%" :
             ready ? null : $"{name} is not ready";
         var local = settings.LocalPaused ? "Ollama is paused" : EffectiveRoster().Models.Any(m => m.Completion) ? null : "no local model is installed";
         var reasons = new[] { Cloud("Codex", settings.CodexPaused, roster.Codex, CodexUsedPercent), Cloud("Claude Code", settings.ClaudePaused, roster.Claude, ClaudeUsedPercent, !settings.ClaudeCreditsOff), local }.OfType<string>().ToArray();
         return reasons.Length == 0 ? "No agent fits the selected routing mode. Change the mode in Settings." : "No agent can answer: " + string.Join("; ", reasons) + ". Change this in Settings.";
     }
 
-    /// <summary>Who finishes when Codex or Claude runs out of plan usage mid-run: the other one, else the chosen local model.</summary>
-    private (Agent Agent, LocalModel? Model)? LimitBackup(Agent failed)
+    private bool PlanExhausted(string? thinker) => Thinker.Parse(thinker)?.Agent switch
     {
-        var settings = Effective(); var available = EffectiveRoster();
-        if (failed == Agent.Codex && available.Claude && !settings.ClaudePaused) return (Agent.Claude, null);
-        if (failed == Agent.Claude && available.Codex && !settings.CodexPaused) return (Agent.Codex, null);
-        return LocalBackup() is { } local ? (Agent.Ollama, local) : null;
-    }
+        Agent.Codex => !settings.CodexPaused && LimitHandoff.AtLimit(CodexUsedPercent, settings.SwitchAtPercent),
+        Agent.Claude => !settings.ClaudePaused && LimitHandoff.AtLimit(ClaudeUsedPercent, settings.SwitchAtPercent),
+        _ => false
+    };
 
-    // Usage-limit backup only, never a way around a refusal: the chosen local model, else the first one that can answer.
-    internal LocalModel? LocalBackup()
+    private (Agent Agent, LocalModel? Model)? LimitBackup(Agent failed, Roster? original, TaskNeeds needs,
+        WorkspaceAccess access, int calls, bool pinned)
     {
-        if (settings.LocalPaused) return null;
-        var models = EffectiveRoster().Models.Where(m => m.Completion).ToArray();
-        return models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel) ?? models.FirstOrDefault();
+        if (original is null) return null;
+        var current = EffectiveRoster();
+        // A chat may be in the background when its provider reports a limit. Intersect
+        // the original task's device and account permissions with current availability.
+        var available = original with
+        {
+            Codex = original.Codex && current.Codex,
+            Claude = original.Claude && current.Claude,
+            Models = original.Models.Where(m => current.Models.Any(c => c.Id == m.Id)).ToArray()
+        };
+        return LimitHandoff.Backup(failed, Effective(), available, needs, access, calls, pinned, usage, DateTimeOffset.Now);
     }
 
     internal string? SwitchNotice()
     {
         var limit = settings.SwitchAtPercent;
-        if (limit >= 100) return null;
         var over = new List<string>();
         if (!settings.CodexPaused && CodexUsedPercent is double c && c >= limit) over.Add($"Codex {c:0}%");
         if (!settings.ClaudePaused && ClaudeUsedPercent is double l && l >= limit) over.Add($"Claude {l:0}%");

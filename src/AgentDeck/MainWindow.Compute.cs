@@ -162,20 +162,22 @@ public partial class MainWindow
     }
 
     /// <summary>Codex is signed in and not paused, so its image tool can be used.</summary>
-    private bool CodexImages => codexUsage is not null && !settings.CodexPaused;
+    private bool CodexImages => codexUsage is not null && !Effective().CodexPaused;
 
     private async Task<string> GenerateImageForTask(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         var provider = store.Load("image-provider", new ImageProvider());
         var prompt = args["prompt"]?.GetValue<string>() ?? ""; var model = args["model"]?.GetValue<string>(); var folder = System.IO.Path.Combine(data, "generated");
-        var localOnly = session.ProjectId is { } here && IsLocalOnly(here);
+        var localOnly = session.ProjectId is { } here && IsLocalOnly(here) || ModelCatalog.Explicit().IsMatch(session.Goal + " " + prompt);
         var previous = args["previous"] is JsonObject last ? last.Deserialize<ImagePrompts>() : null;
+        if (localOnly && ComfyUi.IsServer(provider) && !ComputeDevices.Endpoint(provider.Url).IsLoopback)
+            throw new InvalidOperationException("This image requires a local renderer. The configured ComfyUI server is remote.");
         if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(entries), ComfyFolder is not null, CodexImages && !localOnly, preferLocal: !session.Attachments.Any(a => a.Width > 0)))
             try { return await ComfyImageAsync(provider, prompt, args["negative_prompt"]?.GetValue<string>(), model, previous, session, folder, ct); }
             finally { ComposerStatus.Text = ""; } // "Rendering" must not outlive a stopped or failed picture
         var codex = ImageGeneration.UsesCodex(provider, session.Goal, model);
         if (localOnly && (codex || ComputeDevices.Endpoint(provider.Url) is not { IsLoopback: true }))
-            throw new InvalidOperationException("This chat is set to local models only, and the image would be made off this PC. Type /routing auto to allow it.");
+            throw new InvalidOperationException("This image requires a local renderer. The selected provider runs off this PC.");
         string path;
         if (codex)
         {
@@ -202,7 +204,7 @@ public partial class MainWindow
         var prompts = new VideoPrompts(prompt, args["negative_prompt"]?.GetValue<string>()?.Trim() ?? "", seconds, aspect, Random.Shared.NextInt64(1, 1L << 48));
         if (model == "higgsfield")
         {
-            if (session.ProjectId is { } here && IsLocalOnly(here)) throw new InvalidOperationException("This chat is local-only (or Going Dark is on), so Higgsfield, a cloud service, is not used. Ask for a local video instead.");
+            if (session.ProjectId is { } here && IsLocalOnly(here) || ModelCatalog.Explicit().IsMatch(all)) throw new InvalidOperationException("This chat is local-only (or Going Dark is on), so Higgsfield, a cloud service, is not used. Ask for a local video instead.");
             if (Vault.Key(Higgsfield.KeyIdName) is not { } id || Vault.Key(Higgsfield.SecretName) is not { } secret)
                 throw new InvalidOperationException("Higgsfield needs HF_API_KEY_ID and HF_API_KEY_SECRET under Settings > Keys and logins (console.higgsfield.ai).");
             try
@@ -215,6 +217,8 @@ public partial class MainWindow
         }
         var provider = store.Load("image-provider", new ImageProvider());
         var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
+        if (!server.IsLoopback && (session.ProjectId is { } projectId && IsLocalOnly(projectId) || ModelCatalog.Explicit().IsMatch(session.Goal)))
+            throw new InvalidOperationException("This task requires ComfyUI on this PC. The configured server is remote.");
         try
         {
             await ComfyUi.EnsureAsync(server, ComfyFolder, Say, ct);
@@ -233,7 +237,7 @@ public partial class MainWindow
                 if (model == "ltx") throw new InvalidOperationException($"LTX 2.5 is not complete on this ComfyUI: add {missing} from huggingface.co/Lightricks/LTX-2.5, then ask again. Nothing was sent to a cloud service.");
                 Say($"LTX 2.5 is missing {missing}; using Wan 2.2 (no sound)…");
             }
-            var wan = VideoGeneration.Pick(unets, session.Goal)
+            var wan = VideoGeneration.Pick(unets, ImageGeneration.ContentFamily(session.Goal) is null ? all : session.Goal)
                 ?? throw new InvalidOperationException("ComfyUI has no local video model. Add Wan2.2-TI2V-5B-Q8_0.gguf to its unet folder (with umt5_xxl_fp8_e4m3fn_scaled and Wan2.2_VAE) and the ComfyUI-GGUF node, then ask again. Nothing was sent to a cloud service.");
             Say($"Rendering a {seconds} second video with Wan 2.2…");
             var path = await VideoGeneration.ComfyAsync(server, wan, prompts, folder, ct);
@@ -264,10 +268,14 @@ public partial class MainWindow
     {
         void Say(string text) => ComposerStatus.Text = text;
         var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
+        if (!server.IsLoopback && (session.ProjectId is { } projectId && IsLocalOnly(projectId) || ModelCatalog.Explicit().IsMatch(session.Goal)))
+            throw new InvalidOperationException("This task requires ComfyUI on this PC. The configured server is remote.");
         await ComfyUi.EnsureAsync(server, ComfyFolder, Say, ct);
         var wanted = ComfyUi.ModelNamed(session.Goal) ?? (model is null or "auto" or "comfyui" or "codex" ? previous?.Model is { Length: > 0 } same ? same : provider.Model : model);
-        var file = ImageGeneration.ComfyPick(wanted, ImageGeneration.ContentFamily(session.Goal), await ComfyUi.ModelsAsync(server, ct));
         var typed = ComfyUi.Manual(session.Goal);
+        var style = typed is null ? ImageGeneration.ContentFamily(session.Goal) ?? ImageGeneration.ContentFamily(asked)
+            : ImageGeneration.ContentFamily(typed.Positive);
+        var file = ImageGeneration.ComfyPick(wanted, style, await ComfyUi.ModelsAsync(server, ct));
         ImagePrompts prompts; string? note = null;
         if (typed is { Positive.Length: > 0 }) prompts = typed;
         // Hermes waits for this tool while holding the inference slot. A second Ollama call here
@@ -305,7 +313,7 @@ public partial class MainWindow
     private LocalModel? PromptWriter()
     {
         if (settings.LocalPaused) return null;
-        var able = roster.Models.Where(m => m is { Source: "local", Completion: true, ViaOllama: true } && settings.OffModels?.Contains(m.Name) != true).ToArray();
+        var able = roster.Models.Where(m => m is { Source: "local", Completion: true, ViaOllama: true } && (m.Loaded || m.Parameters < 20 && m.Bytes < 16L * 1024 * 1024 * 1024) && settings.OffModels?.Contains(m.Name) != true).ToArray();
         var ultron = UltronSettings;
         return able.FirstOrDefault(m => UltronClient.OnThisPc(ultron) && m.Name == ultron.Model) ?? (PickUltronModel(able, settings.LocalModel) is { } name ? able.FirstOrDefault(m => m.Name == name) : null);
     }

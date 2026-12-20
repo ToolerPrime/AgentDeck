@@ -52,6 +52,7 @@ internal static class Intents
     private static readonly Regex UsesConnector = R(@"\b(?:using|via|through|with|use|connect (?:my|our))\b.{0,55}\b(?:mcp|connectors?)\b|\b(?:mcp|connectors?)\b.{0,55}\b(?:check|find|list|read|send|count|search|show|open|review|fetch)\b");
     public static Intent[] Match(string prompt) => All.Where(i => i.When.IsMatch(prompt) && (i.Name switch
     {
+        "open app" => !Regex.IsMatch(prompt, @"\b(?:[\w-]+\.(?:com|org|net|io|ai|dev|gov|edu|co|tv|app|us)|facebook|youtube|reddit|instagram|amazon|netflix|wikipedia|linkedin|tiktok|ebay|twitch|google maps|gmail|google drive)\b", RegexOptions.IgnoreCase),
         "find file" => !CloudDrive.IsMatch(prompt) || NamesLocalPath(prompt),
         "connector" => !UsesConnector.IsMatch(prompt),
         _ => true,

@@ -318,12 +318,14 @@ internal static class AdaptiveRoutingChecks
         RouteStats.Current = new([]);
         Check(CapabilityRouter.Exclusion(qwen, settings, needs) == "missing execution tools", "A model without execution tools is excluded from a download, with the reason");
         Check(CapabilityRouter.Select(settings, new Roster(false, false, [qwen, worker]), needs, access, [], now).Model == worker, "A download never routes to the cheaper model that lacks tools");
-        // The refusal hand-off on the PC that reported it: LM Studio's Qwen4 35B uncensored is the pick, and Ollama's huihui builds count as uncensored.
+        // Keep the original quality-first preference and check routine Auto separately.
         LocalModel Lm(string id) => new("LM Studio · " + id, ["completion", "tools"], Parameters: LocalServers.Size(id), ContextTokens: 32768);
         var handoff = TaskNeeds.Analyze("look at the md files of the grey hat seo plan and make it better", null, false) with { Explicit = true };
-        Check(CapabilityRouter.Select(settings, new Roster(true, true, [Lm("qwen4-35b-a3b"), Lm("huihui-qwen3.8-27b-abliterated"), Lm("gemma-4-12b-it-abliterated-uncensored"), Lm("qwen4-35b-a3b-uncensored")]), handoff, access, [], now).Model?.Name == "LM Studio · qwen4-35b-a3b-uncensored"
+        Check(CapabilityRouter.Select(settings, new Roster(false, false, [Lm("qwen4-35b-a3b-uncensored"), Lm("gemma-4-12b-it-abliterated-uncensored")]), handoff, access, [], now).Model?.Parameters == 12,
+            "A routine handoff avoids a cold 35B when a compatible 12B is available");
+        Check(CapabilityRouter.Select(settings with { Mode = "Quality-first" }, new Roster(true, true, [Lm("qwen4-35b-a3b"), Lm("huihui-qwen3.8-27b-abliterated"), Lm("gemma-4-12b-it-abliterated-uncensored"), Lm("qwen4-35b-a3b-uncensored")]), handoff, access, [], now).Model?.Name == "LM Studio · qwen4-35b-a3b-uncensored"
             && ModelCatalog.Uncensored("huihui-qwen3.8-27b:latest") && !ModelCatalog.Uncensored("qwen4:35b-a3b"),
-            "A refused task is handed to the largest uncensored model installed (Qwen4 35B uncensored here)");
+            "Quality-first keeps its preference for the stronger compatible model");
         var rented = new LocalModel("huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M", ["completion", "tools"], Source: "rabc123", Device: "RTX 5090 (rented, RunPod)", Bytes: 22_000_000_000, Parameters: LocalServers.Size("34.7B"), ContextTokens: 65536);
         Check(CapabilityRouter.Select(settings, new Roster(true, true, [Lm("qwen4-35b-a3b-uncensored"), rented]), handoff, access, [], now).Model == rented,
             "While a rented GPU runs the same uncensored model, the hand-off goes there instead of squeezing it onto this PC");

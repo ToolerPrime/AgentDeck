@@ -424,9 +424,9 @@ public partial class MainWindow
     internal static string? ModelLabel(Agent engine, LocalModel? local, AgentProfile? profile, SmartPlan? plan, string? engineModel = null) => engine switch
     {
         Agent.Ollama => local?.Name,
-        Agent.Claude => (profile is not null ? ClaudeModel(profile) : null) ?? plan?.ClaudeModel ?? DefaultModel(System.IO.Path.Combine(".claude", "settings.json"), "\"model\"\\s*:\\s*\"([^\"]+)\""),
-        Agent.Codex => ((profile?.Thinker.StartsWith("Codex · ") == true ? profile.Thinker[8..] : null) ?? DefaultModel(System.IO.Path.Combine(".codex", "config.toml"), "^model\\s*=\\s*\"([^\"]+)\""))
-            is { } codex ? codex + (plan is null ? "" : " · " + plan.CodexEffort) : plan?.CodexEffort is { } effort ? effort + " effort" : null,
+        Agent.Claude => ClaudeClient.Model.Value ?? (profile is not null ? ClaudeModel(profile) : null) ?? plan?.ClaudeModel ?? DefaultModel(System.IO.Path.Combine(".claude", "settings.json"), "\"model\"\\s*:\\s*\"([^\"]+)\""),
+        Agent.Codex => (CodexClient.Model.Value ?? (profile?.Thinker.StartsWith("Codex · ") == true ? profile.Thinker[8..] : null) ?? plan?.CodexModel ?? DefaultModel(System.IO.Path.Combine(".codex", "config.toml"), "^model\\s*=\\s*\"([^\"]+)\""))
+            is { } codex ? codex + ((CodexClient.Effort.Value ?? plan?.CodexEffort) is { } level ? " · " + level : "") : plan?.CodexEffort is { } effort ? effort + " effort" : null,
         Agent.Hermes or Agent.Ultron => engineModel is { Length: > 0 } ? engineModel : null,
         _ => null,
     };
