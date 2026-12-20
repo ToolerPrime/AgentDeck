@@ -23,6 +23,7 @@ internal static class SuiteRunner
             "HermesChecks", "ComputeChecks", "VaultChecks", "KeyChecks", "BrowserControlChecks", "ObjectiveChecks", "SchedulerChecks", "OrchestrationChecks",
             "LeadershipChecks", "OrchestrationIntentChecks", "RuntimePlanChecks", "AttestationChecks", "LifecycleChecks", "BuildInfoChecks", "ArenaChecks"]),
         new("--routing", "unit", ["GgufRuntimeChecks"]),
+        new("--agent-chats", "windows", ["AgentChatChecks"]),
         new("--browser-live", "windows", ["ReleaseBrowserChecks"]),
         new("--assets", "windows", ["AssetChecks"]),
         new("--team", "unit", ["TeamRoutingChecks"]),
@@ -41,7 +42,7 @@ internal static class SuiteRunner
         new("--video", "unit", ["VideoChecks"]),
         new("--seo", "unit", ["SeoHarvestChecks"]),
         new("--dark", "unit", ["GoingDarkChecks"]),
-        new("--venice", "unit", ["VeniceChecks"]),
+        new("--venice", "unit", ["VeniceChecks", "StatusChecks"]),
     ];
 
     /// <summary>Classes that hold no checks of their own.</summary>
@@ -50,6 +51,7 @@ internal static class SuiteRunner
     /// <summary>*Checks classes in this assembly that no manifest suite claims. Empty means the manifest is complete.</summary>
     internal static string[] Unlisted() =>
         typeof(SuiteRunner).Assembly.GetTypes().Where(t => t.Name.EndsWith("Checks", StringComparison.Ordinal) && t.DeclaringType is null)
+            .Where(t => t != typeof(LiveToolChecks)) // --live-tools needs an explicit engine, model and test case.
             .Select(t => t.Name).Except(Manifest.SelectMany(s => s.Covers)).Except(Helpers).Order().ToArray();
 
     internal sealed record SuiteResult(string Suite, string Kind, int ExitCode, int Passed, double Seconds, string? FirstFailure);

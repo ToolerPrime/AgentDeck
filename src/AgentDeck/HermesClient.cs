@@ -103,7 +103,8 @@ internal static class HermesClient
         if (localOllama && runtimeModel.StartsWith("agentdeck-hermes-", StringComparison.Ordinal))
             OllamaClient.Owned.TryAdd(runtimeModel, 0);
         // JSON is a YAML subset. The profile contains only this task's expiring AgentDeck bridge.
-        await File.WriteAllTextAsync(Path.Combine(home, "config.yaml"), Config(localOllama).ToJsonString(), ct);
+        var config = Config(localOllama);
+        await File.WriteAllTextAsync(Path.Combine(home, "config.yaml"), config.ToJsonString(), ct);
         var env = new Dictionary<string, string> { ["HERMES_HOME"] = home, ["PYTHONUTF8"] = "1", ["PYTHONIOENCODING"] = "utf-8", ["HERMES_YOLO_MODE"] = "0", ["HERMES_SAFE_MODE"] = "0", ["HERMES_IGNORE_USER_CONFIG"] = "0" };
         foreach (var key in Environment.GetEnvironmentVariables().Keys.OfType<string>().Where(k => k.StartsWith("AGENTDECK_MCP_") || k is "AGENTMAIL_API_KEY" or "AGENTPHONE_API_KEY")) env[key] = "";
         var root = session.Root ?? home;
@@ -112,6 +113,7 @@ internal static class HermesClient
         using var process = new ProviderProcess(python, root, [Path.Combine(AppContext.BaseDirectory, "Hermes", "bridge.py"), options.Source, home, root], env);
         await process.WriteAndCloseAsync(JsonSerializer.Serialize(new { prompt, model = runtimeModel, base_url = options.BaseUrl,
             api_key = options.Secret is null ? null : Connectors.Unprotect(options.Secret), required_tools = session.Allowed.Length > 0,
+            task_server = config["mcp_servers"]![DeckTools.Server],
             memory_scope = "agentdeck:" + (session.AgentId ?? "chat-" + session.ProjectId) }), ct);
         string? final = null; string? error = null; int? input = null, output = null; var code = -1;
         while (await process.ReadLineAsync(ct) is { } line)
