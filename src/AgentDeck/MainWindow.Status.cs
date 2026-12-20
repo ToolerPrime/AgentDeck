@@ -169,7 +169,7 @@ public partial class MainWindow
     {
         var get = new Button { Content = "Get Ollama", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
         get.Click += (_, _) => OpenPage("https://ollama.com/download");
-        return new StackPanel { Children = { new TextBlock { Text = "Installed but not running: start Ollama from the Start menu, then reopen Settings.", TextWrapping = TextWrapping.Wrap, FontSize = 12,
+        return new StackPanel { Children = { new TextBlock { Text = "If it is installed but not running, start Ollama from the Start menu, then reopen Settings.", TextWrapping = TextWrapping.Wrap, FontSize = 12,
             Foreground = (System.Windows.Media.Brush)FindResource("Muted"), Margin = new Thickness(0, 0, 0, 8) }, get } };
     }
 

@@ -35,6 +35,11 @@
   #globeView iframe { width: 100%; height: 100%; border: 0; display: block; position: relative; z-index: 1; background: #02060b; }
   #globeView .hint { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: var(--ice); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
   #globeClose { position: absolute; top: 10px; right: 10px; z-index: 2; }
+  /* Talk to Jarvis without leaving the globe: the ring's own talk button sits under this overlay. */
+  #globeTalk { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 2; width: auto; height: 40px; padding: 0 16px; gap: 8px; display: flex; align-items: center;
+    border: 1px solid rgba(34, 211, 238, .45); border-radius: 20px; background: rgba(2, 6, 11, .82); color: var(--ice); font-size: 12px; letter-spacing: .08em; }
+  #globeTalk svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+  #globeTalk.live { border-color: var(--ice); box-shadow: 0 0 0 3px rgba(34, 211, 238, .22); }
   /* Command-ring panels: a focused overlay the wheel opens, same frame as the globe */
   #panelView { display: none; position: fixed; inset: 7vh 5vw 7vh 5vw; z-index: 6; pointer-events: auto; flex-direction: column;
     border: 1px solid rgba(34, 211, 238, .3); border-radius: 12px; overflow: hidden; background: rgba(2, 6, 11, .96); box-shadow: 0 24px 90px rgba(0, 0, 0, .6); }
@@ -257,6 +262,7 @@
 <section id="globeView" aria-label="Gods Eye View globe">
   <div class="hint">Starting Gods Eye View&hellip;<br>If this stays blank, turn it on in Jarvis settings and install it.</div>
   <button id="globeClose" type="button" aria-label="Close globe" title="Close globe (Esc)"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+  <button id="globeTalk" type="button" aria-label="Talk to Jarvis about the globe" title="Talk to Jarvis (he answers aloud and shows it on the globe)"><svg viewBox="0 0 14 14"><rect x="5" y="1.5" width="4" height="7" rx="2"/><path d="M3 7a4 4 0 0 0 8 0M7 11v2"/></svg><span id="globeTalkState">TALK</span></button>
   <iframe id="globeFrame" title="Gods Eye View" allow="fullscreen; xr-spatial-tracking" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-pointer-lock"></iframe>
 </section>
 <section id="panelView" aria-label="Jarvis panel">
@@ -400,7 +406,8 @@ function persona(name){
 }
 function apply(m){
   if (m.persona !== undefined) persona(m.persona);
-  if (m.state !== undefined){ mode = MODES[m.state] ?? 0; document.body.classList.toggle("standby", mode === 0);$("state").textContent = m.state.toUpperCase().split("").map((c) => c === " " ? "\u2003" : c).join(" "); }
+  if (m.state !== undefined){ $("globeTalkState").textContent = m.state === "Standing by" ? "TALK" : m.state.toUpperCase(); $("globeTalk").classList.toggle("live", m.state === "Listening");
+    mode = MODES[m.state] ?? 0; document.body.classList.toggle("standby", mode === 0);$("state").textContent = m.state.toUpperCase().split("").map((c) => c === " " ? "\u2003" : c).join(" "); }
   if (m.heard !== undefined) $("heard").textContent = m.heard ? "“" + m.heard + "”" : "";
   if (m.said !== undefined) $("said").textContent = m.said;
   if (m.turns !== undefined) { $("copy").hidden = $("keep").hidden = !m.turns; }
@@ -545,6 +552,7 @@ const globe = (on) => {
 };
 $("globe").addEventListener("click", () => globe());
 $("globeClose").addEventListener("click", () => globe(false));
+$("globeTalk").addEventListener("click", () => send("talk"));
 // Esc closes the globe first (capture), so it doesn't also close Jarvis.
 addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("globe")) { e.stopPropagation(); globe(false); } }, true);
 

@@ -33,7 +33,7 @@ public partial class MainWindow
         ProjectsList.Items.Refresh();
         KeepProjectSelected();
         ProjectDetail.Text = $"{next.Profile}  ·  {next.Root}";
-        RefreshChips(); RefreshOverview();
+        RefreshChips(); RefreshOverview(); RefreshModeHint(); // Full said "Ask mode until you choose a folder" after one was chosen
         if (next.Repository is null) _ = ConnectChatGitAsync(CancellationToken.None);
     }
 

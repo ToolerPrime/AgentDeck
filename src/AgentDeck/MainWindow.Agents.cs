@@ -362,6 +362,13 @@ public partial class MainWindow
             var name = agent.Thinker.StartsWith("GGUF · ") ? agent.Thinker : agent.Thinker[9..];
             return (Agent.Ollama, worktree ? worker ?? Local(name) : Local(name));
         }
+        // A model on LM Studio, Venice or OpenRouter, saved by its roster label.
+        if (Thinker.Parse(agent.Thinker) is { Agent: Agent.Ollama, Auto: false, Model: { } served } hosted)
+        {
+            if (settings.LocalPaused && !hosted.Cloud) throw new InvalidOperationException("Local models are paused in Settings.");
+            delegated = false;
+            return (Agent.Ollama, worktree ? worker ?? Local(served) : Local(served));
+        }
         // Hermes and Ultron can be pointed at a cloud address in Settings; a local-only chat must not reach it on any path.
         if (LocalOnly && (agent.Thinker is "Hermes" or "Ultron") && ThinkerBlocker(agent.Thinker, true) is { } remote) throw new InvalidOperationException(remote);
         if (agent.Thinker is "Factory droid" or "Hermes" || agent.Thinker.StartsWith("Grok · "))

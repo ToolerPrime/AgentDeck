@@ -535,9 +535,13 @@ public partial class MainWindow
     // Compute routing: a local model that does not fit this PC runs on a connected device that has it, or the user picks where.
     private LocalModel? PlaceModel(LocalModel model, string task)
     {
-        if (model.Source != "local" || model.Loaded || model.Bytes <= 0 || LocalOnly || !store.Load("compute-fit-check", true)) return model; // local-only never moves work off this PC
+        if (model.Source != "local" || model.Bytes <= 0 || LocalOnly || !store.Load("compute-fit-check", true)) return model; // local-only never moves work off this PC
         var pc = (hardware ??= DetectHardware()) with { AvailableRam = ComputeHost.Memory().Available };
-        if (Fit(model.Bytes, pc) is "Runs on your GPU" or "Fits in RAM (slower, CPU)") return model;
+        // With a graphics card in the PC a model has to fit on it: one that spills into RAM runs many times slower (20 GB on a 12 GB card took minutes a reply).
+        // It is never loaded silently, even when already loaded that way; it goes to a rented or paired GPU, or the person says to run it here.
+        var tooBigForGpu = pc.VramGb > 0 && model.Bytes / 1073741824d + 1.5 > pc.VramGb;
+        if (model.Loaded && !tooBigForGpu) return model;
+        if (!tooBigForGpu && Fit(model.Bytes, pc) is "Runs on your GPU" or "Fits in RAM (slower, CPU)") return model;
         if (roster.Models.FirstOrDefault(m => m.Source != "local" && m.Name == model.Name) is { } elsewhere)
         {
             Log($"{model.Name} is too big for this PC; running it on {elsewhere.Device}.");
@@ -550,7 +554,7 @@ public partial class MainWindow
         var choice = "";
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         var dialog = Dialog("Model too big for this PC", body, 560);
-        foreach (var (label, pick) in new[] { ("Use a friend's computer", "friend"), ("Rent a GPU", "rent"), ("Run here anyway", "here"), ("Cancel", "") })
+        foreach (var (label, pick) in new[] { ("Use a friend's computer", "friend"), ("Rent a GPU", "rent"), ("Run here anyway (slow)", "here"), ("Cancel", "") })
         {
             var button = Quiet(label); button.Click += (_, _) => { choice = pick; dialog.Close(); }; buttons.Children.Add(button);
         }
