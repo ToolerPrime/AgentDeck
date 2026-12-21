@@ -310,6 +310,18 @@ public partial class MainWindow
         finally { ReleaseComposer(); }
     }
 
+    /// <summary>The full kit instead of a guess from wording: the model sees the workspace's tools and chooses. Needs still says what the request requires.
+    /// Kept narrow only where it protects the user (private and local-only chats, screen control) or the engine cannot carry it.</summary>
+    internal static TaskNeeds OpenKit(TaskNeeds needs, (Agent Agent, LocalModel? Model) route, WorkspaceAccess access, bool video, bool restricted)
+    {
+        // shortcut: small local models keep the guessed set (a long tool list overflows their context on this PC); widen once they are tested live.
+        var carries = route.Agent is Agent.Codex or Agent.Claude or Agent.Hermes
+            || route is (Agent.Ollama, { } m) && m.Capabilities.Contains("tools") && (m.Source != "local" || m.Parameters >= 20);
+        if (restricted || !carries || needs.Explicit || needs.NoExecutor is not null || needs.Target != ToolTarget.Embedded) return needs;
+        return needs with { Browser = true, Files = true, Terminal = true, CodeRun = true, ImageGeneration = needs.ImageGeneration || access.ImageGeneration,
+            VideoGeneration = needs.VideoGeneration || video, Connector = needs.Connector || access.Connectors };
+    }
+
     internal static bool ImageOnly(TaskNeeds needs) => needs.ImageGeneration && !needs.VideoGeneration &&
         !(needs.Brain || needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
 
@@ -967,17 +979,23 @@ public partial class MainWindow
         screenControl.ThrowIfCancellationRequested();
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(screenControl);
-        cancellation.CancelAfter(RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : needs));
+        var kitAccess = WorkspaceAccessFor(project.Root); var kitVideo = VideoGeneration.LocalReady() || Higgsfield.Ready; var kitNarrow = screen || rentalLog || needs.NativeMail || LocalOnly || planOnly;
+        var offered = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow);
+        if (offered != needs) context += "\nEvery workspace tool is attached for this turn. Use one only when the request calls for it, and answer plain questions directly.";
+        var limit = RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : offered); // one limit for the whole run: resets and "time left" read the same number
+        cancellation.CancelAfter(limit);
         WorkspaceSession? session = null;
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(ScopedAgentId(agent?.Id == "model" ? null : agent?.Id, project.Id), project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
             InferenceDevice = PrivateRouting.PairedDevice(route.Model),
-            ScreenControl = screen, ToolNeeds = screen ? null : route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, agent, settings.ComputerUse, route.Agent, needs), DownloadsUnreviewed = needs.SkipDownloadReview,
+            ScreenControl = screen, ToolNeeds = screen ? null : route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, agent, settings.ComputerUse, route.Agent, offered) ?? (offered != needs ? offered : null), DownloadsUnreviewed = needs.SkipDownloadReview,
             RestrictTools = rentalLog ? [] : needs.NativeMail ? ["gmail_lookup"] : screen ? ["computer_windows", "computer_screenshot", "computer_elements", "computer_action"] : null,
             Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = screen || gpuSelected || LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
             CloudApproved = GoingDark.Turn.Cloud(project.Id), CompactMail = UseCompactMail(needs, ask, agent?.Connections), Communications = CommunicationSnapshot(agent), Attachments = sent, ReferenceVideo = referenceClip == null ? null : new ReaVideo(referenceClip, data), Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
+        // A fallback route gets the kit its own engine can carry: a small local model must not inherit the full list.
+        void Rekit() { if (screen || route.Agent == Agent.Ultron) return; var kit = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow); session!.ToolNeeds = WithComputer(false, agent, settings.ComputerUse, route.Agent, kit) ?? (kit != needs ? kit : null); }
         CodexClient.UserInput.Value = (question, ct) => Dispatcher.InvokeAsync(() => CodexUserInput(session, question, ct)).Task;
         CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(session, request, ct)).Task;
         runsStarted++;
@@ -1051,7 +1069,7 @@ public partial class MainWindow
                     AddEntry(new Entry("AgentDeck", $"{requiredApp} wasn't connected. I stopped before running the task.", []));
                     return;
                 }
-                cancellation.CancelAfter(RunLimit(worktreeRun, needs));
+                cancellation.CancelAfter(limit);
                 runClock.Restart();
                 context += $"\n{requiredApp} is connected through {Connectors.AppsServer}. Use its tools now for the original request. Verify results before reporting success.";
             }
@@ -1143,7 +1161,7 @@ public partial class MainWindow
                         {
                             routeLine = $"{route.Agent} declined · handed to {u.Model.Label} (uncensored local)";
                             ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
-                            route = u; uncensoredChats.Add(project.Id);
+                            route = u; Rekit(); uncensoredChats.Add(project.Id);
                             await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false,
                                 e => { ShowEvent(e); if (e.Output is not null && e.Final) answer = e.Output; }, RecordAssignment, cancellation.Token);
                         }
@@ -1170,7 +1188,7 @@ public partial class MainWindow
                     routeLine = $"{route.Agent} hit its usage limit · handed off to {backup.Model?.Label ?? backup.Agent.ToString()}";
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
                     taskTrace.Ok(routeLine);
-                    route = backup;
+                    route = backup; Rekit();
                     await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 // Ultron leads by default, so when its model fails the usual route takes the task. Only while nothing has run: a retry must not repeat an action.
@@ -1180,7 +1198,7 @@ public partial class MainWindow
                     taskTrace.Fail("Ultron failed: " + ShortError(ex));
                     Log("Ultron failed: " + ShortError(ex));
                     session.ToolNeeds = null; // the fallback agent gets the tools the task asked for, not Ultron's kit
-                    route = fallback.Choice;
+                    route = fallback.Choice; Rekit();
                     routeLine = "Fallback: " + fallback.Describe() + " · Ultron failed";
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
@@ -1192,7 +1210,7 @@ public partial class MainWindow
                     capabilityRoster = capabilityRoster with { Gemini = capabilityRoster.Gemini && failed != Agent.Gemini, Grok = capabilityRoster.Grok && failed != Agent.Grok };
                     var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, needs, access, usage, DateTimeOffset.Now);
                     taskTrace.Fail($"{failed} failed: {ShortError(ex)}");
-                    route = fallback.Choice;
+                    route = fallback.Choice; Rekit();
                     routeLine = "Fallback: " + fallback.Describe() + $" · {failed} failed";
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
@@ -1236,7 +1254,7 @@ public partial class MainWindow
                         else if (kind is FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled && paidOn)
                         {
                             // Local first: one other local model with verified successes for this kind of task, then the paid route.
-                            var keep = LocalFirstRecovery.Keep(kind, remaining.Models, failed, localSwitches, settings.LocalFirstRecovery, RunLimit(false, needs) - runClock.Elapsed,
+                            var keep = LocalFirstRecovery.Keep(kind, remaining.Models, failed, localSwitches, settings.LocalFirstRecovery, limit - runClock.Elapsed,
                                 m => RouteStats.Current.Count(RouteStats.Key(Agent.Ollama, m), needs.Primary, DateTimeOffset.Now));
                             remaining = keep.Length > 0 ? remaining with { Models = keep, Codex = false, Claude = false, Gemini = false, Grok = false } : remaining with { Models = [] };
                             if (keep.Length > 0) { localSwitches++; taskTrace.Ok($"Local first: {keep[0].Label} has verified {needs.Primary} runs on this PC, so it tries before a paid route"); }
@@ -1254,14 +1272,14 @@ public partial class MainWindow
                                 : "None of your local models could do this with real tools (they answered without acting). " +
                                 "Turn on Codex or Claude Code in Settings, or use a larger local model that supports tools.");
                         }
-                        route = fallback.Choice;
+                        route = fallback.Choice; Rekit();
                         if (route.Model is { } next) tried.Add(next.Id);
                         routeLine = "Fallback: " + fallback.Describe() + " · prior model: " + RouteFailure.Label(kind);
                         ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                         if (streaming is not null) { FinishAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
                         tries++;
                         // The next model hears what went wrong, so it does not repeat the same miss (prior attempts travel with the task).
-                        var handoff = context + session.Checkpoint($"{RouteFailure.Label(kind)} ({failed?.Label ?? "local model"})", RunLimit(false, needs) - runClock.Elapsed, settings.MaxTotalAttempts - tries) + "\nDo the task with real actions and say what you checked.";
+                        var handoff = context + session.Checkpoint($"{RouteFailure.Label(kind)} ({failed?.Label ?? "local model"})", limit - runClock.Elapsed, settings.MaxTotalAttempts - tries) + "\nDo the task with real actions and say what you checked.";
                         try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                         catch (Exception again) when (route.Model is not null && Retryable(again)) { error = again; retried = 0; }
                     }

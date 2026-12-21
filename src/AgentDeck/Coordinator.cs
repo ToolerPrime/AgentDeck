@@ -362,7 +362,7 @@ internal static class Coordinator
                     {
                         Agent.Droid => await DroidClient.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Gemini => await CliAgent.Gemini.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
-                        Agent.Grok => CliAgent.GrokTools && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                        Agent.Grok => CliAgent.GrokTools && WorkspaceSession.Current.Value is { Offers: true }
                             ? await CliAgent.Grok.RunToolsAsync(TextSafety.Clean(plain), Delta, ct)
                             : await CliAgent.Grok.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Ultron => await UltronClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
@@ -378,13 +378,13 @@ internal static class Coordinator
                         && await RuntimeAttestation.LocalDispatchBlockerAsync(localModel, OllamaClient.Address, ct) is { } leaves)
                         throw new InvalidOperationException(leaves);
                     dispatched = true;
-                    result = localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                    result = localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Offers: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalServers.ToolChatAsync)
-                        : localModel.GgufPath is not null && schema is null && images.Length == 0 && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                        : localModel.GgufPath is not null && schema is null && images.Length == 0 && WorkspaceSession.Current.Value is { Offers: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalInference.ToolChatAsync)
                         : !localModel.ViaOllama
                         ? await LocalInference.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema)
-                        : schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                        : schema is null && WorkspaceSession.Current.Value is { Offers: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct)
                         : schema is null && WorkspaceSession.Current.Value is null && images.Length == 0 && LocalBrowser.Applies(localModel)
                         ? await LocalBrowser.RunAsync(localModel, TextSafety.Clean(prompt), Delta, BrowserDriver.DataFolder, ct)

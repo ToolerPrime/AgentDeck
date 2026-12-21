@@ -639,6 +639,8 @@ internal static class WorkspaceUiChecks
         Require(password.Background == Application.Current.FindResource("Control") && password.Template.FindName("PART_ContentHost", password) is ScrollViewer,
             "Connector keys use the dark theme and retain the native password content host");
         Capture("connectors-960", 960);
+        Descendants(panel).OfType<Expander>().Single(x => Equals(x.Header, "Optional Local REST API plugin")).IsExpanded = true; // the REST plugin row is opt-in and starts closed
+        Layout(960);
         var obsidianKey = Descendants(panel).OfType<PasswordBox>().Single(p => System.Windows.Automation.AutomationProperties.GetName(p) == "Local REST API key");
         var saveObsidian = Descendants(panel).OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Save and enable Obsidian");
         Require(!saveObsidian.IsEnabled, "Obsidian has its own Save and enable button under the key field");

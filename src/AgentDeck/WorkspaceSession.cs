@@ -26,6 +26,8 @@ internal sealed class WorkspaceSession : IDisposable
     public UltronPick[]? UltronPicks { get; init; }
     /// <summary>The tools this task may use when they differ from what its words asked for (Ultron's everyday kit); null means Needs decides.</summary>
     public TaskNeeds? ToolNeeds { get; set; }
+    /// <summary>Whether this run was handed any tools. Needs says what the request must do; ToolNeeds can offer more, and the model chooses.</summary>
+    public bool Offers => (ToolNeeds ?? Needs).Tools;
     /// <summary>The person's own message said to save this task's downloads without review. Set only from what they typed or said, never from a model.</summary>
     public bool DownloadsUnreviewed { get; init; }
     /// <summary>Asks the user (title, detail, whether this action needs asking) the way every AgentDeck action does.</summary>
@@ -340,7 +342,7 @@ internal static class LocalWorkspace
             ["type"] = "function", ["function"] = new JsonObject { ["name"] = tool["name"]?.DeepClone(), ["description"] = tool["description"]?.DeepClone(), ["parameters"] = tool["inputSchema"]?.DeepClone() }
         }).ToArray();
         var attached = tools.Cast<JsonObject>().Select(t => t["function"]!["name"]!.GetValue<string>()).ToArray();
-        if (attached.Length == 0 && session.Needs.Tools)
+        if (attached.Length == 0 && session.Needs.Tools) // required tools only: an open offer with nothing attached is still a chat
             throw new InvalidOperationException("No tools are available for this task under the current workspace permissions.");
         var inventory = " Attached functions for this turn: " + string.Join(", ", attached) + ". " +
             (attached.Contains("terminal_run") ? "terminal_run operates on the user's Windows PC. It has no rental shell access. " : "");

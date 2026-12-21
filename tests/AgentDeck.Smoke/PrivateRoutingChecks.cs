@@ -34,6 +34,19 @@ internal static class PrivateRoutingChecks
         check(Route("search for the best pizza places in austin").Browser && Route("check zillow for houses under 300k in san antonio").Browser && Route("what are mortgage rates right now").Browser, "Search and live-data wording gets the browser");
         check(Route("run ipconfig and tell me my ip address").Terminal && Route("summarize the pdf in my downloads folder").Files, "Plain terminal and file wording gets its tool");
         check(MainWindow.RunLimit(false, Route("x") with { VideoGeneration = true }).TotalMinutes == 60, "A video render has an hour, not eight minutes");
+        // The model sees the whole kit and chooses; wording only decides what the request requires.
+        var all = new WorkspaceAccess(Browser: true, Files: true, Terminal: true, ImageGeneration: true, Connectors: true);
+        var hello = Route("hello there");
+        var kit = MainWindow.OpenKit(hello, (Agent.Codex, null), all, true, false);
+        var names = WorkspaceSession.Names(kit, "C:\\x");
+        check(!hello.Tools && new[] { "browser_open", "files_list", "terminal_run", "image_generate", "video_generate", "app_connect", "document_create" }.All(names.Contains),
+            "Any message gets the full tool kit on an engine that can carry it");
+        check(MainWindow.OpenKit(hello, (Agent.Codex, null), all, true, true) == hello
+            && MainWindow.OpenKit(hello, (Agent.Ollama, remote with { Source = "local", Parameters = 4 }), all, true, false) == hello
+            && MainWindow.OpenKit(hello, (Agent.Ollama, remote), all, true, false).Browser
+            && MainWindow.OpenKit(hello with { Explicit = true }, (Agent.Codex, null), all, true, false).Browser == false,
+            "Private, screen-control and small local runs keep the narrow kit; a rented GPU model gets the full one");
+        check(new WorkspaceSession { Needs = hello, ToolNeeds = kit, Invoke = (_, _, _) => Task.FromResult("") }.Offers && !new WorkspaceSession { Needs = hello, Invoke = (_, _, _) => Task.FromResult("") }.Offers, "A run with an open kit attaches tools even when the request required none");
         var activity = new WorkChecklist();
         activity.Start(Route("use my terminal"));
         var firstCall = activity.BeginAction("terminal_run", "First command");
