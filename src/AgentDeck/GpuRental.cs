@@ -11,7 +11,7 @@ internal sealed record GpuOffer(string Provider, string Id, string Gpu, double V
     public override string ToString() => $"{Gpu} · {VramGb:0} GB VRAM · ${PerHour:0.00}/hr · {Provider}{(Note.Length > 0 ? " · " + Note : "")}";
 }
 internal sealed record RentedGpu(string Provider, string Id, string NodeId, string Gpu, double PerHour, DateTimeOffset Started, string Url = "", string ProtectedToken = "", double VramGb = 0);
-internal sealed record VastInstance(string Id, string Gpu, double VramGb, string Location, string Status, double PerHour, string? Url, double? Utilization = null);
+internal sealed record VastInstance(string Id, string Gpu, double VramGb, string Location, string Status, double PerHour, string? Url, double? Utilization = null, int SshPort = 0, string? ProxyHost = null, int ProxyPort = 0);
 
 // Rent a GPU machine that runs Ollama, with the user's own RunPod or Vast.ai key. Billing runs until Stop; AgentDeck never holds money.
 // RunPod: stock Ollama behind RunPod's HTTPS proxy with an unguessable pod id. Vast.ai: Vast's own Ollama image, whose Caddy proxy requires
@@ -87,7 +87,10 @@ internal static class GpuRental
             var port = (x["ports"] as JsonObject)?["11434/tcp"] as JsonArray;
             if (System.Net.IPAddress.TryParse(x["public_ipaddr"]?.ToString(), out var ip) && int.TryParse(port?.FirstOrDefault()?["HostPort"]?.ToString(), out var number) && number is > 0 and <= 65535)
                 url = new UriBuilder("https", ip.ToString(), number).Uri.AbsoluteUri;
-            return new VastInstance(x["id"]!.ToString(), x["gpu_name"]?.ToString() ?? "GPU", (x["gpu_ram"]?.GetValue<double>() ?? 0) / 1024, x["geolocation"]?.ToString() ?? "Unknown location", x["actual_status"]?.ToString() ?? "unknown", x["dph_total"]?.GetValue<double>() ?? 0, url, x["gpu_util"] is JsonValue val && val.TryGetValue<double>(out var u) && u is >= 0 and <= 100 ? u : null);
+            var direct = ((x["ports"] as JsonObject)?["22/tcp"] as JsonArray)?.FirstOrDefault()?["HostPort"]?.ToString();
+            int.TryParse(direct, out var ssh);
+            int.TryParse(x["ssh_port"]?.ToString(), out var proxy);
+            return new VastInstance(x["id"]!.ToString(), x["gpu_name"]?.ToString() ?? "GPU", (x["gpu_ram"]?.GetValue<double>() ?? 0) / 1024, x["geolocation"]?.ToString() ?? "Unknown location", x["actual_status"]?.ToString() ?? "unknown", x["dph_total"]?.GetValue<double>() ?? 0, url, x["gpu_util"] is JsonValue val && val.TryGetValue<double>(out var u) && u is >= 0 and <= 100 ? u : null, ssh, x["ssh_host"]?.ToString(), proxy);
         }).ToArray();
     }
 

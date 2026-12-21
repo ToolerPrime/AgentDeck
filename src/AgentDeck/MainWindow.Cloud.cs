@@ -48,7 +48,7 @@ public partial class MainWindow
     // A rented GPU bills by the hour, so it is stopped once nothing has been typed and no chat, routine or worker has run for the idle limit.
     private async Task StopIdleRentalsAsync()
     {
-        if (routineRunning || preparing || activeRun is not null || teamWorkerBusy || objectivesRunning > 0) { lastActive = DateTimeOffset.Now; return; }
+        if (gpuJobs.Count > 0 || routineRunning || preparing || activeRun is not null || teamWorkerBusy || objectivesRunning > 0) { lastActive = DateTimeOffset.Now; return; }
         var limit = store.Load("gpu-idle-minutes", 15);
         if (stoppingIdle || limit <= 0 || DateTimeOffset.Now - lastActive < TimeSpan.FromMinutes(limit) || Rentals() is not { Count: > 0 } rentals) return;
         stoppingIdle = true;
@@ -411,7 +411,14 @@ public partial class MainWindow
         var biggest = model ?? roster.Models.Where(m => m.Source == "local" && m.Bytes > 0).OrderByDescending(m => m.Bytes).FirstOrDefault();
         var needGb = ComputeDevices.RequiredGb(biggest?.Bytes ?? 0);
         var vram = new TextBox { Text = (needGb > 0 ? Math.Max(8, Math.Ceiling(needGb)) : 32).ToString("0"), Width = 80, HorizontalAlignment = HorizontalAlignment.Left };
-        var rentModel = new TextBox { Text = biggest?.Name ?? "huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M", MinHeight = 30, Margin = new Thickness(0, 4, 0, 6) };
+        var currentTag = Thinker.Parse(ActiveAgent?.Thinker)?.Model;
+        var selectedPeer = roster.Models.FirstOrDefault(m => m.ViaOllama && computeNodes.Any(n => n.Id == m.Source && PrivateRouting.Trustable(n))
+            && (m.Label == currentTag || m.Id == currentTag));
+        var savedTag = store.Load("gpu-setup-model", "");
+        var preferredTag = model?.Name ?? selectedPeer?.Name ?? (savedTag.Length > 0 ? savedTag : biggest?.Name);
+        var setup = new CheckBox { Content = "Test the selected Vast model and use it in this chat when ready", IsChecked = true,
+            Margin = new Thickness(0, 6, 0, 4) };
+        var rentModel = new TextBox { Text = preferredTag ?? "huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M", MinHeight = 30, Margin = new Thickness(0, 4, 0, 6) };
         System.Windows.Automation.AutomationProperties.SetName(rentModel, "Ollama model to put on it");
         System.Windows.Automation.AutomationProperties.SetName(vram, "Minimum GPU memory in GB");
         var pin = new CheckBox { Content = new TextBlock { Text = "Run all local models on this GPU, not just ones too big for this PC", TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 6, 0, 0) };
@@ -453,6 +460,8 @@ public partial class MainWindow
             rentalPresets.Children.Add(preset);
         }
         body.Children.Add(rentalPresets);
+        body.Children.Add(setup);
+        body.Children.Add(Muted("New Vast rentals install the model automatically. The test uses synthetic messages. Future turns can send this chat and tool results to the GPU. Windows tools stay on this PC."));
         body.Children.Add(pin);
         var rentRow = new WrapPanel(); rentRow.Children.Add(prices); rentRow.Children.Add(cheapest);
         body.Children.Add(rentRow); body.Children.Add(offers);
@@ -496,10 +505,16 @@ public partial class MainWindow
                 rentState.Text = $"Choose a GPU with at least {Math.Ceiling(RentalMinimum())} GB including runtime headroom. Refresh prices to see matching offers.";
                 return;
             }
-            if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nLocation: {offer.Note}. Storage and bandwidth may cost extra. Your {offer.Provider} account is billed until you terminate the instance.",
+            var requested = rentModel.Text.Trim();
+            var auto = offer.Provider == "Vast.ai" && setup.IsChecked == true && requested.Length > 0;
+            var targetChat = auto ? project?.Id : null;
+            var before = AgentPick.SelectedItem as string;
+            var details = requested.Length == 0 ? "" : $"\nModel: {requested}" +
+                (auto ? "\nTest it and select it for this chat. Future messages, history and tool results may go to this GPU." : "");
+            if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?{details}\n\nLocation: {offer.Note}. Storage and bandwidth may cost extra. Your {offer.Provider} account is billed until you terminate the instance.",
                 "Rent a GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
             renting = true; offers.IsEnabled = false; cheapest.IsEnabled = false; prices.IsEnabled = false;
-            try { await RentAsync(offer, ProviderKey(), rentModel.Text.Trim() is { Length: > 0 } name ? name : null, text => rentState.Text = text, pin.IsChecked == true); dialog.Close(); }
+            try { await RentAsync(offer, ProviderKey(), requested.Length > 0 ? requested : null, text => rentState.Text = text, pin.IsChecked == true, targetChat, before); if (dialog.IsVisible) dialog.Close(); }
             catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException or System.Security.Cryptography.CryptographicException) { rentState.Text = ShortError(ex); }
             finally { renting = false; offers.IsEnabled = true; prices.IsEnabled = true; cheapest.IsEnabled = lastOffers.Length > 0; }
         }
@@ -540,8 +555,8 @@ public partial class MainWindow
         }
         gpuSearch.TextChanged += (_, _) => InvalidateOffers(); vram.TextChanged += (_, _) => InvalidateOffers(); rentModel.TextChanged += (_, _) => InvalidateOffers();
         usOnly.Click += (_, _) => InvalidateOffers(); key.PasswordChanged += (_, _) => InvalidateOffers();
-        provider.SelectionChanged += (_, _) => { usOnly.IsEnabled = (string)provider.SelectedItem == "Vast.ai"; existing.IsEnabled = usOnly.IsEnabled; existingRows.Children.Clear(); InvalidateOffers(); };
-        existing.Click += async (_, _) =>
+        provider.SelectionChanged += (_, _) => { usOnly.IsEnabled = (string)provider.SelectedItem == "Vast.ai"; setup.IsEnabled = existing.IsEnabled = usOnly.IsEnabled; existingRows.Children.Clear(); InvalidateOffers(); };
+        async Task ListVastRentals()
         {
             if (renting || searching || (string)provider.SelectedItem != "Vast.ai") return;
             existing.IsEnabled = false; existingRows.Children.Clear();
@@ -595,6 +610,11 @@ public partial class MainWindow
             }
             catch (Exception ex) { rentState.Text = ShortError(ex); }
             finally { existing.IsEnabled = (string)provider.SelectedItem == "Vast.ai"; }
+        }
+        existing.Click += async (_, _) => await ListVastRentals();
+        dialog.Loaded += async (_, _) =>
+        {
+            if (!settings.GoingDark && store.Load("gpu-key:Vast.ai", "").Length > 0) await ListVastRentals();
         };
         prices.Click += async (_, _) => await DoPrices();
         cheapest.Click += async (_, _) => { if (lastOffers.Length == 0) await DoPrices(); if (lastOffers.Length > 0) await RentOffer(lastOffers[0]); };
@@ -637,7 +657,7 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
-    private async Task RentAsync(GpuOffer offer, string apiKey, string? model, Action<string> status, bool pinForAll = false)
+    private async Task RentAsync(GpuOffer offer, string apiKey, string? model, Action<string> status, bool pinForAll = false, string? targetChat = null, string? before = null)
     {
         status($"Starting {offer.Gpu} on {offer.Provider}…");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(45));
@@ -645,26 +665,92 @@ public partial class MainWindow
         var id = await GpuRental.LaunchAsync(offer, apiKey, token, timeout.Token);
         var rental = new RentedGpu(offer.Provider, id, "r" + new string(id.Where(char.IsLetterOrDigit).ToArray()), offer.Gpu, offer.PerHour, DateTimeOffset.Now, ProtectedToken: Connectors.Protect(token), VramGb: offer.VramGb);
         store.Save("gpu-rentals", Rentals().Append(rental).ToList()); // saved first, so Stop works even if this window closes
-        (string Url, string Pin)? address = null;
-        for (var tries = 0; address is null; tries++)
-        {
-            if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes. Stop it in Settings > Devices and sharing so billing ends.");
-            status($"Waiting for the machine to boot ({tries * 10}s)…");
-            await Task.Delay(TimeSpan.FromSeconds(10), timeout.Token);
-            address = await GpuRental.AddressAsync(rental, apiKey, token, timeout.Token);
-        }
-        var (url, pin) = address.Value;
-        var node = new ComputeNode(rental.NodeId, $"{offer.Gpu} (rented, {offer.Provider})", url, Connectors.Protect(token), true, "ollama", offer.VramGb, pin);
-        if (model is { Length: > 0 }) await GpuRental.PullAsync(node, model, status, timeout.Token);
-        var probe = await ComputeDevices.ProbeAsync(node, timeout.Token);
-        if (probe.Manifest is null || model is { Length: > 0 } && !probe.Manifest.Models.Any(m => string.Equals(m.Name, model, StringComparison.OrdinalIgnoreCase) || string.Equals(m.Name, model + ":latest", StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException("Rental exists, but the requested model is not verified ready and within GPU capacity. Check it in Vast.ai/RunPod or stop it in Devices and sharing to end billing.");
-        store.Save("gpu-rentals", Rentals().Select(r => r.Id == rental.Id ? r with { Url = url } : r).ToList());
-        computeNodes.Add(node);
-        store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
-        if (pinForAll) PreferDevice("", node.Id); // "run all local models on this GPU"
         ShowGpu();
-        Notify(NotifyEvent.Notification, $"{offer.Gpu} is ready{(model is null ? "" : " with " + model)}. Send your message again to use it.");
+        gpuJobs.Add(rental.NodeId);
+        try
+        {
+            (string Url, string Pin)? address = null;
+            for (var tries = 0; address is null; tries++)
+            {
+                if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes. Stop it in Settings > Devices and sharing so billing ends.");
+                status($"Waiting for the machine to boot ({tries * 10}s)…");
+                await Task.Delay(TimeSpan.FromSeconds(10), timeout.Token);
+                address = await GpuRental.AddressAsync(rental, apiKey, token, timeout.Token);
+            }
+            var (url, pin) = address.Value;
+            var node = new ComputeNode(rental.NodeId, $"{offer.Gpu} (rented, {offer.Provider})", url, Connectors.Protect(token), true, "ollama", offer.VramGb, pin);
+            if (!Rentals().Contains(rental)) return;
+            if (model is { Length: > 0 })
+            {
+                var inventory = await ComputeDevices.ProbeAsync(node, timeout.Token);
+                if (GpuWorkflows.Exact(ComputeDevices.Models([inventory]), node.Id, model) is null)
+                    await GpuRental.PullAsync(node, model, status, timeout.Token);
+            }
+            var probe = await ComputeDevices.ProbeAsync(node, timeout.Token);
+            if (probe.Manifest is null || model is { Length: > 0 } && !probe.Manifest.Models.Any(m => string.Equals(m.Name, model, StringComparison.OrdinalIgnoreCase) || string.Equals(m.Name, model + ":latest", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Rental exists, but the requested model is not verified ready and within GPU capacity. Check it in Vast.ai/RunPod or stop it in Devices and sharing to end billing.");
+            if (!Rentals().Contains(rental)) return;
+            store.Save("gpu-rentals", Rentals().Select(r => r == rental ? r with { Url = url } : r).ToList());
+            computeNodes.Add(node);
+            store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
+            if (pinForAll) PreferDevice("", node.Id); // "run all local models on this GPU"
+            ShowGpu();
+            var summary = $"{offer.Gpu} connected. Open GPU Manager to select a model.";
+            if (offer.Provider == "Vast.ai" && model is { Length: > 0 })
+            {
+                store.Save("gpu-setup-model", model);
+                if (targetChat != null)
+                    summary = await PrepareVastChatAsync(probe, model, targetChat, before, status, timeout.Token);
+            }
+            Notify(NotifyEvent.Notification, summary);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowGpu();
+            throw new InvalidOperationException($"Rental #{id} may still be billing. Check GPU Manager before renting again. " + ShortError(ex), ex);
+        }
+        finally { gpuJobs.Remove(rental.NodeId); lastActive = DateTimeOffset.Now; }
+    }
+
+    private async Task<string> PrepareVastChatAsync(ComputeProbe probe, string tag, string chat, string? before, Action<string> status, CancellationToken ct)
+    {
+        var node = probe.Node;
+        bool Eligible() => computeNodes.Contains(node) && PrivateRouting.Trustable(node) &&
+            GpuWorkflows.CanSelect(chat, project?.Id, before, AgentPick.SelectedItem as string,
+                settings.GoingDark || settings.LocalPaused || ChatLocalOnly(chat) || LeadershipFor(chat).Local == LocalPolicy.Strict,
+                preparing || activeRun != null);
+        var models = ComputeDevices.Models([probe]);
+        var match = GpuWorkflows.Exact(models, node.Id, tag);
+        var skip = $"{node.Name} paired. Chat unchanged. Choose a model in GPU Manager.";
+        if (!Eligible() || match == null || RuntimeAttestation.RemoteModelName(match.Name) ||
+            settings.OffModels?.Any(x => x == match.Id || x == match.Name) == true) return skip;
+        status($"Testing {match.Name} on {node.Name} without sending chat history.");
+        using var test = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        test.CancelAfter(TimeSpan.FromMinutes(4));
+        if (match.Capabilities.Contains("tools"))
+        {
+            var result = await CapabilityProbe.RunAsync(match, LocalInference.ChatFor(match), null, test.Token, quick: true);
+            if (!computeNodes.Contains(node)) return skip;
+            CapabilityProbe.Remember(result);
+            if (!result.ToolsWork) return $"Tool test failed for {match.Name}. {skip}";
+        }
+        else
+        {
+            using var client = ComputeDevices.Client(node);
+            using var reply = await System.Net.Http.Json.HttpClientJsonExtensions.PostAsJsonAsync(client,"api/chat",
+                new { model = match.Name, stream = false, messages = new[] { new { role = "user", content = "Reply OK." } }, options = new { num_predict = 128 } }, test.Token);
+            reply.EnsureSuccessStatusCode();
+            using var payload = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(test.Token));
+            if (!GpuWorkflows.ValidReply(payload.RootElement, match.Name)) return skip;
+        }
+        if (!Eligible()) return skip;
+        roster = roster with { Models = [.. roster.Models.Where(x => x.Source != node.Id), .. models] };
+        RefreshLocalModels();
+        var choice = ModelOptions(ModelCatalog.ProviderOf(match.Name)).FirstOrDefault(o => o.Label == match.Label);
+        if (choice == null || choice.Unavailable != null || !Eligible()) return skip;
+        store.Save("gpu-last-model:" + node.Id, match.Name);
+        SelectChoice(choice.Choice);
+        return $"{match.Label} selected. " + (match.Capabilities.Contains("tools") ? "Tool test passed." : "Chat tested. No native tools advertised.");
     }
 
     private async Task StopRentalAsync(RentedGpu rental)

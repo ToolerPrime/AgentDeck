@@ -9,6 +9,14 @@ namespace AgentDeck;
 
 internal static class GpuWorkflows
 {
+    internal static LocalModel? Exact(IEnumerable<LocalModel> models, string source, string tag) =>
+        models.FirstOrDefault(m => m.Source == source && m.Completion &&
+            (m.Name.Equals(tag, StringComparison.OrdinalIgnoreCase) ||
+             (!tag.Contains(':') && m.Name.Equals(tag + ":latest", StringComparison.OrdinalIgnoreCase))));
+
+    internal static bool CanSelect(string? original, string? current, string? before, string? now, bool restricted, bool busy) =>
+        !restricted && !busy && !string.IsNullOrEmpty(original) && original == current && before == now;
+
     internal static bool Supports(LocalModel m, int mode) => m.Completion && mode switch
     {
         0 => true,
@@ -29,6 +37,9 @@ public partial class MainWindow
     {
         var panel = new StackPanel { Margin = new Thickness(0,8,0,16) };
         panel.Children.Add(new TextBlock { Text = node.Name, FontWeight = FontWeights.SemiBold, FontSize = 16 });
+        var rentalId = node.Id.StartsWith("vast-existing-", StringComparison.Ordinal)
+            ? node.Id["vast-existing-".Length..] : Rentals().FirstOrDefault(r => r.Provider == "Vast.ai" && r.NodeId == node.Id)?.Id;
+        if (rentalId != null && PrivateRouting.Trustable(node)) panel.Children.Add(RemoteWorkspacePanel(node, rentalId, owner));
         var renderer = Muted("Ollama on this GPU | Checking local ComfyUI...");
         panel.Children.Add(renderer);
         async Task CheckRenderer()
@@ -172,6 +183,7 @@ public partial class MainWindow
             if (picker.SelectedItem is not LocalModel m) return;
             var choice = ModelOptions(ModelCatalog.ProviderOf(m.Name)).FirstOrDefault(o => o.Label == m.Label);
             if (choice == null || choice.Unavailable != null) { status.Text = choice?.Unavailable ?? "Refreshing the model picker. Try again shortly."; UpdateHealth(); return; }
+            if (PrivateRouting.Trustable(node)) store.Save("gpu-setup-model", m.Name);
             store.Save("gpu-last-model:" + node.Id, m.Name); SelectChoice(choice.Choice); owner.Close();
         };
         unload.Click += async (_, _) =>

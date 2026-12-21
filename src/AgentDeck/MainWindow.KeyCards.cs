@@ -128,10 +128,17 @@ public partial class MainWindow
     }
 
     // key_request: an agent asks for any key AgentDeck does not have yet.
+    internal static bool LocalRendererKey(string name, string why) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)^COMFY[_-]?(?:UI)?[_-]?(?:API[_-]?)?(?:KEY|TOKEN|URL|ENDPOINT)$") ||
+        (why.Contains("comfy", StringComparison.OrdinalIgnoreCase) &&
+         System.Text.RegularExpressions.Regex.IsMatch(why, @"(?i)\b(?:localhost|127\.0\.0\.1|local|self-hosted)\b"));
+
     private async Task<string> KeyRequestToolAsync(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         var name = args["name"]?.GetValue<string>()?.Trim() ?? "";
         var why = args["reason"]?.GetValue<string>() is { Length: > 0 } reason ? TextSafety.Clean(reason) : "Needed for the task you asked for.";
+        if (LocalRendererKey(name, why))
+            return "Error: Local ComfyUI needs a running renderer endpoint, not a GitHub or Vast key. No credential was requested. Report the missing renderer connection and do not repeat the key request.";
         if (name.Contains("OBSIDIAN", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("QMD_API_KEY", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("SECOND_BRAIN_API_KEY", StringComparison.OrdinalIgnoreCase) ||

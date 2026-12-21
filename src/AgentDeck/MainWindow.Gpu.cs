@@ -34,13 +34,25 @@ public partial class MainWindow
         var rate = rentals.Sum(r => r.PerHour);
         GpuButton.Content = $"GPU \u25CF ${rate:0.00}/hr";
         GpuButton.Foreground = GpuOn;
-        GpuButton.ToolTip = $"{string.Join(", ", rentals.Select(r => r.Gpu))} running \u00B7 about ${cost:0.00} so far. Click to stop and end billing.";
+        GpuButton.ToolTip = $"{string.Join(", ", rentals.Select(r => r.Gpu))} running \u00B7 about ${cost:0.00} so far. Click for GPU Manager and stop controls.";
     }
 
-    private async void GpuClick(object sender, RoutedEventArgs e)
+    private void GpuClick(object sender, RoutedEventArgs e)
     {
         CheckGpuReminders(); var rentals = Rentals();
         if (rentals.Count == 0) { FindCompute(); return; }
+        var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = GpuButton };
+        var manage = new System.Windows.Controls.MenuItem { Header = "GPU Manager and remote workspace" };
+        manage.Click += (_, _) => FindCompute();
+        var stop = new System.Windows.Controls.MenuItem { Header = "Stop managed rentals..." };
+        stop.Click += async (_, _) => await StopManagedAsync();
+        menu.Items.Add(manage); menu.Items.Add(stop); menu.IsOpen = true;
+    }
+
+    private async Task StopManagedAsync()
+    {
+        var rentals = Rentals();
+        if (rentals.Count == 0) return;
         if (DeckBox.Show(this, $"Stop {string.Join(", ", rentals.Select(r => r.Gpu))} now? Billing on your provider account ends when it stops.",
             "Stop rented GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
         GpuButton.Content = "Stopping\u2026";

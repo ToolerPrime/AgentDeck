@@ -44,6 +44,29 @@ internal static class PrivateRoutingChecks
         check(TaskNeeds.RentalLog(log) && !Route(log).Tools && !Route(log).ExecutionRequired, "Rental log cannot search the Windows workspace");
         check(Route("check the files", log).BlockedShell == TaskNeeds.MissingShell && Route("try again", log).BlockedShell == TaskNeeds.MissingShell, "Rental follow-ups cannot fall back to this PC");
         check(Route("check the files on this PC", log).Files && Route("list files on the H200").BlockedShell != null, "Separate local and rental file requests");
+        check(GpuWorkflows.Exact(roster.Models, node.Id, remote.Name) == remote &&
+            GpuWorkflows.Exact(roster.Models, "different", remote.Name) == null &&
+            GpuWorkflows.Exact(roster.Models, node.Id, "qwen4") == null, "Setup never substitutes a local model or another quantization");
+        check(GpuWorkflows.Exact([remote with { Name = "example:latest" }], node.Id, "example") != null, "Ollama default tag accepted");
+        check(GpuWorkflows.CanSelect("original","original","x","x",false,false) &&
+            !GpuWorkflows.CanSelect("original","other","x","x",false,false) &&
+            !GpuWorkflows.CanSelect("original","original","x","y",false,false) &&
+            !GpuWorkflows.CanSelect("original","original","x","x",true,false) &&
+            !GpuWorkflows.CanSelect("original","original","x","x",false,true), "Setup respects switched chats, changed pins, privacy and busy sessions");
+        check(MainWindow.LocalRendererKey("COMFYUI_API_KEY","") && MainWindow.LocalRendererKey("COMFY_UI_URL","") &&
+            MainWindow.LocalRendererKey("OTHER_KEY","local ComfyUI instance") && !MainWindow.LocalRendererKey("AGENTMAIL_API_KEY","email"),
+            "Local renderer never asks for a made-up API key");
+        var endpoint = node with { Url = "https://192.0.2.1:1883/" };
+        var host = new VastInstance("123","Test GPU",80,"","running",1,endpoint.Url,SshPort:1815,ProxyHost:"ssh2.vast.ai",ProxyPort:16764);
+        var paths = VastShell.Endpoints(host, endpoint);
+        check(paths.Length == 2 && paths[0].Port == 1815 && paths[1].Host == "ssh2.vast.ai", "SSH endpoints come from the paired instance");
+        check(VastShell.Endpoints(host with { Status = "stopped" }, endpoint).Length == 0 &&
+            VastShell.Endpoints(host with { Url = "https://192.0.2.2:1883/" }, endpoint).Length == 0 &&
+            VastShell.Endpoints(host with { ProxyHost = "ssh2.vast.ai.invalid", SshPort = 0 },endpoint).Length == 0, "Reject stale endpoint and unexpected proxy");
+        var ssh = paths[0].StartInfo("test key", "pwd");
+        check(!ssh.UseShellExecute && ssh.ArgumentList.Contains("StrictHostKeyChecking=yes") &&
+            ssh.ArgumentList.Last() == "cd /workspace && pwd" && paths[0].StartInfo("test key", null, true).ArgumentList.Last().EndsWith(":/workspace"),
+            "Noninteractive checks require known host and SFTP starts in the rental workspace");
         var rental = new VastInstance("123", "Test GPU", 80, "", "running", 1, null);
         var detected = GpuRental.Unpaired([rental, rental with { Id = "456", Status = "stopped" }, rental with { Id = "789" }],
             [node with { Id = "vast-existing-789" }], []);
