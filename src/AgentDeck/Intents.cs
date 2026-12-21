@@ -19,7 +19,7 @@ internal static class Intents
             "To show a video: search YouTube (or the site named) with browser_open, open the best match so it plays in AgentDeck's Browser tab, then say what is playing."),
         new("listen", R(@"\b(listen to|play|put on|throw on)\b.{0,60}\b(song|album|playlist|podcast|music|radio|track|artist|by)\b"), true, false, false,
             "To play music or a podcast: open it on YouTube (or the service the user names) in the Browser tab and press play."),
-        new("shop", R(@"\b(buy|(?<!alphabetical )(?<!alphabetic )(?<!ascending )(?<!descending )(?<!chronological )(?<!numeric )(?<!numerical )(?<!reverse )(?<!in )(?<!sort )order(?! of\b)|purchase|shop for|find (me )?(a |the )?(cheapest|best price)|price (check|compare)|compare prices)\b"), true, false, false,
+        new("shop", R(@"\b(buy(?!\s+or\b)|(?<!alphabetical )(?<!alphabetic )(?<!ascending )(?<!descending )(?<!chronological )(?<!numeric )(?<!numerical )(?<!reverse )(?<!in )(?<!sort )order(?! of\b)|purchase|shop for|find (me )?(a |the )?(cheapest|best price)|price (check|compare)|compare prices)\b"), true, false, false,
             "For shopping: compare real prices from a few stores in the Browser tab, put the best option in the cart if asked, and stop before checkout. The user pays and enters card details."),
         new("book", R(@"\b(book|reserve|get tickets?|buy tickets?)\b.{0,60}\b(flight|hotel|room|table|restaurant|tickets?|ride|uber|lyft|appointment|concert|show|game)\b"), true, false, false,
             "For bookings: find real options with times and prices in the Browser tab, fill in what you can, and stop before payment or final confirmation for the user."),

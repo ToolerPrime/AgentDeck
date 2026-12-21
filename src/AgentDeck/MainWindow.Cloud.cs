@@ -64,7 +64,7 @@ public partial class MainWindow
 
     // "Run local models on": per project first, then the account-wide choice. An offline device does not hide every model.
     private string PreferredDevice() => project is { } p && devicePrefs.TryGetValue(p.Id, out var mine) ? mine : devicePrefs.GetValueOrDefault("", "");
-    private bool OnPreferredDevice(LocalModel model) => PreferredDevice() is not { Length: > 0 } device || model.Source == device;
+    private bool OnPreferredDevice(LocalModel model) => PreferredDevice() is not { Length: > 0 } device || model.Source == device || device != "local" && !computeNodes.Any(n => n.On && n.Id == device);
     private void PreferDevice(string scope, string device)
     {
         if (device.Length == 0) devicePrefs.Remove(scope); else devicePrefs[scope] = device;
@@ -667,15 +667,17 @@ public partial class MainWindow
         store.Save("gpu-rentals", Rentals().Append(rental).ToList()); // saved first, so Stop works even if this window closes
         ShowGpu();
         gpuJobs.Add(rental.NodeId);
+        var connected = false;
         try
         {
             (string Url, string Pin)? address = null;
-            for (var tries = 0; address is null; tries++)
+            for (int tries = 0, refused = 0; address is null; tries++)
             {
-                if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes. Stop it in Settings > Devices and sharing so billing ends.");
+                if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes.");
                 status($"Waiting for the machine to boot ({tries * 10}s)…");
                 await Task.Delay(TimeSpan.FromSeconds(10), timeout.Token);
-                address = await GpuRental.AddressAsync(rental, apiKey, token, timeout.Token);
+                try { address = await GpuRental.AddressAsync(rental, apiKey, token, timeout.Token); refused = 0; }
+                catch (UnauthorizedAccessException) when (++refused < 6) { } // the proxy can answer before it has its token; a minute of refusals is a real failure, not booting
             }
             var (url, pin) = address.Value;
             var node = new ComputeNode(rental.NodeId, $"{offer.Gpu} (rented, {offer.Provider})", url, Connectors.Protect(token), true, "ollama", offer.VramGb, pin);
@@ -691,7 +693,7 @@ public partial class MainWindow
                 throw new InvalidOperationException("Rental exists, but the requested model is not verified ready and within GPU capacity. Check it in Vast.ai/RunPod or stop it in Devices and sharing to end billing.");
             if (!Rentals().Contains(rental)) return;
             store.Save("gpu-rentals", Rentals().Select(r => r == rental ? r with { Url = url } : r).ToList());
-            computeNodes.Add(node);
+            computeNodes.Add(node); connected = true;
             store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
             if (pinForAll) PreferDevice("", node.Id); // "run all local models on this GPU"
             ShowGpu();
@@ -706,8 +708,13 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            // A machine AgentDeck never connected to is of no use to the user and would bill unseen: end it now and say which happened.
+            var ended = false;
+            if (!connected && Rentals().Contains(rental))
+                try { await StopRentalAsync(rental); ended = true; } catch (Exception stop) when (stop is not OutOfMemoryException) { Log("Could not stop failed rental: " + ShortError(stop)); }
             ShowGpu();
-            throw new InvalidOperationException($"Rental #{id} may still be billing. Check GPU Manager before renting again. " + ShortError(ex), ex);
+            throw new InvalidOperationException((ended ? $"Rental #{id} did not become usable, so AgentDeck stopped it and billing has ended. "
+                : $"Rental #{id} may still be billing. Check GPU Manager before renting again. ") + ShortError(ex), ex);
         }
         finally { gpuJobs.Remove(rental.NodeId); lastActive = DateTimeOffset.Now; }
     }

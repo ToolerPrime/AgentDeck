@@ -95,7 +95,7 @@ public partial class MainWindow
             foreach (var agent in agents)
             {
                 var item = new MenuItem { Header = agent.Name, IsChecked = agent.Name == current };
-                item.Click += (_, _) => SelectChoice(agent.Name);
+                item.Click += (_, _) => SelectChoice(agent.Name, open: false);
                 menu.Items.Add(item);
             }
         }
@@ -125,9 +125,10 @@ public partial class MainWindow
     internal static string? SavedChatChoice(string choice, IEnumerable<string> available) =>
         choice.Length > 0 && (PickedModel(choice) || available.Contains(choice)) ? choice : null;
 
-    internal void SelectChoice(string choice)
+    // open: false changes who answers in the chat you are in (the composer menu); the sidebar agent row opens that agent's own chat.
+    internal void SelectChoice(string choice, bool open = true)
     {
-        if (agentProfiles.FirstOrDefault(a => !a.Archived && a.Name == choice) is { } contact &&
+        if (open && agentProfiles.FirstOrDefault(a => !a.Archived && a.Name == choice) is { } contact &&
             !OpenAgentConversation(contact)) return;
         if (AgentPick.ItemsSource is string[] items && !items.Contains(choice)) AgentPick.ItemsSource = items.Append(choice).ToArray();
         AgentPick.SelectedItem = choice;

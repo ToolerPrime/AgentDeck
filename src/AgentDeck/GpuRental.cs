@@ -149,7 +149,8 @@ internal static class GpuRental
     // Only the Ollama API port is published, and Caddy guards it: no Open WebUI, Jupyter or portal port reaches the internet.
     internal static Dictionary<string, string> VastEnv(string token) => new()
     {
-        ["-p 11434:11434"] = "1", ["OPEN_BUTTON_TOKEN"] = token, ["OPEN_BUTTON_PORT"] = "11434", ["ENABLE_AUTH"] = "true", ["ENABLE_HTTPS"] = "true",
+        ["-p 11434:11434"] = "1", ["OPEN_BUTTON_TOKEN"] = token, ["WEB_PASSWORD"] = token, // Vast overwrites OPEN_BUTTON_TOKEN; its proxy takes WEB_PASSWORD as the bearer token
+        ["OPEN_BUTTON_PORT"] = "11434", ["ENABLE_AUTH"] = "true", ["ENABLE_HTTPS"] = "true",
         ["PORTAL_CONFIG"] = "localhost:11434:21434:/:Ollama API", ["OLLAMA_MODELS"] = "/workspace/ollama/models"
     };
 
@@ -179,6 +180,7 @@ internal static class GpuRental
             using var client = ComputeDevices.Client(node);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(8));
             using var response = await client.GetAsync("api/tags", timeout.Token);
+            if ((int)response.StatusCode is 401 or 403) throw new UnauthorizedAccessException("The rented machine is up but refused AgentDeck's access token.");
             return response.IsSuccessStatusCode;
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested) { return false; }
@@ -201,7 +203,11 @@ internal static class GpuRental
     }
 
     /// <summary>Ends the machine and its billing.</summary>
-    public static Task StopAsync(RentedGpu rental, string key, CancellationToken ct) => rental.Provider == "RunPod"
-        ? RunPod(key, $"mutation {{ podTerminate(input: {{ podId: {JsonSerializer.Serialize(rental.Id)} }}) }}", ct)
-        : Send(HttpMethod.Delete, $"https://console.vast.ai/api/v0/instances/{Uri.EscapeDataString(rental.Id)}/", key, null, ct);
+    public static async Task StopAsync(RentedGpu rental, string key, CancellationToken ct)
+    {
+        if (rental.Provider == "RunPod") { await RunPod(key, $"mutation {{ podTerminate(input: {{ podId: {JsonSerializer.Serialize(rental.Id)} }}) }}", ct); return; }
+        try { await Send(HttpMethod.Delete, $"https://console.vast.ai/api/v0/instances/{Uri.EscapeDataString(rental.Id)}/", key, null, ct); }
+        // Already destroyed on the Vast website: confirm against the live list, then treat it as stopped so the record can clear.
+        catch (InvalidOperationException) when (!ct.IsCancellationRequested) { if ((await InstancesAsync(key, ct)).Any(x => x.Id == rental.Id)) throw; }
+    }
 }

@@ -97,6 +97,16 @@ public partial class MainWindow
                 unpairedVast = GpuRental.Unpaired(list, computeNodes, Rentals());
                 ShowGpu();
             }
+            // Destroyed on the Vast website: forget it here too, so the pill, the cost counter and model routing stop pointing at a machine that is gone.
+            var forgot = false;
+            foreach (var gone in Rentals().Where(r => r.Provider == "Vast.ai" && DateTimeOffset.Now - r.Started > TimeSpan.FromMinutes(3) && !gpuJobs.Contains(r.NodeId) && !list.Any(x => x.Id == r.Id)).ToArray())
+            {
+                store.Save("gpu-rentals", Rentals().Where(r => r.Id != gone.Id).ToList());
+                computeNodes.RemoveAll(n => n.Id == gone.NodeId); forgot = true;
+                Notify(NotifyEvent.Notification, $"{gone.Gpu} #{gone.Id} is no longer on Vast.ai. Removed from AgentDeck.");
+            }
+            if (computeNodes.RemoveAll(n => n.Id.StartsWith("vast-existing-", StringComparison.Ordinal) && !list.Any(x => "vast-existing-" + x.Id == n.Id)) > 0 || forgot)
+            { store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); ShowGpu(); }
             foreach (var id in gauges.Keys.Concat(limits.Keys).Distinct().ToArray())
             {
                 var instance = list.FirstOrDefault(x => "vast-existing-"+x.Id == id);
@@ -113,10 +123,11 @@ public partial class MainWindow
                 if (!limits.TryGetValue(id,out var limit) || !initial.Any(x=>x.Key==id && ReferenceEquals(x.Value,limit))) continue;
                 var busy = routineRunning || preparing || activeRun != null || teamWorkerBusy || objectivesRunning > 0 || gpuJobs.Contains(id);
                 if (!limit.Due(DateTimeOffset.Now,instance.Utilization,busy)) continue;
-                limits.Remove(id);
                 try
                 {
-                    await GpuRental.PauseExistingAsync(instance.Id,key,timeout.Token);
+                    using var stopping = new CancellationTokenSource(TimeSpan.FromSeconds(40)); // its own budget, and the limit stays armed until Vast confirms
+                    await GpuRental.PauseExistingAsync(instance.Id,key,stopping.Token);
+                    limits.Remove(id);
                     Notify(NotifyEvent.Notification,$"Vast.ai acknowledged stop for #{instance.Id}. Verify billing in the console.");
                 }
                 catch (Exception) { Notify(NotifyEvent.Notification,$"Stop unconfirmed for #{instance.Id}. Check Vast.ai immediately."); }

@@ -53,15 +53,16 @@ public partial class MainWindow
     private void FollowFolder(string root)
     {
         if (activeRun is not null || !Directory.Exists(root)) return;
-        var project = projects.FirstOrDefault(p => string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
+        var project = ProjectFor(root); // the folder's project, not whichever chat happens to use that folder
         if (project is null)
         {
-            project = new Project(Guid.NewGuid().ToString("N"), Path.GetFileName(root.TrimEnd('\\', '/')), root, "General");
+            var name = Path.GetFileName(root.TrimEnd('\\', '/'));
+            project = new Project(Guid.NewGuid().ToString("N"), name, root, "General") { ProjectName = name };
             projects.Add(project);
             store.Save("projects", projects);
-            ProjectsList.Items.Refresh();
+            RefreshSidebar();
         }
-        ProjectsList.SelectedItem = project;
+        ProjectsList.SelectedItem = Current(project.Id);
     }
 }
 

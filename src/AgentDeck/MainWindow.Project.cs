@@ -105,11 +105,12 @@ public partial class MainWindow
         open.Click += (_, _) =>
         {
             if (lastWorktree is null) return;
-            var added = new Project(Guid.NewGuid().ToString("N"), $"{selected.Name} / {Path.GetFileName(lastWorktree)[..8]}", lastWorktree, selected.Profile);
+            var title = $"{selected.Name} / {Path.GetFileName(lastWorktree)[..8]}";
+            var added = new Project(Guid.NewGuid().ToString("N"), title, lastWorktree, selected.Profile) { ProjectName = title }; // the button says "as project"
             projects.Add(added);
             store.Save("projects", projects);
-            ProjectsList.Items.Refresh();
-            ProjectsList.SelectedItem = added;
+            RefreshSidebar();
+            ProjectsList.SelectedItem = Current(added.Id);
             dialog.Close();
         };
         dialog.Loaded += async (_, _) => await RefreshAsync();

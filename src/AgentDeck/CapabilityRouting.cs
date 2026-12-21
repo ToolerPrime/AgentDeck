@@ -116,15 +116,19 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var export = document && !Has(@"\b(?:summary|chart|graph|analysis|report|list|overview|description|presentation|slides?)\b.{0,20}\b(?:of|from|using|about|based on)\b.{0,30}\b(?:pdf|csv|xlsx|spreadsheet|document)s?\b|\b(?:send|give)\s+(?:me\s+)?(?:the|my|this|that|existing)\s+(?:pdf|csv|xlsx|document)s?\b")
             && (!Has(@"\bdownload\b") || Has(@"\b(?:export|convert|create|generate|compile)\b"));
         if (document && !Has(@"\b(code|app|component|repo|script|function|website|frontend|backend|class|module)\b")) edit = false;
-        var generate = mixedMedia || !edit && !scriptDraft && (Has(@"\blocal image creation\b|\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork|poster|wallpaper|portrait|headshot|comic strip|cartoon(?! (?:video|clip|movie|animation))|photo of)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b")
+        // "create a logo for my app" is a picture, not a code edit: a coding word must not take the image tool away.
+        if (edit && Has(@"\b(generate|draw|make|cre+a+te+|design)\b.{0,30}\b(image|picture|pic|logo|illustration|thumbnail|poster|icon|banner)\b") && !Has(@"\b(code|component|repo|script|function|frontend|backend|file|page|css|html)\b")) edit = false;
+        var generate = mixedMedia || !edit && !scriptDraft && (Has(@"\blocal image creation\b|\b(generate|draw|render|make|cre+a+te+|design)\b.{0,70}\b(image|picture|pic|illustration|logo|thumbnail|artwork|poster|wallpaper|portrait|headshot|comic strip|cartoon(?! (?:video|clip|movie|animation))|photo of)\b|\b(?:need|want|get|do|give me|show me)\s+(?:me\s+)?(?:a|an|some)\s+(?:[\w-]+\s+){0,4}(image|picture|pic|illustration|logo|thumbnail|artwork|poster|wallpaper|portrait|headshot|comic strip|cartoon(?! (?:video|clip|movie|animation))|photo)\b|\bdraw me an?\b|\b(image ?gen|image generation)\b.{0,20}\b(skill|tool)\b.{0,20}\b(to|for|and)\b")
             || Has(@"^\s*(please )?(draw|paint|sketch) (me )?(a|an|the|my)\b(?! (conclusion|comparison|distinction|line between|blank))"));
-        var browser = Has(@"\b(scrape|browse|look up|look online|search online|find online|google|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
+        var browser = Has(@"\b(scrape|browse|look up|look online|search online|find online|google|search the web|visit|open the site|research|verify online|check online)\b|\bsearch for\b(?!.{0,60}\b(?:files?|folders?|repo|code|codebase|project|inbox|e-?mails?|gmail|drive|chats?)\b)") || Has(@"https?://")
             || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |your |agentdeck'?s? )*(browser|br(?:ow|wo|o)s?w?e?r|site|website)\b")
             // A site named by its address or a well-known name: "open facebook.com", "pull up YouTube".
             || Has(@"\b(open|go to|pull up|bring up|load|visit|navigate to)\b (?:up )?(?:the )?([\w-]+\.(com|org|net|io|ai|dev|gov|edu|co|tv|app|us)\b|(facebook|youtube|reddit|instagram|amazon|netflix|wikipedia|linkedin|tiktok|ebay|twitch|google maps)\b)")
             // A verb plus a well-known site: "search on ebay for a ps5", "find a drill on amazon".
             || Has(@"\b(search|shop|buy|order|find|look)\b.{0,40}\bon\b\W{0,3}(www\.)?(amazon|ebay|walmart|target|best ?buy|etsy|youtube|reddit|zillow|redfin|craigslist|google|wikipedia|linkedin|indeed|costco|home depot|lowe'?s|newegg|aliexpress)\b")
-            || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
+            || Has(@"\b(check|search)\s+(www\.)?(amazon|ebay|walmart|target|best ?buy|etsy|youtube|reddit|zillow|redfin|craigslist|google|wikipedia|linkedin|indeed|costco|home depot|lowe'?s|newegg|aliexpress)\b")
+            || Has(@"\b(news|prices|weather|listings|rates|scores?)\b.{0,30}\b(right now|today|tonight|tomorrow|this week|currently)\b")
+            || Has(@"\b(current|latest|this week|today|tonight|tomorrow|right now|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
         // SEO and AEO work: keyword ideas, SERPs, rank checks, AI Overviews and citations. seo_harvest, and the browser for what it cannot reach.
         var seo = !Smart.DraftOnly(text) && Has(@"\b(seo|serps?|keyword research|keyword ideas|rank(ing)? check|check (my |our |the )?rank(ing)?s?|backlinks?|competitors?'? (seo|rankings?|keywords?)|aeo|geo audit|answer engine|ai overviews?|share of voice|ai citations?|people also ask|on-?page (audit|seo|check))\b");
         if (seo) browser = true;
@@ -132,9 +136,9 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.
         var download = !edit && Has(@"\b(download|fetch and save|save a copy of)\b") && !explains;
         if (download && !Has(@"https?://")) browser = true;
-        var files = edit || Has(@"\b(read|inspect|list|open|review|check|scan|audit|examine|explore|look (?:at|through|into|in)|go through)\b.{0,50}\b(files?|folders?|repo|repository|directory|codebase|project)\b");
+        var files = edit || Has(@"\b(read|inspect|list|open|review|check|scan|audit|examine|explore|summari[sz]e|look (?:at|through|into|in)|go through)\b.{0,50}\b(files?|folders?|repo|repository|directory|codebase|project)\b");
         var directInstall = Has(RequestStart + @"(?:install|reinstall|uninstall)\s+(?!.*\b(?:skills?|connectors?|extensions?|plugins?)\b)[\w.]+");
-        var directShell = Has(RequestStart + @"(?:use (?:my |the |a )?(?:terminal|powershell|cmd|command prompt)|(?:run|execute|check)\s+(?:git|python3?|node|npm|dotnet|pip3?|nvidia-smi|ollama|ffmpeg|pwsh|cmd)|ssh (?:to|into))\b");
+        var directShell = Has(RequestStart + @"(?:use (?:my |the |a )?(?:terminal|powershell|cmd|command prompt)|(?:run|execute|check)\s+(?:git|python3?|node|npm|dotnet|pip3?|nvidia-smi|ollama|ffmpeg|pwsh|cmd|ipconfig|ping|winget|whoami|systeminfo|curl|docker)|ssh (?:to|into))\b");
         if ((directInstall || directShell) && goal is not null && PrivateRouting.RequestsGpuRender(goal)
             && !PrivateRouting.RequestsGpuRender(text) && !Has(@"\b(?:this pc|my pc|windows|locally|local computer)\b"))
             return new(false, images, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded, NoExecutor: RemoteShell);
@@ -162,8 +166,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             || Has(@"\b(?:google\s+drive|drive\.google\.com)\b.{0,100}\b(?:count|connect|use|copy|move|save|search|list|open|read|find|check|access|browse|show|view|see|upload|download|look)\b")
             || Has(@"\b(?:count|connect|use|copy|move|save|search|list|open|read|find|check|access|browse|show|view|see|upload|download|look)\b.{0,90}\b(?:google\s+drive|drive\.google\.com)\b")
             || Has(@"\b(?:my|our)\s+drive\b.{0,70}\b(?:uploaded|shared|shared with me)\b|\b(?:uploaded|shared)\b.{0,70}\b(?:my|our)\s+drive\b"));
-        var connector = drive || Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => !(brain && c.Id == "brain") && text.Contains(c.Name, StringComparison.OrdinalIgnoreCase))
-            || Has(@"\b(connect|link|hook up|sign in to|log ?in to)\b.{0,20}\b(my|an?|the|our)\b") || Connectors.ConnectedNames.Any(n => n.Length > 2 && Regex.IsMatch(text, @"\b" + Regex.Escape(n) + @"\b", RegexOptions.IgnoreCase));
+        var connector = drive || Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => !(brain && c.Id == "brain") && Regex.IsMatch(text, @"\b" + Regex.Escape(c.Name) + @"\b", RegexOptions.IgnoreCase)) // whole word: "forgot" is not the Orgo connector
+            || Has(@"\b(connect|hook up|sign in to|log ?in to)\b.{0,20}\b(my|an?|the|our)\b") || Connectors.ConnectedNames.Any(n => n.Length > 2 && Regex.IsMatch(text, @"\b" + Regex.Escape(n) + @"\b", RegexOptions.IgnoreCase));
         var desktop = Has(@"\b(remote into|control my (computer|desktop|pc|screen|mouse)|use my (computer|desktop|pc)|take over my (screen|computer|desktop|pc|mouse)|computer use|on my (screen|desktop|pc)|click.{0,35}desktop|open.{0,35}desktop app|(in|using|open) (the )?(excel|word|powerpoint|outlook|notepad|file explorer|quickbooks|photoshop|paint|teams desktop|calculator|settings app)\b)");
         // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
         if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; download = false; }
@@ -190,13 +194,15 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         // No cloud video app, but ComfyUI is on this PC (or Higgsfield keys are saved): video_generate renders it.
         var video = makeMedia && (noExecutor == "video generation" || noExecutor is null && !connector && AgentDeck.VideoGeneration.Asks(text)) && (AgentDeck.VideoGeneration.LocalReady() || AgentDeck.Higgsfield.Ready);
         if (video) { noExecutor = null; tier = (Tier)Math.Max((int)tier, (int)Tier.Standard); }
+        // "make a video from this picture" names a picture it already has; only an ask for both keeps the image tool.
+        if (video && generate && !mixedMedia && !Has(@"\b(?:and|then)\b.{0,20}\b(?:turn|make|animate|use)\b|\bfirst\b")) generate = false;
         var mesh = Has(@"\b(which|what|best)\b.{0,30}\b(agent|model|device|computer|executor)s?\b.{0,60}\b(for|should|could|would|can|handle)\b")
             || Has(@"\b(compute mesh|peer compute|paired devices?|my (other )?(computers|devices)|mesh (nodes|status|jobs)|routing (for|of) (this|that))\b");
         if (research) browser = true;
         if (codeRun) terminal = true;
         if (Has(@"\b(?:do not|don't|never)\s+(?:use|open|run|execute|install|uninstall|reinstall)\b.{0,30}\b(?:powershell|terminal|shell|commands?|git|python)\b")) terminal = false;
         if (!explains && (terminal || Has(@"\b(?:install|reinstall|uninstall|terminal|ssh|execute|run)\b")) &&
-            (PrivateRouting.RequestsGpuRender(text) || Has(@"\b(?:ssh|rental|[abh]\d{2,3}(?:\s+nvl)?|gpu instance|vastai)\b")))
+            (PrivateRouting.RequestsGpuRender(text) || Has(@"\b(?:ssh|(?:h[12]00|a100|b200)(?:\s+nvl)?|gpu instance|vastai)\b")))
             return new(false, images, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded, NoExecutor: RemoteShell);
         // A document alone needs document_create, not a shell: CodeRun offers the tool, terminal stays as the request had it.
         if (document && !routines) codeRun = true;

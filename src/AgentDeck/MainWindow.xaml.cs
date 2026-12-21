@@ -155,17 +155,19 @@ public partial class MainWindow : Window
         _ = RefreshEnvironmentAsync();
     }
 
+    private Project? ProjectFor(string root) => projects.FirstOrDefault(p => p.Parent == null && !p.Archived && !p.Hidden && SidebarState.Folders.Contains(p.Id) && string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
+
     private void AddProject(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog { Title = "Choose a development project" };
         if (preparing || activeRun is not null || dialog.ShowDialog(this) != true)
             return;
         var root = dialog.FolderName;
-        var added = projects.FirstOrDefault(p => p.Parent == null && !p.Archived && !p.Hidden && SidebarState.Folders.Contains(p.Id) && string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
+        var added = ProjectFor(root);
         if (added is null)
         {
             added = new Project(Guid.NewGuid().ToString("N"), Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar)), root, "General");
-            added = added with { Agents = SuggestAgents(added) is { Length: > 0 } fit ? fit : null };
+            added = added with { Agents = SuggestAgents(added) is { Length: > 0 } fit ? fit : null, ProjectName = added.Name };
             projects.Add(added);
             store.Save("projects", projects);
         }

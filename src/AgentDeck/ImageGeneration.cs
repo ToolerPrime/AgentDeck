@@ -86,7 +86,10 @@ internal static class ImageGeneration
                     if (history.RootElement.Get(id) is not { ValueKind: JsonValueKind.Object } job) continue;
                     finished = true;
                     if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException($"ComfyUI failed to render the {kind}: " + (RenderError(job) ?? "its log (ComfyUI\\user\\comfyui.log) shows why") + ".");
-                    var output = job.Get("outputs").Get("9").Get("images").Items().FirstOrDefault(); // SaveVideo reports its file under "images" too
+                    var outputs = job.Get("outputs");
+                    var output = outputs.Get("9").Get("images").Items().FirstOrDefault(); // SaveVideo reports its file under "images" too
+                    if (output.Str("filename") is not { Length: > 0 } && outputs.ValueKind == JsonValueKind.Object) // the LTX graph saves from node 20
+                        output = outputs.EnumerateObject().SelectMany(o => o.Value.Get("images").Items()).FirstOrDefault(i => i.Str("filename") is { Length: > 0 });
                     if (output.Str("filename") is not { Length: > 0 } name)
                     {
                         if (job.Get("status").True("completed") || job.Get("status").Str("status_str") == "success")

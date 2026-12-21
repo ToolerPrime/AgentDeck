@@ -288,8 +288,9 @@ public partial class MainWindow
     // Archived chats stay on disk with their messages; they only leave the list until Show archived is on.
     internal void ArchiveProject(string id, bool archived)
     {
-        var current = Current(id);
-        projects[projects.IndexOf(current)] = current with { Archived = archived };
+        // A project's sessions go with it; left behind they showed indented under nothing.
+        for (var i = 0; i < projects.Count; i++)
+            if (projects[i].Id == id || projects[i].Parent == id) projects[i] = projects[i] with { Archived = archived };
         store.Save("projects", projects);
         if (archived && project?.Id == id) LeaveProject(id);
         RefreshSidebar();
@@ -312,10 +313,14 @@ public partial class MainWindow
     {
         var doomed = Current(id);
         if (live.ContainsKey(id)) { DeckBox.Show(this, "Stop the run in this chat before deleting it.", "Delete chat"); return; }
-        if (DeckBox.Show(this, $"Delete \u201c{doomed.Name}\u201d and all its messages? Project files on disk are not touched. This cannot be undone.", "Delete chat",
+        var kept = projects.Count(p => p.Parent == id);
+        if (DeckBox.Show(this, $"Delete \u201c{doomed.SidebarTitle}\u201d and all its messages? " + (kept > 0 ? $"Its {kept} session(s) stay as separate chats. " : "") + "Project files on disk are not touched. This cannot be undone.", "Delete chat",
             MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
         if (project?.Id == id) LeaveProject(id);
         projects.Remove(doomed);
+        // Its sessions stay as ordinary chats rather than pointing at a project that no longer exists.
+        for (var i = 0; i < projects.Count; i++)
+            if (projects[i].Parent == id) projects[i] = projects[i] with { Parent = null };
         store.Save("projects", projects);
         store.DeleteFor(id);
         RefreshSidebar();
@@ -476,7 +481,10 @@ public partial class MainWindow
         dialog.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
         dialog.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) dialog.Close(); };
         if (dialog.ShowDialog() != true || box.Text.Trim().Length == 0) return;
-        projects[projects.IndexOf(current)] = current with { Name = box.Text.Trim() };
+        var wasProject = ProjectHeader(current, false);
+        current = Current(id); // the record can be replaced while the dialog is open
+        // A folder project stays a project after a rename: it no longer depends on its name matching the folder.
+        projects[projects.IndexOf(current)] = current with { Name = box.Text.Trim(), ProjectName = current.ProjectName ?? (wasProject ? box.Text.Trim() : null) };
         store.Save("projects", projects);
         if (project?.Id == id) { project = projects.First(p => p.Id == id); ProjectTitle.Text = project.Name; }
         RefreshSidebar();

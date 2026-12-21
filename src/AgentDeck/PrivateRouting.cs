@@ -33,7 +33,7 @@ internal static class PrivateRouting
     };
 
     internal static bool RequestsGpuRender(string goal) =>
-        System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(?:h[12]00|vast(?:\.ai)?|(?:rented|remote|paired|cloud|rental|other|big)\s+(?:gpu|server|machine))\b",
+        System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(?:h[12]00|vast\.?ai|(?:my|our)\s+vast|vast\s+(?:instance|gpu|machine|server|rental)|(?:rented|paired|rental)\s+(?:gpu|server|machine|instance)|remote\s+gpu)\b",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     internal const string MissingRenderer = "The paired GPU provides Ollama inference only. No image or video renderer is paired to it. Nothing was sent to a local or paid renderer.";

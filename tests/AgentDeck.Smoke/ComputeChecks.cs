@@ -121,7 +121,7 @@ internal static class ComputeChecks
     {
         var env = GpuRental.VastEnv("tok");
         Check(env.Keys.Count(k => k.StartsWith("-p ", StringComparison.Ordinal)) == 1 && env.ContainsKey("-p 11434:11434") && env["ENABLE_AUTH"] == "true" && env["ENABLE_HTTPS"] == "true"
-            && env["OPEN_BUTTON_TOKEN"] == "tok" && !env.ContainsKey("AUTH_EXCLUDE"), "Vast rentals publish only the token-guarded Ollama port over HTTPS");
+            && env["OPEN_BUTTON_TOKEN"] == "tok" && env["WEB_PASSWORD"] == "tok" && !env.ContainsKey("AUTH_EXCLUDE"), "Vast rentals publish only the token-guarded Ollama port over HTTPS");
 
         using var rsa = System.Security.Cryptography.RSA.Create(2048);
         var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=vast-fixture", rsa, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);

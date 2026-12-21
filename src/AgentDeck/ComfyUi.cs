@@ -172,7 +172,7 @@ internal static partial class ComfyUi
         }
         var startup = Stopwatch.StartNew();
         var nextReport = TimeSpan.FromSeconds(15);
-        while (startup.Elapsed < TimeSpan.FromSeconds(45))
+        while (startup.Elapsed < TimeSpan.FromMinutes(6)) // a cold start from a USB drive measured 256 seconds
         {
             await Task.Delay(1000, ct);
             if (await UpAsync(url)) return;
@@ -184,7 +184,7 @@ internal static partial class ComfyUi
             }
             if (server is { HasExited: true } && startup.Elapsed.TotalSeconds > 20) throw new InvalidOperationException($"ComfyUI closed while starting. Run it once from {folder} to see why.");
         }
-        throw new InvalidOperationException("ComfyUI on this PC did not respond within 45 seconds. No render was submitted. It may still be starting in the background. Check GPU Manager before retrying.");
+        throw new InvalidOperationException("ComfyUI on this PC did not respond within 6 minutes. No render was submitted. It may still be starting in the background. Check GPU Manager before retrying.");
     }
 
     /// <summary>Closes ComfyUI if AgentDeck started it. One the user started is left alone.</summary>
@@ -203,7 +203,7 @@ internal static partial class ComfyUi
 
     // "comfy" alone is an everyday word ("a comfy chair"), so it only counts after a word that hands work to it.
     [GeneratedRegex(@"\bcomfy ?ui\b|\b(?:use|using|with|via|through|have|ask|tell|let|get)\s+comfy\b(?!\s+(?:chair|sofa|couch|bed|clothes|shoes|blanket|pillow|sweater|looking))", RegexOptions.IgnoreCase)] private static partial Regex Name();
-    [GeneratedRegex(@"\b(?:make|create|generate|generations?|draw|render|paint|design|produce|imagine|show me|give me|picture|image|photo)\b", RegexOptions.IgnoreCase)] private static partial Regex Make();
+    [GeneratedRegex(@"\b(?:make|create|generate|draw|render|paint|design|produce|imagine|show me|give me|(?:a|an|the|me|some)\s+(?:picture|image|photo)s?)\b", RegexOptions.IgnoreCase)] private static partial Regex Make();
     // Questions about ComfyUI, work on ComfyUI itself, other media, and jobs with a second step.
     [GeneratedRegex(@"^\s*(?:what|how|why|when|where|who|which|is|are|was|does|did|do you|can comfy|should|explain|describe|tell me about|install|update|fix|start|stop|open|close|launch|restart|uninstall|delete|remove comfy)\b|\b(?:write|edit|build|fix|change)\b.{0,60}\b(?:script|code|function|workflow|custom nodes?|plugin|api)\b|\b(?:make|create|generate|render|produce)\b.{0,30}\b(?:videos?|animation|gif|song|music|audio)\b|\b(?:and then|after that)\b|\band (?:also )?(?:send|e-?mail|text|post|upload|save|attach|open|set|use)\s+(?:it|that|this|them|the|me|my|to)\b", RegexOptions.IgnoreCase)] private static partial Regex NotAPicture();
     [GeneratedRegex(@"(?:^|[\s,.;])(?:positive(?:\s+prompts?)?|(?<!negative\s+)prompt)\s*[:=]\s*(.+?)(?=[\s,.;]*\bnegative(?:\s+prompts?)?\s*[:=]|$)", RegexOptions.IgnoreCase | RegexOptions.Singleline)] private static partial Regex PositiveLabel();

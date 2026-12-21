@@ -949,9 +949,9 @@ internal static class WorkspaceUiChecks
             "Fresh context drops chat history; every agent is told how to ask");
         var steps = (StackPanel)((Border)((StackPanel)((StackPanel)rows[4]).Children[1]).Children[0]).Child;
         Require(!((TextBox)steps.Children[0]).Text.Contains("admin command") && !((TextBox)steps.Children[0]).Text.Contains("```")
-            && ((StackPanel)steps.Children.OfType<Border>().Single(x => (string?)x.Tag == "tasks").Child).Children.Count == 3
-            && steps.Children.OfType<Border>().Any(x => (string?)x.Tag == "admin") && fresh.Contains("```powershell-admin") && fresh.Contains("```tasks"),
-            "Task checklists and admin command cards render; agents are told both formats");
+            && ((StackPanel)steps.Children.OfType<Border>().Single(x => (string?)x.Tag == "tasks").Child).Children.Count == 4 // "Suggested steps" heading plus three steps (b134015)
+            && steps.Children.OfType<Border>().Any(x => (string?)x.Tag == "admin") && fresh.Contains("```powershell-admin"),
+            "Task checklists and admin command cards render; agents are told the admin format");
         var adminDir = Path.Combine(folder, "admin-check");
         Directory.CreateDirectory(adminDir);
         File.WriteAllText(Path.Combine(adminDir, "t.ps1"), "Write-Output 'hello from admin'; exit 3");

@@ -24,6 +24,16 @@ internal static class PrivateRoutingChecks
         check(Route("install ExampleUtility", "Are we using my rented GPU?").BlockedShell == TaskNeeds.MissingShell, "No implicit Windows installation after a rental question");
         check(Route("install ExampleUtility on this PC", "Are we using my rented GPU?").Terminal, "Explicit PC target after a rental question");
         check(!Route("Do not install git").Terminal, "Negated install");
+        // Audit 2026-12-21: everyday wording must not trip the rental guards or lose its tool.
+        check(!PrivateRouting.RequestsGpuRender("make an image of a vast desert") && !PrivateRouting.RequestsGpuRender("a picture of a big machine in a factory")
+            && Route("help me run the numbers on this rental property").BlockedShell == null && Route("run ffmpeg to convert the clip to h264").BlockedShell == null,
+            "Ordinary words (vast, big machine, rental, h264) do not block a request");
+        foreach (var ask in new[] { "I need a logo for my roofing company", "generate a pic of a cat", "createe me a picture of a dog", "create a logo for my app" })
+            check(Route(ask).ImageGeneration && !Route(ask).Edits, "Image tool for: " + ask);
+        check(!Route("I forgot what we decided about the roof, remind me").Connector && !Route("send me a link to the article").Connector, "Connector names match whole words only");
+        check(Route("search for the best pizza places in austin").Browser && Route("check zillow for houses under 300k in san antonio").Browser && Route("what are mortgage rates right now").Browser, "Search and live-data wording gets the browser");
+        check(Route("run ipconfig and tell me my ip address").Terminal && Route("summarize the pdf in my downloads folder").Files, "Plain terminal and file wording gets its tool");
+        check(MainWindow.RunLimit(false, Route("x") with { VideoGeneration = true }).TotalMinutes == 60, "A video render has an hour, not eight minutes");
         var activity = new WorkChecklist();
         activity.Start(Route("use my terminal"));
         var firstCall = activity.BeginAction("terminal_run", "First command");

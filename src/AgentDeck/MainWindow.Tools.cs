@@ -20,7 +20,8 @@ public partial class MainWindow
             session.Needs.Connector && (session.ConnectionIds is null || session.ConnectionIds.Contains(server)) && Connectors.CodexIds.Contains(server) || session.Needs.Target == ToolTarget.PersonalBrowser && settings.BrowserAccess && server == BrowserTool.Server;
         if (!allowed) return false;
         // Native communication tools review the exact outbound transaction themselves; avoid two dialogs.
-        if (server == DeckTools.Server && tool is ("communications" or "gmail_lookup")) return true;
+        // AgentDeck's own tools ask for approval themselves where one is needed; a second card from Codex left runs waiting unseen.
+        if (server == DeckTools.Server) return true;
         var parameters = metadata.Get("tool_params");
         var gmail = session.Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
             ? GmailRead.Parse(server, tool, parameters) : null;
@@ -101,10 +102,11 @@ public partial class MainWindow
         return new WorkspaceAccess(Browser: true, Files: root is not null, Terminal: true, ImageGeneration: store.Load("image-provider", new ImageProvider()).On || CodexImages && !LocalOnly || ComfyFolder is not null,
             Routines: true, PersonalBrowser: settings.BrowserAccess, RemoteComputer: remote is { Browser: true }, Connectors: Connectors.Active.Count > 0, Desktop: settings.ComputerUse != "never");
     }
-    private Task<string> SessionTool(string name, JsonObject args, string? session)
+    private async Task<string> SessionTool(string name, JsonObject args, string? session)
     {
-        if (live.Values.Select(c => c.Session).Append(workspaceSession).Concat(stepSessions.Values).FirstOrDefault(s => s is { Active: true } && s.Id == session) is not { } active) return Task.FromResult("Error: this task session has ended or is not authorized.");
-        return active.CallAsync(name, args, active.Stop);
+        if (live.Values.Select(c => c.Session).Append(workspaceSession).Concat(stepSessions.Values).FirstOrDefault(s => s is { Active: true } && s.Id == session) is not { } active) return "Error: this task session has ended or is not authorized.";
+        RunChat.Value = active.ProjectId; // calls from Codex, Claude and Hermes arrive on a pipe with no chat; results belong to the chat that asked
+        return await active.CallAsync(name, args, active.Stop);
     }
     // Every tool reply is scrubbed of saved passwords, 2FA keys and API keys before a model reads it (a script could read back a filled box).
     private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
@@ -361,7 +363,7 @@ public partial class MainWindow
                 }
                 case "image_generate": return await GenerateImageForTask(args, session, ct);
                 case "video_analyze": return await session.ReferenceVideo!.AnalyzeAsync(ct);
-                case "video_generate": return await GenerateVideoForTask(args, session, ct);
+                case "video_generate": { var made = await GenerateVideoForTask(args, session, ct); session.VideoAttached = true; return made; }
                 case "seo_harvest":
                     AgentActivity.Report(ActivityKind.Browser, "SEO " + (args["action"]?.ToString() ?? "harvest"));
                     try { return await SeoHarvest.RunAsync(args, settings.SeoProxies ?? [], ct); }

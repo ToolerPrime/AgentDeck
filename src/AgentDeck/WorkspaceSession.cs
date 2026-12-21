@@ -40,6 +40,7 @@ internal sealed class WorkspaceSession : IDisposable
     public Attachment[] Attachments { get; init; } = [];
     internal string? InferenceDevice { get; init; }
     internal bool ImageAttached { get; set; }
+    internal bool VideoAttached { get; set; }
 
     internal static bool PrintedCall(string text)
     {
@@ -63,7 +64,7 @@ internal sealed class WorkspaceSession : IDisposable
 
     internal void CheckToolOutput(string text)
     {
-        if (!ImageAttached && Needs.ImageGeneration && !text.Contains("```question", StringComparison.Ordinal) && !text.TrimEnd().EndsWith('?'))
+        if (!ImageAttached && !(VideoAttached && Needs.VideoGeneration) && Needs.ImageGeneration && !text.Contains("```question", StringComparison.Ordinal) && !text.TrimEnd().EndsWith('?'))
             throw new UnexecutedToolTaskException("No image was attached. The image renderer did not return a verified picture. Check the image provider in Devices and sharing.");
         // Never interpret model-authored XML or terminal transcripts as a tool receipt.
         var simulated = text.Contains("<tool_use>", StringComparison.OrdinalIgnoreCase) ||

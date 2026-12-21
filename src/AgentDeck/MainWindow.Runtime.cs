@@ -320,7 +320,7 @@ public partial class MainWindow
     internal static string ChatMode(string mode, string? root, bool edits = true) => mode == "Full" && (root is null || !edits) ? "Ask" : mode;
 
     /// <summary>How long one run may take. Browsing and downloading on a local model takes a minute or more per step, so 8 minutes cut those tasks off half way.</summary>
-    internal static TimeSpan RunLimit(bool worktree, TaskNeeds tools) => TimeSpan.FromMinutes(worktree || tools.Browser || tools.Download || tools.ImageGeneration ? 30 : 8);
+    internal static TimeSpan RunLimit(bool worktree, TaskNeeds tools) => TimeSpan.FromMinutes(tools.VideoGeneration ? 60 : worktree || tools.Browser || tools.Download || tools.ImageGeneration ? 30 : 8); // a first video render alone takes 7 to 22 minutes
 
     // A preview is display-only. Failed setup must never become model history.
     private sealed class SendPreview(MainWindow window, string source, Attachment[] attachments) : IDisposable
@@ -429,6 +429,7 @@ public partial class MainWindow
         var ask = answerPrompt is null ? prompt : AnswerAsk(entries.Where(OwnEntry).LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text, prompt);
         var rentalLog = TaskNeeds.RentalLog(ask);
         if (!screen && !rentalLog && !AskForFolder(ask)) return;
+        entries = this.entries; // linking a repository reloads the list; the reply must land in the one that is shown and saved
         project = this.project ?? project; // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
         // Like Grok and Jarvis: small talk is answered at once with no model, and every task gets a line the moment you send it.
         if (!screen && answerPrompt is null && !routineRunning && draft.Count == 0 && !entries.Any(e => OwnEntry(e) && e.Author == "You") && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName, ActiveAgent?.Name) is { } quick)
@@ -453,7 +454,7 @@ public partial class MainWindow
         {
             ComposerStatus.Text = "Choose a workspace for Blender files before running this task.";
             if (routineRunning || silentPrompt || jarvisWorking || !ChooseFolder()) return;
-            project = this.project ?? project;
+            project = this.project ?? project; entries = this.entries;
         }
         if (answerPrompt is not null && needs.Tools) prompt = prompt.Replace(AnswerBrief, AnswerFinish); // a brief reply would leave the task undone
         routeTrace = new RouteTrace(prompt);
@@ -481,7 +482,7 @@ public partial class MainWindow
                 DarkRental ? "Selected device approved for this request only" : "Going Dark · local models only");
         }
         if (uncensoredChats.Contains(project.Id) && !ModelCatalog.Minor().IsMatch(prompt))
-            needs = needs with { Explicit = true, PreferUncensored = !uncensoredChats.Contains(project.Id) && !ModelCatalog.Explicit().IsMatch(prompt) &&
+            needs = needs with { Explicit = true, PreferUncensored = !ModelCatalog.Explicit().IsMatch(prompt) &&
                 !System.Text.RegularExpressions.Regex.IsMatch(prompt, @"\b(?:uncensored|abliterated|unrestricted) (?:model|llm)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!screen && !routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
@@ -778,7 +779,7 @@ public partial class MainWindow
                 // A chat model in between adds a GPU swap and can describe the image instead of calling the tool.
                 var useLocalPicture = pinnedModel != null && !screen && blog is null && !delegated && routed.Pick is null &&
                     DirectLocalPicture(needs, ask, store.Load("image-provider", new ImageProvider()));
-                directImage = useLocalPicture || blog is null && !delegated && (agent is null || agent.Thinker == AgentKit.Auto) && routed.Pick is null && !strict
+                directImage = useLocalPicture || blog is null && !delegated && routed.Pick is null && !strict // whichever agent is chosen, a picture-only ask renders directly
                     && ImageOnly(needs);
                 if (screen) routeLine = "Ultron · Screen Control";
                 else if (useLocalPicture) routeLine = "Local ComfyUI on this PC. Chat model stays pinned.";
@@ -911,7 +912,7 @@ public partial class MainWindow
                 if (PrivateRouting.PairedDevice(route.Model) != null)
                 {
                     context += "\nInference is on a paired Ollama GPU. It does not host your tools. Terminal, files and desktop use the user's PC. Browser target: " +
-                        needs.Target + ". Connectors use their own services. No image or video renderer is paired to the GPU. Never claim an action happened without the matching tool result.";
+                        needs.Target + ". Connectors use their own services. Pictures and video render on the user's PC through image_generate and video_generate when those tools are offered. Never claim an action happened without the matching tool result.";
                     if (needs.Connector) routeLine += " | Connector service";
                     if (needs.Terminal || needs.Files || needs.Desktop) routeLine += " | Workspace on this PC";
                 }
@@ -1267,7 +1268,7 @@ public partial class MainWindow
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) // an inner HTTP timeout is a failure with its own message, not a stop
         {
             var byHand = stoppedByHand.Remove(project.Id);
             status = byHand ? "Stopped" : "Timed out";
@@ -1296,7 +1297,7 @@ public partial class MainWindow
                     StopIdleTyping();
                     if (streaming.Text.Length == 0) FinishAnswer(streaming, status);
                 }
-                if (capabilityRoster is not null && status != "Cancelled or timed out")
+                if (capabilityRoster is not null && status is not ("Stopped" or "Timed out"))
                 {
                     // Only work AgentDeck saw happen counts as verified: a tool that really ran, or a download it checked itself.
                     var completed = status == "Completed";
@@ -1307,7 +1308,7 @@ public partial class MainWindow
                     var documentMissing = completed && session.DocumentMissing;
                     var downloadMissing = completed && needs.ExecutionRequired && missing.Length > 0;
                     var blenderMissing = completed && needs.Blender && session.SuccessfulActions == 0;
-                    var imageMissing = completed && needs.ImageGeneration && !session.ImageAttached;
+                    var imageMissing = completed && needs.ImageGeneration && !session.ImageAttached && !(needs.VideoGeneration && session.VideoAttached); // a finished video answers an "image for a video" ask
                     var finished = completed && !imageMissing && !documentMissing && !downloadMissing && !blenderMissing;
                     var verified = finished && (judged.ImageGeneration ? session.ImageAttached : judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
