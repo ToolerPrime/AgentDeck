@@ -58,6 +58,13 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         return [.. result];
     }
 
+    internal static bool RentalLog(string text) => Regex.IsMatch(text,
+        @"(?im)(?:\b[\w.-]+@C\.\d+:[~/]|/workspace/(?:[A-Za-z]:|[^\r\n]{0,300}\b(?:errno|no such file|not found)\b)|(?:no such file or directory|traceback|errno \d+)[^\r\n]{0,240}/workspace/)");
+    internal static bool RentalFollowUp(string text, string? previous) =>
+        previous != null && (RentalLog(previous) || PrivateRouting.RequestsGpuRender(previous)) &&
+        Regex.IsMatch(text.Trim(), RequestStart + @"(?:(?:use|check|inspect|look through|list|open|search|read|run|fix|install|find)\b.{0,65}\b(?:files?|folders?|directories|directory|terminal|commands?|there|that|it|this)|do it|try again|continue|go ahead|retry)[.!?]*$", RegexOptions.IgnoreCase) &&
+        !Regex.IsMatch(text, @"\b(?:this pc|my pc|windows|locally|local computer)\b", RegexOptions.IgnoreCase);
+
     internal const string RemoteShell = "rental shell";
     internal const string MissingShell = "No terminal is connected to the rented GPU. Pairing a model only connects inference. Nothing ran on this PC.";
     internal const string MissingTarget = "Which program should I install, and where? The terminal runs on this Windows PC.";
@@ -76,6 +83,11 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
     {
         var text = prompt.Trim();
+        if (RentalLog(text))
+            return new(false, images, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded, ExecutionRequired: false);
+        if (RentalFollowUp(text, goal) || (PrivateRouting.RequestsGpuRender(text) &&
+            Regex.IsMatch(text, @"\b(?:files?|folders?|directories|directory|filesystem|workspace)\b", RegexOptions.IgnoreCase)))
+            return new(false, images, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded, NoExecutor: RemoteShell);
         if (Regex.IsMatch(text, InstallFollowUp, RegexOptions.IgnoreCase))
         {
             if (goal is null || !Regex.IsMatch(goal.Trim(), RequestStart + @"(?:install|reinstall)\s+", RegexOptions.IgnoreCase) ||

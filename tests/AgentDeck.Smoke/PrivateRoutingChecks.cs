@@ -40,6 +40,10 @@ internal static class PrivateRoutingChecks
             new("AgentDeck", "Pretty good", []), new("You", "what about that?", [])], "what about that?");
         check(history.Contains("Inspect the build") && history.Contains("Missing compiler") && !history.Contains("terminal_run")
             && !history.Contains("what about that?"), "Context carries the task past small talk without repeating a simulated tool call");
+        const string log = "(main) root@C.123456:/workspace/C:Example$ ls\ncheck files and run a command";
+        check(TaskNeeds.RentalLog(log) && !Route(log).Tools && !Route(log).ExecutionRequired, "Rental log cannot search the Windows workspace");
+        check(Route("check the files", log).BlockedShell == TaskNeeds.MissingShell && Route("try again", log).BlockedShell == TaskNeeds.MissingShell, "Rental follow-ups cannot fall back to this PC");
+        check(Route("check the files on this PC", log).Files && Route("list files on the H200").BlockedShell != null, "Separate local and rental file requests");
         var rental = new VastInstance("123", "Test GPU", 80, "", "running", 1, null);
         var detected = GpuRental.Unpaired([rental, rental with { Id = "456", Status = "stopped" }, rental with { Id = "789" }],
             [node with { Id = "vast-existing-789" }], []);
