@@ -58,8 +58,15 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         return [.. result];
     }
 
+    internal const string RemoteShell = "rental shell";
+    internal const string MissingShell = "No terminal is connected to the rented GPU. Pairing a model only connects inference. Nothing ran on this PC.";
+    internal const string MissingTarget = "Which program should I install, and where? The terminal runs on this Windows PC.";
+    internal string? BlockedShell => NoExecutor switch { RemoteShell => MissingShell, "install target" => MissingTarget, _ => null };
+    private const string RequestStart = @"^(?:please\s+)?(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:also\s+)?";
+    private const string InstallFollowUp = RequestStart + @"install (?:it|this|that)(?: for me)?(?: please)?[.!?]*$";
+
     // Only a standalone continuation inherits work. "Start a new blog" is a new task.
-    internal static bool Continuation(string text) => Regex.IsMatch(text.Trim(),
+    internal static bool Continuation(string text) => Regex.IsMatch(text.Trim(), InstallFollowUp, RegexOptions.IgnoreCase) || Regex.IsMatch(text.Trim(),
         @"^(?:please\s+)?(?:try (?:it |that )?again|retry|continue|do it|go ahead|start|yes|pause it|resume it|change that|update it)(?: please)?[.!?]*$", RegexOptions.IgnoreCase);
 
     internal static string? PreviousTask(IEnumerable<Entry> conversation) =>
@@ -69,7 +76,14 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
     {
         var text = prompt.Trim();
-        if (goal is not null && Continuation(text)) text = goal.Trim();
+        if (Regex.IsMatch(text, InstallFollowUp, RegexOptions.IgnoreCase))
+        {
+            if (goal is null || !Regex.IsMatch(goal.Trim(), RequestStart + @"(?:install|reinstall)\s+", RegexOptions.IgnoreCase) ||
+                goal.Contains('\n') || Regex.IsMatch(goal.Trim(), InstallFollowUp, RegexOptions.IgnoreCase))
+                return new(false, images, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded, NoExecutor: "install target");
+            text = goal.Trim();
+        }
+        else if (goal is not null && Continuation(text)) text = goal.Trim();
         else if (goal is not null && Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|resume it|change that|update it)\b", RegexOptions.IgnoreCase)) text += "\n" + goal;
         // A picture from ComfyUI is one job with words about anything in it ("a boy reading files"), so no other tool is read into them.
         var comfy = ComfyUi.Asks(text);
@@ -107,7 +121,12 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var download = !edit && Has(@"\b(download|fetch and save|save a copy of)\b") && !explains;
         if (download && !Has(@"https?://")) browser = true;
         var files = edit || Has(@"\b(read|inspect|list|open|review|check|scan|audit|examine|explore|look (?:at|through|into|in)|go through)\b.{0,50}\b(files?|folders?|repo|repository|directory|codebase|project)\b");
-        var terminal = Has(@"\b(run|execute)\b.{0,50}\b(command|script|tests?|build|powershell|terminal)\b");
+        var directInstall = Has(RequestStart + @"(?:install|reinstall|uninstall)\s+(?!.*\b(?:skills?|connectors?|extensions?|plugins?)\b)[\w.]+");
+        var directShell = Has(RequestStart + @"(?:use (?:my |the |a )?(?:terminal|powershell|cmd|command prompt)|(?:run|execute|check)\s+(?:git|python3?|node|npm|dotnet|pip3?|nvidia-smi|ollama|ffmpeg|pwsh|cmd)|ssh (?:to|into))\b");
+        if ((directInstall || directShell) && goal is not null && PrivateRouting.RequestsGpuRender(goal)
+            && !PrivateRouting.RequestsGpuRender(text) && !Has(@"\b(?:this pc|my pc|windows|locally|local computer)\b"))
+            return new(false, images, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded, NoExecutor: RemoteShell);
+        var terminal = !explains && (directInstall || directShell || Has(@"\b(run|execute)\b.{0,50}\b(command|script|tests?|build|powershell|terminal)\b"));
         // A bare reference site survives pastes that lose their link target. Blender
         // jobs need a workspace and an executor, not just a descriptive text reply.
         var blender = !explains && Has(@"\bblender\b") &&
@@ -121,7 +140,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var intents = Intents.Match(text);
         if (intents.Any(i => i.Browser)) browser = true;
         if (intents.Any(i => i.Download) && !edit && !explains) download = true;
-        if (intents.Any(i => i.Terminal) && !edit) terminal = true;
+        if (intents.Any(i => i.Terminal) && !edit && !explains) terminal = true;
         var scheduledRequest = Has(@"^\s*(schedule|remind me|(?:create|make|set up) (?:a |an |the )?routine(?: to | for | that |$))");
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
         var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
@@ -163,6 +182,10 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             || Has(@"\b(compute mesh|peer compute|paired devices?|my (other )?(computers|devices)|mesh (nodes|status|jobs)|routing (for|of) (this|that))\b");
         if (research) browser = true;
         if (codeRun) terminal = true;
+        if (Has(@"\b(?:do not|don't|never)\s+(?:use|open|run|execute|install|uninstall|reinstall)\b.{0,30}\b(?:powershell|terminal|shell|commands?|git|python)\b")) terminal = false;
+        if (!explains && (terminal || Has(@"\b(?:install|reinstall|uninstall|terminal|ssh|execute|run)\b")) &&
+            (PrivateRouting.RequestsGpuRender(text) || Has(@"\b(?:ssh|rental|[abh]\d{2,3}(?:\s+nvl)?|gpu instance|vastai)\b")))
+            return new(false, images, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded, NoExecutor: RemoteShell);
         // A document alone needs document_create, not a shell: CodeRun offers the tool, terminal stays as the request had it.
         if (document && !routines) codeRun = true;
         if (scriptDraft && tier == Tier.Light) tier = Tier.Standard;
@@ -264,6 +287,7 @@ internal static class CapabilityRouter
     }
     internal static void CheckAccess(TaskNeeds needs, WorkspaceAccess access)
     {
+        if (needs.BlockedShell is { } reason) throw new InvalidOperationException(reason);
         if (needs.NoExecutor is { } kind) throw new InvalidOperationException($"No {kind} tool is connected yet. Open the Store (bag icon, top bar) and connect a {kind} app such as Runway or fal.ai, then ask again. Images, voice audio, research, data analysis and documents work now.");
         if (needs.Desktop && !access.Desktop) throw new InvalidOperationException("Computer use is off. Turn it on in Settings, Computer and browser, to let agents use apps on this PC.");
         if (needs.Browser && !access.Browser) throw new InvalidOperationException("Enable browser tools in Settings to perform this live research task.");

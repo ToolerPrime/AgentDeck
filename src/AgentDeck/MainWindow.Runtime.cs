@@ -439,6 +439,11 @@ public partial class MainWindow
         Attachment[] sent = !screen && answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(ask, routineRunning || freshContext ? null : Goal?.EndGoal ?? TaskNeeds.PreviousTask(entries.Where(OwnEntry)), images.Length > 0);
+        if (needs.BlockedShell is { } shellReason)
+        {
+            ComposerStatus.Text = shellReason;
+            return;
+        }
         if (needs.Blender && project.Root == null && !screen)
         {
             ComposerStatus.Text = "Choose a workspace for Blender files before running this task.";
@@ -1625,7 +1630,7 @@ public partial class MainWindow
     internal const string QuestionFormat = "If a decision from the user would change the result, ask before guessing: end your reply with one block\n```question\n{\"question\": \"...\", \"options\": [\"...\", \"...\"], \"multi\": false}\n```\nGive 2 to 5 short options, or an empty list to ask for a typed answer (a name, address, amount). The user may also write their own answer. Do not ask when a sensible default exists.";
 
     internal const string AdminFormat = "If the task needs an administrator PowerShell command on this Windows PC, put it in one ```powershell-admin block. It does not run automatically: the user reviews it and approves a Windows UAC prompt, then can send you the output.";
-    internal const string DeckToolsHint = "AgentDeck supplies task-specific tools through MCP server agentdeck. Use the supplied browser, project file, terminal, generation and routine tools when available. The right panel shows their actual activity. Use routine_create to save schedules; describing a schedule does not create it. Never claim a tool action without its successful result. Skills describe workflows but do not grant missing tools.";
+    internal const string DeckToolsHint = "AgentDeck supplies tools per task. Only functions actually attached to this turn are available. A missing tool on one turn does not mean the model is text-only. The AgentDeck terminal runs on the Windows PC even when inference runs on a rented GPU. Use the supplied browser, project file, terminal, generation and routine tools when available. The right panel shows their actual activity. Use routine_create to save schedules; describing a schedule does not create it. Never claim a tool action without its successful result. Skills describe workflows but do not grant missing tools.";
     internal const string TasksFormat = "For work with three or more steps, include a checklist block and keep it current:\n```tasks\n[{\"text\": \"Short imperative step\", \"status\": \"done\"}, {\"text\": \"...\", \"status\": \"active\"}, {\"text\": \"...\", \"status\": \"pending\"}]\n```";
 
     // A small local model treats the checklist and admin-command formats as orders: "hello" came back as a task list plus an

@@ -27,6 +27,7 @@ public partial class MainWindow : Window
         this.data = data;
         settings = store.Load("settings", new Settings());
         CapabilityProbe.Load(store);
+        CapabilityProbe.QuickCheck = () => settings.VerifyToolCalls;
         CapabilityProbe.Enabled = () => settings.ProbeLocalModels;
         WebSearch.Configured = () => settings.SearxngUrl;
         // The name used to default to "Trevor Rice", and first-run setup saved it on every PC. Use this Windows account's name instead.

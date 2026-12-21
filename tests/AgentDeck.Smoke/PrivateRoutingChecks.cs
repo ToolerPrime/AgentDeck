@@ -12,6 +12,18 @@ internal static class PrivateRoutingChecks
         check(PrivateRouting.PairedDevice(remote) == node.Name && PrivateRouting.ToolHost("terminal_run", ToolTarget.Embedded) == "This PC" &&
             PrivateRouting.ToolHost("gmail_lookup", ToolTarget.Embedded) == "Connected service" &&
             PrivateRouting.ToolHost("browser_open", ToolTarget.RemoteComputer) == "Paired browser", "Inference and tool locations are separate");
+        TaskNeeds Route(string ask, string? prior = null) => TaskNeeds.Analyze(ask, prior, false);
+        foreach (var ask in new[] { "can you install ExampleUtility?", "use my terminal to calculate 6 times 7", "run python --version", "check git version" })
+            check(WorkspaceSession.Names(Route(ask), null).Contains("terminal_run"), "Shared terminal selection for " + ask);
+        check(Route("can you install it?", "Install ExampleUtility on this PC").Terminal, "Clear local install follow-up retains tools");
+        check(Route("install it", "what time is it").BlockedShell == TaskNeeds.MissingTarget, "Ambiguous install needs a target");
+        check(!Route("How do I install git?").Terminal && !Route("Explain how to run a command").Terminal, "Tutorials do not grant a shell");
+        foreach (var ask in new[] { "install git on my rented GPU", "use the terminal on my H200", "ssh into my Vast instance" })
+            check(Route(ask).BlockedShell == TaskNeeds.MissingShell && !Route(ask).Tools, "No local fallback for " + ask);
+        check(Route("can you install it?", "Install ExampleUtility on the H200").BlockedShell == TaskNeeds.MissingShell, "Retain remote target on follow-up");
+        check(Route("install ExampleUtility", "Are we using my rented GPU?").BlockedShell == TaskNeeds.MissingShell, "No implicit Windows installation after a rental question");
+        check(Route("install ExampleUtility on this PC", "Are we using my rented GPU?").Terminal, "Explicit PC target after a rental question");
+        check(!Route("Do not install git").Terminal, "Negated install");
         var rental = new VastInstance("123", "Test GPU", 80, "", "running", 1, null);
         var detected = GpuRental.Unpaired([rental, rental with { Id = "456", Status = "stopped" }, rental with { Id = "789" }],
             [node with { Id = "vast-existing-789" }], []);

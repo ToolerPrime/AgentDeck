@@ -51,6 +51,7 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool LocalFirstRecovery = true,
     // Check once per model build that advertised tool calling and vision really work before trusting them (CapabilityProbe). Off by default.
     bool ProbeLocalModels = false,
+    bool VerifyToolCalls = true,
     // Optional SearXNG instance for web_search (an AGPL service the user runs; never bundled). Unset = no search tool.
     string? SearxngUrl = null,
     // Grok Build runs AgentDeck's own tools (browser, files, terminal, documents) under the same approval cards as Claude and Codex.

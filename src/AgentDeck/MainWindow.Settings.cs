@@ -65,7 +65,9 @@ public partial class MainWindow
         var searxNote = new TextBlock { Text = "Your own SearXNG address, for searching without opening a browser (optional; its settings.yml must allow the json format).", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Foreground = (Brush)FindResource("Muted") };
         var searx = new TextBox { Tag = "http://127.0.0.1:8888 (blank uses the browser)", Text = settings.SearxngUrl ?? "", Margin = new Thickness(0, 4, 0, 6), ToolTip = "For example http://127.0.0.1:8888. Leave empty to search in the Browser tab." };
         AutomationProperties.SetName(searx, "SearXNG address");
-        var probe = new CheckBox { Content = Wrapped("Test each local model's tool and picture support once before trusting it"), IsChecked = settings.ProbeLocalModels,
+        var verify = new CheckBox { Content = Wrapped("Verify tool calls on first use of each local or paired model"), IsChecked = settings.VerifyToolCalls,
+            ToolTip = "Two short test messages check a simulated call and result before real tools are attached. No commands run during this check." };
+        var probe = new CheckBox { Content = Wrapped("Run extended checks for multiple tool calls on first use"), IsChecked = settings.ProbeLocalModels,
             ToolTip = "Runs a short check the first time a model build is used. A model that only claims tool calling is then not given tool tasks." };
         var localFirst = new CheckBox { Content = Wrapped("When a local model fails a task, try one other proven local model before a cloud agent"), IsChecked = settings.LocalFirstRecovery };
         var computer = ComputerUsePick();
@@ -294,7 +296,7 @@ public partial class MainWindow
                 Jarvis = jarvisOn.IsChecked == true, JarvisVoice = JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)],
                 JarvisEngine = engineOf[(string)jarvisEngine.SelectedItem], JarvisServer = jarvisServer.Text.Trim(), JarvisShare = jarvisShare.IsChecked == true, JarvisClip = cloneClip.Text.Trim(), JarvisClipText = cloneText.Text.Trim(),
                 GodsEye = godsEye.IsChecked == true, GodsEyeDir = godsEyeDir.Text.Trim(), WorldMonitor = worldMonitor.IsChecked == true, WorldMonitorDir = worldMonitorDir.Text.Trim(),
-                SearxngUrl = WebSearch.Instance(searx.Text)?.AbsoluteUri, ProbeLocalModels = probe.IsChecked == true, LocalFirstRecovery = localFirst.IsChecked == true,
+                SearxngUrl = WebSearch.Instance(searx.Text)?.AbsoluteUri, VerifyToolCalls = verify.IsChecked == true, ProbeLocalModels = probe.IsChecked == true, LocalFirstRecovery = localFirst.IsChecked == true,
                 TrustedDownloadSites = trusted.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(t => DownloadSite(t.Contains("://") ? t : "https://" + t)).Where(t => t.Length > 0).Distinct().Order().ToArray() is { Length: > 0 } sites ? sites : null,
                 LocalServers = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(u => LocalServers.Parse(u) is not null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } urls ? urls : null };
             LocalServers.Urls = settings.LocalServers ?? [];
@@ -538,7 +540,7 @@ public partial class MainWindow
         var findModels = new Button { Content = "Find and download models\u2026", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         findModels.Click += (_, _) => ShowModelSearch(null);
         Section(Page("Local models", "\uE7F8", () => model.SelectedItem is "Automatic" or null ? "Automatic model pick" : $"{model.SelectedItem}"), "Local and connected models",
-            new TextBlock { Text = "Default local model" }, model, findModels, llm[3], llm[4], probe, localFirst,
+            new TextBlock { Text = "Default local model" }, model, findModels, llm[3], llm[4], verify, probe, localFirst,
             Fold("Ollama", "Free local models, served on this PC", OllamaCheck(), OllamaGet()),
             Fold("Local servers", "LM Studio, TensorFold, Lemonade, llama.cpp or Magnitude on this PC", LocalServersCheck(), servers, detect, serversNote));
         BuildUltronPage(Page("Ultron", "\uE945", UltronSummary));
