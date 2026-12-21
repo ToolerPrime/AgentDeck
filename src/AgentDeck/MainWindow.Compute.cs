@@ -18,9 +18,10 @@ public partial class MainWindow
     {
         InitCloud();
         InitMemory();
-        InitGpu();
         computeNodes = store.Load<List<ComputeNode>>("compute-nodes", []);
         ComputeDevices.Configure(computeNodes);
+        InitGpu();
+        Loaded += async (_, _) => await MonitorVastAsync();
         ApplyComputeShare();
         Closed += (_, _) => { computeHost?.Dispose(); ComfyUi.Stop(); };
     }
@@ -481,8 +482,11 @@ public partial class MainWindow
             var probes = await RefreshComputeAsync();
             return System.Text.Json.JsonSerializer.Serialize(new
             {
-                thisPc = new { codex = roster.Codex && !settings.CodexPaused, claude = roster.Claude && !settings.ClaudePaused, localModels = roster.Models.Select(m => m.Label) },
-                devices = probes.Select(p => new { p.Node.Name, p.Status, latencyMs = Math.Round(p.LatencyMs), device = p.Manifest?.Device, ramGb = p.Manifest?.RamGb, freeRamGb = p.Manifest?.AvailableRamGb,
+                thisPc = new { codex = roster.Codex && !settings.CodexPaused, claude = roster.Claude && !settings.ClaudePaused, localModels = roster.Models.Where(m => m.Source == "local").Select(m => m.Label), localComfyOnline = await ComfyUi.UpAsync(ComfyUi.Local) },
+                devices = probes.Select(p => new { p.Node.Name, p.Status, latencyMs = Math.Round(p.LatencyMs), device = p.Manifest?.Device,
+                    inferenceOnly = p.Node.Kind == "ollama", rendererPaired = false,
+                    vramGb = p.Node.Kind == "ollama" ? (double?)p.Node.Gb : null,
+                    ramGb = p.Node.Kind == "ollama" ? null : p.Manifest?.RamGb, freeRamGb = p.Node.Kind == "ollama" ? null : p.Manifest?.AvailableRamGb,
                     busy = p.Manifest?.Busy, browser = p.Manifest?.Browser, models = p.Manifest?.Models.Select(m => m.Name) }),
             });
         }

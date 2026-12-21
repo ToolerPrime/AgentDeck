@@ -12,6 +12,10 @@ internal static class PrivateRoutingChecks
         check(PrivateRouting.PairedDevice(remote) == node.Name && PrivateRouting.ToolHost("terminal_run", ToolTarget.Embedded) == "This PC" &&
             PrivateRouting.ToolHost("gmail_lookup", ToolTarget.Embedded) == "Connected service" &&
             PrivateRouting.ToolHost("browser_open", ToolTarget.RemoteComputer) == "Paired browser", "Inference and tool locations are separate");
+        var rental = new VastInstance("123", "Test GPU", 80, "", "running", 1, null);
+        var detected = GpuRental.Unpaired([rental, rental with { Id = "456", Status = "stopped" }, rental with { Id = "789" }],
+            [node with { Id = "vast-existing-789" }], []);
+        check(detected.SequenceEqual([rental]), "Discover only running, unpaired rentals without authorizing the endpoint");
         var scoped = PrivateRouting.OnDevice(roster, node, [node]);
         check(scoped == new Roster(false, false, scoped.Models) && scoped.Models.SequenceEqual([remote]), "Only approved device models");
         check(PrivateRouting.OnDevice(roster, node, [node with { Pin = "" }]).Models.Length == 0, "Changed GPU blocked");

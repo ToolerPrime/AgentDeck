@@ -24,6 +24,8 @@ public partial class MainWindow
         if (rentals.Count == 0)
         {
             GpuButton.Content = computeNodes.Any(n => n.On && n.Kind == "ollama") ? "GPU | " + string.Join(", ", computeNodes.Where(n => n.On && n.Kind == "ollama").Select(n => n.Name.Split('(')[0].Trim())) : "GPU";
+            if (!settings.GoingDark && unpairedVast.Length > 0)
+                GpuButton.Content += $" | {unpairedVast.Length} to pair";
             GpuButton.ClearValue(ForegroundProperty);
             GpuButton.ToolTip = "Open GPU Manager. Website rentals keep billing until stopped at the provider.";
             return;

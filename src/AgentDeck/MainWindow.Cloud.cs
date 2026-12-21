@@ -398,6 +398,9 @@ public partial class MainWindow
         var need = model is { Bytes: > 0 } ? model.Bytes / 1073741824d + 1.5 : 0;
         body.Children.Add(new TextBlock { Text = "GPU Manager", FontSize = 18, FontWeight = FontWeights.SemiBold });
         body.Children.Add(Muted(model is null ? "Pair a running rental during a download. Check models here when the download finishes." : $"{model.Name} needs about {need:0} GB. Pick a computer or GPU with at least that much memory."));
+        if (!settings.GoingDark)
+            foreach (var pending in unpairedVast)
+                body.Children.Add(Muted($"Detected {pending.Gpu} #{pending.Id} at USD {pending.PerHour:0.000}/hr. Use Find my existing Vast.ai rentals to verify and pair this instance."));
         var paired = new StackPanel();
         body.Children.Add(paired);
         body.Children.Add(new TextBlock { Text = "Connect a GPU", FontWeight = FontWeights.SemiBold, FontSize = 15 });
@@ -581,7 +584,7 @@ public partial class MainWindow
                                 store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
                                 if (rented is not null) store.Save("gpu-rentals", Rentals().Select(r => r.Id == rented.Id && r.Provider == "Vast.ai" ? r with { Url = node.Url } : r).ToList());
                                 if (pin.IsChecked == true) PreferDevice("", node.Id);
-                                store.Save("gpu-rate:" + node.Id, instance.PerHour); ShowPaired(); token.Clear(); connect.Content = "Connected"; rentState.Text = "Existing GPU connected. Choose it in Devices and sharing; no new rental was purchased."; ShowGpu();
+                                store.Save("gpu-rate:" + node.Id, instance.PerHour); unpairedVast = unpairedVast.Where(x => x.Id != instance.Id).ToArray(); ShowPaired(); token.Clear(); connect.Content = "Connected"; rentState.Text = "Existing GPU connected. Choose it in Devices and sharing; no new rental was purchased."; ShowGpu();
                             }
                             catch (Exception ex) { rentState.Text = ShortError(ex); connect.IsEnabled = true; }
                         };

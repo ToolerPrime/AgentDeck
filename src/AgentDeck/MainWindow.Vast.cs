@@ -22,6 +22,27 @@ public partial class MainWindow
     private readonly Dictionary<string,TextBlock> gauges = [];
     private readonly Dictionary<string,double> liveRates = [];
     private bool checkingVast;
+    private DateTimeOffset nextVastPoll;
+    private VastInstance[] unpairedVast = [];
+    private async Task RefreshPairedModelsAsync()
+    {
+        var peers = computeNodes.Where(PrivateRouting.Trustable).ToArray();
+        if (peers.Length == 0 || settings.GoingDark || settings.LocalPaused || preparing || activeRun != null) return;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var generation = healthGeneration;
+        var probes = await Task.WhenAll(peers.Select(n => ComputeDevices.ProbeAsync(n, timeout.Token)));
+        if (generation != healthGeneration || preparing || activeRun != null || settings.GoingDark || settings.LocalPaused) return;
+        var current = probes.Where(p => computeNodes.Contains(p.Node)).ToArray();
+        var ids = current.Select(p => p.Node.Id).ToHashSet();
+        computeProbes = computeProbes.Where(p => !ids.Contains(p.Node.Id)).Concat(current).ToArray();
+        var fresh = ComputeDevices.Models(current);
+        var previous = roster.Models.Where(m => ids.Contains(m.Source));
+        static string Signature(LocalModel m) => m.Id + "|" + m.Label + "|" + m.Bytes + "|" + string.Join(",", m.Capabilities);
+        if (previous.Select(Signature).Order().SequenceEqual(fresh.Select(Signature).Order())) return;
+        roster = roster with { Models = roster.Models.Where(m => !ids.Contains(m.Source)).Concat(fresh).ToArray() };
+        RefreshLocalModels();
+        RefreshAgents();
+    }
     private void AddVastControls(StackPanel panel, ComputeNode node, Window owner)
     {
         var id = node.Id;
@@ -58,14 +79,24 @@ public partial class MainWindow
 
     private async Task MonitorVastAsync()
     {
-        if (checkingVast || (limits.Count==0 && gauges.Count==0)) return;
+        if (checkingVast) return;
+        var discover = !settings.GoingDark && DateTimeOffset.UtcNow >= nextVastPoll;
+        if (!discover && limits.Count == 0 && gauges.Count == 0) return;
+        if (discover) nextVastPoll = DateTimeOffset.UtcNow.AddMinutes(1);
         checkingVast = true;
         var initial = limits.ToArray();
         try
         {
-            var key = Connectors.Unprotect(store.Load("gpu-key:Vast.ai",""));
+            var savedKey = store.Load("gpu-key:Vast.ai","");
+            if (savedKey.Length == 0) { unpairedVast = []; return; }
+            var key = Connectors.Unprotect(savedKey);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
             var list = await GpuRental.InstancesAsync(key,timeout.Token);
+            if (discover && !settings.GoingDark)
+            {
+                unpairedVast = GpuRental.Unpaired(list, computeNodes, Rentals());
+                ShowGpu();
+            }
             foreach (var id in gauges.Keys.Concat(limits.Keys).Distinct().ToArray())
             {
                 var instance = list.FirstOrDefault(x => "vast-existing-"+x.Id == id);
@@ -93,6 +124,7 @@ public partial class MainWindow
         }
         catch (Exception)
         {
+            unpairedVast = [];
             liveRates.Clear();
             foreach (var gauge in gauges.Values) gauge.Text = "Vast telemetry unavailable. Check billing on Vast.ai.";
             foreach (var limit in limits.Values) limit.IdleSince = null;
@@ -100,6 +132,9 @@ public partial class MainWindow
             vastWarned = true;
         }
         finally { checkingVast=false; }
+        if (discover)
+            try { await RefreshPairedModelsAsync(); }
+            catch (Exception ex) { Log("GPU inventory refresh: " + ShortError(ex)); }
     }
     private bool vastWarned;
 }

@@ -73,6 +73,11 @@ internal static class GpuRental
     }
 
     public static async Task<VastInstance[]> InstancesAsync(string key, CancellationToken ct) => ParseInstances(await Send(HttpMethod.Get, "https://console.vast.ai/api/v1/instances/?owner=me", key, null, ct));
+    internal static VastInstance[] Unpaired(IEnumerable<VastInstance> instances, IEnumerable<ComputeNode> nodes, IEnumerable<RentedGpu> rentals) =>
+        instances.Where(x => x.Status == "running" &&
+            !nodes.Any(n => n.On && n.Id == "vast-existing-" + x.Id) &&
+            !rentals.Any(r => r.Provider == "Vast.ai" && r.Id == x.Id)).ToArray();
+
     internal static VastInstance[] ParseInstances(JsonNode? data)
     {
         if (data?["instances"] is not JsonArray rows) throw new InvalidOperationException("Vast.ai returned an invalid instance list; check the provider dashboard for running rentals.");
