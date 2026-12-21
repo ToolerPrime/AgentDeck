@@ -524,6 +524,7 @@ public partial class MainWindow : Window
 
     private void ShowAnswer(TextBox content, string raw, Reveal? reveal = null, bool human = false)
     {
+        if (!human) raw = WorkspaceSession.DisplayReply(raw);
         // While a reply streams, an opened code fence is held back until it closes, so raw backticks never flash and then jump into a card.
         if (reveal is not null && raw.Split("```").Length % 2 == 0) raw = raw[..raw.LastIndexOf("```", StringComparison.Ordinal)];
         var plan = ReadPlan(raw);
@@ -703,34 +704,12 @@ public partial class MainWindow : Window
     private Border TaskList((string Text, string Status)[] tasks)
     {
         var list = new StackPanel();
-        foreach (var (text, status) in tasks)
-        {
-            var done = status.Equals("done", StringComparison.OrdinalIgnoreCase) || status.Equals("completed", StringComparison.OrdinalIgnoreCase);
-            var active = status.Equals("active", StringComparison.OrdinalIgnoreCase) || status.Equals("in_progress", StringComparison.OrdinalIgnoreCase);
-            var line = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
-            FrameworkElement icon;
-            if (done)
-                icon = new System.Windows.Shapes.Path { Data = Geometry.Parse("M 1,6 L 5,10 13,2"), Stroke = (Brush)FindResource("Mint"), StrokeThickness = 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Width = 14, Height = 12 };
-            else if (active)
-            {
-                var ring = new System.Windows.Shapes.Ellipse { Width = 14, Height = 14, Stroke = (Brush)FindResource("Mint"), StrokeThickness = 1.8, StrokeDashArray = [5, 3], RenderTransformOrigin = new Point(0.5, 0.5) };
-                var spin = new RotateTransform();
-                ring.RenderTransform = spin;
-                if (SystemParameters.ClientAreaAnimation)
-                    spin.BeginAnimation(RotateTransform.AngleProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
-                icon = ring;
-            }
-            else
-                icon = new System.Windows.Shapes.Ellipse { Width = 14, Height = 14, Stroke = (Brush)FindResource("Muted"), StrokeThickness = 1.2, StrokeDashArray = [2, 2.4] };
-            icon.Margin = new Thickness(0, 3, 12, 0);
-            icon.VerticalAlignment = VerticalAlignment.Top;
-            DockPanel.SetDock(icon, Dock.Left);
-            line.Children.Add(icon);
-            line.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 13,
-                Foreground = (Brush)FindResource(done || !active ? "Muted" : "Text"), TextDecorations = done ? TextDecorations.Strikethrough : null });
-            System.Windows.Automation.AutomationProperties.SetName(line, $"{(done ? "Done" : active ? "In progress" : "Pending")}: {text}");
-            list.Children.Add(line);
-        }
+        list.Children.Add(new TextBlock { Text = "Suggested steps", FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("Text"), Margin = new Thickness(0, 0, 0, 4) });
+        int index = 0;
+        foreach (var (text, _) in tasks)
+            list.Children.Add(new TextBlock { Text = $"{++index}.  {text}", TextWrapping = TextWrapping.Wrap, FontSize = 14,
+                Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 3, 0, 3) });
         return new Border { Tag = "tasks", Child = list, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(14, 8, 14, 8), CornerRadius = new CornerRadius(14),
             Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1) };
     }
@@ -998,8 +977,8 @@ public partial class MainWindow : Window
             row.Children.Add(HumanHeader(entry, mine));
         else
             row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
-        if (!human && entry.Checklist is { Length: > 1 } checklist) row.Children.Add(ChecklistCard(checklist));
-        if (!human && entry.Steps is { Length: > 0 } steps) row.Children.Add(StepSummary(steps));
+        if (!human && entry.Checklist is { Length: > 0 } checklist) row.Children.Add(ChecklistCard(checklist));
+        if (!human && entry.Checklist is not { Length: > 0 } && entry.Steps is { Length: > 0 } steps) row.Children.Add(StepSummary(steps));
         if (!human && entry.Author.Contains("Ollama", StringComparison.OrdinalIgnoreCase) &&
             entry.Steps is not { Length: > 0 } && entry.Attachments.Length == 0 && WorkspaceSession.SimulatedReceipt(entry.Text))
         {

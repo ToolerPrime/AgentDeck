@@ -68,25 +68,55 @@ internal sealed class WorkChecklist
         if (n.VideoGeneration) Add("video_generate","Generate video");
         if (n.Document) Add("document_create","Create the document");
         if (n.GitHub) Add("github","Check GitHub");
-        if (steps.Count > 1) Items = [.. steps];
+        Items = [.. steps];
     }
+
+    // Only executor events create live action rows. Repeated calls get independent identities.
+    internal string? BeginAction(string tool, string label)
+    {
+        if (provider) return null;
+        var key = "call/" + Guid.NewGuid().ToString("N");
+        var row = new WorkItem(label, "active", key);
+        var index = Array.FindIndex(Items, x => x.State == "pending" && x.Key == ToolKey(tool));
+        if (index >= 0) Items[index] = row;
+        else Items = [.. Items.TakeLast(79), row];
+        return key;
+    }
+
+    internal bool FinishAction(string? key, bool ok)
+    {
+        if (key == null || provider) return false;
+        int index = Array.FindIndex(Items, x => x.Key == key && x.State == "active");
+        if (index < 0) return false;
+        Items[index] = Items[index] with { State = ok ? "done" : "blocked" };
+        return true;
+    }
+
+    private static string ToolKey(string tool) => tool switch
+    {
+        "gmail_lookup" => "Gmail",
+        "browser_open" or "web_read" or "web_search" or "browser_read" => "web",
+        "github_status" or "github_sync" => "github",
+        _ => tool
+    };
+    internal bool HasActivity => Items.Length > 1 || Items.Any(i => i.State != "pending");
+
+    internal static WorkItem Final(WorkItem step) => step.State switch
+    {
+        "active" => step with { State = "unconfirmed" },
+        "pending" => step with { State = "skipped" },
+        _ => step
+    };
 
     internal bool Update(string tool, string state)
     {
         if (provider) return false;
-        var key = tool switch
-        {
-            "gmail_lookup" => "Gmail",
-            "web_read" or "web_search" or "browser_read" => "web",
-            "github_status" or "github_sync" => "github",
-            _ => tool
-        };
+        var key = ToolKey(tool);
         int i = Array.FindIndex(Items, x => x.Key == key);
         if (i < 0 || Items[i].State == state) return false;
         Items[i] = Items[i] with { State = state };
         return true;
     }
 
-    internal WorkItem[]? Snapshot() => Items.Length < 2 ? null :
-        Items.Select(x => x.State == "active" ? x with { State = "unconfirmed" } : x).ToArray();
+    internal WorkItem[]? Snapshot() => !HasActivity ? null : Items.Select(Final).ToArray();
 }

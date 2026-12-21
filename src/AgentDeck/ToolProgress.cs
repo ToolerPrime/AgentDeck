@@ -84,6 +84,8 @@ internal sealed record ToolProgress(string Brand, string Label)
         var first = words.FirstOrDefault() ?? "";
         if (first == "playwright" || first is "npx" or "pnpm" or "yarn" or "bunx" && words.ElementAtOrDefault(1) == "playwright")
             return new("Playwright", words.Contains("test") ? "Running Playwright tests" : "Using Playwright");
+        if (words.Contains("--version") && first is "python" or "python3" && words.Contains("git"))
+            return new("Terminal", "Check Python and Git versions");
         var verb = words.ElementAtOrDefault(1) ?? "";
         return new("Terminal", (first, verb) switch
         {

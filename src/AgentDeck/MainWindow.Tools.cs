@@ -114,19 +114,27 @@ public partial class MainWindow
         if (session.InferenceDevice != null)
             step = step with { Label = $"{step.Label}  |  {PrivateRouting.ToolHost(name, session.Needs.Target)}" };
         Track(session.ProjectId, step);
-        void Mark(string state)
+        var run = live.GetValueOrDefault(session.ProjectId);
+        var action = run?.Session == session ? run.Checklist.BeginAction(name, step.Label) : null;
+        void RefreshActions()
         {
-            if (live.GetValueOrDefault(session.ProjectId) is { } run && run.Session == session &&
-                run.Checklist.Update(name, state) && project?.Id == session.ProjectId) DrawChecklist(run);
+            if (action != null && live.GetValueOrDefault(session.ProjectId) == run && project?.Id == session.ProjectId)
+                DrawChecklist(run);
         }
-        Mark("active");
+        RefreshActions();
+        void Mark(bool ok)
+        {
+            if (run?.Checklist.FinishAction(action, ok) == true) RefreshActions();
+            if (action == null && run?.Session == session && run.Checklist.Update(name, ok ? "done" : "blocked")
+                && project?.Id == session.ProjectId) DrawChecklist(run);
+        }
         string result;
         try
         {
             result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
-            Mark(result.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) ? "blocked" : "done");
+            Mark(!ct.IsCancellationRequested && !result.StartsWith("Error:", StringComparison.OrdinalIgnoreCase));
         }
-        catch { Mark("blocked"); throw; }
+        catch { Mark(false); throw; }
         // Local browser_read screens its page text before AgentDeck's own sign-in hint; a remote PC's page is screened here.
         return name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
     }

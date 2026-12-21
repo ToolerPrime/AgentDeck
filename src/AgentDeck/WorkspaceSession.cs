@@ -41,6 +41,18 @@ internal sealed class WorkspaceSession : IDisposable
     internal string? InferenceDevice { get; init; }
     internal bool ImageAttached { get; set; }
 
+    internal static bool PrintedCall(string text)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(text,
+            @"(?im)^[ \t]*<(?:tool_use>|tool_call>|invoke\s+name\s*=)");
+        if (!match.Success) return false;
+        return text[..match.Index].Split(new string((char)96, 3)).Length % 2 == 1;
+    }
+
+    internal static string DisplayReply(string text) => PrintedCall(text)
+        ? "The model wrote a tool request as text. That request did not run. Check activity for any earlier actions."
+        : text;
+
     internal static bool SimulatedReceipt(string text) =>
         (text.Contains("<tool_use>", StringComparison.OrdinalIgnoreCase) ||
          text.Contains("<tool_call>", StringComparison.OrdinalIgnoreCase) ||
@@ -57,6 +69,7 @@ internal sealed class WorkspaceSession : IDisposable
         var simulated = text.Contains("<tool_use>", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("<tool_call>", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("<invoke ", StringComparison.OrdinalIgnoreCase);
+        if (PrintedCall(text)) throw new UnexecutedToolTaskException(DisplayReply(text));
         if (SuccessfulCalls == 0 && (simulated && Needs.Tools || SimulatedReceipt(text)))
             throw new UnexecutedToolTaskException("The model printed a tool request as text. No workspace tool succeeded. No output was verified.");
     }
@@ -406,6 +419,14 @@ internal static class LocalWorkspace
                         answer = TextSafety.Answer(final.Str("content") ?? "").Trim();
                     }
                     if (answer.Length == 0) throw new InvalidOperationException("The model returned no answer. Choose another eligible model or retry.");
+                }
+                if (WorkspaceSession.PrintedCall(answer))
+                {
+                    if (corrected || refused || session.Calls > 0 || !session.Needs.ExecutionRequired)
+                        throw new UnexecutedToolTaskException(WorkspaceSession.DisplayReply(answer));
+                    corrected = true;
+                    messages.Add(new { role = "user", content = MissingCall });
+                    continue;
                 }
                 // A successful read or search is only a prerequisite for an export. Never repeat a denied action.
                 if (session.DocumentMissing && !refused && !corrected && session.IsReadOnly?.Invoke() != true && session.Allowed.Contains("document_create")

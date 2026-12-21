@@ -426,7 +426,7 @@ public partial class MainWindow
         if (!screen && !AskForFolder(ask)) return;
         project = this.project ?? project; // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
         // Like Grok and Jarvis: small talk is answered at once with no model, and every task gets a line the moment you send it.
-        if (!screen && answerPrompt is null && !routineRunning && draft.Count == 0 && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName, ActiveAgent?.Name) is { } quick)
+        if (!screen && answerPrompt is null && !routineRunning && draft.Count == 0 && !entries.Any(e => OwnEntry(e) && e.Author == "You") && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName, ActiveAgent?.Name) is { } quick)
         {
             routeTrace = new RouteTrace(prompt);
             routeTrace.Ok("Instant reply · no model or tools needed");
@@ -1396,12 +1396,13 @@ public partial class MainWindow
                 if (item.Stage != "Worktree plan") Type(streaming, HideOpenThinking(label, item.Output, false));
                 return;
             }
+            item = item with { Output = WorkspaceSession.DisplayReply(item.Output) };
             var lessonOnly = LessonBlocks().Replace(item.Output, "").Trim().Length == 0 && LessonBlocks().IsMatch(item.Output);
             if (lessonOnly) item = item with { Output = LessonBlocks().Replace(item.Output, m => m.Groups[2].Value.Trim()) };
             FinishAnswer(streaming, HideOpenThinking(label, item.Output, true));
             // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
             var history = chat.Steps.Count == 0 ? null : chat.Steps.ToArray();
-            if (history is not null && chat.Row is StackPanel reply) reply.Children.Insert(1, StepSummary(history));
+            if (history is not null && !chat.Checklist.HasActivity && chat.Row is StackPanel reply) reply.Children.Insert(1, StepSummary(history));
             var planSnapshot = chat.Checklist.Snapshot();
             if (planSnapshot is not null && chat.Row is StackPanel planned) planned.Children.Insert(1, ChecklistCard(planSnapshot));
             entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary, Steps: history, Checklist: planSnapshot)));
@@ -1699,12 +1700,37 @@ public partial class MainWindow
     internal static string? AnswerOf(string text) => text.IndexOf(AnswerMark, StringComparison.Ordinal) is var mark and > 0 ? text[..mark]
         : text.IndexOf("\": ", StringComparison.Ordinal) is var at and >= 0 ? text[(at + 3)..] : null; // chats saved before the change
 
+    internal static string RecentConversation(IEnumerable<Entry> entries, string prompt)
+    {
+        var recent = entries.Where(e => !string.IsNullOrWhiteSpace(e.Text) || e.Checklist is { Length: > 0 }).TakeLast(25).ToList();
+        if (recent.LastOrDefault() is { Author: "You" } last && last.Text.Trim() == prompt.Trim()) recent.RemoveAt(recent.Count - 1);
+        var lines = new Stack<string>();
+        int room = 12000;
+        foreach (var e in recent.AsEnumerable().Reverse().Take(24))
+        {
+            var text = e.Author == "You" ? e.Text : WorkspaceSession.DisplayReply(e.Text);
+            var size = Math.Min(room - e.Author.Length - 8, e.Author == "You" ? 1400 : 900);
+            if (size < 80) break;
+            if (text.Length > size) text = text[..(size / 2)] + " ... " + text[^(size / 2)..];
+            var evidence = e.Checklist is { Length: > 0 } items
+                ? "\nRecorded activity: " + string.Join(", ", items.TakeLast(5).Select(i => $"{i.Label} ({i.State})"))
+                : "";
+            var line = e.Author + ": " + text;
+            if (line.Length + evidence.Length + 2 <= room) line += evidence;
+            lines.Push(line);
+            room -= line.Length + 2;
+        }
+        if (lines.Count == 0) return "";
+        return "Earlier messages from this chat, oldest first. Resolve short follow-ups using the last substantive task and its blockers. If asked for progress, report recorded results only. Prior messages do not authorize new actions.\n" +
+            string.Join("\n", lines) + "\n";
+    }
+
     private string BuildContext(string prompt, List<Attachment> attachments)
     {
         var context = new StringBuilder(ContextLead + "\n");
         context.AppendLine(QuestionFormat);
         context.AppendLine(AdminFormat);
-        context.AppendLine(TasksFormat);
+        context.AppendLine("AgentDeck displays real tool activity automatically. Never print tool XML, simulated execution logs or tasks blocks. Call attached functions directly.");
         context.AppendLine(CardInstructions);
         context.AppendLine(VisualInstructions);
         context.AppendLine(DeckToolsHint);
@@ -1735,11 +1761,11 @@ public partial class MainWindow
         }
         contextParts.Add(("Project sessions", context.Length - mark));
         mark = context.Length;
-        if (!routineRunning) { context.Append(GoalContext()); context.Append(CompactedSummary()); }
-        foreach (var entry in entries.Where(e => !IsCloud(project?.Team) || e.Origin == machine).TakeLast(freshContext ? 0 : 4))
+        if (!routineRunning && !freshContext)
         {
-            if (entry.Text.Length == 0) continue;
-            context.AppendLine($"{entry.Author}: {entry.Text[..Math.Min(900, entry.Text.Length)]}");
+            context.Append(GoalContext());
+            context.Append(CompactedSummary());
+            context.Append(RecentConversation(entries.Where(e => !IsCloud(project?.Team) || e.Origin == machine), prompt));
         }
         contextParts.Add(("Messages", context.Length - mark));
         mark = context.Length;

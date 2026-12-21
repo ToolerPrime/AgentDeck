@@ -24,6 +24,22 @@ internal static class PrivateRoutingChecks
         check(Route("install ExampleUtility", "Are we using my rented GPU?").BlockedShell == TaskNeeds.MissingShell, "No implicit Windows installation after a rental question");
         check(Route("install ExampleUtility on this PC", "Are we using my rented GPU?").Terminal, "Explicit PC target after a rental question");
         check(!Route("Do not install git").Terminal, "Negated install");
+        var activity = new WorkChecklist();
+        activity.Start(Route("use my terminal"));
+        var firstCall = activity.BeginAction("terminal_run", "First command");
+        check(activity.Snapshot() is [{ State: "unconfirmed" }], "One live action is visible and never saved as running");
+        var secondCall = activity.BeginAction("terminal_run", "Second command");
+        check(activity.FinishAction(secondCall, true) && activity.Items is [{ State: "active" }, { State: "done" }], "Out-of-order tool completion");
+        check(activity.FinishAction(firstCall, false) && !activity.FinishAction(firstCall, true) &&
+            activity.Snapshot() is [{ State: "blocked" }, { State: "done" }], "Blocked actions stay blocked");
+        const string printed = "Checking now.\n<tool_use>\n{\"name\":\"terminal_run\"}\n</tool_use>";
+        check(!WorkspaceSession.DisplayReply(printed).Contains("terminal_run") && WorkspaceSession.DisplayReply(printed).Contains("did not run"), "Printed tool markup is not an action");
+        check(!WorkspaceSession.PrintedCall("\u0060\u0060\u0060xml\n<tool_use>\n\u0060\u0060\u0060"), "Preserve fenced examples");
+        var history = MainWindow.RecentConversation([new("You", "Inspect the build", []), new("Model", printed, []),
+            new("You", "ran into a speedbump", []), new("Model", "Missing compiler", []), new("You", "how are you", []),
+            new("AgentDeck", "Pretty good", []), new("You", "what about that?", [])], "what about that?");
+        check(history.Contains("Inspect the build") && history.Contains("Missing compiler") && !history.Contains("terminal_run")
+            && !history.Contains("what about that?"), "Context carries the task past small talk without repeating a simulated tool call");
         var rental = new VastInstance("123", "Test GPU", 80, "", "running", 1, null);
         var detected = GpuRental.Unpaired([rental, rental with { Id = "456", Status = "stopped" }, rental with { Id = "789" }],
             [node with { Id = "vast-existing-789" }], []);

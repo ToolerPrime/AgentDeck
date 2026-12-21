@@ -585,7 +585,8 @@ public partial class MainWindow
     {
         var id = Guid.NewGuid().ToString("N")[..8];
         var file = Path.Combine(Path.GetTempPath(), $"agentdeck-{id}.txt");
-        RunTerminal($"& {{ {command} }} *>&1 | Tee-Object -FilePath '{file}'; 'AGENTDECK-DONE-' + '{id}'");
+        var failed = "AGENTDECK-FAILED-" + id;
+        RunTerminal($"& {{ try {{ {command}; if (!$?) {{ '{failed}' }} }} catch {{ '{failed}'; $_.Exception.Message }} }} *>&1 | Tee-Object -FilePath '{file.Replace("'", "''")}'; 'AGENTDECK-DONE-' + '{id}'");
         var until = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < until)
         {
@@ -593,6 +594,11 @@ public partial class MainWindow
             {
                 var output = File.Exists(file) ? File.ReadAllText(file).Trim() : "";
                 try { File.Delete(file); } catch (IOException) { }
+                if (output.Contains(failed, StringComparison.Ordinal))
+                {
+                    var detail = output.Replace(failed, "").Trim();
+                    return "Error: terminal command failed. " + (detail.Length > 29500 ? detail[^29500..] : detail);
+                }
                 return output.Length == 0 ? "(no output)" : output.Length > 30_000 ? output[^30_000..] : output;
             }
             await Task.Delay(150).ConfigureAwait(false); // polls a thread-safe log, so it never needs the UI thread
