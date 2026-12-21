@@ -10,8 +10,12 @@ internal static class TestWindow
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic;
 
     /// <summary>Scripted models need no GPU: a fixed reading of an idle PC, so a suite never waits for whatever else this PC is running.</summary>
-    public static void IdlePc() => typeof(ResourceGovernor).GetField("sampler", Any)!.SetValue(ResourceGovernor.Shared,
-        (Func<CancellationToken, Task<ResourceSample>>)(_ => Task.FromResult(new ResourceSample(DateTimeOffset.Now, 5, 64, 48, 16, 15, 0, null, []))));
+    public static void IdlePc()
+    {
+        OllamaClient.TestFreeVram = 15;
+        typeof(ResourceGovernor).GetField("sampler", Any)!.SetValue(ResourceGovernor.Shared,
+            (Func<CancellationToken, Task<ResourceSample>>)(_ => Task.FromResult(new ResourceSample(DateTimeOffset.Now, 5, 64, 48, 16, 15, 0, null, []))));
+    }
 
     // One UI thread for every test window. WPF allows one Application per process and it belongs to the thread that made it: a window on a
     // second thread got WebView2 initialization that never completed (and ignored cancellation) and an Application.Shutdown that threw.

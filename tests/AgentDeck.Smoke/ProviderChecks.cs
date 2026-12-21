@@ -125,7 +125,7 @@ internal static class ProviderChecks
                 }
                 UltronClient.Stop();
                 OneShots(rows);
-            }, new Settings(CodexPaused: true, LocalPaused: true, SetupComplete: true, UpdateNotify: false), show: true);
+            }, new Settings(CodexPaused: true, LocalPaused: true, SetupComplete: true, UpdateNotify: false, VerifyToolCalls: false), show: true); // the stub cannot answer the first-use tool probe; ProbeChecks covers that
         }
         finally { MainWindow.TestDownloads = null; NativeTools.AllowPrivateHosts = false; UltronClient.Stop(); }
         Console.WriteLine("\n| Provider/path | Operation | Exposed | Callable | Permission decision | Verified effect | Evidence |\n|---|---|---|---|---|---|---|");

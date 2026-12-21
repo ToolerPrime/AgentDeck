@@ -306,8 +306,10 @@ internal static class OllamaClient
     private static readonly object contextLock = new();
     private static (string Id, string? Digest, long Bytes, int Tokens, long At, int Ceiling, int Window) warm;
 
+    internal static double? TestFreeVram; // scripted test models must not get a window sized by whatever this PC's GPU is doing
     internal static double FreeVram()
     {
+        if (TestFreeVram is { } fixedFree) return fixedFree;
         try { return HardwareSampler.Vram().Free; }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { return -1; }
     }
