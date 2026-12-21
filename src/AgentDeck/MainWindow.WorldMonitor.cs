@@ -27,7 +27,7 @@ public partial class MainWindow
         { WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true };
         try
         {
-            worldMonitor = Process.Start(start);
+            worldMonitor = ProcessJob.Start(start);
             Dispatcher.ShutdownStarted -= OnShutdownStopWorldMonitor;
             Dispatcher.ShutdownStarted += OnShutdownStopWorldMonitor;
         }

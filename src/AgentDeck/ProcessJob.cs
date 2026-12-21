@@ -3,12 +3,20 @@ using System.Runtime.InteropServices;
 
 namespace AgentDeck;
 
-/// <summary>A Windows Job Object that kills its processes when AgentDeck exits or crashes, so llama-server cannot outlive the app. No-op elsewhere.</summary>
+/// <summary>A Windows Job Object that kills its processes when AgentDeck exits or crashes, so its model servers and sidecars cannot outlive the app. No-op elsewhere.</summary>
 internal static class ProcessJob
 {
     private static readonly object Gate = new();
     private static IntPtr job;
     private static bool failed;
+
+    /// <summary>Process.Start for a background server AgentDeck owns: it ends with AgentDeck, even after a crash or a forced kill.</summary>
+    public static Process? Start(ProcessStartInfo start)
+    {
+        var process = Process.Start(start);
+        if (process is not null) Assign(process); // a failed assignment is not a failed start
+        return process;
+    }
 
     /// <summary>Adds the process to the job. Returns false (never throws) when that is not possible; the process then runs as before.</summary>
     public static bool Assign(Process process)

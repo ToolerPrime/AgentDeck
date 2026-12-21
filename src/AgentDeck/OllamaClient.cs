@@ -57,7 +57,7 @@ internal static class OllamaClient
     {
         if (startTried || ToolPath.Find("ollama") is not { } exe) return;
         startTried = true;
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "serve") { CreateNoWindow = true, UseShellExecute = false }); }
+        try { ProcessJob.Start(new System.Diagnostics.ProcessStartInfo(exe, "serve") { CreateNoWindow = true, UseShellExecute = false }); }
         catch (System.ComponentModel.Win32Exception) { return; }
         for (var i = 0; i < 20; i++)
         {

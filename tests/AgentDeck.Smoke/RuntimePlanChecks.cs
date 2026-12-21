@@ -96,7 +96,23 @@ internal static class RuntimePlanChecks
             && !LocalInference.LooksLikeAllocationFailure("address already in use") && !LocalInference.LooksLikeAllocationFailure(null), "An out-of-memory exit is told apart from a port clash");
         Check(LocalInference.ServerKey.Of("a.gguf", 4096, part) != LocalInference.ServerKey.Of("a.gguf", 4096, full) && LocalInference.ServerKey.Of("a.gguf", 4096) == LocalInference.ServerKey.Of("A.GGUF", 4096), "Changed launch arguments change the server key");
         Check(!ProcessJobAssignsOffWindows(), "The process job is a no-op off Windows");
+        if (OperatingSystem.IsWindows()) Check(SidecarIsInTheJob(), "A background server AgentDeck starts is in the job that ends it with the app");
     }
+
+    private static bool SidecarIsInTheJob()
+    {
+        using var child = ProcessJob.Start(new System.Diagnostics.ProcessStartInfo("ping", "-n 30 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+        try
+        {
+            var job = (IntPtr)typeof(ProcessJob).GetField("job", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+            return job != IntPtr.Zero && IsProcessInJob(child.Handle, job, out var inside) && inside;
+        }
+        finally { child.Kill(); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool IsProcessInJob(IntPtr process, IntPtr job, [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)] out bool inside);
 
     private static bool ProcessJobAssignsOffWindows()
     {

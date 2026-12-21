@@ -119,9 +119,8 @@ public partial class MainWindow
             return;
         }
         CaptureAllChats();
-        // Only hold the close to unload when a model is actually resident, so an idle quit stays instant. Skipped under the test host (no message pump).
-        var modelsResident = (ResourceGovernor.Shared.Latest?.LoadedModels.Length ?? 0) > 0;
-        if (!unloadedOnExit && modelsResident && Application.Current is App { IsTestHost: false }) { e.Cancel = true; _ = FreeModelsThenCloseAsync(); }
+        // Always ask the runtimes: the last sample can be stale and never lists LM Studio. Skipped under the test host (no message pump).
+        if (!unloadedOnExit && Application.Current is App { IsTestHost: false }) { e.Cancel = true; _ = FreeModelsThenCloseAsync(); }
     }
 
     // Quitting should leave no model resident: Ollama keeps models warm (keep_alive) and a GGUF/LM Studio server keeps its weights in RAM.
@@ -132,7 +131,8 @@ public partial class MainWindow
             ExecutionStatus.Text = "Freeing models and shutting down…";
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
             // Bounded so an unresponsive Ollama can never block the quit; whichever finishes first, the finally closes.
-            try { await Task.WhenAny(MemoryOptimizer.FreeAsync(), Task.Delay(TimeSpan.FromSeconds(10))); } catch (Exception ex) { Log("Exit unload: " + ShortError(ex)); }
+            // Every model on this PC's Ollama goes, not only the ones AgentDeck remembers loading: that list is lost on a restart. A remote Ollama serves others.
+            try { await Task.WhenAny(Task.WhenAll(OllamaClient.UnloadAllAsync(shared: OllamaClient.Address.IsLoopback), LocalServers.UnloadAsync()), Task.Delay(TimeSpan.FromSeconds(10))); } catch (Exception ex) { Log("Exit unload: " + ShortError(ex)); }
             try { await LocalInference.StopWhenFreeAsync(true, timeout.Token); } catch (Exception ex) { Log("Exit stop runtime: " + ShortError(ex)); }
         }
         finally { unloadedOnExit = true; Close(); }

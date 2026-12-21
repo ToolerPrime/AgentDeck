@@ -74,7 +74,7 @@ public partial class MainWindow
         if (Directory.Exists(Path.Combine(checkpoints, "hf"))) start.Environment["HF_HOME"] = Path.Combine(checkpoints, "hf");
         try
         {
-            voiceServer = Process.Start(start);
+            voiceServer = ProcessJob.Start(start);
             voiceServerEngine = engine + "@" + host; voiceStarted = DateTime.UtcNow;
             Dispatcher.ShutdownStarted -= OnShutdownStopVoice;
             Dispatcher.ShutdownStarted += OnShutdownStopVoice;

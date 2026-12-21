@@ -32,7 +32,7 @@ public partial class MainWindow
         start.Environment["GEV_EMBED_FRAME_ANCESTORS"] = "https://agentdeck.jarvis";
         try
         {
-            godsEye = Process.Start(start);
+            godsEye = ProcessJob.Start(start);
             Dispatcher.ShutdownStarted -= OnShutdownStopGodsEye;
             Dispatcher.ShutdownStarted += OnShutdownStopGodsEye;
         }

@@ -272,8 +272,7 @@ internal static class LocalInference
             "--model", path }.Concat(planArgs).Concat(FixedArgs))
             start.ArgumentList.Add(arg);
 
-        var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start llama.cpp.");
-        ProcessJob.Assign(process); // a failed assignment is not a failed start
+        var process = ProcessJob.Start(start) ?? throw new InvalidOperationException("Could not start llama.cpp.");
         try
         {
             var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })

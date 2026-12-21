@@ -175,7 +175,7 @@ internal static partial class GoingDark
         Directory.CreateDirectory(data);
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in new[] { "--SocksPort", $"127.0.0.1:{TorDaemonPort}", "--DataDirectory", data, "--ClientOnly", "1" }) start.ArgumentList.Add(arg);
-        return Process.Start(start);
+        return ProcessJob.Start(start);
     }
 
     // Tor Expert Bundle 16.0.4, Windows x86_64, from dist.torproject.org; SHA-256 from sha256sums-signed-build.txt (2026-12-19).

@@ -167,7 +167,7 @@ internal static partial class ComfyUi
         {
             var start = new ProcessStartInfo(run.Python) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true };
             foreach (var arg in run.Args) start.ArgumentList.Add(arg);
-            try { server?.Dispose(); server = Process.Start(start); }
+            try { server?.Dispose(); server = ProcessJob.Start(start); }
             catch (System.ComponentModel.Win32Exception ex) { throw new InvalidOperationException("ComfyUI did not start: " + ex.Message); }
         }
         var startup = Stopwatch.StartNew();
