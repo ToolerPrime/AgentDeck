@@ -67,6 +67,13 @@ internal static class PrivateRoutingChecks
         check(!ssh.UseShellExecute && ssh.ArgumentList.Contains("StrictHostKeyChecking=yes") &&
             ssh.ArgumentList.Last() == "cd /workspace && pwd" && paths[0].StartInfo("test key", null, true).ArgumentList.Last().EndsWith(":/workspace"),
             "Noninteractive checks require known host and SFTP starts in the rental workspace");
+        var loose = new Project("same-id","What is new?",@"C:\Example","General");
+        var group = loose with { ProjectName = "Research" };
+        check(!MainWindow.ProjectHeader(loose,false) && MainWindow.ProjectHeader(loose,true) &&
+            MainWindow.ProjectHeader(loose with { Name = "Example" },false), "Workspace access alone does not turn every chat into a project");
+        var restored = System.Text.Json.JsonSerializer.Deserialize<Project>(System.Text.Json.JsonSerializer.Serialize(group))!;
+        check(restored.Id == loose.Id && restored.Name == loose.Name && restored.SidebarTitle == "Research" &&
+            MainWindow.ProjectHeader(restored with { Root = null },false), "Folder-free project keeps original chat identity after reload");
         var rental = new VastInstance("123", "Test GPU", 80, "", "running", 1, null);
         var detected = GpuRental.Unpaired([rental, rental with { Id = "456", Status = "stopped" }, rental with { Id = "789" }],
             [node with { Id = "vast-existing-789" }], []);

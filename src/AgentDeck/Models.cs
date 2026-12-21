@@ -2,6 +2,11 @@ namespace AgentDeck;
 
 internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null, string[]? Tags = null, bool Hidden = false)
 {
+    public string? ProjectName { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public string SidebarTitle => ProjectName ?? Name;
+    [System.Text.Json.Serialization.JsonIgnore] public string MainChatTitle => ProjectName == null ? "" : "Main chat   " + Name;
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility MainChatVisibility =>
+        ProjectName != null && !SidebarState.Collapsed.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     // Projects are folders: a top-level chat with a folder lists its sessions (chats with Parent set) under it.
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility AvatarVisibility => Agents is { Length: > 0 } ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility FolderVisibility => SidebarState.Folders.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;

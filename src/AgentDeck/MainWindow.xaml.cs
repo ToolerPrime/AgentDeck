@@ -161,16 +161,17 @@ public partial class MainWindow : Window
         if (preparing || activeRun is not null || dialog.ShowDialog(this) != true)
             return;
         var root = dialog.FolderName;
-        var added = projects.FirstOrDefault(p => string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
+        var added = projects.FirstOrDefault(p => p.Parent == null && !p.Archived && !p.Hidden && SidebarState.Folders.Contains(p.Id) && string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
         if (added is null)
         {
             added = new Project(Guid.NewGuid().ToString("N"), Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar)), root, "General");
             added = added with { Agents = SuggestAgents(added) is { Length: > 0 } fit ? fit : null };
             projects.Add(added);
             store.Save("projects", projects);
-            ProjectsList.Items.Refresh();
         }
-        ProjectsList.SelectedItem = added;
+        SidebarSearch.Clear();
+        RefreshSidebar();
+        ProjectsList.SelectedItem = Current(added.Id);
     }
 
     private void MinimizeWindow(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;

@@ -180,10 +180,11 @@
                   <Button DockPanel.Dock="Right" Visibility="{Binding FolderVisibility}" Tag="{Binding Id}" Click="NewSessionClick" Style="{StaticResource QuietButton}" Padding="6,3" Margin="4,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" ToolTip="New session in this project" AutomationProperties.Name="New session in this project"><TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"/></Button>
                   <Button DockPanel.Dock="Left" Visibility="{Binding FolderVisibility}" Tag="{Binding Id}" Click="ToggleProjectFolder" Style="{StaticResource QuietButton}" Padding="2" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Show or hide this project's sessions" AutomationProperties.Name="Show or hide sessions"><TextBlock Text="{Binding FolderGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
                   <Border DockPanel.Dock="Left" Visibility="{Binding AvatarVisibility}" Width="24" Height="24" CornerRadius="12" Margin="0,0,10,0" VerticalAlignment="Center" Background="{DynamicResource GlassCard}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1"><TextBlock Text="{Binding Initial}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Mint}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-                  <TextBlock Text="{Binding Name}" FontWeight="{Binding TitleWeight}" FontSize="13.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding SidebarTitle}" FontWeight="{Binding TitleWeight}" FontSize="13.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                 </DockPanel>
                 <TextBlock Text="{Binding TagLine}" Visibility="{Binding TagVisibility}" FontSize="11" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" Margin="2,0,0,5"/>
-                <TextBlock Text="No chats" Visibility="{Binding EmptyVisibility}" FontSize="13" Foreground="{DynamicResource Muted}" Margin="30,2,0,6"/>
+                <TextBlock Text="{Binding MainChatTitle}" Visibility="{Binding MainChatVisibility}" FontSize="13" Foreground="{DynamicResource Text}" TextTrimming="CharacterEllipsis" Margin="30,2,0,6"/>
+                <TextBlock Text="Start a chat with +" Visibility="{Binding EmptyVisibility}" FontSize="13" Foreground="{DynamicResource Muted}" Margin="30,2,0,6"/>
               </StackPanel>
             </DataTemplate></ListBox.ItemTemplate>
           </ListBox>
