@@ -158,6 +158,8 @@ internal static partial class ComfyUi
     internal static async Task EnsureAsync(Uri url, string? folder, Action<string> report, CancellationToken ct)
     {
         if (await UpAsync(url)) return;
+        if (!url.IsLoopback || url.Port != Local.Port)
+            throw new InvalidOperationException("The configured ComfyUI endpoint did not respond. No local renderer was started.");
         if (folder is null || Layout(folder) is not { } run)
             throw new InvalidOperationException("ComfyUI is not running, and AgentDeck could not find it on this PC. Start it yourself, or set its folder in Settings, Devices and sharing.");
         report("Starting ComfyUI on this PC. Waiting for the local renderer...");

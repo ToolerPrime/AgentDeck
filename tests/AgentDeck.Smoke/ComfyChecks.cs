@@ -34,12 +34,23 @@ internal static class ComfyChecks
             Require(fixture.Calls.Contains("/interrupt") == own && fixture.Calls.Contains("/free") == own,
                 own ? "Cancel interrupts own job and releases idle GPU" : "Cancel leaves other jobs and busy GPU alone");
         }
+        var local = new ImageProvider(true, "http://127.0.0.1:8188/", "auto");
+        const string truck = "Generate one square image of a blue toy truck on a white background.";
+        var needs = TaskNeeds.Analyze(truck, null, false);
+        Require(MainWindow.DirectLocalPicture(needs, truck, local) && !MainWindow.DirectLocalPicture(needs, truck + " Use my H200.", local)
+            && !MainWindow.DirectLocalPicture(needs with { Browser = true }, truck, local) &&
+            !MainWindow.DirectLocalPicture(needs, truck, new ImageProvider()), "Simple picture, remote-only, mixed and unconfigured requests stay separate");
+        using (var incomplete = new System.Net.Http.HttpClient(new MissingOutput()) { BaseAddress = ComfyUi.Local })
+        {
+            try { await ImageGeneration.ComfyRunAsync(incomplete, ComfyUi.Local, new {}, "image", 2, 1, default); Require(false, "No result"); }
+            catch (InvalidOperationException e) { Require(e.Message.Contains("finished without"), "Completed queue without output fails immediately"); }
+        }
         Prompts();
         await WriterAsync();
         foreach (var family in live ?? [])
         {
             var started = DateTime.Now;
-            var path = await ImageGeneration.ComfyAsync(new Uri("http://127.0.0.1:8188/"), family, new("A sunlit red barn with a vintage pickup truck parked in front, golden hour, wide shot, photorealistic, a painted sign on the barn that reads HOME PROS", Seed: 7), Path.GetTempPath(), CancellationToken.None);
+            var path = await ImageGeneration.ComfyAsync(new Uri("http://127.0.0.1:8188/"), family, new("A single blue toy truck, miniature blue pickup, white seamless studio background, product photo, square", "people, text", Seed: 7), Path.GetTempPath(), CancellationToken.None);
             Require(new FileInfo(path).Length > 100_000, $"ComfyUI rendered {family} in {(DateTime.Now - started).TotalSeconds:0} s: {path}");
         }
     }
@@ -104,6 +115,20 @@ internal static class ComfyChecks
         Require(changed.Seed == 42 && JsonSerializer.Serialize(sent).Contains("A red fox") && JsonSerializer.Serialize(sent).Contains("make it night"), "A change starts from the last picture's prompts and keeps its seed, so the scene stays");
         try { await ComfyUi.WriteAsync("a fox", "sdxl", null, Says("I can't do that."), default); Require(false, "A reply without prompts is reported"); }
         catch (InvalidOperationException) { Console.WriteLine("PASS A reply without prompts is reported"); }
+    }
+
+    private sealed class MissingOutput : System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.RequestUri!.AbsolutePath switch
+            {
+                "/history/sample" => """{"sample":{"status":{"completed":true},"outputs":{}}}""",
+                "/prompt" => """{"prompt_id":"sample"}""",
+                _ => "{}"
+            };
+            return Task.FromResult(new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent(body) });
+        }
     }
 
     private sealed class QueueFixture(bool own) : System.Net.Http.HttpMessageHandler

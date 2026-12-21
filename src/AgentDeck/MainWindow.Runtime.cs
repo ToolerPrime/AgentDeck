@@ -313,6 +313,10 @@ public partial class MainWindow
     internal static bool ImageOnly(TaskNeeds needs) => needs.ImageGeneration && !needs.VideoGeneration &&
         !(needs.Brain || needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
 
+    internal static bool DirectLocalPicture(TaskNeeds needs, string ask, ImageProvider provider) =>
+        ImageOnly(needs) && !needs.Explicit && !PrivateRouting.RequestsGpuRender(ask) &&
+        !ImageGeneration.NamesCodex(ask) && ComfyUi.IsServer(provider);
+
     internal static string ChatMode(string mode, string? root, bool edits = true) => mode == "Full" && (root is null || !edits) ? "Ask" : mode;
 
     /// <summary>How long one run may take. Browsing and downloading on a local model takes a minute or more per step, so 8 minutes cut those tasks off half way.</summary>
@@ -772,9 +776,12 @@ public partial class MainWindow
                     (agent is null || agent.Thinker == AgentKit.Auto || agent.Thinker == "Hermes" && HermesClient.OnThisPc(hermesOptions))
                     ? CapabilityRouter.SmallText(Effective(), inventory, needs, bridgeGb) : null;
                 // A chat model in between adds a GPU swap and can describe the image instead of calling the tool.
-                directImage = blog is null && !delegated && (agent is null || agent.Thinker == AgentKit.Auto) && routed.Pick is null && !strict
+                var useLocalPicture = pinnedModel != null && !screen && blog is null && !delegated && routed.Pick is null &&
+                    DirectLocalPicture(needs, ask, store.Load("image-provider", new ImageProvider()));
+                directImage = useLocalPicture || blog is null && !delegated && (agent is null || agent.Thinker == AgentKit.Auto) && routed.Pick is null && !strict
                     && ImageOnly(needs);
                 if (screen) routeLine = "Ultron · Screen Control";
+                else if (useLocalPicture) routeLine = "Local ComfyUI on this PC. Chat model stays pinned.";
                 else if (pinnedModel is not null)
                 {
                     // Do not let GPU filtering quietly replace the named model; PlaceModel handles fit and explicit device approval.
@@ -1114,7 +1121,10 @@ public partial class MainWindow
                     {
                         var request = new System.Text.Json.Nodes.JsonObject { ["prompt"] = System.Text.RegularExpressions.Regex.Replace(ask, @"^\s*(please\s+)?(can you\s+)?(generate|draw|render|make|create|design)\s+(me\s+)?(an?\s+)?(image|picture|illustration)\s+(of\s+)?", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
                         if (change is not null) request["previous"] = System.Text.Json.JsonSerializer.SerializeToNode(change);
-                        await GenerateImageForTask(request, session, cancellation.Token);
+                        var receipt = await session.CallAsync("image_generate", request, cancellation.Token);
+                        if (!session.ImageAttached)
+                            throw new InvalidOperationException(receipt.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)
+                                ? receipt : "No verified image was returned by the renderer.");
                         answer = "Here's your image.";
                     }
                     else try { await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token); }

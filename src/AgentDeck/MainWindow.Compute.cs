@@ -186,6 +186,8 @@ public partial class MainWindow
     private async Task<string> GenerateImageForTask(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         if (PrivateRouting.RequestsGpuRender(session.Goal)) throw new InvalidOperationException(PrivateRouting.MissingRenderer);
+        if (project?.Id != session.ProjectId)
+            throw new InvalidOperationException("Return to the original chat to start this render.");
         var result = await RenderAndAttachAsync(args, session, ct);
         session.ImageAttached = true;
         return result;
@@ -328,7 +330,7 @@ public partial class MainWindow
         if (typed is { Positive.Length: > 0 }) prompts = typed;
         // Hermes waits for this tool while holding the inference slot. A second Ollama call here
         // would wait for Hermes forever. Its tool argument already contains the image prompt.
-        else if (negative is { Length: > 0 } || session.HermesHoldsInference)
+        else if (negative is { Length: > 0 } || session.HermesHoldsInference || previous is null && session.Needs.ImageGeneration && !session.Needs.Explicit && MainWindow.ImageOnly(session.Needs) && typed is null)
             prompts = new(asked.Trim(), negative?.Trim() ?? "", ComfyUi.ShapeOf(session.Goal));
         else if (previous is not null && ComfyUi.WantsAnother(session.Goal)) prompts = previous with { Seed = 0 };
         else
@@ -354,6 +356,8 @@ public partial class MainWindow
         prompts = prompts with { Seed = prompts.Seed > 0 ? prompts.Seed : Random.Shared.NextInt64(1, 1L << 48), Model = ImageGeneration.ComfyLabel(file) };
         Say($"ComfyUI on this PC | Rendering with {prompts.Model}…");
         var path = await ImageGeneration.ComfyAsync(server, file, prompts, folder, ct);
+        if (project?.Id != session.ProjectId)
+            throw new InvalidOperationException("The chat changed during rendering. The image was saved but was not attached to another chat. Saved at " + path);
         return AddGenerated(path, ComfyUi.Describe(prompts) + (note is null ? "" : "\n\n" + note));
     }
 

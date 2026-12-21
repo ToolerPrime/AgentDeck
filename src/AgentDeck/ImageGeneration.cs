@@ -60,8 +60,7 @@ internal static class ImageGeneration
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
         if (handler is null) await OllamaClient.ReleaseGpuAsync(ct); // AgentDeck's own models only; another app's model keeps its VRAM
         var png = await ComfyRunAsync(client, server, ComfyGraph(model, prompts), "image", 1800, handler is null ? 1000 : 1, ct);
-        Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
-        await File.WriteAllBytesAsync(path, png, ct); return path;
+        return await SaveAsync(png, folder, ct);
     }
 
     /// <summary>Queues a graph on ComfyUI, waits for its output node "9" (SaveImage or SaveVideo), downloads the file and frees the GPU.
@@ -88,7 +87,13 @@ internal static class ImageGeneration
                     finished = true;
                     if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException($"ComfyUI failed to render the {kind}: " + (RenderError(job) ?? "its log (ComfyUI\\user\\comfyui.log) shows why") + ".");
                     var output = job.Get("outputs").Get("9").Get("images").Items().FirstOrDefault(); // SaveVideo reports its file under "images" too
-                    if (output.Str("filename") is not { } name) continue;
+                    if (output.Str("filename") is not { Length: > 0 } name)
+                    {
+                        if (job.Get("status").True("completed") || job.Get("status").Str("status_str") == "success")
+                            throw new InvalidOperationException($"ComfyUI finished without a saved {kind}. Check the workflow output node. No file was attached.");
+                        finished = false;
+                        continue;
+                    }
                     var bytes = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(output.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(output.Str("type") ?? "output")}", ct);
                     return bytes;
                 }
