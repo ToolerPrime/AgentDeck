@@ -20,6 +20,24 @@ internal static class PrivateRouting
     internal static bool AllowedDevice(LocalModel model) => model.Source != "local" && model.ViaOllama &&
         GoingDark.Turn.Owner is { } id && GoingDark.Turn.Device(id) == model.Source && OpenModel(model);
 
+    internal static string? PairedDevice(LocalModel? model) =>
+        model is { ViaOllama: true, Source: not ("local" or Venice.Source or OpenRouter.Source) } ? model.Device : null;
+
+    internal static string ToolHost(string name, ToolTarget target) => name.Split('_')[0] switch
+    {
+        "browser" when target == ToolTarget.RemoteComputer => "Paired browser",
+        "terminal" or "file" or "files" or "computer" or "browser" or "run" => "This PC",
+        "app" or "gmail" or "github" or "communications" => "Connected service",
+        "image" or "video" => "Media provider",
+        _ => "AgentDeck"
+    };
+
+    internal static bool RequestsGpuRender(string goal) =>
+        System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(?:h[12]00|vast(?:\.ai)?|(?:rented|remote|paired|cloud|rental|other|big)\s+(?:gpu|server|machine))\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    internal const string MissingRenderer = "The paired GPU provides Ollama inference only. No image or video renderer is paired to it. Nothing was sent to a local or paid renderer.";
+
     internal static Roster OnDevice(Roster roster, ComputeNode node, IEnumerable<ComputeNode> connected) =>
         new(false, false, Trustable(node) && connected.Contains(node)
             ? roster.Models.Where(m => m.Source == node.Id && m.ViaOllama && OpenModel(m)).ToArray() : []);

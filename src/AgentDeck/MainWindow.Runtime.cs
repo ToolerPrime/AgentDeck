@@ -449,6 +449,12 @@ public partial class MainWindow
         routeTrace = new RouteTrace(prompt);
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
+        if ((needs.ImageGeneration || needs.VideoGeneration) && PrivateRouting.RequestsGpuRender(ask))
+        {
+            ComposerStatus.Text = PrivateRouting.MissingRenderer;
+            routeTrace.Skip(PrivateRouting.MissingRenderer);
+            return;
+        }
         // Offer only the existing, explicitly approved read-only connector to a private model.
         var requestedAgent = routed.Pick is { } choiceName ? ProfileFor(choiceName) : ActiveAgent;
         if (!screen && !routineRunning && !silentPrompt && !jarvisWorking && !ChatLocalOnly(project.Id) &&
@@ -889,7 +895,14 @@ public partial class MainWindow
                     routeLine += $" · {effort} effort";
                 if (route.Agent == Agent.Claude && (ClaudeClient.Model.Value ?? Smart.Current.Value?.ClaudeModel) is { } claudeSize)
                     routeLine += $" · {claudeSize}" + (ClaudeClient.EffortArgs(claudeSize, ClaudeClient.Effort.Value ?? Smart.Current.Value?.CodexEffort) is [_, var level] ? $" · {level} effort" : "");
-                if (needs.ImageGeneration && ComfyUi.IsServer(store.Load("image-provider", new ImageProvider())))
+                if (PrivateRouting.PairedDevice(route.Model) != null)
+                {
+                    context += "\nInference is on a paired Ollama GPU. It does not host your tools. Terminal, files and desktop use the user's PC. Browser target: " +
+                        needs.Target + ". Connectors use their own services. No image or video renderer is paired to the GPU. Never claim an action happened without the matching tool result.";
+                    if (needs.Connector) routeLine += " | Connector service";
+                    if (needs.Terminal || needs.Files || needs.Desktop) routeLine += " | Workspace on this PC";
+                }
+                if ((needs.ImageGeneration || needs.VideoGeneration) && ComfyUi.IsServer(store.Load("image-provider", new ImageProvider())))
                     routeLine += " | ComfyUI configured on this PC";
                 ComposerStatus.Text = routeLine;
                 foreach (var (name, excluded) in CapabilityRouter.Consider(Effective(), inventory, needs, DateTimeOffset.Now))
@@ -943,6 +956,7 @@ public partial class MainWindow
         cancellation.CancelAfter(RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : needs));
         WorkspaceSession? session = null;
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(ScopedAgentId(agent?.Id == "model" ? null : agent?.Id, project.Id), project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
+            InferenceDevice = PrivateRouting.PairedDevice(route.Model),
             ScreenControl = screen, ToolNeeds = screen ? null : route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, agent, settings.ComputerUse, route.Agent, needs), DownloadsUnreviewed = needs.SkipDownloadReview,
             RestrictTools = needs.NativeMail ? ["gmail_lookup"] : screen ? ["computer_windows", "computer_screenshot", "computer_elements", "computer_action"] : null,
             Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = screen || gpuSelected || LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),

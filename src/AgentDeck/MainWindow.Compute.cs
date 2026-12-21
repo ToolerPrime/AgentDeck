@@ -184,6 +184,7 @@ public partial class MainWindow
 
     private async Task<string> GenerateImageForTask(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
+        if (PrivateRouting.RequestsGpuRender(session.Goal)) throw new InvalidOperationException(PrivateRouting.MissingRenderer);
         var result = await RenderAndAttachAsync(args, session, ct);
         session.ImageAttached = true;
         return result;
@@ -222,11 +223,16 @@ public partial class MainWindow
         if (prompt.Length is < 1 or > 6000) throw new InvalidOperationException("Video prompts must contain 1 to 6,000 characters.");
         var all = session.Goal + "\n" + prompt;
         if (ModelCatalog.Minor().IsMatch(all) && ModelCatalog.Explicit().IsMatch(all)) throw new InvalidOperationException("AgentDeck does not make sexual content involving minors.");
-        void Say(string text) => ComposerStatus.Text = text;
+        void Say(string text)
+        {
+            if (project?.Id == session.ProjectId) ComposerStatus.Text = text;
+            Track(session.ProjectId, new("Tools", text));
+        }
         var model = args["model"]?.GetValue<string>() is "wan" or "ltx" or "higgsfield" ? args["model"]!.GetValue<string>() : "auto";
         var seconds = args["seconds"]?.GetValue<int>() is int s ? Math.Clamp(s, 2, 10) : VideoGeneration.Seconds(session.Goal);
         var aspect = args["aspect"]?.GetValue<string>() is "16:9" or "9:16" or "1:1" ? args["aspect"]!.GetValue<string>() : VideoGeneration.AspectOf(session.Goal);
         var prompts = new VideoPrompts(prompt, args["negative_prompt"]?.GetValue<string>()?.Trim() ?? "", seconds, aspect, Random.Shared.NextInt64(1, 1L << 48));
+        if (PrivateRouting.RequestsGpuRender(session.Goal)) throw new InvalidOperationException(PrivateRouting.MissingRenderer);
         if (model == "higgsfield")
         {
             if (session.ProjectId is { } here && IsLocalOnly(here) || ModelCatalog.Explicit().IsMatch(all)) throw new InvalidOperationException("This chat is local-only (or Going Dark is on), so Higgsfield, a cloud service, is not used. Ask for a local video instead.");
@@ -249,6 +255,7 @@ public partial class MainWindow
         }
         var provider = store.Load("image-provider", new ImageProvider());
         var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
+        Say("ComfyUI on this PC | Checking renderer");
         if (!server.IsLoopback && (session.ProjectId is { } projectId && IsLocalOnly(projectId) || ModelCatalog.Explicit().IsMatch(session.Goal)))
             throw new InvalidOperationException("This task requires ComfyUI on this PC. The configured server is remote.");
         try
@@ -300,8 +307,13 @@ public partial class MainWindow
     /// <summary>A picture from ComfyUI: the user's own prompts word for word when they gave any, else prompts a local model writes from what they said.</summary>
     private async Task<string> ComfyImageAsync(ImageProvider provider, string asked, string? negative, string? model, ImagePrompts? previous, WorkspaceSession session, string folder, CancellationToken ct)
     {
-        void Say(string text) => ComposerStatus.Text = text;
+        void Say(string text)
+        {
+            if (project?.Id == session.ProjectId) ComposerStatus.Text = text;
+            Track(session.ProjectId, new("Tools", text));
+        }
         var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
+        Say("ComfyUI on this PC | Checking renderer");
         if (!server.IsLoopback && (session.ProjectId is { } projectId && IsLocalOnly(projectId) || ModelCatalog.Explicit().IsMatch(session.Goal)))
             throw new InvalidOperationException("This task requires ComfyUI on this PC. The configured server is remote.");
         await ComfyUi.EnsureAsync(server, ComfyFolder, Say, ct);
@@ -339,7 +351,7 @@ public partial class MainWindow
         var all = session.Goal + "\n" + prompts.Positive;
         if (ModelCatalog.Explicit().IsMatch(all) && ModelCatalog.Minor().IsMatch(all)) throw new InvalidOperationException("AgentDeck does not make sexual content involving minors.");
         prompts = prompts with { Seed = prompts.Seed > 0 ? prompts.Seed : Random.Shared.NextInt64(1, 1L << 48), Model = ImageGeneration.ComfyLabel(file) };
-        Say($"Rendering with {prompts.Model}…");
+        Say($"ComfyUI on this PC | Rendering with {prompts.Model}…");
         var path = await ImageGeneration.ComfyAsync(server, file, prompts, folder, ct);
         return AddGenerated(path, ComfyUi.Describe(prompts) + (note is null ? "" : "\n\n" + note));
     }

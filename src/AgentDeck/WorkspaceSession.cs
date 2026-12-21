@@ -38,6 +38,7 @@ internal sealed class WorkspaceSession : IDisposable
     internal ReaVideo? ReferenceVideo { get; init; }
     public bool ScreenControl { get; init; }
     public Attachment[] Attachments { get; init; } = [];
+    internal string? InferenceDevice { get; init; }
     internal bool ImageAttached { get; set; }
 
     internal static bool SimulatedReceipt(string text) =>

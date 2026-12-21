@@ -7,6 +7,11 @@ internal static class PrivateRoutingChecks
         var node = new ComputeNode("paired", "Test GPU", "https://example.invalid", "test", Kind: "ollama", Pin: new string('a', 64));
         var remote = new LocalModel("qwen4:35b", ["completion", "tools"], Source: node.Id, Device: node.Name);
         var roster = new Roster(true, true, [remote, remote with { Source = "local" }, remote with { Name = "qwen4:cloud" }], true, true);
+        check(PrivateRouting.RequestsGpuRender("Render on my rented GPU") && PrivateRouting.RequestsGpuRender("Make a video on the H200") &&
+            !PrivateRouting.RequestsGpuRender("Draw a blue toy truck on this PC"), "Remote render requests cannot silently fall back");
+        check(PrivateRouting.PairedDevice(remote) == node.Name && PrivateRouting.ToolHost("terminal_run", ToolTarget.Embedded) == "This PC" &&
+            PrivateRouting.ToolHost("gmail_lookup", ToolTarget.Embedded) == "Connected service" &&
+            PrivateRouting.ToolHost("browser_open", ToolTarget.RemoteComputer) == "Paired browser", "Inference and tool locations are separate");
         var scoped = PrivateRouting.OnDevice(roster, node, [node]);
         check(scoped == new Roster(false, false, scoped.Models) && scoped.Models.SequenceEqual([remote]), "Only approved device models");
         check(PrivateRouting.OnDevice(roster, node, [node with { Pin = "" }]).Models.Length == 0, "Changed GPU blocked");

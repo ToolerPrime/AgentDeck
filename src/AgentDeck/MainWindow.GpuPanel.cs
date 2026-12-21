@@ -29,6 +29,15 @@ public partial class MainWindow
     {
         var panel = new StackPanel { Margin = new Thickness(0,8,0,16) };
         panel.Children.Add(new TextBlock { Text = node.Name, FontWeight = FontWeights.SemiBold, FontSize = 16 });
+        var renderer = Muted("Ollama on this GPU | Checking local ComfyUI...");
+        panel.Children.Add(renderer);
+        async Task CheckRenderer()
+        {
+            var ready = await ComfyUi.UpAsync(ComfyUi.Local);
+            renderer.Text = "GPU handles model inference. Media renderer on GPU: not paired. This PC's ComfyUI: " +
+                (ready ? "online." : "offline or starting.") + " Terminal and files stay on this PC. Connectors use their own services.";
+        }
+        _ = CheckRenderer();
         var rate = Rentals().FirstOrDefault(r => r.NodeId == node.Id)?.PerHour ?? store.Load("gpu-rate:" + node.Id, 0d);
         panel.Children.Add(Muted($"{node.Gb:0.#} GiB VRAM   |   " + (rate > 0 ? $"Last rate ${rate:0.000}/hr   |   ${rate*24:0.00} per day before extras" : "Check provider for current rate")));
         if (node.Id.StartsWith("vast-existing-", StringComparison.Ordinal))
@@ -143,7 +152,7 @@ public partial class MainWindow
             catch (Exception ex) { status.Text = ShortError(ex); }
             finally { if (job != null) gpuJobs.Remove(node.Id); panel.IsEnabled = true; }
         }
-        refresh.Click += async (_, _) => await Run("Checking remote inventory...");
+        refresh.Click += async (_, _) => await Task.WhenAll(CheckRenderer(), Run("Checking remote inventory..."));
         test.Click += async (_, _) =>
         {
             if (picker.SelectedItem is not LocalModel m) return;

@@ -110,7 +110,10 @@ public partial class MainWindow
     private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         // The shimmering status line says what the agent is doing right now, not just that it is busy.
-        Track(session.ProjectId, NativeProgress(name, args));
+        var step = NativeProgress(name, args);
+        if (session.InferenceDevice != null)
+            step = step with { Label = $"{step.Label}  |  {PrivateRouting.ToolHost(name, session.Needs.Target)}" };
+        Track(session.ProjectId, step);
         void Mark(string state)
         {
             if (live.GetValueOrDefault(session.ProjectId) is { } run && run.Session == session &&
