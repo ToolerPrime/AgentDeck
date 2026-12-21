@@ -20,6 +20,17 @@ internal static class CapabilityChecks
             var pick = CapabilityRouter.Select(darkSettings, localPool, darkJob, new WorkspaceAccess(Browser:true,Files:true,Terminal:true), [], DateTimeOffset.Now);
             Check(pick.Model == worker && CapabilityRouter.SmallText(darkSettings, localPool, darkJob, 12) == null,
                 "Going Dark picks a tool-capable Huihui over warm filtered or text-only alternatives");
+            var compact = new LocalModel("huihui_ai/qwen3-abliterated:4b", ["completion","tools"], Parameters: 4, Bytes: 2500000000);
+            var busy = CapabilityRouter.FitsGpu(new Roster(false, false, [worker, fast, compact]), 6, false);
+            Check(CapabilityRouter.Select(darkSettings, busy, darkJob, new WorkspaceAccess(Browser:true, Files:true, Terminal:true), [], DateTimeOffset.Now).Model == compact,
+                "A busy GPU can still route Blender work to a smaller local tool model");
+            var history = LocalServers.OpenAiHistory([new { role = "user", content = "read the file" }]);
+            Check(Venice.RequireCall(job, 1, history) && !Venice.RequireCall(job, 3, history) &&
+                !Venice.RequireCall(job with { ExecutionRequired = false }, 1, history), "Venice leaves optional calls and ambiguous selections open");
+            history.Add(new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["content"] = LocalWorkspace.MissingCall });
+            Check(Venice.RequireCall(job, 3, history), "Venice requests a real call on correction");
+            history.Add(new System.Text.Json.Nodes.JsonObject { ["role"] = "tool", ["content"] = "denied" });
+            Check(!Venice.RequireCall(job, 1, history), "Venice never forces another call after a tool result");
         }
         Check(!TaskNeeds.Analyze("What is a blender?", null, false).Terminal, "Explanations do not request Blender execution");
         const string hostedPick = "Venice · qwen-uncensored @ Venice API (cloud)";

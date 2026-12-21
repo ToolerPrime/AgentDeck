@@ -93,6 +93,33 @@ internal static class GeneralWorkspaceChecks
             catch (UnexecutedToolTaskException) { Check(unexecuted.Calls == 0, "Repeated action claims without tool calls are rejected instead of displayed as success"); }
         }
 
+        using (var compact = new WorkspaceSession { Root = "C:/fixture", Needs = TaskNeeds.Analyze("Read file test.txt", null, false) with { Files = true, ExecutionRequired = true },
+            RestrictTools = ["file_read"], Invoke = (name, args, _) => Task.FromResult(name == "file_read" && args["path"]?.ToString() == "test.txt" ? "fixture result" : "Error: wrong input") })
+        {
+            WorkspaceSession.Current.Value = compact;
+            var compactStep = 0;
+            var compactAnswer = await LocalWorkspace.RunAsync(new LocalModel("venice-uncensored-1-2", ["completion", "tools"], Source: Venice.Source),
+                "Read test.txt", [], _ => { }, CancellationToken.None, (_, messages, tools, _) =>
+                {
+                    if (compactStep++ == 0)
+                    {
+                        Check(tools.Length == 0, "Structured selection uses one protocol at a time");
+                        return Task.FromResult((JsonSerializer.SerializeToElement(new { content = """{"name":"file_read","arguments":{"path":"test.txt"}}""" }), (int?)1, (int?)1));
+                    }
+                    if (compactStep == 3)
+                    {
+                        Check(tools.Length == 0 && compact.SuccessfulCalls == 1, "An empty Venice answer retries without replaying the action");
+                        return Task.FromResult((JsonSerializer.SerializeToElement(new { content = "Done" }), (int?)1, (int?)1));
+                    }
+                    var history = LocalServers.OpenAiHistory(messages);
+                    var id = history.Last()?["tool_call_id"]?.ToString();
+                    Check(id is { Length: 9 } && id.All(char.IsAsciiLetterOrDigit) && history[^2]?["tool_calls"]?[0]?["id"]?.ToString() == id &&
+                        history.Last()?["content"]?.ToString() == "fixture result", "Venice tool result has the matching alphanumeric call ID");
+                    return Task.FromResult((JsonSerializer.SerializeToElement(new { content = "" }), (int?)1, (int?)1));
+                });
+            Check(compactAnswer.Text == "Done" && compact.SuccessfulCalls == 1, "Structured selection goes through the broker exactly once");
+        }
+
         // The broker policy: read-only is enforced at CallAsync for every path, unannotated tools fail closed, and each call leaves an audit count.
         var reached = new List<string>();
         var readOnlyMode = true;

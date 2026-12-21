@@ -127,7 +127,17 @@ internal static class LocalServers
         using var slot = HostedApi(server) ? null : await OllamaClient.AcquireInferenceSlotAsync(ct, "server");
         using var http = HostedApi(server) ? Venice.Client(server.Key!, Timeout.InfiniteTimeSpan, baseUri: server.Base) : Client(server.Base, Timeout.InfiniteTimeSpan);
         var target = server.Profile == "LM Studio" ? await EnsureContextAsync(model, http, OllamaClient.EstimateTokens(input, tools), ct) : server.Model;
-        using var response = await http.PostAsJsonAsync("chat/completions", new { model = target, messages = history, tools, temperature = 0.2, stream = false }, ct);
+        var venice = Venice.Hosted(server);
+        var require = venice && Venice.RequireCall(WorkspaceSession.Current.Value?.Needs, tools.Length, history);
+        object choice = tools is [System.Text.Json.Nodes.JsonObject tool] && tool["function"]?["name"]?.ToString() is { } name
+            ? new { type = "function", function = new { name } } : "required";
+        object request = venice && tools.Length == 0
+            ? new { model = target, messages = history, max_tokens = 2048, temperature = 0.1, stream = false }
+            : require
+            ? new { model = target, messages = history, tools, tool_choice = choice, max_tokens = 2048, temperature = 0.1, stream = false }
+            : new { model = target, messages = history, tools, temperature = 0.2, stream = false };
+        if (venice) http.Timeout = TimeSpan.FromSeconds(require || tools.Length == 0 ? 35 : 90);
+        using var response = await http.PostAsJsonAsync("chat/completions", request, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{server.Profile} returned {(int)response.StatusCode}: {TextSafety.Clean(body.Length > 300 ? body[..300] : body)}");
         using var json = JsonDocument.Parse(body);

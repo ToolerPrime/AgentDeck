@@ -35,6 +35,13 @@ internal static class Venice
 
     internal static bool Hosted(OpenAiServer server) => server.Key is not null && server.Base.Host == Base.Host;
 
+    // Leave room for clarification on ambiguous jobs. After a tool result (including denial)
+    // always allow a normal final answer. Never turn an existing conversation into a new call.
+    internal static bool RequireCall(TaskNeeds? needs, int tools, System.Text.Json.Nodes.JsonArray history) =>
+        needs is { Tools: true, ExecutionRequired: true } && tools > 0 &&
+        (tools == 1 || history.LastOrDefault()?["content"]?.ToString() == LocalWorkspace.MissingCall) &&
+        !history.Any(m => m?["role"]?.ToString() == "tool" || m?["tool_calls"] is not null);
+
     internal static HttpClient Client(string key, TimeSpan timeout, HttpMessageHandler? handler = null, Uri? baseUri = null)
     {
         var http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false }) { BaseAddress = baseUri ?? Base, Timeout = timeout };
