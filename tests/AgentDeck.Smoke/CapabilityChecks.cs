@@ -6,6 +6,27 @@ internal static class CapabilityChecks
     public static void Run()
     {
         void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS: " + message); }
+        const string request = "I need you to use rea skill and do whatever it takes to fully rip off this 3d model into blender and make a 1:1 w900";
+        foreach (var link in new[] { "https://www.turbosquid.com/3d-models/kenworth-w900-with-trailer-760367", "turbosquid.com" })
+        {
+            var job = TaskNeeds.Analyze(link + "\n\n" + request, null, false);
+            Check(job is { Blender: true, Browser: true, Files: true, Terminal: true, NoExecutor: null, ImageGeneration: false }, "Blender reference requires browser, files and terminal for " + link);
+            var darkJob = job with { Explicit = true, PreferUncensored = true };
+            var worker = new LocalModel("huihui-qwen3-vl-8b:latest", ["completion","tools"], Parameters: 8, Bytes: 7800000000);
+            var fast = new LocalModel("nemotron-3-nano:4b", ["completion","tools"], Parameters: 4, Loaded: true);
+            var noTools = new LocalModel("qwen-abliterated", ["completion"], Parameters: 14, Loaded: true);
+            var darkSettings = new Settings(GoingDark: true);
+            var localPool = new Roster(false,false,[fast, noTools, worker]);
+            var pick = CapabilityRouter.Select(darkSettings, localPool, darkJob, new WorkspaceAccess(Browser:true,Files:true,Terminal:true), [], DateTimeOffset.Now);
+            Check(pick.Model == worker && CapabilityRouter.SmallText(darkSettings, localPool, darkJob, 12) == null,
+                "Going Dark picks a tool-capable Huihui over warm filtered or text-only alternatives");
+        }
+        Check(!TaskNeeds.Analyze("What is a blender?", null, false).Terminal, "Explanations do not request Blender execution");
+        const string hostedPick = "Venice · qwen-uncensored @ Venice API (cloud)";
+        Check(MainWindow.PickedModel(hostedPick) && MainWindow.ProviderOfChoice(hostedPick) == "Venice" && Thinker.Parse(hostedPick)?.Cloud == true,
+            "A Venice picker selection survives local roster filtering and requires cloud approval");
+        Check(!ModelCatalog.Uncensored("Venice · ordinary-chat") && ModelCatalog.Uncensored("Venice · venice-uncensored-1-2") &&
+            ModelCatalog.Uncensored("qwen-abliterated") && ModelCatalog.Uncensored("huihuiqwen14s:latest"), "Model identity, not hosting provider, determines uncensored preference");
         Check(CodexClient.ApprovalPolicy == "never", "Noninteractive Codex checks keep approvals disabled");
         CodexClient.UserInput.Value = (_, _) => Task.FromResult(System.Text.Json.JsonSerializer.SerializeToElement(new { answers = new { } }));
         Check(CodexClient.ApprovalPolicy == "on-request", "An interactive approval handler is required before Codex may request user decisions");

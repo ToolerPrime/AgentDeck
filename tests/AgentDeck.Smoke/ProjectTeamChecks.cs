@@ -42,6 +42,20 @@ internal static class ProjectTeamChecks
             Check(w.TeamPersona(agent,chat.Id).Contains("private fact here") && !w.TeamPersona(agent,other.Id).Contains("private fact here") && !w.TeamPersona(smith,child.Id).Contains("private fact here"), "Private memory scoped by family and member");
             w.SaveProjectTeam(chat.Id,null);
             Check(!w.TeamScoped(child.Id), "Disable team for whole family");
+            var venice = new LocalModel("Venice · venice-uncensored", ["completion","tools"], Source: Venice.Source, Device: "Venice API (cloud)")
+                { Server = new("Venice", Venice.Base, "venice-uncensored", "fixture") };
+            w.Field("roster", new Roster(false, false, [venice]));
+            w.Field("settings", w.Field<Settings>("settings") with { GoingDark = true, AllowPaidApiAuto = false });
+            using (var turn = new GoingDark.Turn(chat.Id,true))
+            {
+                w.SelectChoice(venice.Label);
+                Check(w.ActiveAgent?.Thinker == venice.Label && !w.EffectiveRoster().Models.Any(),
+                    "Dark picker preserves Venice without granting off-PC access");
+                turn.Approve(chat.Id,false);
+                Check(w.EffectiveRoster().Models.Contains(venice) && !UsagePreference.ForAuto(w.Effective(),w.EffectiveRoster()).Models.Any(),
+                    "Explicit Venice approval works for one turn without enabling paid Auto");
+            }
+            Check(!w.EffectiveRoster().Models.Any(), "Venice approval expires before the next turn");
             return Task.CompletedTask;
         }, new Settings(SetupComplete:true, UpdateNotify:false, AutoSkills:false));
     }

@@ -22,6 +22,7 @@ internal static partial class ModelCatalog
 
     internal static string ProviderOf(string modelName)
     {
+        if (modelName.StartsWith("Venice · ", StringComparison.Ordinal)) return "Venice";
         var n = modelName.ToLowerInvariant();
         return n.Contains("nemotron") ? "NVIDIA" : n.Contains("qwen") || n.Contains("qwq") ? "Qwen" : n.Contains("deepseek") ? "DeepSeek" : n.Contains("grok") ? "Grok"
             : n.Contains("llama") || n.Contains("dolphin") ? "Llama" : n.Contains("gemma") ? "Gemma" : Regex.IsMatch(n, "mistral|mixtral|devstral|magistral") ? "Mistral"
@@ -97,7 +98,7 @@ internal static partial class ModelCatalog
         if (Has("glm")) good.Add("Coding and agents");
         if (Has("minimax")) good.Add("Long documents and agents");
         if (m is null && Has("deepseek") && good.Count == 0) good.Add("Coding and general chat, low cost");
-        if (Uncensored(name)) good.Add("Uncensored answers, no refusals");
+        if (Uncensored(name)) good.Add("Uncensored model family");
         var size = m?.Parameters ?? 0;
         if (size == 0 && Regex.Match(n, @"(\d+(?:\.\d+)?)b\b") is { Success: true } b) size = double.Parse(b.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
         if (Measured.TryGetValue(name, out var run) && run.Passed == run.Of) good.Insert(0, $"Best local all-rounder (passed all {run.Of} checks here)");
@@ -110,7 +111,7 @@ internal static partial class ModelCatalog
         return string.Join(", ", good.Take(3).Select((g, i) => (i == 0 ? char.ToUpperInvariant(g[0]) : char.ToLowerInvariant(g[0])) + g[1..]));
     }
 
-    [GeneratedRegex("uncensored|abliterat|huihui|dolphin|venice|nsfw|lexi|tiger-gemma|wizard-vicuna", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("uncensored|abliterat|huihui|dolphin|unrestricted|nsfw|lexi|tiger-gemma|wizard-vicuna", RegexOptions.IgnoreCase)]
     private static partial Regex UncensoredName();
 
     // Adult requests go to an uncensored model instead of being refused by a filtered one.

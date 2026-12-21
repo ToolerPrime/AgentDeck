@@ -403,7 +403,9 @@ public partial class MainWindow
         if (LocalOnly && IsCloudPick(agent.Thinker))
             throw new InvalidOperationException($"This chat is set to local models only, so {agent.Name} ({agent.Thinker}) was not used. Type /routing auto to allow cloud models again.");
         LocalModel Local(string name) => roster.Models.FirstOrDefault(m => (m.Id == name || m.Name == name || m.Label == name))
-            ?? throw new InvalidOperationException($"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
+            ?? throw new InvalidOperationException(name.StartsWith("Venice · ", StringComparison.Ordinal)
+                ? "This Venice model is unavailable. Check the Venice API key and refresh model discovery."
+                : $"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
         if (Thinker.Parse(agent.Thinker) is null)
             throw new InvalidOperationException($"{agent.Name} is set to \"{agent.Thinker}\", which is not a model AgentDeck knows, so nothing was sent. Edit the agent and pick a model.");
         if (agent.Thinker == AgentKit.Auto)
@@ -497,7 +499,7 @@ public partial class MainWindow
 
     internal static string? ClaudeModel(AgentProfile agent) => Thinker.Parse(agent.Thinker) is { Agent: Agent.Claude } t ? t.Model : null;
     /// <summary>A specific cloud model picked in the composer's model picker.</summary>
-    internal static bool PickedModel(string pick) => pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");
+    internal static bool PickedModel(string pick) => pick.StartsWith("Venice · ", StringComparison.Ordinal) || pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");
 
     internal string AgentPrelude(AgentProfile agent, string? owner = null)
     {

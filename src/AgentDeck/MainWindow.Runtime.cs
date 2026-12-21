@@ -439,6 +439,12 @@ public partial class MainWindow
         Attachment[] sent = !screen && answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(ask, routineRunning || freshContext ? null : Goal?.EndGoal ?? TaskNeeds.PreviousTask(entries.Where(OwnEntry)), images.Length > 0);
+        if (needs.Blender && project.Root == null && !screen)
+        {
+            ComposerStatus.Text = "Choose a workspace for Blender files before running this task.";
+            if (routineRunning || silentPrompt || jarvisWorking || !ChooseFolder()) return;
+            project = this.project ?? project;
+        }
         if (answerPrompt is not null && needs.Tools) prompt = prompt.Replace(AnswerBrief, AnswerFinish); // a brief reply would leave the task undone
         routeTrace = new RouteTrace(prompt);
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
@@ -452,7 +458,8 @@ public partial class MainWindow
                 DarkRental ? "Selected device approved for this request only" : "Going Dark · local models only");
         }
         if (GoingDark.Uncensored(settings with { GoingDark = GoingDark.Turn.Dark(settings.GoingDark) && !GoingDark.Turn.Cloud(project.Id) }, uncensoredChats.Contains(project.Id), prompt))
-            needs = needs with { Explicit = true, PreferUncensored = !uncensoredChats.Contains(project.Id) && !ModelCatalog.Explicit().IsMatch(prompt) };
+            needs = needs with { Explicit = true, PreferUncensored = !uncensoredChats.Contains(project.Id) && !ModelCatalog.Explicit().IsMatch(prompt) &&
+                !System.Text.RegularExpressions.Regex.IsMatch(prompt, @"\b(?:uncensored|abliterated|unrestricted) (?:model|llm)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!screen && !routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = screen || routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
@@ -752,7 +759,7 @@ public partial class MainWindow
                     if (UltronClient.Blocker(ultronOptions, Effective(), LocalOnly) is { } off) throw new InvalidOperationException(off);
                     route = (Agent.Ultron, null); routeLine = "Ultron · " + ultronOptions.Model;
                 }
-                else if (!preferHosted && agent is null && !delegated && !strict && (!jarvisWorking || speaker == "Ultron") && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly))
+                else if (!needs.Explicit && !preferHosted && agent is null && !delegated && !strict && (!jarvisWorking || speaker == "Ultron") && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly))
                 {
                     route = (Agent.Ultron, null); autoUltron = true; routeLine = "Ultron · " + ultronOptions.Model + " · primary agent";
                 }
@@ -800,6 +807,25 @@ public partial class MainWindow
                 {
                     var selection = CapabilityRouter.ForSavedTools(Effective(), inventory, needs,
                         !LocalOnly && agent is { Id: not "model" } && routed.Pick is null ? agent.Thinker : null);
+                    if (agent is { Id: "model" } && route.Model is { Source: Venice.Source } venicePick &&
+                        CapabilityRouter.Exclusion(venicePick, selection, needs) is { } missing)
+                        throw new InvalidOperationException($"The selected Venice model cannot run this request ({missing}). Pick a Venice model with the required capabilities. Nothing was sent.");
+                    // Keep a tool request intact when a smaller filtered model is the
+                    // only one left after the live GPU and capability checks.
+                    if (automatic && LocalOnly && needs is { Explicit: true, Tools: true, PreferUncensored: true } &&
+                        !inventory.Models.Any(m => CapabilityRouter.Exclusion(m, selection, needs) == null))
+                    {
+                        var why = beforeFit.Models.Any(m => CapabilityRouter.Exclusion(m, selection, needs) == null)
+                            ? "The uncensored tool models need more free GPU memory."
+                            : "No enabled uncensored model here supports all the required tools.";
+                        routeTrace.Skip(why);
+                        if (!inventory.Models.Any(m => GoingDark.OnPc(m) && CapabilityRouter.Exclusion(m, selection, needs with { Explicit = false }) == null))
+                            throw new InvalidOperationException(why + " No local fallback can run all required tools. Nothing was sent.");
+                        if (GoingDark.Turn.Dark(settings.GoingDark) && !silentPrompt && !jarvisWorking && !routineRunning &&
+                            DeckBox.Show(this, why + " Use another eligible local model for this request? Choose No to keep your draft and pick a model, including Venice with separate cloud approval.",
+                                "Going Dark · local fallback", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                            throw new InvalidOperationException(why + " Nothing was sent.");
+                    }
                     var eligible = CapabilityRouter.Select(selection, inventory, needs, access, usage, DateTimeOffset.Now, !automatic);
                     // A model picked in the composer keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
                     var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && inventory.Codex && !Effective().CodexPaused && !needs.Explicit
@@ -834,6 +860,8 @@ public partial class MainWindow
                 if (route is (Agent.Ollama, { } heavy) && PlaceModel(heavy, prompt, inventory, currentHardware) is var placed && !ReferenceEquals(placed, heavy))
                 {
                     if (placed is null) { ComposerStatus.Text = "Not sent: the model is too big for this PC. " + ComposerStatus.Text; return; }
+                    if (CapabilityRouter.Exclusion(placed, Effective(), needs) is { } mismatch)
+                        throw new InvalidOperationException($"The alternate device cannot run this task ({mismatch}). Nothing was sent.");
                     route = (Agent.Ollama, placed); routeLine = $"{placed.Label} · too big for this PC, running on {placed.Device}";
                 }
                 if (agent?.Thinker.StartsWith("Codex · ") != true && routed.Pick is null && turnSettings.Effort == "Auto" && !directImage)
@@ -1223,7 +1251,8 @@ public partial class MainWindow
                     var judged = spokenDesktop && session.SuccessfulActions == 0 ? needs with { Desktop = false } : needs; // screen tools Jarvis offered but never used do not make a plain answer unverified
                     var documentMissing = completed && session.DocumentMissing;
                     var downloadMissing = completed && needs.ExecutionRequired && missing.Length > 0;
-                    var finished = completed && !documentMissing && !downloadMissing;
+                    var blenderMissing = completed && needs.Blender && session.SuccessfulActions == 0;
+                    var finished = completed && !documentMissing && !downloadMissing && !blenderMissing;
                     var verified = completed && !documentMissing && (judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
                     RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, finished, verified, failure, runClock.Elapsed.TotalSeconds, spent, needs.Work);
@@ -1235,7 +1264,12 @@ public partial class MainWindow
                         taskTrace.Fail("Not verified: " + which);
                         AddEntry(new Entry("AgentDeck", $"Heads up: AgentDeck did not verify {which} in this run. If the answer above says a file was saved, check the folder before relying on it.", []));
                     }
-                    if (documentMissing)
+                    if (blenderMissing)
+                    {
+                        status = "Needs review: no Blender action recorded";
+                        taskTrace.Fail("No successful action was recorded for the Blender request.");
+                    }
+                    else if (documentMissing)
                     {
                         status = "Needs review: document not verified";
                         taskTrace.Fail("No successful document export was recorded.");

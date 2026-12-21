@@ -424,7 +424,7 @@ internal static class AdaptiveRoutingChecks
             && ModelCatalog.Score(new LocalModel("qwen3.5:9b", ["completion"], Parameters: 9)) < ModelCatalog.Score(new LocalModel("batiai/qwen4-35b:iq3", ["completion"], Parameters: 35)), "Measured results on this PC split models of the same size");
 
         Check(ModelCatalog.GoodAt("qwen3-coder:30b", new LocalModel("qwen3-coder:30b", ["completion", "tools"], Parameters: 30)).StartsWith("Coding")
-            && ModelCatalog.GoodAt("huihui-qwen3-vl-8b", new LocalModel("huihui-qwen3-vl-8b", ["completion", "vision"], Parameters: 8)) == "Reading images and screenshots, uncensored answers, no refusals"
+            && ModelCatalog.GoodAt("huihui-qwen3-vl-8b", new LocalModel("huihui-qwen3-vl-8b", ["completion", "vision"], Parameters: 8)) == "Reading images and screenshots, uncensored model family"
             && ModelCatalog.GoodAt("qwen4:35b-a3b", new LocalModel("qwen4:35b-a3b", ["completion", "tools"], Parameters: 35)).StartsWith("Best local all-rounder")
             && ModelCatalog.GoodAt("deepseek-r1:8b").StartsWith("Step-by-step reasoning")
             && ModelCatalog.GoodAt("claude-sonnet-5-5") == "Fast everyday coding and writing" && ModelCatalog.GoodAt("nomic-embed-text") == "Search indexing only, not chat"

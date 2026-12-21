@@ -7,6 +7,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null, bool Globe = false, bool AppOnly = false,
     bool Settings = false, bool SkipDownloadReview = false, bool VideoGeneration = false, bool Seo = false, bool PreferUncensored = false, bool Brain = false)
 {
+    public bool Blender { get; init; }
     public bool Document { get; init; }
     public string Subject { get; init; } = "general";
     public string Work => VideoGeneration || NoExecutor == "video generation" ? "video" : ImageGeneration ? "image" : Speech ? "speech" : Research ? "research"
@@ -106,6 +107,15 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (download && !Has(@"https?://")) browser = true;
         var files = edit || Has(@"\b(read|inspect|list|open|review|check|scan|audit|examine|explore|look (?:at|through|into|in)|go through)\b.{0,50}\b(files?|folders?|repo|repository|directory|codebase|project)\b");
         var terminal = Has(@"\b(run|execute)\b.{0,50}\b(command|script|tests?|build|powershell|terminal)\b");
+        // A bare reference site survives pastes that lose their link target. Blender
+        // jobs need a workspace and an executor, not just a descriptive text reply.
+        var blender = !explains && Has(@"\bblender\b") &&
+            Has(@"\b(?:into blender|(?:in|using|with) blender\b.{0,80}\b(?:model|make|build|create|import|export|render)|(?:import|export|model|make|build|create|convert|recreate|render)\b.{0,100}\b(?:in|using|with) blender)\b");
+        if (blender)
+        {
+            files = terminal = true;
+            browser |= Has(@"(?:^|\s)(?:[a-z0-9-]+\.)+[a-z]{2,12}(?:/|\s|$)");
+        }
         // Everyday requests (watch a movie, book a table, install an app) that need a tool without naming it.
         var intents = Intents.Match(text);
         if (intents.Any(i => i.Browser)) browser = true;
@@ -138,7 +148,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var reasoning = Has(@"\b(prove|proof|derive|derivation|solve (this|the|for)|integral|equation|step.by.step|optimi[sz]e|big.o|complexity|puzzle|logic problem)\b");
         var speech = !routines && (Has(@"\b(read (this|it|that) (aloud|out loud)|text.to.speech|tts|voice ?over|narrat(e|ion)|say (this|it) out loud|audio version)\b")
             || Has(@"\b(make|create|generate|record|produce)\b.{0,40}\b(audio|voice|mp3|wav|spoken)\b.{0,30}\b(file|clip|recording|message|saying|that says|of)\b"));
-        var makeMedia = !edit && !routines && !scriptDraft;
+        var makeMedia = !blender && !edit && !routines && !scriptDraft;
         string? noExecutor = makeMedia && Has(@"\b(generate|make|create|render|produce|animate)\b.{0,60}\b(video|clip|animation|reel|short film|movie)\b") ? "video generation"
             : makeMedia && Has(@"\b(generate|make|create|compose|produce|write and produce)\b.{0,60}\b(song|music|beat|jingle|soundtrack|instrumental)\b") && !Has(@"\b(lyrics|playlist)\b") ? "music generation"
             : makeMedia && Has(@"\b(generate|make|create)\b.{0,40}\b(3d model|3d asset|mesh)\b") ? "3D generation" : null;
@@ -188,7 +198,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
             apps.FirstOrDefault(), lead)
             // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
-            { Document = export && !routines && !edit, Subject = scriptDraft ? "writing" : TaskFit.Subject(text), RequiredApps = apps, VideoGeneration = video, Seo = seo, Brain = brain && !routines,
+            { Blender = blender, Document = export && !routines && !edit, Subject = scriptDraft ? "writing" : TaskFit.Subject(text), RequiredApps = apps, VideoGeneration = video, Seo = seo, Brain = brain && !routines,
               // Only starting or closing one app: no screen or mouse needed.
               AppOnly = !browser && !connector && Regex.IsMatch(prompt, @"^\s*(please |can you |could you )?(open|launch|start|close|quit) (the |up |my )?[\w+.-]+( [\w+.-]+){0,2}[.!?]*\s*$", RegexOptions.IgnoreCase) && !Regex.IsMatch(prompt, @"\b(and|then|in|on|my (screen|desktop|computer|pc))\b", RegexOptions.IgnoreCase),
               // AgentDeck's own settings, named or implied: "add nexusmods to the trusted list", "turn off Jarvis", "trust nexusmods for downloads".
@@ -255,7 +265,7 @@ internal static class CapabilityRouter
     }
     /// <summary>Why this model cannot take this task, or null when it can. The single list of hard limits.</summary>
     internal static string? Exclusion(LocalModel m, Settings settings, TaskNeeds needs) =>
-        settings.LocalPaused ? "local models are paused"
+        settings.LocalPaused && m.Source != Venice.Source ? "local models are paused"
         : settings.OffModels?.Contains(m.Id) == true || settings.OffModels?.Contains(m.Name) == true ? "turned off in Settings"
         : needs.Explicit && !ModelCatalog.Uncensored(m.Name) ? "filtered model; explicit requests go to an uncensored one"
         : needs.Pdf ? "long PDFs go to Codex, which opens the extracted text itself"
