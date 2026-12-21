@@ -322,6 +322,7 @@ public partial class MainWindow
             VideoGeneration = needs.VideoGeneration || video, Connector = needs.Connector || access.Connectors };
     }
 
+    private const int SendLimit = 26000;
     internal static bool ImageOnly(TaskNeeds needs) => needs.ImageGeneration && !needs.VideoGeneration &&
         !(needs.Brain || needs.Browser || needs.Files || needs.Terminal || needs.Routines || needs.Edits || needs.Connector || needs.Desktop || needs.Vision || needs.Research);
 
@@ -1151,7 +1152,7 @@ public partial class MainWindow
                     // A cloud model's safety refusal is handed to the best local uncensored model so the turn isn't wasted, which is the
                     // point of running one. The absolute hard stop (minors) is never re-routed anywhere, and with no uncensored model the
                     // refusal stands. The route trace records the hand-off for "why did you choose that model?".
-                    if (canReplay && (blocked is not null || Coordinator.LooksLikeRefusal(answer)))
+                    if (canReplay && (blocked is not null || Coordinator.LooksLikeRefusal(answer) && session.SuccessfulActions == 0)) // after an action ran, a replay would do it twice
                     {
                         (Agent Agent, LocalModel? Model)? unc = null;
                         if (route.Agent is Agent.Codex or Agent.Claude or Agent.Gemini or Agent.Grok && !ModelCatalog.Minor().IsMatch(prompt))
@@ -1814,9 +1815,19 @@ public partial class MainWindow
         contextParts.Add(("Your request", context.Length - mark));
         mark = context.Length;
         foreach (var media in attachments.Where(x => x.IsVideo || AudioType(Path.GetExtension(x.Name))))
-            context.AppendLine(transcripts.TryGetValue(media.Path, out var said)
-                ? $"\nAttached {(media.IsVideo ? "video" : "audio")} {media.Name}, transcript made on this PC:\n{(said.Length > 60000 ? said[..60000] + " [cut]" : said)}"
-                : $"Attached {(media.IsVideo ? "video" : "audio")}: {media.Name} (not transcribed).");
+        {
+            var kind = media.IsVideo ? "video" : "audio";
+            if (!transcripts.TryGetValue(media.Path, out var said)) { context.AppendLine($"Attached {kind}: {media.Name} (not transcribed)."); continue; }
+            // A long recording is cut to the room this message has left, and the whole transcript is kept in a file beside it, so the send never fails after the transcription is done.
+            var room = Math.Max(1000, SendLimit - 2000 - context.Length);
+            if (said.Length > room)
+            {
+                var whole = media.Path + ".transcript.txt";
+                File.WriteAllText(whole, said);
+                said = said[..room] + $"\n[cut here: the full transcript ({said.Length:N0} characters) is in the file {whole}]";
+            }
+            context.AppendLine($"\nAttached {kind} {media.Name}, transcript made on this PC:\n{said}");
+        }
         largePdf = false;
         foreach (var pdf in attachments.Where(x => Path.GetExtension(x.Name).Equals(".pdf", StringComparison.OrdinalIgnoreCase)))
         {
@@ -1826,7 +1837,7 @@ public partial class MainWindow
             catch (Exception ex) when (ex is not OperationCanceledException) { throw new InvalidOperationException($"{pdf.Name} could not be read as a PDF: {ex.Message}"); }
             text = TextSafety.Clean(text).Trim();
             if (text.Length < 40) throw new InvalidOperationException($"{pdf.Name} has no text layer (a scanned PDF). Attach the pages as images instead.");
-            if (text.Length <= 12000) { context.AppendLine($"\nAttached PDF {pdf.Name}:\n{text}"); continue; }
+            if (text.Length <= 12000 && context.Length + text.Length <= SendLimit - 2000) { context.AppendLine($"\nAttached PDF {pdf.Name}:\n{text}"); continue; }
             var extracted = pdf.Path + ".txt";
             File.WriteAllText(extracted, text);
             context.AppendLine($"\nAttached PDF {pdf.Name}: its extracted text ({text.Length:N0} characters) is in the file {extracted}. Open and read that file before answering.");
@@ -1843,7 +1854,7 @@ public partial class MainWindow
             context.AppendLine($"\nAttached document {attachment.Name}:\n{text}");
         }
         contextParts.Add(("Attachments", context.Length - mark));
-        if (context.Length > 26000)
+        if (context.Length > SendLimit)
             throw new InvalidOperationException("The combined context exceeds 26,000 characters. Shorten the prompt or remove attachments.");
         return context.ToString();
     }

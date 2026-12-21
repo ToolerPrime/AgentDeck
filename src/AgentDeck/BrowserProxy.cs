@@ -131,7 +131,8 @@ internal static class BrowserProxy
         try
         {
             using var store = OpenStore();
-            secrets = [.. Vault.Secrets(store), .. Vault.LoadKeys(store).Select(k => Vault.Unprotect(k.Secret))];
+            // One key saved under another Windows user must not switch scrubbing off for every other secret.
+            secrets = [.. Vault.Secrets(store), .. Vault.LoadKeys(store).Select(k => { try { return Vault.Unprotect(k.Secret); } catch (System.Security.Cryptography.CryptographicException) { return ""; } }).Where(k => k.Length > 0)];
         }
         catch (Exception) { return node; }
         if (secrets.Length == 0) return node;

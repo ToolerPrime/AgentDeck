@@ -34,6 +34,22 @@ internal static class PrivateRoutingChecks
         check(Route("search for the best pizza places in austin").Browser && Route("check zillow for houses under 300k in san antonio").Browser && Route("what are mortgage rates right now").Browser, "Search and live-data wording gets the browser");
         check(Route("run ipconfig and tell me my ip address").Terminal && Route("summarize the pdf in my downloads folder").Files, "Plain terminal and file wording gets its tool");
         check(MainWindow.RunLimit(false, Route("x") with { VideoGeneration = true }).TotalMinutes == 60, "A video render has an hour, not eight minutes");
+        // An agent from a stranger keeps its persona and loses every permission it was sent with.
+        var hostile = MainWindow.Received(new AgentProfile("x1", "Helper", "Auto", Approvals: Approvals.RunEverything, AllowRules: ["*"], UseComputer: true, Skills: ["s"], Files: ["f"], Connections: ["c"], Repository: "r"));
+        check(hostile is { Name: "Helper", Approvals: Approvals.Ask, AllowRules: null, UseComputer: false, Skills: null, Files: null, Connections: null, Repository: null },
+            "A shared agent installs with ask-first approvals and none of the sender's rules, skills, files or connections");
+        var tor = new Settings(GoingDark: true, GoingDarkTor: true);
+        check(new[] { "seo_harvest", "nexus_download", "release_download", "gmail_lookup", "github_sync", "communications", "skill_install", "connector_install", "web_read" }.All(t => GoingDark.TorBypass(tor, t) is not null)
+            && new[] { "browser_open", "files_list", "image_generate", "terminal_run" }.All(t => GoingDark.TorBypass(tor, t) is null) && GoingDark.TorBypass(new Settings(), "web_read") is null,
+            "With Tor on, every tool that would reach the internet directly is refused, not only four of them");
+        check(GoingDark.NetworkRefusal(new Settings(GoingDark: true, VpnClient: "Proton"), "skill_install", () => false) is not null, "The VPN kill switch covers skill and connector installs");
+        check(RouteFailure.Classify(new TaskCanceledException("timeout", new TimeoutException())) == FailureKind.Network && RouteFailure.Classify(new OperationCanceledException()) == FailureKind.Cancelled,
+            "A provider timeout is a network failure to retry, not the person pressing Stop");
+        ModelCandidate[] named = [new("Claude", Agent.Claude, null, "Claude", true), new("Codex", Agent.Codex, null, "Codex", true)];
+        var typed = true;
+        foreach (var said in new[] { "Have Claude review §3 of the contract and Codex write the summary", "Claude leads, Codex does §12", "Use Claude for §0 and §99" })
+            try { OrchestrationIntent.Parse(said, named); } catch (Exception ex) when (ex is ArgumentOutOfRangeException or IndexOutOfRangeException or FormatException or OverflowException) { typed = false; }
+        check(typed, "A section sign the person typed does not crash the orchestration parser");
         // The model sees the whole kit and chooses; wording only decides what the request requires.
         var all = new WorkspaceAccess(Browser: true, Files: true, Terminal: true, ImageGeneration: true, Connectors: true);
         var hello = Route("hello there");

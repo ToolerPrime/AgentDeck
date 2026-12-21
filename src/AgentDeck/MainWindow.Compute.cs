@@ -23,7 +23,7 @@ public partial class MainWindow
         InitGpu();
         Loaded += async (_, _) => await MonitorVastAsync();
         ApplyComputeShare();
-        Closed += (_, _) => { computeHost?.Dispose(); ComfyUi.Stop(); };
+        Closed += (_, _) => { computeHost?.Dispose(); ComfyUi.Stop(); try { if (torProcess is { HasExited: false }) torProcess.Kill(); } catch (InvalidOperationException) { } };
     }
 
     private void ApplyComputeShare()
@@ -40,7 +40,7 @@ public partial class MainWindow
                 {
                     ct.ThrowIfCancellationRequested();
                     if (activeRun is not null || preparing) return "Error: the owner is busy with another task.";
-                    if (!ReviewToolAction("Remote browser request", "A paired computer requests " + name + " in this computer's browser.", args, ct)) return "Error: the owner declined this action.";
+                    if (!ReviewToolAction("Remote browser request", "A paired computer requests " + name + " in this computer's browser.", args, ct, always: true)) return "Error: the owner declined this action.";
                     await OpenBrowserForAgentAsync();
                     if (name == "browser_screenshot") return await CaptureBrowserToolAsync(true);
                     // This PC's own saved secrets come out here, before the page leaves for the paired PC (and any screen it runs).
@@ -51,11 +51,11 @@ public partial class MainWindow
         catch (Exception ex) { ComposerStatus.Text = "Device sharing: " + ShortError(ex); }
     }
 
-    private bool ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct, Action? allowReads = null)
+    private bool ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct, Action? allowReads = null, bool always = false)
     {
         var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (detail.Length > 32000) return false;
-        if (settings.BypassPermissions) return true; // Bypass permissions: no approval cards at all
+        if (settings.BypassPermissions && !always) return true; // Bypass permissions: no approval cards, except a request from another computer and a message or call that costs money
         // In the task's own chat the request is a card in the conversation (an editable draft for an email or text), like Grok's;
         // anywhere else it stays a dialog so it is never missed.
         if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return ReviewCard(title, prompt, args, detail, ct, allowReads);

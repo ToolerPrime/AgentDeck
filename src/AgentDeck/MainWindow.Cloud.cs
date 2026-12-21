@@ -125,7 +125,7 @@ public partial class MainWindow
     private async Task PullSpaceAsync(Project shared, CancellationToken ct)
     {
         var space = SpaceId(shared.Team!);
-        var since = cloudSeen.GetValueOrDefault(space, "1970-01-01T00:00:00Z");
+        var since = cloudSeen.GetValueOrDefault(space) ?? store.Load($"cloud-seen:{space}", "1970-01-01T00:00:00Z"); // kept across restarts: a fresh start must not pull the whole room back over a compacted chat
         var rows = await Cloud.GetAsync($"rest/v1/messages?space_id=eq.{Cloud.Id(space)}&at=gt.{Cloud.Id(since)}&order=at.asc&limit=500&select=id,author,entry,at,profiles!messages_author_fkey(github_login)", ct) as JsonArray ?? new JsonArray();
         if (rows.Count == 0) return;
         if (project?.Id != shared.Id || project.Hidden || activeRun is not null) return;
@@ -151,6 +151,7 @@ public partial class MainWindow
                 Origin: "cloud:" + author, Sender: person ? login : null));
         }
         cloudSeen[space] = rows[^1]!["at"]!.ToString();
+        store.Save($"cloud-seen:{space}", cloudSeen[space]);
         if (incoming.Count == 0) return;
         var changed = false;
         foreach (var entry in incoming)
@@ -234,15 +235,22 @@ public partial class MainWindow
         return new { profile = agent with { Archived = false, Connections = null, EmailInbox = null, PhoneNumber = null, Repository = null }, files };
     }
 
+    /// <summary>A profile from another person keeps its persona only. What it may do without asking, which tools, skills and files it gets, and where it
+    /// connects are this PC owner's choices, so they start at the safe defaults.</summary>
+    internal static AgentProfile Received(AgentProfile sent) => sent with { Approvals = Approvals.Ask, AllowRules = null, BlockRules = null, UseComputer = false, Skills = null,
+        Files = null, Connections = null, Repository = null, EmailInbox = null, PhoneNumber = null, Onboarding = false, Archived = false, Zephyr = false };
+
     private void InstallAgent(JsonNode package)
     {
-        if (package["profile"]?.Deserialize<AgentProfile>() is not { Id.Length: > 0 and <= 40 } agent || agent.Id.Any(c => !char.IsLetterOrDigit(c))) return;
-        var at = agentProfiles.FindIndex(a => a.Id == agent.Id);
-        if (at >= 0) agentProfiles[at] = agent; else agentProfiles.Add(agent);
+        if (package["profile"]?.Deserialize<AgentProfile>() is not { Id.Length: > 0 and <= 40, Name.Length: > 0 and <= 80 } sent || sent.Id.Any(c => !char.IsLetterOrDigit(c))) return;
+        // An agent this PC already has is never replaced by one from outside: its profile, soul and memory stay the owner's.
+        if (agentProfiles.FirstOrDefault(a => a.Id == sent.Id) is { } mine) { RefreshAgents(mine.Name); return; }
+        var agent = Received(sent);
+        agentProfiles.Add(agent);
         store.Save("agents", agentProfiles);
         var folder = AgentFolder(agent); Directory.CreateDirectory(folder);
-        foreach (var (name, text) in package["files"] as JsonObject ?? new JsonObject())
-            if (Path.GetFileName(name) == name && name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && text is not null) File.WriteAllText(Path.Combine(folder, name), text.ToString());
+        foreach (var (name, text) in (package["files"] as JsonObject ?? new JsonObject()).Take(12))
+            if (Path.GetFileName(name) == name && name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && text?.ToString() is { Length: <= 64 * 1024 } body) File.WriteAllText(Path.Combine(folder, name), body);
         RefreshAgents(agent.Name);
     }
 

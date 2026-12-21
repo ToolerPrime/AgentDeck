@@ -586,7 +586,7 @@ public partial class MainWindow : Window
         text = Images().Replace(text, match =>
         {
             var source = match.Groups[2].Value;
-            if (!Uri.TryCreate(source, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "file"))
+            if (!Uri.TryCreate(source, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "file") || uri.IsFile && (uri.IsUnc || uri.Host.Length > 0)) // a file link to another computer would offer it this Windows sign-in
                 return match.Value;
             images.Add((match.Groups[1].Value, uri));
             return $"[image {images.Count}]";
@@ -662,6 +662,8 @@ public partial class MainWindow : Window
             var strip = new WrapPanel();
             foreach (var (alt, source) in images)
             {
+              UIElement? Picture()
+              {
                 var picture = new BitmapImage();
                 try
                 {
@@ -672,10 +674,16 @@ public partial class MainWindow : Window
                     picture.EndInit();
                 }
                 // A reply can point at a local picture that is missing or is not an image. Skip it; the saved chat must still open.
-                catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or System.Net.WebException) { continue; }
+                catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or System.Net.WebException) { return null; }
                 var image = new Image { Source = picture, MaxHeight = 220, MaxWidth = 320, Stretch = Stretch.Uniform, ToolTip = alt.Length > 0 ? alt : source.ToString() };
                 System.Windows.Automation.AutomationProperties.SetName(image, alt.Length > 0 ? alt : "Image");
-                strip.Children.Add(new Border { Child = image, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 8, 8) });
+                return new Border { Child = image, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 8, 8) };
+              }
+                if (source.IsFile) { if (Picture() is { } local) strip.Children.Add(local); continue; }
+                // A web picture loads only on a click: the address is written by the model, so fetching it unasked could carry chat text to any site a page told it to name.
+                var show = new Button { Content = "Show image from " + source.Host, Style = (Style)FindResource("QuietButton"), ToolTip = source.ToString(), Margin = new Thickness(0, 0, 8, 8) };
+                show.Click += (_, _) => { var at = strip.Children.IndexOf(show); if (at >= 0 && Picture() is { } loaded) { strip.Children.RemoveAt(at); strip.Children.Insert(at, loaded); } };
+                strip.Children.Add(show);
             }
             AddSection(details, "images", "Images", images.Count.ToString(), open, strip);
         }

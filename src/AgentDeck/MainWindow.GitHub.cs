@@ -24,7 +24,9 @@ public partial class MainWindow
     /// Used when a folder is chosen, when you type "connect to git", and by the GitHub tools when nothing is linked yet.</summary>
     internal async Task<(GitHubLink? Link, string Note)> ConnectChatGitAsync(CancellationToken ct)
     {
-        if (project?.Root is not { } root) return (null, "This chat has no folder yet. Click the folder chip under the message box, choose the project folder, then say \"connect to git\".");
+        // The chat that asked, which is not always the one on screen: an agent in a background chat calls this too, and the person can switch chats while git runs.
+        var id = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
+        if (projects.FirstOrDefault(p => p.Id == id)?.Root is not { } root) return (null, "This chat has no folder yet. Click the folder chip under the message box, choose the project folder, then say \"connect to git\".");
         await ImportGitLoginsAsync(ct);
         var full = Path.GetFullPath(root);
         var name = Path.GetFileName(full.TrimEnd('\\', '/'));
@@ -32,7 +34,7 @@ public partial class MainWindow
         {
             // Not a checkout itself, but one connected repository lives inside it (a clone made from here): use that one.
             var inside = GitLinks.Where(r => r.Folder.StartsWith(full.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (inside.Length == 1 && activeRun is null) { LinkChatRepository(inside[0]); return (inside[0], $"{inside[0].Repo} is connected."); }
+            if (inside.Length == 1 && activeRun is null && project?.Id == id) { LinkChatRepository(inside[0]); return (inside[0], $"{inside[0].Repo} is connected."); }
             return (null, $"{name} is not a GitHub checkout (it has no github.com origin remote). Open GitHub in the sidebar to clone a repository here.");
         }
         var existing = GitLinks.FirstOrDefault(r => r.Folder.Equals(full, StringComparison.OrdinalIgnoreCase));
@@ -41,15 +43,13 @@ public partial class MainWindow
         if (owner is null) return (null, "No GitHub login on this PC yet. Open GitHub in the sidebar and choose Sign in with browser, then say \"connect to git\" again.");
         var link = existing ?? new GitHubLink(Guid.NewGuid().ToString("N"), owner.Login, repoName, full);
         if (existing is null) store.Save("github-repositories", GitLinks.Append(link).ToList());
-        if (project.Repository != link.Id)
+        if (projects.FirstOrDefault(p => p.Id == id) is { } current && current.Repository != link.Id)
         {
             // Same folder, so only the link changes: safe even while a task runs (the agent's own GitHub tool can call this).
-            var current = projects.First(p => p.Id == project.Id);
             var next = current with { Repository = link.Id };
             projects[projects.IndexOf(current)] = next;
             store.Save("projects", projects);
-            project = next;
-            KeepProjectSelected(); RefreshOverview();
+            if (project?.Id == id) { project = next; KeepProjectSelected(); RefreshOverview(); }
         }
         return (link, $"{repoName} is connected as {owner.Login}.");
     }

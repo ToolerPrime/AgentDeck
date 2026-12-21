@@ -130,14 +130,14 @@ public partial class MainWindow
             limit.CancelAfter(TimeSpan.FromSeconds(45));
             // ponytail: a model already in memory, else the smallest; AgentDeck's own long-context Hermes copies are skipped (slow to load).
             // A dedicated reviewer pick in Settings if this judges badly.
-            var model = (await LocalInference.DiscoverAsync(limit.Token)).Where(m => m.Completion && !m.Name.StartsWith("agentdeck-", StringComparison.Ordinal))
+            var model = (await LocalInference.DiscoverAsync(limit.Token)).Where(m => m.Completion && GoingDark.OnPc(m) && !m.Name.StartsWith("agentdeck-", StringComparison.Ordinal)) // the reviewer sees the command and the goal, so it never leaves this PC
                 .OrderByDescending(m => m.Loaded).ThenBy(m => m.Bytes > 0 ? m.Bytes : long.MaxValue).FirstOrDefault();
             if (model is null) return (false, "no local model is running to review it.");
             var schema = new { type = "object", properties = new { allow = new { type = "boolean" }, reason = new { type = "string" } }, required = new[] { "allow", "reason" } };
             var reply = await LocalInference.RunAsync(model, prompt, [], _ => { }, limit.Token, schema);
             return Approvals.Verdict(reply.Text);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or System.Net.Http.HttpRequestException or InvalidOperationException or System.IO.IOException)
+        catch (Exception ex) when (ex is OperationCanceledException or System.Net.Http.HttpRequestException or InvalidOperationException or System.IO.IOException or JsonException)
         {
             return (false, "the local reviewer didn't answer (" + ShortError(ex) + ").");
         }

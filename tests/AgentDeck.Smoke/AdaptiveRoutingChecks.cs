@@ -214,7 +214,7 @@ internal static class AdaptiveRoutingChecks
         Check(ModelAdvisor.Suggest(download, "Download the latest 7-Zip installer", [tools], []) is null, "No suggestion when an installed model already covers the task");
         var plain = TaskNeeds.Analyze("Say hello", null, false);
         Check(TaskNeeds.Analyze("open a morgan wallen song in the browser", null, false).Browser && !plain.Browser
-            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("name is \"browser_run_js\" or \"browser_click\" or \"browser_type\" && scope.Needs.Browser"),
+            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("(signIn || !settings.BrowserControl && !scope.Needs.Browser)"), // sign-in always asks; clicks and typing do not once the browser was asked for
             "Asking for the browser in your own words lets the agent drive it with no permission box");
         var appFolder = Path.GetDirectoryName(RoutingIntentChecks.SourceFile("DeckBox.cs"))!;
         Check(Directory.GetFiles(appFolder, "*.cs").Where(f => !f.EndsWith("DeckBox.cs")).All(f => !System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"(?<![A-Za-z])MessageBox\.Show\(")),

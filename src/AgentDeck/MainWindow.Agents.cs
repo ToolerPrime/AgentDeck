@@ -225,6 +225,7 @@ public partial class MainWindow
         var worker = ModelPicker(workers, draftAgent.Worker ?? "None");
         var soul = Field(Read("SOUL.md", $"# {draftAgent.Name}\n\n## Who you are\nA senior engineer who ships small, working changes.\n\n## How you work\n- Say what you will do in one line, then do it.\n- Prefer the simplest change that works.\n- Ask when a decision is really the user's.\n\n## Never\n- Invent facts. Say when you are unsure.\n"), true);
         var memory = Field(Read("MEMORY.md", "# Memory\n"), true);
+        var (soulAtOpen, memoryAtOpen) = (soul.Text, memory.Text);
         StackPanel Checks(IEnumerable<(string Label, string Key)> items, string[]? chosen, string empty)
         {
             var list = new StackPanel { Margin = new Thickness(0, 4, 0, 12) };
@@ -340,8 +341,11 @@ public partial class MainWindow
                 Approvals = Approvals.Modes[Math.Max(0, approvals.SelectedIndex)].Key,
                 AllowRules = Approvals.Rules(allowRules.Text), BlockRules = Approvals.Rules(blockRules.Text), UseComputer = useComputer.IsChecked == true };
             Directory.CreateDirectory(folder);
-            File.WriteAllText(System.IO.Path.Combine(folder, "SOUL.md"), soul.Text);
-            File.WriteAllText(System.IO.Path.Combine(folder, "MEMORY.md"), onProjectSave == null ? memory.Text : "");
+            // Only what was edited here is written: the agent may have saved new memory while this panel was open, and the text loaded at open must not undo it.
+            var (soulFile, memoryFile) = (System.IO.Path.Combine(folder, "SOUL.md"), System.IO.Path.Combine(folder, "MEMORY.md"));
+            if (!File.Exists(soulFile) || soul.Text != soulAtOpen) File.WriteAllText(soulFile, soul.Text);
+            if (onProjectSave != null) File.WriteAllText(memoryFile, "");
+            else if (!File.Exists(memoryFile) || memory.Text != memoryAtOpen) File.WriteAllText(memoryFile, memory.Text);
             if (picture is not null)
             {
                 foreach (var old in Directory.GetFiles(folder, "avatar.*")) File.Delete(old);

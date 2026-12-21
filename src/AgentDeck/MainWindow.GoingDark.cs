@@ -129,6 +129,7 @@ public partial class MainWindow
         {
             if (settings.TorDir.Length == 0 && await GoingDark.InstallTorAsync(dir, text => Dispatcher.Invoke(() => ComposerStatus.Text = "Going Dark: " + text), CancellationToken.None))
                 Log("Going Dark: installed the Tor Expert Bundle 16.0.4 (SHA-256 checked) in " + dir);
+            if (!GoingDark.BrowserTor(settings) || torProcess is { HasExited: false }) return; // switched off, or already started, while the install ran
             torProcess = GoingDark.StartTor(dir);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or System.Net.Http.HttpRequestException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)

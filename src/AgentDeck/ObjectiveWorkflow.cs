@@ -663,7 +663,7 @@ internal sealed partial class ObjectiveWorkflow(
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return new Outcome(null, "Provider timed out.", elapsed.ElapsedMilliseconds, true);
+            return new Outcome(null, "Provider timed out.", elapsed.ElapsedMilliseconds, false); // one slow step is retried, it does not bench the provider for the run
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
         {

@@ -879,11 +879,15 @@ internal static class WorkspaceUiChecks
         var picker = (ComboBox)window.FindName("AgentPick");
         typeof(MainWindow).GetField("settings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .SetValue(window, new Settings(ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true, SwitchAtPercent: 80));
+        // This PC's real Claude usage must not decide the result: on a day it is past the slider the "not paused" half failed and hid every check after it.
+        var realLimits = ClaudeClient.Limits.ToArray();
+        ClaudeClient.Limits.Clear();
         ClaudeClient.Limits["test"] = new LimitWindow("5h", 85, null);
         var over = window.Effective();
         ClaudeClient.Limits.TryRemove("test", out _);
         Require(over.ClaudePaused && !window.Effective().ClaudePaused && window.ModelChoices().Contains("Ollama · qwen3.5:9b"),
             "Claude drops out of routing once its plan usage passes the slider limit, and every installed model is pickable");
+        foreach (var (key, value) in realLimits) ClaudeClient.Limits[key] = value;
         window.GetType().GetMethod("RefreshAgents", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [null]);
         picker.SelectedItem = "Ollama · qwen3.5:9b";
         var single = window.ActiveAgent;

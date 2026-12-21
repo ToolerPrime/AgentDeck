@@ -106,9 +106,9 @@ public partial class MainWindow
         var saved = projects.FirstOrDefault(p => p.Id == id);
         if (saved is null or { Hidden: true }) return; // hidden chats never leave this PC
         if (saved.Team is { } space && IsCloud(space)) PushSpace(space, list);
-        else if (project is { Team: { Length: > 0 } folder } && project.Id == id)
+        else if (saved.Team is { Length: > 0 } folder) // also a chat that finished in the background: teammates must see its reply
         {
-            try { TeamChat.Write(folder, machine, entries); }
+            try { TeamChat.Write(folder, machine, list); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log("Team folder is not writable: " + ex.Message); }
         }
     }

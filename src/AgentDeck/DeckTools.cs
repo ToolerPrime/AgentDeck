@@ -130,7 +130,7 @@ internal static class DeckTools
         var readOnly = name is "video_analyze" or "brain_search" or "terminal_read" or "browser_read" or "browser_elements" or "browser_screenshot" or "settings_list" or "computer_windows" or "computer_screenshot" or "computer_elements" or "files_list" or "file_read" or "routine_list" or "github_status" or "mesh_list_nodes" or "mesh_find_best_agent" or "web_search" or "gmail_lookup" or "web_image" or "web_read" or "seo_harvest";
         return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
             ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is CodeRunner.Tool or "terminal_run" or "browser_run_js" or "computer_action" or "routine_update" or "github_sync" or "communications",
-                ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "download_file" or "nexus_download" or "release_download" or "image_generate" or "video_generate" or "seo_harvest" or "github_sync" or "communications" or "web_search" or "gmail_lookup" or "web_image" or "web_read" } };
+                ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "download_file" or "nexus_download" or "release_download" or "image_generate" or "video_generate" or "seo_harvest" or "github_sync" or "communications" or "web_search" or "gmail_lookup" or "web_image" or "web_read" or "skill_install" or "connector_install" } };
     }
 
     // ---- window side ----

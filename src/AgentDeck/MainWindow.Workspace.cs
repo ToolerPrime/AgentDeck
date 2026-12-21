@@ -533,9 +533,12 @@ public partial class MainWindow
                 if (WorkspaceSession.Current.Value is { } scope)
                 {
                     var site = SiteOf(web.Source?.ToString());
-                    var wouldAsk = !scope.ApprovedSites.Contains(site) && !settings.BrowserControl && !(name is "browser_run_js" or "browser_click" or "browser_type" && scope.Needs.Browser);
-                    if (await ApproveAsync(name == "browser_sign_in" ? $"Sign in on {site} with a saved login?" : $"Control pages on {site}?", scope.Goal, wouldAsk) is { Ok: false } no) return no.Why;
-                    scope.ApprovedSites.Add(site);
+                    // Sign-in has its own consent: clicking around a site earlier is not a yes to typing its saved password.
+                    var signIn = name == "browser_sign_in";
+                    var consent = signIn ? "signin:" + site : site;
+                    var wouldAsk = !scope.ApprovedSites.Contains(consent) && (signIn || !settings.BrowserControl && !scope.Needs.Browser);
+                    if (await ApproveAsync(signIn ? $"Sign in on {site} with a saved login?" : $"Control pages on {site}?", scope.Goal, wouldAsk) is { Ok: false } no) return no.Why;
+                    scope.ApprovedSites.Add(consent);
                 }
                 if (name == "browser_click") return await BrowserClickAsync(RefArg(args["ref"]), args["text"]?.GetValue<string>(),
                     args["x"] is { } x && args["y"] is { } y ? (x.GetValue<double>(), y.GetValue<double>()) : null);
@@ -587,9 +590,16 @@ public partial class MainWindow
         var file = Path.Combine(Path.GetTempPath(), $"agentdeck-{id}.txt");
         var failed = "AGENTDECK-FAILED-" + id;
         RunTerminal($"& {{ try {{ {command}; if (!$?) {{ '{failed}' }} }} catch {{ '{failed}'; $_.Exception.Message }} }} *>&1 | Tee-Object -FilePath '{file.Replace("'", "''")}'; 'AGENTDECK-DONE-' + '{id}'");
+        var shell = pty;
         var until = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < until)
         {
+            // The command closed the shell (exit, or a crash): its done marker will never print, so say so now and not after the whole wait.
+            if (!ReferenceEquals(pty, shell) && !TerminalText.Contains("AGENTDECK-DONE-" + id))
+            {
+                try { File.Delete(file); } catch (IOException) { }
+                return "Error: the shell closed before the command finished (it ran exit or crashed). The next terminal_run opens a new shell.";
+            }
             if (TerminalText.Contains("AGENTDECK-DONE-" + id))
             {
                 var output = File.Exists(file) ? File.ReadAllText(file).Trim() : "";
@@ -603,7 +613,10 @@ public partial class MainWindow
             }
             await Task.Delay(150).ConfigureAwait(false); // polls a thread-safe log, so it never needs the UI thread
         }
-        return $"Error: the command was still running after {timeout.TotalSeconds:0}s. Call terminal_read later for its output.";
+        // One shell serves every chat: a command left running would swallow whatever the next one types. Stop it and free the shell.
+        shell?.Write("\x03");
+        try { File.Delete(file); } catch (IOException) { }
+        return $"Error: the command was still running after {timeout.TotalSeconds:0}s, so it was stopped (Ctrl+C). terminal_read shows what it printed. Start a program that should keep running, like a dev server, with Start-Process so it does not hold the shell.";
     }
     private Microsoft.Web.WebView2.Wpf.WebView2? terminalWeb;
     private Pty? pty;
@@ -711,7 +724,13 @@ public partial class MainWindow
             }
             Dispatcher.InvokeAsync(() => { if (terminalReady) PostToTerminal(bytes); else terminalPending.Add(bytes); });
         };
-        started.Exited += () => { if (ReferenceEquals(pty, started)) TerminalWrite("[shell exited. Click Restart to open a new one.]"); };
+        started.Exited += () => Dispatcher.InvokeAsync(() =>
+        {
+            if (!ReferenceEquals(pty, started)) return;
+            TerminalWrite("[shell exited. The next command opens a new one.]");
+            pty = null; // a dead shell swallows every later command: the next RunTerminal starts a fresh one
+            started.Dispose();
+        });
         pty = started;
         TerminalWrite($"PowerShell in {terminalRoot}");
     }

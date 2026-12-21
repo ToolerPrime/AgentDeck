@@ -186,6 +186,8 @@ static async Task<int> RunAsync(string[] args)
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO_KEY") is { Length: > 0 } composioKey) await ConnectorChecks.LiveComposioKeyAsync(composioKey);
         LocalSkillChecks.Run();
         SmartChecks.Run();
+        // The window checks above left their closed database and their settings wired into the probe; later checks use fixture models that must not be probed.
+        CapabilityProbe.Store = null; CapabilityProbe.Enabled = () => false; CapabilityProbe.QuickCheck = () => false;
         await JevChecks.RunAsync();
         await GovernorChecks.RunAsync();
         await MemoryChecks.RunAsync();
@@ -455,7 +457,7 @@ static async Task<int> RunAsync(string[] args)
     }
     catch (Exception ex)
     {
-        Console.Error.WriteLine(TextSafety.Clean(ex.Message));
+        Console.Error.WriteLine(TextSafety.Clean(ex.ToString())); // with the stack: a bare message does not say which check failed
         return 1;
     }
 }

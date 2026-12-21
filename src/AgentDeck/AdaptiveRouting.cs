@@ -20,6 +20,7 @@ internal static class RouteFailure
         bool Has(params string[] terms) => terms.Any(t => text.Contains(t, StringComparison.OrdinalIgnoreCase));
         return ex switch
         {
+            OperationCanceledException { InnerException: TimeoutException } => FailureKind.Network, // an HttpClient timeout, not the person pressing Stop
             OperationCanceledException => FailureKind.Cancelled,
             UnexecutedToolTaskException => FailureKind.FalseClaim,
             StalledException => FailureKind.Stalled,
