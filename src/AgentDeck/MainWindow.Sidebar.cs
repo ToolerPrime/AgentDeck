@@ -127,8 +127,10 @@ public partial class MainWindow
         if (store.Load($"summary:{project.Id}", "") is { Length: > 0 } summary) store.Save($"summary:{fork.Id}", summary);
         if (Goal is { } goal) store.Save($"goal:{fork.Id}", goal);
         store.Save("projects", projects);
+        SidebarSearch.Clear();
+        if (parent is not null) SidebarState.Collapsed.Remove(parent);
         RefreshSidebar();
-        ProjectsList.SelectedItem = fork;
+        ProjectsList.SelectedItem = Current(fork.Id);
     }
 
     private void NewChatClick(object sender, RoutedEventArgs e) => NewChat();
@@ -255,6 +257,7 @@ public partial class MainWindow
         if (preparing || activeRun is not null) return;
         var chat = new Project(Guid.NewGuid().ToString("N"), $"Chat {DateTime.Now:MMM d, h:mm tt}", null, "General", Agents: ActiveAgent is { Id: not "model" } a ? [a.Id] : null);
         if (GitLinks.FirstOrDefault(r => r.Id == ActiveAgent?.Repository) is { } repository) chat = chat with { Repository = repository.Id, Root = repository.Folder };
+        SidebarSearch.Clear();
         projects.Insert(0, chat);
         store.Save("projects", projects);
         RefreshSidebar();
@@ -328,7 +331,9 @@ public partial class MainWindow
 
     private void LeaveProject(string id)
     {
-        if (projects.FirstOrDefault(p => p.Id != id && !p.Archived) is { } next) ProjectsList.SelectedItem = next;
+        SidebarSearch.Clear();
+        if (projects.FirstOrDefault(p => p.Id != id && !p.Archived && GoingDark.Shows(p, settings)
+            && (p.Parent is null || !SidebarState.Collapsed.Contains(p.Parent))) is { } next) ProjectsList.SelectedItem = next;
         else NewChat();
     }
 

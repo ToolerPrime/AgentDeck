@@ -22,7 +22,7 @@ internal static class SuiteRunner
             "MemoryChecks", "DocumentChecks", "CapabilityChecks", "RoutingIntentChecks", "DelegationChecks", "AdaptiveRoutingChecks", "LocalServerChecks", "GeneralWorkspaceChecks",
             "HermesChecks", "ComputeChecks", "VaultChecks", "KeyChecks", "BrowserControlChecks", "ObjectiveChecks", "SchedulerChecks", "OrchestrationChecks",
             "LeadershipChecks", "OrchestrationIntentChecks", "RuntimePlanChecks", "AttestationChecks", "LifecycleChecks", "BuildInfoChecks", "ArenaChecks"]),
-        new("--routing", "unit", ["GgufRuntimeChecks"]),
+        new("--routing", "unit", ["GgufRuntimeChecks", "PrivateRoutingChecks"]),
         new("--builder", "windows", ["BuilderChecks"]),
         new("--tray", "windows", ["TrayChecks"]),
         new("--agent-chats", "windows", ["AgentChatChecks"]),

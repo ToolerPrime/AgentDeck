@@ -19,6 +19,40 @@ internal static class ProjectTeamChecks
         TestWindow.IdlePc();
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-projects", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
+        TestWindow.Run(Path.Combine(folder, "sidebar"), (w, store) =>
+        {
+            var target = new Project("one", "Target", null, "General");
+            var fallback = new Project("two", "Other", null, "General");
+            w.SetProjectsForTests(target, fallback);
+            w.RefreshSidebar();
+            w.SidebarSearch.Text = "Target";
+            Check(w.ProjectsList.Items.Count == 1 && w.ProjectsList.SelectedItem is Project { Id: "one" }, "Archive search shows only the target");
+            w.NewChat();
+            Check(w.Field<Project>("project").Id != target.Id && w.ProjectsList.SelectedItem is Project,
+                "Archive search does not prevent opening a new chat");
+            w.ProjectsList.SelectedItem = target;
+            w.SidebarSearch.Text = "Target";
+            w.ArchiveProject(target.Id, true);
+            Check(w.ProjectsList.SelectedItem is Project selected && selected.Id != target.Id && w.Field<Project>("project").Id == selected.Id,
+                "Archive fallback selects a visible conversation after archiving the only match");
+            return Task.CompletedTask;
+        }, new Settings(SetupComplete:true, UpdateNotify:false, AutoSkills:false));
+        TestWindow.Run(Path.Combine(folder, "fork"), (w, store) =>
+        {
+            var root = new Project("root", "Research", null, "General");
+            w.SetProjectsForTests(root, root with { Id = "child", Parent = root.Id });
+            w.RefreshSidebar();
+            SidebarState.Collapsed.Add(root.Id);
+            w.RefreshSidebar();
+            w.Field<List<Entry>>("entries").Add(new Entry("You", "fixture", []));
+            w.ForkChat();
+            var active = w.Field<Project>("project");
+            Check(active.Parent == root.Id && active.Id != "child" && w.ProjectsList.SelectedItem is Project selected &&
+                selected.Id == active.Id && w.ProjectsList.Items.Contains(selected) &&
+                store.Load<List<Entry>>($"entries:{active.Id}", []).Count == 1,
+                "Fork opens a visible copy with its history inside a collapsed project");
+            return Task.CompletedTask;
+        }, new Settings(SetupComplete:true, UpdateNotify:false, AutoSkills:false));
         TestWindow.Run(folder, (w, store) =>
         {
             var chat = new Project("chat", "Chat Dec 20, 2:47 PM", folder, "General", Agents: ["z"]);
@@ -51,11 +85,12 @@ internal static class ProjectTeamChecks
                 w.SelectChoice(venice.Label);
                 Check(w.ActiveAgent?.Thinker == venice.Label && !w.EffectiveRoster().Models.Any(),
                     "Dark picker preserves Venice without granting off-PC access");
-                turn.Approve(chat.Id,false);
-                Check(w.EffectiveRoster().Models.Contains(venice) && !UsagePreference.ForAuto(w.Effective(),w.EffectiveRoster()).Models.Any(),
-                    "Explicit Venice approval works for one turn without enabling paid Auto");
+                Check(w.Invoke("ConfirmDarkTurn", turn, chat, venice.Label, false) is false &&
+                    !GoingDark.Turn.Cloud(chat.Id) && GoingDark.Turn.Device(chat.Id) is null &&
+                    !w.EffectiveRoster().Models.Any() && !UsagePreference.ForAuto(w.Effective(),w.EffectiveRoster()).Models.Any(),
+                    "Going Dark rejects a hosted model through the actual approval path");
             }
-            Check(!w.EffectiveRoster().Models.Any(), "Venice approval expires before the next turn");
+            Check(!w.EffectiveRoster().Models.Any(), "Venice remains unavailable after a rejected private turn");
             return Task.CompletedTask;
         }, new Settings(SetupComplete:true, UpdateNotify:false, AutoSkills:false));
     }
