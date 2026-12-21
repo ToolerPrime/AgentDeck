@@ -44,9 +44,14 @@ internal sealed class WorkspaceSession : IDisposable
     {
         if (!ImageAttached && Needs.ImageGeneration && !text.Contains("```question", StringComparison.Ordinal) && !text.TrimEnd().EndsWith('?'))
             throw new UnexecutedToolTaskException("No image was attached. The image renderer did not return a verified picture. Check the image provider in Devices and sharing.");
-        if (SuccessfulCalls == 0 && (text.Contains("<tool_use>", StringComparison.OrdinalIgnoreCase) ||
-            text.Contains("<tool_call>", StringComparison.OrdinalIgnoreCase)) &&
-            (Needs.Tools || text.Contains("generated", StringComparison.OrdinalIgnoreCase)))
+        // Never interpret model-authored XML or terminal transcripts as a tool receipt.
+        var simulated = text.Contains("<tool_use>", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("<tool_call>", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("<invoke ", StringComparison.OrdinalIgnoreCase);
+        if (SuccessfulCalls == 0 && simulated && (Needs.Tools ||
+            text.Contains("generated", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("exit code", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Command completed", StringComparison.OrdinalIgnoreCase)))
             throw new UnexecutedToolTaskException("The model printed a tool request as text. No workspace tool succeeded. No output was verified.");
     }
 

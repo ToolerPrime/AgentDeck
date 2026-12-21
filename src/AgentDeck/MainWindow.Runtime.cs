@@ -1244,6 +1244,11 @@ public partial class MainWindow
         catch (Exception ex)
         {
             status = "Failed";
+            if (ex is UnexecutedToolTaskException && streaming != null)
+            {
+                FinishAnswer(streaming, "Unverified response discarded. Check the execution details below.");
+                streaming = null;
+            }
             failure = RouteFailure.Classify(ex);
             taskTrace.Fail($"Stopped: {RouteFailure.Label(failure)}. {ShortError(ex)}");
             AddEntry(new Entry("AgentDeck", ShortError(ex), []));

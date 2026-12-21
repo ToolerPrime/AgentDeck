@@ -94,7 +94,7 @@ public partial class MainWindow
             return false;
         }
         if (!settings.GoingDark || project?.Id != chat.Id || !computeNodes.Contains(node)) return false;
-        turn.Approve(chat.Id, ChatLocalOnly(chat.Id) || LeadershipFor(chat.Id).Local == LocalPolicy.Strict, device);
+        turn.Approve(chat.Id, ChatLocalOnly(chat.Id) || LeadershipFor(chat.Id).Local == LocalPolicy.Strict, device, node);
         return GoingDark.Turn.Device(chat.Id) == device;
     }
 

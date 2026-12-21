@@ -12,7 +12,7 @@
     <Product>AgentDeck</Product>
     <AssemblyTitle>AgentDeck</AssemblyTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.7.425</Version>
+    <Version>0.7.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <!-- Windows Forms is named in full where the tray uses it; its implicit usings clash with WPF names (Button, Color, Application). -->

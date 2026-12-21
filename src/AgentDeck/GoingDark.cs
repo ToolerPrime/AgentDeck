@@ -44,6 +44,8 @@ internal static partial class GoingDark
         private volatile bool ended;
         private bool cloud;
         private string? device;
+        internal static ComputeNode? ApprovedNode => current.Value is { ended: false } turn ? turn.approvedNode : null;
+        private ComputeNode? approvedNode;
 
         internal Turn(string id, bool dark)
         {
@@ -58,11 +60,12 @@ internal static partial class GoingDark
         internal static string? Device(string id) => current.Value is { ended: false } t && t.owner == id ? t.device : null;
         internal static bool Local(string id, bool enabled, bool strict) => strict || (Dark(enabled) && !Cloud(id));
 
-        internal void Approve(string id, bool strict, string? rental = null)
+        internal void Approve(string id, bool strict, string? rental = null, ComputeNode? node = null)
         {
             if (ended || current.Value != this || !startedDark || id != owner || strict) return;
             cloud = rental is null;
             device = rental;
+            approvedNode = node;
         }
 
         public void Dispose()

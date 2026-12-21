@@ -26,6 +26,16 @@ internal static class PrivateRoutingChecks
         }
         check(Rejects("<tool_use>generate_image</tool_use> Generated truck.png"), "No simulated tool success");
         check(Rejects("Saved truck.png"), "File name alone never verifies an image");
+        using var chat = new WorkspaceSession { Needs = TaskNeeds.Analyze("Hello", null, false), Invoke = (_, _, _) => throw new Exception() };
+        var rejected = false;
+        try { chat.CheckToolOutput("<invoke name='terminal_run'>example</invoke> Command completed with exit code 0."); }
+        catch (UnexecutedToolTaskException) { rejected = true; }
+        check(rejected, "Simulated terminal transcript rejected even in a text chat");
+        chat.CheckToolOutput("An <invoke name='example'> tag is XML.");
+        var mail = chat.Needs with { Connector = true, NativeMail = true, RequiredApps = ["Gmail"] };
+        check(CompactGmail.Eligible(mail, "Search Gmail") && !CompactGmail.Eligible(mail, "Search Gmail and send a reply") &&
+            CapabilityRouter.Exclusion(remote, new Settings(), mail) == null &&
+            CapabilityRouter.Exclusion(remote, new Settings(), mail with { NativeMail = false }) != null, "Read-only Gmail capability stays scoped");
         session.ImageAttached = true;
         check(!Rejects("Here is the picture."), "Attached picture accepted");
     }

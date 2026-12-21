@@ -67,7 +67,7 @@ internal static class ComputeDevices
         return client;
     }
     internal static HttpClient? Client(LocalModel model) => model.Source == "local" ? null
-        : nodes.TryGetValue(model.Source, out var node) ? Client(node) : throw new InvalidOperationException($"Compute device {model.Device} is disabled or no longer paired. Refresh devices.");
+        : nodes.TryGetValue(model.Source, out var node) && (GoingDark.Turn.ApprovedNode is not { } approved || approved == node) ? Client(node) : throw new InvalidOperationException($"Compute device {model.Device} is disabled or no longer paired. Refresh devices.");
 
     public static async Task<ComputeProbe> ProbeAsync(ComputeNode node, CancellationToken ct)
     {
