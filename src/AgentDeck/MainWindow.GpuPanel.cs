@@ -88,10 +88,19 @@ public partial class MainWindow
         LocalModel[] models = [];
         void SelectModels()
         {
-            var name = (picker.SelectedItem as LocalModel)?.Name ?? store.Load("gpu-last-model:" + node.Id, "");
+            var currentPick = Thinker.Parse(ActiveAgent?.Thinker)?.Model;
+            var name = (picker.SelectedItem as LocalModel)?.Name ??
+                models.FirstOrDefault(m => m.Label == currentPick || m.Id == currentPick)?.Name ??
+                store.Load("gpu-last-model:" + node.Id, "");
             picker.ItemsSource = models.Where(m => GpuWorkflows.Supports(m, workflow.SelectedIndex)).ToArray();
             picker.SelectedItem = picker.Items.OfType<LocalModel>().FirstOrDefault(m => m.Name == name);
-            if (picker.SelectedIndex < 0 && picker.Items.Count > 0) picker.SelectedIndex = 0;
+            if (picker.SelectedIndex < 0 && picker.Items.Count > 0 && name.Length == 0) picker.SelectedIndex = 0;
+            if (picker.SelectedIndex < 0 && picker.Items.Count > 0)
+            {
+                Describe();
+                detail.Text = $"Selected model {name} is unavailable for this workflow. Choose another model explicitly.";
+                return;
+            }
             Describe();
         }
         void Describe()

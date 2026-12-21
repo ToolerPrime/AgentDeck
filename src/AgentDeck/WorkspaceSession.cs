@@ -40,6 +40,14 @@ internal sealed class WorkspaceSession : IDisposable
     public Attachment[] Attachments { get; init; } = [];
     internal bool ImageAttached { get; set; }
 
+    internal static bool SimulatedReceipt(string text) =>
+        (text.Contains("<tool_use>", StringComparison.OrdinalIgnoreCase) ||
+         text.Contains("<tool_call>", StringComparison.OrdinalIgnoreCase) ||
+         text.Contains("<invoke ", StringComparison.OrdinalIgnoreCase)) &&
+        (text.Contains("generated", StringComparison.OrdinalIgnoreCase) ||
+         text.Contains("exit code", StringComparison.OrdinalIgnoreCase) ||
+         text.Contains("Command completed", StringComparison.OrdinalIgnoreCase));
+
     internal void CheckToolOutput(string text)
     {
         if (!ImageAttached && Needs.ImageGeneration && !text.Contains("```question", StringComparison.Ordinal) && !text.TrimEnd().EndsWith('?'))
@@ -48,10 +56,7 @@ internal sealed class WorkspaceSession : IDisposable
         var simulated = text.Contains("<tool_use>", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("<tool_call>", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("<invoke ", StringComparison.OrdinalIgnoreCase);
-        if (SuccessfulCalls == 0 && simulated && (Needs.Tools ||
-            text.Contains("generated", StringComparison.OrdinalIgnoreCase) ||
-            text.Contains("exit code", StringComparison.OrdinalIgnoreCase) ||
-            text.Contains("Command completed", StringComparison.OrdinalIgnoreCase)))
+        if (SuccessfulCalls == 0 && (simulated && Needs.Tools || SimulatedReceipt(text)))
             throw new UnexecutedToolTaskException("The model printed a tool request as text. No workspace tool succeeded. No output was verified.");
     }
 

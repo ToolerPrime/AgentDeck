@@ -160,7 +160,7 @@ internal static partial class ComfyUi
         if (await UpAsync(url)) return;
         if (folder is null || Layout(folder) is not { } run)
             throw new InvalidOperationException("ComfyUI is not running, and AgentDeck could not find it on this PC. Start it yourself, or set its folder in Settings, Devices and sharing.");
-        report("Starting ComfyUI…");
+        report("Starting ComfyUI on this PC. Waiting for the local renderer...");
         if (server is not { HasExited: false })
         {
             var start = new ProcessStartInfo(run.Python) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true };
@@ -168,14 +168,21 @@ internal static partial class ComfyUi
             try { server?.Dispose(); server = Process.Start(start); }
             catch (System.ComponentModel.Win32Exception ex) { throw new InvalidOperationException("ComfyUI did not start: " + ex.Message); }
         }
-        for (var i = 0; i < 180; i++)
+        var startup = Stopwatch.StartNew();
+        var nextReport = TimeSpan.FromSeconds(15);
+        while (startup.Elapsed < TimeSpan.FromMinutes(8))
         {
             await Task.Delay(1000, ct);
             if (await UpAsync(url)) return;
             // A copy the user was already starting can win the port; ours then exits while theirs comes up.
-            if (server is { HasExited: true } && i > 20) throw new InvalidOperationException($"ComfyUI closed while starting. Run it once from {folder} to see why.");
+            if (startup.Elapsed >= nextReport)
+            {
+                report($"Starting ComfyUI on this PC ({startup.Elapsed.TotalSeconds:0}s). Waiting for port 8188.");
+                nextReport += TimeSpan.FromSeconds(15);
+            }
+            if (server is { HasExited: true } && startup.Elapsed.TotalSeconds > 20) throw new InvalidOperationException($"ComfyUI closed while starting. Run it once from {folder} to see why.");
         }
-        throw new InvalidOperationException("ComfyUI did not finish starting within three minutes.");
+        throw new InvalidOperationException("ComfyUI on this PC did not respond in eight minutes. No image job was submitted. Check the ComfyUI startup log.");
     }
 
     /// <summary>Closes ComfyUI if AgentDeck started it. One the user started is left alone.</summary>

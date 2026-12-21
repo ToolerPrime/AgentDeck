@@ -320,7 +320,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private Button AttachmentButton(Attachment attachment)
+    private Button AttachmentButton(Attachment attachment, bool featured = false)
     {
         var media = attachment.IsImage || attachment.IsVideo;
         var label = new StackPanel { Orientation = media ? Orientation.Vertical : Orientation.Horizontal };
@@ -328,7 +328,7 @@ public partial class MainWindow : Window
         var placeholder = new TextBlock { Text = "Loading preview…", Foreground = (Brush)FindResource("Muted"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         if (media)
         {
-            var preview = new Grid { Height = attachment.IsImage ? 240 : 128, Background = (Brush)FindResource("Canvas"), Margin = attachment.IsImage ? new Thickness(0) : new Thickness(0, 0, 0, 8) };
+            var preview = new Grid { Height = attachment.IsImage ? (featured ? 400 : 240) : 128, Background = (Brush)FindResource("Canvas"), Margin = attachment.IsImage ? new Thickness(0) : new Thickness(0, 0, 0, 8) };
             preview.Children.Add(image); preview.Children.Add(placeholder);
             if (attachment.IsVideo)
                 preview.Children.Add(new Border { Background = (Brush)FindResource("Panel"), CornerRadius = new CornerRadius(22), Width = 44, Height = 44, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
@@ -345,7 +345,7 @@ public partial class MainWindow : Window
         name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
         name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
         if (!attachment.IsImage) label.Children.Add(name); // a picture speaks for itself: no file name or pixel size under it
-        var button = new Button { Content = label, Tag = attachment, ToolTip = attachment.IsImage ? null : attachment.Name, MaxWidth = Math.Min(attachment.IsImage ? 440 : 280, BubbleText), Padding = attachment.IsImage ? new Thickness(4) : new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 8, 8, 0),
+        var button = new Button { Content = label, Tag = attachment, ToolTip = attachment.IsImage ? null : attachment.Name, MaxWidth = Math.Min(attachment.IsImage ? (featured ? 620 : 440) : 280, BubbleText), Padding = attachment.IsImage ? new Thickness(4) : new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 8, 8, 0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
         System.Windows.Automation.AutomationProperties.SetName(button, attachment.Name);
         if (media)
@@ -999,6 +999,16 @@ public partial class MainWindow : Window
             row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
         if (!human && entry.Checklist is { Length: > 1 } checklist) row.Children.Add(ChecklistCard(checklist));
         if (!human && entry.Steps is { Length: > 0 } steps) row.Children.Add(StepSummary(steps));
+        if (!human && entry.Author.Contains("Ollama", StringComparison.OrdinalIgnoreCase) &&
+            entry.Steps is not { Length: > 0 } && entry.Attachments.Length == 0 && WorkspaceSession.SimulatedReceipt(entry.Text))
+        {
+            var warning = new TextBlock { Text = "Unverified output    /    No recorded tool step or attachment for this reply.",
+                FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxWidth = bubbleMax };
+            warning.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+            var banner = new Border { Child = warning, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 2, 0, 10), Background = new SolidColorBrush(Color.FromArgb(42, 242, 165, 53)) };
+            row.Children.Add(banner);
+        }
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatSize,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
@@ -1024,7 +1034,7 @@ public partial class MainWindow : Window
         card.Children.Add(rich);
         var files = new WrapPanel();
         foreach (var attachment in entry.Attachments)
-            files.Children.Add(AttachmentButton(attachment));
+            files.Children.Add(AttachmentButton(attachment, !human && entry.Attachments.Length == 1 && attachment.IsImage));
         card.Children.Add(files);
         var openReply = !human && custom is null;
         var bubbleBox = new Border { Child = card, Tag = content, MaxWidth = openReply ? ReplyWidth : bubbleMax,

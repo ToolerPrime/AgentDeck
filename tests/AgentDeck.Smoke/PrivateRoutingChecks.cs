@@ -21,7 +21,13 @@ internal static class PrivateRoutingChecks
         var label = "Ollama \u00b7 " + remote.Label;
         check(MainWindow.SavedChatChoice(label, []) == label && MainWindow.SavedChatChoice("missing agent", []) == null,
             "Restore the chosen model even before GPU discovery, without inventing agents");
+        var rich = MainWindow.VisualInstructions + "\n" + MainWindow.CardInstructions + "\nShow a chart";
+        check(MainWindow.ChatContext(rich, Agent.Ollama, "Show a chart", remote) == rich, "Paired GPU keeps cards and visuals on short prompts");
+        check(!MainWindow.ChatContext(rich, Agent.Ollama, "hi", remote with { Source = "local" }).Contains("mermaid"), "Small local chat stays compact");
+        check(WorkspaceSession.SimulatedReceipt("<tool_use>example</tool_use> Image generated") &&
+            !WorkspaceSession.SimulatedReceipt("What does <tool_use> mean?"), "Old simulated claims are distinguished from XML questions");
         using var session = new WorkspaceSession { Needs = TaskNeeds.Analyze("Draw a picture of a blue truck", null, false) with { ImageGeneration = true }, Invoke = (_, _, _) => throw new Exception() };
+        check(MainWindow.RunLimit(false, session.Needs).TotalMinutes == 30, "Cold renderer has time for startup and rendering");
         bool Rejects(string reply)
         {
             try { session.CheckToolOutput(reply); return false; }
