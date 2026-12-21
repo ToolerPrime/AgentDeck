@@ -38,6 +38,18 @@ internal sealed class WorkspaceSession : IDisposable
     internal ReaVideo? ReferenceVideo { get; init; }
     public bool ScreenControl { get; init; }
     public Attachment[] Attachments { get; init; } = [];
+    internal bool ImageAttached { get; set; }
+
+    internal void CheckToolOutput(string text)
+    {
+        if (!ImageAttached && Needs.ImageGeneration && !text.Contains("```question", StringComparison.Ordinal) && !text.TrimEnd().EndsWith('?'))
+            throw new UnexecutedToolTaskException("No image was attached. The image renderer did not return a verified picture. Check the image provider in Devices and sharing.");
+        if (SuccessfulCalls == 0 && (text.Contains("<tool_use>", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("<tool_call>", StringComparison.OrdinalIgnoreCase)) &&
+            (Needs.Tools || text.Contains("generated", StringComparison.OrdinalIgnoreCase)))
+            throw new UnexecutedToolTaskException("The model printed a tool request as text. No workspace tool succeeded. No output was verified.");
+    }
+
     public string Goal { get; init; } = "";
     public required TaskNeeds Needs { get; init; }
     public string Permission { get; init; } = "Ask";

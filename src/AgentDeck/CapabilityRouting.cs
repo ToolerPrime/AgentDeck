@@ -7,6 +7,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null, bool Globe = false, bool AppOnly = false,
     bool Settings = false, bool SkipDownloadReview = false, bool VideoGeneration = false, bool Seo = false, bool PreferUncensored = false, bool Brain = false)
 {
+    public bool NativeMail { get; init; }
     public bool Blender { get; init; }
     public bool Document { get; init; }
     public string Subject { get; init; } = "general";
@@ -240,6 +241,21 @@ internal static class CapabilityRouter
         };
     }
 
+    // Explicit single-model agents retain the chosen model. The roster already enforces turn privacy/device policy.
+    internal static LocalModel ResolvePinnedModel(Settings settings, Roster roster, TaskNeeds needs, string name)
+    {
+        if (settings.Mode is "GPT only" or "Claude only")
+            throw new InvalidOperationException($"The selected model conflicts with {settings.Mode} mode. Nothing was sent.");
+        var exact = roster.Models.Where(m => m.Id == name || m.Label == name).ToArray();
+        var matches = exact.Length > 0 ? exact : roster.Models.Where(m => m.Name == name).ToArray();
+        if (matches.Length != 1)
+            throw new InvalidOperationException($"Selected model {name} is unavailable or ambiguous on the allowed devices. Nothing was sent.");
+        var pinned = matches[0];
+        if (Exclusion(pinned, settings, needs) is { } reason)
+            throw new InvalidOperationException($"Selected model {pinned.Label} cannot take this request ({reason}). No substitute was used.");
+        return pinned;
+    }
+
     public static CapabilityRoute Select(Settings settings, Roster roster, TaskNeeds needs, WorkspaceAccess access, IReadOnlyList<Assignment> history, DateTimeOffset now, bool explicitPick = false)
     {
         CheckAccess(needs, access);
@@ -270,7 +286,7 @@ internal static class CapabilityRouter
         : needs.Explicit && !ModelCatalog.Uncensored(m.Name) ? "filtered model; explicit requests go to an uncensored one"
         : needs.Pdf ? "long PDFs go to Codex, which opens the extracted text itself"
         : !m.Completion ? "cannot chat"
-        : needs.Connector ? "connected apps need Codex or Claude"
+        : needs.Connector && !needs.NativeMail ? "connected apps need Codex or Claude"
         : needs.Globe ? "Gods Eye tools need Codex or Claude"
         : needs.Vision && !m.Vision ? "cannot read images"
         : needs.Tools && !m.Capabilities.Contains("tools") ? "missing execution tools"

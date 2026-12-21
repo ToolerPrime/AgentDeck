@@ -56,7 +56,13 @@ internal static class ComputeDevices
     }
     internal static HttpClient Client(ComputeNode node)
     {
-        var client = new HttpClient(Handler, disposeHandler: false) { BaseAddress = Endpoint(node.Url, node.Kind == "ollama"), Timeout = Timeout.InfiniteTimeSpan };
+        // Keep the exact certificate bound to this rental, even on shared IP addresses.
+        var transport = node.Pin.Length == 0 ? new HttpClient(Handler, disposeHandler: false)
+            : new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false,
+                ServerCertificateCustomValidationCallback = (_, cert, _, _) => cert is not null && Thumbprint(cert) == node.Pin });
+        var client = transport;
+        client.BaseAddress = Endpoint(node.Url, node.Kind == "ollama");
+        client.Timeout = Timeout.InfiniteTimeSpan;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Connectors.Unprotect(node.ProtectedKey));
         return client;
     }
@@ -100,6 +106,7 @@ internal static class ComputeDevices
     private static async Task<ComputeManifest> OllamaManifestAsync(HttpClient client, ComputeNode node, CancellationToken ct)
     {
         var tags = await client.GetFromJsonAsync<JsonElement>("api/tags", ct);
+        if (tags.Get("models").ValueKind != JsonValueKind.Array) throw new InvalidOperationException("Expected an Ollama model list.");
         var models = new List<LocalModel>();
         foreach (var model in tags.Get("models").Items().Take(32))
         {

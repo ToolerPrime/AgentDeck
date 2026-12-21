@@ -37,6 +37,7 @@ internal static partial class CapabilityRegistry
             new("concise-review", "Write a compact review with Finding and Next step headings.", "AgentDeck", "Skill",
                 "Portable", "", "None", "None")
         };
+        if (ReadSkill(Path.Combine(AppContext.BaseDirectory, "Blender", "SKILL.md"), "AgentDeck bundled") is { } blender) found.Add(blender);
         found.AddRange(VaultSkills(vault));
         ScanSkills(Path.Combine(codex, "skills"), "Codex user", found, true);
         ScanSkills(Path.Combine(user, ".agents", "skills"), "Shared user", found);
@@ -75,6 +76,7 @@ internal static partial class CapabilityRegistry
             throw new InvalidOperationException($"The selected skill {selected.Name} exceeds the context limit or contains credential-like text.");
         var scope = current.Compatibility == "Instructions only"
             ? "Instructions only. Native hooks, scripts, tool permissions and supporting files are not imported. Use only authorized tools. Report missing requirements. Never use redacted values as credentials.\n" : "";
+        if (selected.Ecosystem == "AgentDeck bundled") scope += $"Bundled workflow directory: {Path.GetDirectoryName(selected.Path)}\n";
         return $"## {selected.Name}\n{scope}{body}";
     }
 

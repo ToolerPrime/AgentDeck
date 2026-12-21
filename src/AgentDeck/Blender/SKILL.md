@@ -1,0 +1,5 @@
+---
+name: w900-blender-refinement
+description: Refine W900 Blender truck reference matching with rendered front and side views, a pinned vision model, dimensional quality gates, and local modeling operations.
+---
+Use the bundled refine.py in the Blender directory through the authorized Terminal tool. First verify the source, use a fresh writable run directory, and leave the original project untouched. Refer to README.md alongside this skill for commands. Run offline by default; remote image submission requires explicit authorization for the endpoint and photos, and a configured exact vision model. Never substitute another model or provision paid compute without authorization. For MCP use a dedicated Blender instance with the isolated input open; stop if the socket or scene check fails. Report the accepted blend, report.json scores and rejected edits. The initial gate covers grille geometry only; do not claim whole-truck likeness. No model-generated code is accepted by the runner. Preserve the original Python builder and describe the accepted edits as a separate overlay.

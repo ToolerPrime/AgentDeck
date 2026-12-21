@@ -6,11 +6,12 @@ using System.Text.Json.Nodes;
 
 namespace AgentDeck;
 
-internal sealed record GpuOffer(string Provider, string Id, string Gpu, double VramGb, double PerHour, string Note)
+internal sealed record GpuOffer(string Provider, string Id, string Gpu, double VramGb, double PerHour, string Note, string Location = "")
 {
     public override string ToString() => $"{Gpu} · {VramGb:0} GB VRAM · ${PerHour:0.00}/hr · {Provider}{(Note.Length > 0 ? " · " + Note : "")}";
 }
-internal sealed record RentedGpu(string Provider, string Id, string NodeId, string Gpu, double PerHour, DateTimeOffset Started, string Url = "");
+internal sealed record RentedGpu(string Provider, string Id, string NodeId, string Gpu, double PerHour, DateTimeOffset Started, string Url = "", string ProtectedToken = "", double VramGb = 0);
+internal sealed record VastInstance(string Id, string Gpu, double VramGb, string Location, string Status, double PerHour, string? Url, double? Utilization = null);
 
 // Rent a GPU machine that runs Ollama, with the user's own RunPod or Vast.ai key. Billing runs until Stop; AgentDeck never holds money.
 // RunPod: stock Ollama behind RunPod's HTTPS proxy with an unguessable pod id. Vast.ai: Vast's own Ollama image, whose Caddy proxy requires
@@ -20,7 +21,7 @@ internal static class GpuRental
     public const string Image = "ollama/ollama";
     // Vast.ai maintains this image (Ollama + Caddy auth proxy). Pinned to a tag so a Vast change cannot silently drop the auth layer.
     public const string VastImage = "vastai/openwebui:v0.14.0";
-    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
     private static async Task<JsonNode?> Send(HttpMethod method, string url, string key, object? body, CancellationToken ct)
     {
@@ -30,31 +31,89 @@ internal static class GpuRental
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(40));
         using var response = await Http.SendAsync(request, timeout.Token);
         var text = await response.Content.ReadAsStringAsync(timeout.Token);
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{new Uri(url).Host} refused ({(int)response.StatusCode}): {TextSafety.Clean(text)[..Math.Min(200, text.Length)]}");
+        if (!response.IsSuccessStatusCode) { var clean = TextSafety.Clean(text); throw new InvalidOperationException($"{new Uri(url).Host} refused ({(int)response.StatusCode}): {clean[..Math.Min(200, clean.Length)]}"); }
         var json = text.Length == 0 ? null : JsonNode.Parse(text);
+        if (json is JsonObject obj && obj["success"]?.ToString() == "false") throw new InvalidOperationException("Provider request failed: " + TextSafety.Clean((obj["msg"] ?? obj["error"])?.ToString() ?? "unknown error"));
         if (json?["errors"] is JsonArray { Count: > 0 } errors) throw new InvalidOperationException("RunPod: " + TextSafety.Clean(errors[0]?["message"]?.ToString() ?? "error"));
         return json;
     }
 
     private static Task<JsonNode?> RunPod(string key, string query, CancellationToken ct) => Send(HttpMethod.Post, "https://api.runpod.io/graphql", key, new { query }, ct);
 
-    public static async Task<GpuOffer[]> OffersAsync(string provider, string key, double minVramGb, CancellationToken ct)
+    public static async Task<GpuOffer[]> OffersAsync(string provider, string key, double minVramGb, CancellationToken ct, string gpuSearch = "", bool usOnly = false)
     {
         if (provider == "RunPod")
         {
+            if (usOnly) throw new InvalidOperationException("US-only search is supported for Vast.ai, not RunPod’s GPU-type price list.");
             var data = await RunPod(key, "query { gpuTypes { id displayName memoryInGb lowestPrice(input: { gpuCount: 1 }) { uninterruptablePrice stockStatus } } }", ct);
             return (data?["data"]?["gpuTypes"] as JsonArray ?? new JsonArray()).Select(g => (g, price: g?["lowestPrice"]?["uninterruptablePrice"]?.GetValue<double?>() ?? 0, stock: g?["lowestPrice"]?["stockStatus"]?.ToString()))
                 .Where(x => x.price > 0 && x.stock is { Length: > 0 } and not "None" && (x.g?["memoryInGb"]?.GetValue<double>() ?? 0) >= minVramGb)
                 .Select(x => new GpuOffer("RunPod", x.g!["id"]!.ToString(), x.g["displayName"]?.ToString() ?? x.g["id"]!.ToString(), x.g["memoryInGb"]!.GetValue<double>(), x.price, x.stock + " stock · HTTPS"))
-                .OrderBy(o => o.PerHour).Take(30).ToArray();
+                .Where(o => MatchesGpu(o.Gpu, gpuSearch)).OrderBy(o => o.PerHour).Take(100).ToArray();
         }
-        var offers = await Send(HttpMethod.Post, "https://console.vast.ai/api/v0/bundles/", key, new Dictionary<string, object>
+        var offers = await Send(HttpMethod.Post, "https://console.vast.ai/api/v0/bundles/", key, VastOfferQuery(minVramGb, gpuSearch, usOnly), ct);
+        if (offers?["offers"] is not JsonArray rows) throw new InvalidOperationException("Vast.ai returned an invalid offers response.");
+        return rows.OfType<JsonObject>().Where(o => o["id"] is not null).Select(o => new GpuOffer("Vast.ai", o["id"]!.ToString(), o["gpu_name"]?.ToString() ?? "GPU",
+            (o["gpu_ram"]?.GetValue<double>() ?? 0) / 1024, o["dph_total"]?.GetValue<double>() ?? 0, (o["geolocation"]?.ToString() ?? "Unknown location") + " · HTTPS + password", o["geolocation"]?.ToString() ?? ""))
+            .Where(o => (!usOnly || IsUs(o.Location)) && MatchesGpu(o.Gpu, gpuSearch) && double.IsFinite(o.PerHour) && o.PerHour > 0 && o.VramGb >= minVramGb).OrderBy(o => o.PerHour).ToArray();
+    }
+
+    internal static bool IsUs(string location) => location.Trim().Equals("US", StringComparison.OrdinalIgnoreCase) || location.Trim().EndsWith(", US", StringComparison.OrdinalIgnoreCase);
+    internal static bool MatchesGpu(string name, string search) => name.Replace('_', ' ').Contains(search.Trim().Replace('_', ' '), StringComparison.OrdinalIgnoreCase);
+    internal static Dictionary<string, object> VastOfferQuery(double minVramGb, string gpuSearch, bool usOnly)
+    {
+        var query = new Dictionary<string, object>
         {
             ["verified"] = new { eq = true }, ["rentable"] = new { eq = true }, ["num_gpus"] = new { eq = 1 }, ["direct_port_count"] = new { gte = 1 }, ["cuda_max_good"] = new { gte = 12.4 },
-            ["gpu_ram"] = new { gte = minVramGb * 1000 }, ["order"] = new[] { new[] { "dph_total", "asc" } }, ["type"] = "on-demand", ["limit"] = 30
-        }, ct);
-        return (offers?["offers"] as JsonArray ?? new JsonArray()).Where(o => o is not null).Select(o => new GpuOffer("Vast.ai", o!["id"]!.ToString(), o["gpu_name"]?.ToString() ?? "GPU",
-            (o["gpu_ram"]?.GetValue<double>() ?? 0) / 1024, o["dph_total"]?.GetValue<double>() ?? 0, (o["geolocation"]?.ToString() ?? "") + " · HTTPS + password")).ToArray();
+            ["gpu_ram"] = new { gte = minVramGb * 1024 }, ["order"] = new[] { new[] { "dph_total", "asc" } }, ["type"] = "ondemand", ["limit"] = 100
+        };
+        if (usOnly) query["geolocation"] = new { @in = new[] { "US" } };
+        if (gpuSearch.Trim().Length > 0) query["gpu_name"] = new { eq = gpuSearch.Trim().Replace(' ', '_') };
+        return query;
+    }
+
+    public static async Task<VastInstance[]> InstancesAsync(string key, CancellationToken ct) => ParseInstances(await Send(HttpMethod.Get, "https://console.vast.ai/api/v1/instances/?owner=me", key, null, ct));
+    internal static VastInstance[] ParseInstances(JsonNode? data)
+    {
+        if (data?["instances"] is not JsonArray rows) throw new InvalidOperationException("Vast.ai returned an invalid instance list; check the provider dashboard for running rentals.");
+        return rows.OfType<JsonObject>().Where(x => x["id"] is not null).Select(x =>
+        {
+            string? url = null;
+            var port = (x["ports"] as JsonObject)?["11434/tcp"] as JsonArray;
+            if (System.Net.IPAddress.TryParse(x["public_ipaddr"]?.ToString(), out var ip) && int.TryParse(port?.FirstOrDefault()?["HostPort"]?.ToString(), out var number) && number is > 0 and <= 65535)
+                url = new UriBuilder("https", ip.ToString(), number).Uri.AbsoluteUri;
+            return new VastInstance(x["id"]!.ToString(), x["gpu_name"]?.ToString() ?? "GPU", (x["gpu_ram"]?.GetValue<double>() ?? 0) / 1024, x["geolocation"]?.ToString() ?? "Unknown location", x["actual_status"]?.ToString() ?? "unknown", x["dph_total"]?.GetValue<double>() ?? 0, url, x["gpu_util"] is JsonValue val && val.TryGetValue<double>(out var u) && u is >= 0 and <= 100 ? u : null);
+        }).ToArray();
+    }
+
+    // Imported rentals stay externally managed: never terminate them with AgentDeck’s idle timer.
+    internal static async Task PauseExistingAsync(string id, string key, CancellationToken ct)
+    {
+        if (id.Length == 0 || !id.All(char.IsAsciiDigit)) throw new InvalidOperationException("Invalid instance ID.");
+        var reply = await Send(HttpMethod.Put, "https://console.vast.ai/api/v0/instances/" + id, key, new { state = "stopped" }, ct);
+        if (reply?["success"]?.GetValue<bool>() != true) throw new InvalidOperationException("Stop not acknowledged.");
+    }
+
+    public static async Task<ComputeNode> ConnectExistingAsync(VastInstance instance, string token, string? fingerprint, CancellationToken ct)
+    {
+        if (instance.Status != "running" || instance.Url is null || !double.IsFinite(instance.VramGb) || instance.VramGb <= 0 || token.Length < 16)
+            throw new InvalidOperationException("The instance must be running with known VRAM, an exposed HTTPS Ollama port and its own API token.");
+        var uri = ComputeDevices.Endpoint(instance.Url);
+        // Never send credentials to an unverified certificate. A self-signed endpoint needs the user-supplied SHA-256 fingerprint.
+        var pin = fingerprint?.Replace(":", "").Trim().ToUpperInvariant() ?? "";
+        if (pin.Length > 0 && (pin.Length != 64 || pin.Any(c => !Uri.IsHexDigit(c)))) throw new InvalidOperationException("Enter the server certificate SHA-256 fingerprint (64 hexadecimal characters).");
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
+        if (pin.Length > 0) handler.ServerCertificateCustomValidationCallback = (_, cert, _, _) => cert is not null && ComputeDevices.Thumbprint(cert) == pin;
+        using var test = new HttpClient(handler) { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(10) };
+        using var denied = await test.GetAsync("api/tags", ct);
+        if (denied.StatusCode is not (System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)) throw new InvalidOperationException("Ollama must reject requests without a token. Configure an authenticated HTTPS proxy first.");
+        test.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        using var accepted = await test.GetAsync("api/tags", ct); accepted.EnsureSuccessStatusCode();
+        var node = new ComputeNode("vast-existing-" + instance.Id, $"{instance.Gpu} (Vast.ai #{instance.Id})", uri.AbsoluteUri, Connectors.Protect(token), true, "ollama", instance.VramGb, pin);
+        if (pin.Length > 0) ComputeDevices.PinCertificate(uri.Host, pin);
+        var probe = await ComputeDevices.ProbeAsync(node, ct);
+        if (probe.Manifest is null) throw new InvalidOperationException("Could not read Ollama inventory. " + probe.Status);
+        return node;
     }
 
     /// <summary>The account's remaining credit in USD, for the usage panel.</summary>

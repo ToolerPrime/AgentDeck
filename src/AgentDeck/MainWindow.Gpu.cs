@@ -14,18 +14,18 @@ public partial class MainWindow
 
     private void InitGpu()
     {
-        gpuClock = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, (_, _) => ShowGpu(), Dispatcher);
+        gpuClock = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, async (_, _) => { ShowGpu(); await MonitorVastAsync(); }, Dispatcher);
         ShowGpu();
     }
 
     internal void ShowGpu()
     {
-        var rentals = Rentals();
+        CheckGpuReminders(); var rentals = Rentals();
         if (rentals.Count == 0)
         {
-            GpuButton.Content = "GPU";
+            GpuButton.Content = computeNodes.Any(n => n.On && n.Kind == "ollama") ? "GPU | " + string.Join(", ", computeNodes.Where(n => n.On && n.Kind == "ollama").Select(n => n.Name.Split('(')[0].Trim())) : "GPU";
             GpuButton.ClearValue(ForegroundProperty);
-            GpuButton.ToolTip = "Rent a GPU to run local models off this PC. Click to set it up.";
+            GpuButton.ToolTip = "Open GPU Manager. Website rentals keep billing until stopped at the provider.";
             return;
         }
         var cost = rentals.Sum(r => (DateTimeOffset.Now - r.Started).TotalHours * r.PerHour);
@@ -37,7 +37,7 @@ public partial class MainWindow
 
     private async void GpuClick(object sender, RoutedEventArgs e)
     {
-        var rentals = Rentals();
+        CheckGpuReminders(); var rentals = Rentals();
         if (rentals.Count == 0) { FindCompute(); return; }
         if (DeckBox.Show(this, $"Stop {string.Join(", ", rentals.Select(r => r.Gpu))} now? Billing on your provider account ends when it stops.",
             "Stop rented GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;

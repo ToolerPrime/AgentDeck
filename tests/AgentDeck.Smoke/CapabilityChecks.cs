@@ -94,6 +94,23 @@ internal static class CapabilityChecks
         Check(TaskNeeds.Analyze("Create a routine to inspect code and run tests every day", null, false) is { Routines: true, Edits: false, Terminal: false }, "Scheduled code checks execute later instead of editing or running commands during creation");
         Check(MainWindow.ChatMode("Full", "C:/project", edits: false) == "Ask", "A folder does not force general work into a coding worktree");
         var settings = new Settings(CodexPaused: true, ClaudePaused: true);
+        var pin8 = new LocalModel("huihuiqwenvl:latest", ["completion", "tools", "vision"], Parameters: 8, ContextTokens: 32768);
+        var pin4 = new LocalModel("huihui-qwen:4b", ["completion", "tools"], Parameters: 4, ContextTokens: 32768, Loaded: true);
+        var pinNeeds = TaskNeeds.Analyze("Use Blender to model the truck and run terminal commands", null, true) with { Explicit = true };
+        var pinRoster = new Roster(false, false, [pin4, pin8]);
+        Check(CapabilityRouter.ResolvePinnedModel(settings, pinRoster, pinNeeds, pin8.Name) == pin8, "Explicit 8B vision model remains pinned despite a warm smaller alternative");
+        bool Refused(string name, Roster models, Settings policy)
+        {
+            try { CapabilityRouter.ResolvePinnedModel(policy, models, pinNeeds, name); return false; }
+            catch (InvalidOperationException) { return true; }
+        }
+        Check(Refused(pin8.Name, pinRoster with { Models = [pin4] }, settings), "Missing pin never falls back");
+        Check(Refused(pin4.Name, pinRoster, settings), "Pinned model still needs vision capability");
+        Check(Refused(pin8.Name, pinRoster, settings with { LocalPaused = true }), "Pin never overrides paused models");
+        var rented = pin8 with { Source = "rental1", Device = "Rental GPU" };
+        Check(CapabilityRouter.ResolvePinnedModel(settings, pinRoster with { Models = [pin8, rented] }, pinNeeds, rented.Label) == rented, "Explicit remote label names the exact approved device");
+        Check(Refused(rented.Label, pinRoster, settings), "Remote pin missing from the turn-filtered roster never sends off PC");
+
         var text = new LocalModel("tiny", ["completion"], Bytes: 1_000_000_000, Parameters: 2);
         var tool = new LocalModel("worker", ["completion", "tools"], Bytes: 5_000_000_000, Parameters: 9);
         var roster = new Roster(false, false, [text, tool]);

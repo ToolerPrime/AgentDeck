@@ -184,6 +184,13 @@ public partial class MainWindow
 
     private async Task<string> GenerateImageForTask(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
+        var result = await RenderAndAttachAsync(args, session, ct);
+        session.ImageAttached = true;
+        return result;
+    }
+
+    private async Task<string> RenderAndAttachAsync(JsonObject args, WorkspaceSession session, CancellationToken ct)
+    {
         var provider = store.Load("image-provider", new ImageProvider());
         var prompt = args["prompt"]?.GetValue<string>() ?? ""; var model = args["model"]?.GetValue<string>(); var folder = System.IO.Path.Combine(data, "generated");
         var localOnly = session.ProjectId is { } here && IsLocalOnly(here) || ModelCatalog.Explicit().IsMatch(session.Goal + " " + prompt);
@@ -273,6 +280,8 @@ public partial class MainWindow
             return JsonSerializer.Serialize(new { path, bytes = new System.IO.FileInfo(path).Length }) + "\nSaved: " + path;
         }
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
+        if (image.PixelWidth <= 0 || image.PixelHeight <= 0)
+            throw new InvalidOperationException("The renderer returned an unreadable picture.");
         var attachment = new Attachment(System.IO.Path.GetFileName(path), path, new System.IO.FileInfo(path).Length, image.PixelWidth, image.PixelHeight);
         AddEntry(new Entry("AgentDeck", text, [attachment]));
         AgentActivity.Report(ActivityKind.File, path);

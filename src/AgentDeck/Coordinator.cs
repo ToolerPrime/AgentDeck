@@ -374,7 +374,7 @@ internal static class Coordinator
                 default:
                     var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
                     // Local-only is enforced here, where the request leaves, not only when the route was chosen: the endpoint is checked now.
-                    if (DelegationChain.Current.LocalOnly && !(DelegationChain.RentalsAllowed.Value && localModel.Source is not "local" and not OpenRouter.Source)
+                    if (DelegationChain.Current.LocalOnly && !(DelegationChain.RentalsAllowed.Value && PrivateRouting.AllowedDevice(localModel))
                         && await RuntimeAttestation.LocalDispatchBlockerAsync(localModel, OllamaClient.Address, ct) is { } leaves)
                         throw new InvalidOperationException(leaves);
                     dispatched = true;
@@ -389,6 +389,7 @@ internal static class Coordinator
                         : schema is null && WorkspaceSession.Current.Value is null && images.Length == 0 && LocalBrowser.Applies(localModel)
                         ? await LocalBrowser.RunAsync(localModel, TextSafety.Clean(prompt), Delta, BrowserDriver.DataFolder, ct)
                         : await OllamaClient.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema);
+                    if (schema is null) WorkspaceSession.Current.Value?.CheckToolOutput(result.Text);
                     break;
             }
             record(new Assignment(DateTimeOffset.Now, agent, weight, true, result.InputTokens, result.OutputTokens));

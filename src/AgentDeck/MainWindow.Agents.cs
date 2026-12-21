@@ -481,7 +481,7 @@ public partial class MainWindow
     /// <summary>The model behind a reply, for the bubble header. Null when AgentDeck cannot know it (that CLI picks on its own).</summary>
     internal static string? ModelLabel(Agent engine, LocalModel? local, AgentProfile? profile, SmartPlan? plan, string? engineModel = null) => engine switch
     {
-        Agent.Ollama => local?.Name,
+        Agent.Ollama => local?.Label,
         Agent.Claude => ClaudeClient.Model.Value ?? (profile is not null ? ClaudeModel(profile) : null) ?? plan?.ClaudeModel ?? DefaultModel(System.IO.Path.Combine(".claude", "settings.json"), "\"model\"\\s*:\\s*\"([^\"]+)\""),
         Agent.Codex => (CodexClient.Model.Value ?? (profile?.Thinker.StartsWith("Codex · ") == true ? profile.Thinker[8..] : null) ?? plan?.CodexModel ?? DefaultModel(System.IO.Path.Combine(".codex", "config.toml"), "^model\\s*=\\s*\"([^\"]+)\""))
             is { } codex ? codex + ((CodexClient.Effort.Value ?? plan?.CodexEffort) is { } level ? " · " + level : "") : plan?.CodexEffort is { } effort ? effort + " effort" : null,
@@ -499,7 +499,7 @@ public partial class MainWindow
 
     internal static string? ClaudeModel(AgentProfile agent) => Thinker.Parse(agent.Thinker) is { Agent: Agent.Claude } t ? t.Model : null;
     /// <summary>A specific cloud model picked in the composer's model picker.</summary>
-    internal static bool PickedModel(string pick) => pick.StartsWith("Venice · ", StringComparison.Ordinal) || pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");
+    internal static bool PickedModel(string pick) => pick.StartsWith("Ollama · ", StringComparison.Ordinal) || pick.StartsWith("Venice · ", StringComparison.Ordinal) || pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");
 
     internal string AgentPrelude(AgentProfile agent, string? owner = null)
     {

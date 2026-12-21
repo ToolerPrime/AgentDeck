@@ -12,7 +12,7 @@
     <Product>AgentDeck</Product>
     <AssemblyTitle>AgentDeck</AssemblyTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.7.0</Version>
+    <Version>0.7.425</Version>
   </PropertyGroup>
   <ItemGroup>
     <!-- Windows Forms is named in full where the tray uses it; its implicit usings clash with WPF names (Button, Color, Application). -->
@@ -21,6 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Zephyr-guide.md" LogicalName="Zephyr-guide.md" />
+    <Content Include="Blender\*.py;Blender\*.json;Blender\*.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\bridge.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\install.ps1" CopyToOutputDirectory="PreserveNewest" />

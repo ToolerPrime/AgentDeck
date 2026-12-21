@@ -33,15 +33,20 @@ public partial class MainWindow
         bool Eligible(LocalModel m) => local
             ? GoingDark.OnPc(m) || rental is not null && m.Source == rental
             : !dark || m.Source is "local" or Venice.Source or OpenRouter.Source;
-        var models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true)
+        var models = roster.Models.Where(m => !dark || PrivateRouting.OpenModel(m)).Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true)
             .Where(Eligible).ToArray();
+        if (!local && !dark && ChatGpu is { } approved)
+            return PrivateRouting.OnDevice(roster with { Models = models }, approved, computeNodes);
         if (rental is not null) models = models.Where(m => m.Source == rental).ToArray();
         else if (!local && !dark) models = models.Where(OnPreferredDevice).ToArray();
         return roster with { Models = models, Codex = roster.Codex && !local, Claude = roster.Claude && !local,
             Gemini = roster.Gemini && !local, Grok = roster.Grok && !local };
     }
 
-    private bool DarkRental => settings is { GoingDark: true, GoingDarkAllowRental: true } &&
+    private ComputeNode? ChatGpu => GoingDark.Turn.Owner is { } chat && !LocalOnly && LeadershipFor(chat).Local != LocalPolicy.Strict && !routineRunning &&
+        !silentPrompt && !jarvisWorking && project?.Id == chat ? privateDevices.GetValueOrDefault(chat) : null;
+
+    private bool DarkRental => settings.GoingDark &&
         GoingDark.Turn.Owner is { } id && !ChatLocalOnly(id) && GoingDark.Turn.Device(id) is { } device && device != OpenRouter.Source;
 
     /// <summary>The roster without local models bigger than this PC's graphics card, for automatic choices. If none fit, all stay. A model the user picks by name is not limited.</summary>

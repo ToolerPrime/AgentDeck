@@ -12,7 +12,7 @@ namespace AgentDeck;
 /// sends the AgentDeck browser through Tor and starts the user's VPN. It never relaxes the minors stop and never bypasses bot checks.</summary>
 internal static partial class GoingDark
 {
-    internal const string Summary = "Going Dark: local uncensored models only, hidden chats shown, browser through Tor, VPN enforced.";
+    internal const string Summary = "Going Dark: private model routing, hidden chats shown, browser through Tor, VPN enforced.";
     internal const string Guidance = "Not done for you (set these yourself if you want them): DNS over HTTPS in Windows or the router, random Wi-Fi hardware addresses, " +
         "BitLocker, and a WireGuard tunnel with AllowedIPs = 0.0.0.0/0 for a system-wide kill switch. AgentDeck's own kill switch only stops AgentDeck's network tools.";
     internal const string Theme = "GitHub Dark";

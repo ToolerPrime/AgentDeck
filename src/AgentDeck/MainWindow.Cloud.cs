@@ -64,7 +64,7 @@ public partial class MainWindow
 
     // "Run local models on": per project first, then the account-wide choice. An offline device does not hide every model.
     private string PreferredDevice() => project is { } p && devicePrefs.TryGetValue(p.Id, out var mine) ? mine : devicePrefs.GetValueOrDefault("", "");
-    private bool OnPreferredDevice(LocalModel model) => PreferredDevice() is not { Length: > 0 } device || model.Source == device || !roster.Models.Any(m => m.Source == device);
+    private bool OnPreferredDevice(LocalModel model) => PreferredDevice() is not { Length: > 0 } device || model.Source == device;
     private void PreferDevice(string scope, string device)
     {
         if (device.Length == 0) devicePrefs.Remove(scope); else devicePrefs[scope] = device;
@@ -396,19 +396,12 @@ public partial class MainWindow
     {
         var body = new StackPanel { Margin = new Thickness(22) };
         var need = model is { Bytes: > 0 } ? model.Bytes / 1073741824d + 1.5 : 0;
-        body.Children.Add(new TextBlock { Text = "Find compute", FontSize = 18, FontWeight = FontWeights.SemiBold });
-        body.Children.Add(Muted(model is null ? "Use a friend's computer (they approve each request) or rent a GPU by the hour." : $"{model.Name} needs about {need:0} GB. Pick a computer or GPU with at least that much memory."));
-        var taskBox = new TextBox { Text = Shorten(task, 2000), MinHeight = 54, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, Margin = new Thickness(0, 4, 0, 10) };
-        System.Windows.Automation.AutomationProperties.SetName(taskBox, "What you want it to do");
-        body.Children.Add(new TextBlock { Text = "What you want it to do (the owner sees this)" }); body.Children.Add(taskBox);
-
-        var friends = new StackPanel(); var friendState = Muted("Loading public computers…");
-        body.Children.Add(new TextBlock { Text = "Friends' computers", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
-        body.Children.Add(friendState); body.Children.Add(friends);
-
-        body.Children.Add(new TextBlock { Text = "Rent a GPU", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 16, 0, 0) });
-        body.Children.Add(Muted("Uses your own RunPod or Vast.ai account. Billing runs by the hour until you press Stop. AgentDeck starts Ollama on it and downloads the model."));
-        var provider = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = new[] { "RunPod", "Vast.ai" }, SelectedIndex = 0, Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
+        body.Children.Add(new TextBlock { Text = "GPU Manager", FontSize = 18, FontWeight = FontWeights.SemiBold });
+        body.Children.Add(Muted(model is null ? "Pair a running rental during a download. Check models here when the download finishes." : $"{model.Name} needs about {need:0} GB. Pick a computer or GPU with at least that much memory."));
+        var paired = new StackPanel();
+        body.Children.Add(paired);
+        body.Children.Add(new TextBlock { Text = "Connect a GPU", FontWeight = FontWeights.SemiBold, FontSize = 15 });
+        var provider = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = new[] { "RunPod", "Vast.ai" }, SelectedIndex = 1, Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
         var key = new PasswordBox { MinHeight = 30, Margin = new Thickness(0, 6, 0, 6) };
         System.Windows.Automation.AutomationProperties.SetName(key, "Provider API key");
         // Default to the biggest local model so VRAM and prices match what the user actually runs; fall back to an uncensored one if there are no local models.
@@ -419,13 +412,23 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(rentModel, "Ollama model to put on it");
         System.Windows.Automation.AutomationProperties.SetName(vram, "Minimum GPU memory in GB");
         var pin = new CheckBox { Content = new TextBlock { Text = "Run all local models on this GPU, not just ones too big for this PC", TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 6, 0, 0) };
-        var prices = Quiet("Show prices");
+        var prices = Quiet("Search GPUs");
+        var gpuSearch = new TextBox { MinHeight = 30, Margin = new Thickness(0, 4, 0, 6), ToolTip = "Exact Vast GPU model, e.g. RTX_5090 or H100_SXM. Leave blank for all." };
+        System.Windows.Automation.AutomationProperties.SetName(gpuSearch, "GPU model search");
+        var usOnly = new CheckBox { Content = "US hosts only (Vast.ai)", IsChecked = true, Margin = new Thickness(0, 4, 0, 6) };
+        var existing = Quiet("Find my existing Vast.ai rentals");
+        var existingRows = new StackPanel();
         var cheapest = Quiet("Rent the cheapest that fits"); cheapest.IsEnabled = false;
         var offers = new StackPanel(); var rentState = Muted("");
         body.Children.Add(provider);
         body.Children.Add(new TextBlock { Text = "API key (saved encrypted for your Windows account; leave empty to reuse)", Margin = new Thickness(0, 6, 0, 0) }); body.Children.Add(key);
+        body.Children.Add(existing); body.Children.Add(existingRows);
+        body.Children.Add(rentState);
+        body.Children.Add(new TextBlock { Text = "Rent another GPU", FontWeight = FontWeights.SemiBold, FontSize = 15, Margin = new Thickness(0,16,0,6) });
+        body.Children.Add(Muted("New paid instance. Skip this section if you already have a rental."));
         body.Children.Add(new TextBlock { Text = "Minimum GPU memory (GB)" }); body.Children.Add(vram);
-        Window dialog = null!; GpuOffer[] lastOffers = []; // forward-declared: the preset chips below call DoPrices, which captures these
+        body.Children.Add(new TextBlock { Text = "GPU model (optional, e.g. RTX_5090, H100_SXM)" }); body.Children.Add(gpuSearch); body.Children.Add(usOnly);
+        Window dialog = null!; GpuOffer[] lastOffers = []; int searchRevision = 0; bool searching = false, renting = false; // forward-declared: the preset chips below call DoPrices, which captures these
         var pcVram = (hardware ??= DetectHardware()).VramGb;
         body.Children.Add(Muted(pcVram > 0
             ? $"This PC's GPU: {pcVram:0} GB, runs up to {ModelTier(pcVram)} locally now. A rented GPU runs bigger models on its own memory, not this PC's."
@@ -449,8 +452,24 @@ public partial class MainWindow
         body.Children.Add(rentalPresets);
         body.Children.Add(pin);
         var rentRow = new WrapPanel(); rentRow.Children.Add(prices); rentRow.Children.Add(cheapest);
-        body.Children.Add(rentRow); body.Children.Add(rentState); body.Children.Add(offers);
-        dialog = Dialog("Find compute", body, 680);
+        body.Children.Add(rentRow); body.Children.Add(offers);
+        var taskBox = new TextBox { Text = Shorten(task, 2000), MinHeight = 54, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, Margin = new Thickness(0, 4, 0, 10) };
+        System.Windows.Automation.AutomationProperties.SetName(taskBox, "What you want it to do");
+        body.Children.Add(new TextBlock { Text = "What you want it to do (the owner sees this)" }); body.Children.Add(taskBox);
+
+        var friends = new StackPanel(); var friendState = Muted("Loading public computers…");
+        body.Children.Add(new TextBlock { Text = "Friends' computers", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
+        body.Children.Add(friendState); body.Children.Add(friends);
+
+
+        dialog = Dialog("GPU Manager", body, 700);
+        void ShowPaired()
+        {
+            paired.Children.Clear();
+            foreach (var n in computeNodes.Where(n => n.On && n.Kind == "ollama"))
+                paired.Children.Add(GpuPanel(n, dialog));
+        }
+        ShowPaired();
 
         string ProviderKey()
         {
@@ -468,36 +487,40 @@ public partial class MainWindow
         }
         async Task RentOffer(GpuOffer offer)
         {
+            if (renting || searching || !lastOffers.Contains(offer) || offer.Provider != (string)provider.SelectedItem || (usOnly.IsChecked == true && offer.Provider == "Vast.ai" && !GpuRental.IsUs(offer.Location))) return;
             if (!double.IsFinite(offer.VramGb) || offer.VramGb < RentalMinimum())
             {
                 rentState.Text = $"Choose a GPU with at least {Math.Ceiling(RentalMinimum())} GB including runtime headroom. Refresh prices to see matching offers.";
                 return;
             }
-            if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (the GPU button up top, or Settings > Devices and sharing).",
+            if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nLocation: {offer.Note}. Storage and bandwidth may cost extra. Your {offer.Provider} account is billed until you terminate the instance.",
                 "Rent a GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-            offers.IsEnabled = false;
+            renting = true; offers.IsEnabled = false; cheapest.IsEnabled = false; prices.IsEnabled = false;
             try { await RentAsync(offer, ProviderKey(), rentModel.Text.Trim() is { Length: > 0 } name ? name : null, text => rentState.Text = text, pin.IsChecked == true); dialog.Close(); }
             catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException or System.Security.Cryptography.CryptographicException) { rentState.Text = ShortError(ex); }
-            finally { offers.IsEnabled = true; }
+            finally { renting = false; offers.IsEnabled = true; prices.IsEnabled = true; cheapest.IsEnabled = lastOffers.Length > 0; }
         }
         async Task DoPrices()
         {
-            lastOffers = []; prices.IsEnabled = false; cheapest.IsEnabled = false; offers.Children.Clear(); rentState.Text = "Checking live prices…";
+            if (renting || searching) return;
+            searching = true; var revision = searchRevision; var selectedProvider = (string)provider.SelectedItem; var search = gpuSearch.Text; bool region = selectedProvider == "Vast.ai" && usOnly.IsChecked == true;
+            lastOffers = []; prices.IsEnabled = false; cheapest.IsEnabled = false; offers.Children.Clear(); rentState.Text = "Checking live prices.";
             try
             {
                 var apiKey = ProviderKey();
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
                 var minimum = RentalMinimum();
-                lastOffers = (await GpuRental.OffersAsync((string)provider.SelectedItem, apiKey, minimum, timeout.Token))
-                    .Where(o => double.IsFinite(o.VramGb) && o.VramGb >= minimum).OrderBy(o => o.PerHour).ToArray();
-                rentState.Text = lastOffers.Length == 0 ? "No machines with that much memory are free right now." : "Cheapest first. Prices are per hour, live from the provider.";
+                var found = await GpuRental.OffersAsync(selectedProvider, apiKey, minimum, timeout.Token, search, region);
+                if (revision != searchRevision) return;
+                lastOffers = found.Where(o => double.IsFinite(o.VramGb) && o.VramGb >= minimum).OrderBy(o => o.PerHour).ToArray();
+                rentState.Text = lastOffers.Length == 0 ? "No matching offers. Change the GPU model, region or minimum VRAM and search again." : "Cheapest first. Live estimated hourly rates; storage and bandwidth may be extra.";
                 foreach (var offer in lastOffers)
                 {
                     var rent = Quiet("Rent"); rent.VerticalAlignment = VerticalAlignment.Center;
                     var dock = new DockPanel(); DockPanel.SetDock(rent, Dock.Right); dock.Children.Add(rent);
                     var info = new StackPanel();
                     info.Children.Add(new TextBlock { Text = $"{offer.Gpu} \u00B7 {offer.VramGb:0} GB \u00B7 ${offer.PerHour:0.00}/hr", FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-                    info.Children.Add(new TextBlock { Text = GpuCapability(offer.VramGb, needGb, biggest?.Name), Foreground = (Brush)FindResource("Blue"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) });
+                    info.Children.Add(new TextBlock { Text = GpuCapability(offer.VramGb, minimum, rentModel.Text.Trim()), Foreground = (Brush)FindResource("Blue"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) });
                     info.Children.Add(new TextBlock { Text = offer.Note, Foreground = (Brush)FindResource("Muted"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) });
                     dock.Children.Add(info);
                     rent.Click += async (_, _) => await RentOffer(offer);
@@ -505,14 +528,76 @@ public partial class MainWindow
                 }
             }
             catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException or System.Security.Cryptography.CryptographicException) { rentState.Text = ShortError(ex); }
-            finally { prices.IsEnabled = true; cheapest.IsEnabled = lastOffers.Length > 0; }
+            finally { searching = false; prices.IsEnabled = true; cheapest.IsEnabled = lastOffers.Length > 0; }
         }
+        void InvalidateOffers()
+        {
+            searchRevision++; lastOffers = []; offers.Children.Clear(); cheapest.IsEnabled = false;
+            rentState.Text = "Search again to apply the changed filters.";
+        }
+        gpuSearch.TextChanged += (_, _) => InvalidateOffers(); vram.TextChanged += (_, _) => InvalidateOffers(); rentModel.TextChanged += (_, _) => InvalidateOffers();
+        usOnly.Click += (_, _) => InvalidateOffers(); key.PasswordChanged += (_, _) => InvalidateOffers();
+        provider.SelectionChanged += (_, _) => { usOnly.IsEnabled = (string)provider.SelectedItem == "Vast.ai"; existing.IsEnabled = usOnly.IsEnabled; existingRows.Children.Clear(); InvalidateOffers(); };
+        existing.Click += async (_, _) =>
+        {
+            if (renting || searching || (string)provider.SelectedItem != "Vast.ai") return;
+            existing.IsEnabled = false; existingRows.Children.Clear();
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+                var instances = await GpuRental.InstancesAsync(ProviderKey(), timeout.Token);
+                if ((string)provider.SelectedItem != "Vast.ai") return;
+                existingRows.Children.Add(Muted(instances.Length == 0 ? "No Vast.ai instances on this account." : "Existing rentals (no new rental is purchased). Website rentals remain managed on Vast.ai; disconnecting does not stop billing."));
+                foreach (var instance in instances)
+                {
+                    var rented = Rentals().FirstOrDefault(r => r.Provider == "Vast.ai" && r.Id == instance.Id);
+                    var nodeId = rented?.NodeId ?? "vast-existing-" + instance.Id;
+                    var connected = computeNodes.Any(n => n.Id == nodeId && n.On);
+                    var row = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
+                    row.Children.Add(Muted($"#{instance.Id} · {instance.Gpu} · {instance.VramGb:0} GB · {instance.Location} · {instance.Status} · ${instance.PerHour:0.00}/hr"));
+                    if (connected)
+                    {
+                        store.Save("gpu-rate:" + nodeId, instance.PerHour);
+                        row.Children.Add(Muted("Paired. Open the model controls above."));
+                        ShowPaired();
+                    }
+                    else if (instance.Status == "running" && instance.Url is not null)
+                    {
+                        var token = new PasswordBox { MinHeight = 28 }; System.Windows.Automation.AutomationProperties.SetName(token, "Existing rental Ollama API token");
+                        var fingerprint = new TextBox { MinHeight = 28 }; System.Windows.Automation.AutomationProperties.SetName(fingerprint, "TLS certificate fingerprint for self-signed Ollama server");
+                        row.Children.Add(Muted("Ollama proxy API token (not your Vast.ai account key)")); row.Children.Add(token);
+                        row.Children.Add(Muted("TLS SHA-256 fingerprint, required for self-signed certificates; use the fingerprint from your instance console")); row.Children.Add(fingerprint);
+                        var connect = Quiet("Connect existing rental"); row.Children.Add(connect);
+                        connect.Click += async (_, _) =>
+                        {
+                            connect.IsEnabled = false;
+                            try
+                            {
+                                var secret = token.Password.Length > 0 ? token.Password : rented is { ProtectedToken.Length: > 0 } ? Connectors.Unprotect(rented.ProtectedToken) : "";
+                                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+                                var node = await GpuRental.ConnectExistingAsync(instance, secret, fingerprint.Text, deadline.Token);
+                                node = node with { Id = nodeId };
+                                computeNodes.RemoveAll(n => n.Id == nodeId); computeNodes.Add(node);
+                                store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
+                                if (rented is not null) store.Save("gpu-rentals", Rentals().Select(r => r.Id == rented.Id && r.Provider == "Vast.ai" ? r with { Url = node.Url } : r).ToList());
+                                if (pin.IsChecked == true) PreferDevice("", node.Id);
+                                store.Save("gpu-rate:" + node.Id, instance.PerHour); ShowPaired(); token.Clear(); connect.Content = "Connected"; rentState.Text = "Existing GPU connected. Choose it in Devices and sharing; no new rental was purchased."; ShowGpu();
+                            }
+                            catch (Exception ex) { rentState.Text = ShortError(ex); connect.IsEnabled = true; }
+                        };
+                    }
+                    else row.Children.Add(Muted("Start the instance on Vast.ai with an authenticated HTTPS Ollama API exposed on port 11434, then refresh."));
+                    existingRows.Children.Add(row);
+                }
+            }
+            catch (Exception ex) { rentState.Text = ShortError(ex); }
+            finally { existing.IsEnabled = (string)provider.SelectedItem == "Vast.ai"; }
+        };
         prices.Click += async (_, _) => await DoPrices();
         cheapest.Click += async (_, _) => { if (lastOffers.Length == 0) await DoPrices(); if (lastOffers.Length > 0) await RentOffer(lastOffers[0]); };
         dialog.Loaded += async (_, _) =>
         {
-            if (store.Load($"gpu-key:{(string)provider.SelectedItem}", "").Length > 0) await DoPrices(); // key already saved: show live prices without a click
-            if (!await EnsureSignedInAsync()) { friendState.Text = "Sign in to see friends' computers."; return; }
+            if (Cloud.Session is null) { friendState.Text = "Sign in to see friends' computers."; return; }
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -555,7 +640,7 @@ public partial class MainWindow
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(45));
         var token = ComputeHost.NewKey(); // the machine answers only requests that carry this (Vast.ai's proxy checks it)
         var id = await GpuRental.LaunchAsync(offer, apiKey, token, timeout.Token);
-        var rental = new RentedGpu(offer.Provider, id, "r" + new string(id.Where(char.IsLetterOrDigit).ToArray()), offer.Gpu, offer.PerHour, DateTimeOffset.Now);
+        var rental = new RentedGpu(offer.Provider, id, "r" + new string(id.Where(char.IsLetterOrDigit).ToArray()), offer.Gpu, offer.PerHour, DateTimeOffset.Now, ProtectedToken: Connectors.Protect(token), VramGb: offer.VramGb);
         store.Save("gpu-rentals", Rentals().Append(rental).ToList()); // saved first, so Stop works even if this window closes
         (string Url, string Pin)? address = null;
         for (var tries = 0; address is null; tries++)
@@ -568,6 +653,9 @@ public partial class MainWindow
         var (url, pin) = address.Value;
         var node = new ComputeNode(rental.NodeId, $"{offer.Gpu} (rented, {offer.Provider})", url, Connectors.Protect(token), true, "ollama", offer.VramGb, pin);
         if (model is { Length: > 0 }) await GpuRental.PullAsync(node, model, status, timeout.Token);
+        var probe = await ComputeDevices.ProbeAsync(node, timeout.Token);
+        if (probe.Manifest is null || model is { Length: > 0 } && !probe.Manifest.Models.Any(m => string.Equals(m.Name, model, StringComparison.OrdinalIgnoreCase) || string.Equals(m.Name, model + ":latest", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Rental exists, but the requested model is not verified ready and within GPU capacity. Check it in Vast.ai/RunPod or stop it in Devices and sharing to end billing.");
         store.Save("gpu-rentals", Rentals().Select(r => r.Id == rental.Id ? r with { Url = url } : r).ToList());
         computeNodes.Add(node);
         store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
@@ -694,7 +782,7 @@ public partial class MainWindow
         device.SelectionChanged += (_, _) => PreferDevice("", device.SelectedValue as string ?? "");
         var fit = new CheckBox { Content = new TextBlock { Text = "Check that a local model fits this PC before running it; if not, use a connected device that has it or ask (friend's computer or rented GPU)", TextWrapping = TextWrapping.Wrap }, IsChecked = store.Load("compute-fit-check", true) };
         fit.Click += (_, _) => store.Save("compute-fit-check", fit.IsChecked == true);
-        var find = Quiet("Find compute (friends and rented GPUs)"); find.Click += (_, _) => FindCompute();
+        var find = Quiet("GPU Manager / Find compute"); find.Click += (_, _) => FindCompute();
         var rentals = new StackPanel();
         foreach (var rental in Rentals())
         {

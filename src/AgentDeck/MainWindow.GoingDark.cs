@@ -22,7 +22,7 @@ public partial class MainWindow
         // Swapping to or from the Tor profile closes the browser tabs; a closing WebView takes focus with it and Windows hands it to another app.
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Dispatcher.BeginInvoke(() => Activate(), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        ComposerStatus.Text = settings.GoingDark ? GoingDark.Summary + " Cloud requests need approval each turn." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
+        ComposerStatus.Text = settings.GoingDark ? GoingDark.Summary + " Use GPU Manager to approve a paired GPU for this chat." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
     }
 
     private void DarkRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -35,7 +35,7 @@ public partial class MainWindow
     {
         var on = settings.GoingDark;
         DarkGlyph.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, on ? "Mint" : "Text");
-        DarkButton.ToolTip = (on ? "Going Dark is on: local uncensored models, Tor and the dark theme. Click to turn it off." : "Going Dark is off. Click for local uncensored models, Tor and the dark theme.") + " Right-click for its settings.";
+        DarkButton.ToolTip = (on ? "Going Dark is on: private models, Tor and the dark theme. Click to turn it off." : "Going Dark is off. Click for local uncensored models, Tor and the dark theme.") + " Right-click for its settings.";
         AutomationProperties.SetItemStatus(DarkButton, on ? "On" : "Off");
     }
 
@@ -46,7 +46,7 @@ public partial class MainWindow
     private void UpdateDarkCloudPick()
     {
         if (settings.GoingDark && ActiveAgent is { } agent && Thinker.Parse(agent.Thinker) is { Cloud: true })
-            ComposerStatus.Text = $"{agent.Name} uses a cloud model. Going Dark will ask before each off-PC request.";
+            ComposerStatus.Text = $"{agent.Name} uses a cloud model. Choose a private model or turn off Going Dark.";
     }
 
     private bool ConfirmDarkTurn(GoingDark.Turn turn, Project chat, string? thinker, bool apps)
@@ -56,31 +56,50 @@ public partial class MainWindow
         var remote = selected?.Cloud == true || thinker == "Hermes" && !HermesClient.OnThisPc(HermesSettings)
             || thinker == "Ultron" && !UltronClient.OnThisPc(UltronSettings);
         var named = selected?.Model is { } model ? roster.Models.FirstOrDefault(m => m.Name == model || m.Label == model || m.Id == model) : null;
+        if (remote || apps || named is { Source: "local" } && !GoingDark.OnPc(named))
+        {
+            ComposerStatus.Text = "Going Dark blocks hosted inference and unsupported app requests. Select a private model or switch modes.";
+            return false;
+        }
         var device = named is { Source: not "local" } && !remote ? named.Source : PreferredDevice();
-        if (named is { Source: "local" } && !GoingDark.OnPc(named)) remote = true;
-        var rental = !remote && !apps && settings.GoingDarkAllowRental && device.Length > 0 && device != "local" &&
-            device != OpenRouter.Source && roster.Models.Any(m => m.Source == device) ? device : null;
-        if (!remote && !apps && (rental is null || GoingDark.Turn.Device(chat.Id) == rental)) return true;
+        var pinned = named is { Source: not "local" };
+        var grant = privateDevices.GetValueOrDefault(chat.Id);
+        if (!pinned && (named != null || thinker is "Hermes" or "Ultron")) return true;
+        if (!pinned && grant != null) device = grant.Id;
+        if (device.Length == 0 || device == "local") return true;
+        if (!pinned && grant == null && !settings.GoingDarkAllowRental)
+        {
+            ComposerStatus.Text = "Going Dark needs GPU approval. Open GPU Manager and approve this chat, or choose This computer.";
+            return false;
+        }
+        var node = computeNodes.FirstOrDefault(n => n.On && n.Id == device);
+        if (node == null || !PrivateRouting.Trustable(node) || !roster.Models.Any(m => m.Source == device) ||
+            (grant?.Id == device && grant != node))
+        {
+            ComposerStatus.Text = "Selected GPU unavailable or changed. Reconnect in GPU Manager. No local substitute was loaded.";
+            return false;
+        }
+        if (GoingDark.Turn.Device(chat.Id) == device) return true;
         if (ChatLocalOnly(chat.Id) || LeadershipFor(chat.Id).Local == LocalPolicy.Strict || DelegationChain.Current.LocalOnly ||
             routineRunning || silentPrompt || jarvisWorking || project?.Id != chat.Id || GoingDark.Turn.Owner != chat.Id)
         {
             ComposerStatus.Text = "This request must stay on this PC. Choose a local model without connected apps.";
             return false;
         }
-        var target = rental is not null ? roster.Models.First(m => m.Source == rental).Device :
-            apps ? "a connected app and a cloud model" : thinker;
-        var detail = $"This request would use {target}. The prompt, relevant conversation history, instructions, attachments and tool results may leave this PC. " +
-            (rental is null ? "Routing may use another eligible cloud provider if the first is unavailable. " : "Only this selected remote device is allowed. ") +
-            "Provider charges may apply. Allow this one request? The next message starts local again.";
-        if (DeckBox.Show(this, detail, "Going Dark · allow once?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes ||
-            project?.Id != chat.Id || !settings.GoingDark)
+        if (grant != node && DeckBox.Show(this,
+            $"Use {node.Name} for this request only? Prompts, history, attachments, instructions and tool results may leave this PC. Provider charges may apply.",
+            "Going Dark | Allow once?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
         {
-            ComposerStatus.Text = "Cloud access declined. No request was sent.";
+            ComposerStatus.Text = "GPU access declined. Nothing was sent.";
             return false;
         }
-        turn.Approve(chat.Id, ChatLocalOnly(chat.Id) || LeadershipFor(chat.Id).Local == LocalPolicy.Strict, rental);
-        return GoingDark.Turn.Cloud(chat.Id) || rental is not null && GoingDark.Turn.Device(chat.Id) == rental;
+        if (!settings.GoingDark || project?.Id != chat.Id || !computeNodes.Contains(node)) return false;
+        turn.Approve(chat.Id, ChatLocalOnly(chat.Id) || LeadershipFor(chat.Id).Local == LocalPolicy.Strict, device);
+        return GoingDark.Turn.Device(chat.Id) == device;
     }
+
+    // Explicit consent belongs to this chat and the exact paired endpoint for this app session.
+    private readonly Dictionary<string, ComputeNode> privateDevices = new();
 
     internal void ApplyGoingDark()
     {

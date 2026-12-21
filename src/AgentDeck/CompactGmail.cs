@@ -75,27 +75,27 @@ public partial class MainWindow
         store.Save("compact-gmail", ((CheckBox)sender).IsChecked == true);
 
     private bool UseCompactMail(TaskNeeds needs, string prompt, string[]? ids) =>
-        store.Load("compact-gmail", true) && !LocalOnly && Connectors.Personal &&
+        store.Load("compact-gmail", true) && (!LocalOnly || needs.NativeMail) && Connectors.Personal &&
         (ids is null || ids.Contains("composio")) && CompactGmail.Eligible(needs, prompt);
 
     private async Task<string> CompactLookupAsync(WorkspaceSession session, JsonObject args, CancellationToken ct)
     {
         if (!session.CompactMail || !session.Active || Connectors.ComposioKey is not { } key ||
             session.ConnectionIds is { } ids && !ids.Contains("composio") || ChatLocalOnly(session.ProjectId) ||
-            settings.GoingDark && !session.CloudApproved) return "Error: Gmail access unavailable for this session.";
+            settings.GoingDark && !session.CloudApproved && !session.Needs.NativeMail) return "Error: Gmail access unavailable for this session.";
         if (CompactGmail.Request(args) is not { } call) return "Error: Provide only a Gmail query with optional page_token, or one thread_id.";
         var grant = new GmailRead("composio", session.Id, args.ContainsKey("thread_id"));
         if (!session.CanReadGmail(grant))
         {
             var remember = false;
             Track(session.ProjectId, new("Gmail", "Waiting for approval"));
-            if (!ReviewToolAction("Read Gmail", "Search Gmail and read matching threads through Composio. Filter results locally using Cloudflare Code Mode. No sending or changing mail.",
+            if (!ReviewToolAction("Read Gmail", "Search Gmail and read matching threads through Composio. Filter results locally using Cloudflare Code Mode. Results go to the selected model, including a rented GPU if selected. No sending or changing mail.",
                 call, ct, () => remember = true) || !session.Active || ct.IsCancellationRequested)
                 return "Error: Gmail access declined. Stop this task.";
             if (remember) session.AllowGmailReads(grant);
         }
         ct.ThrowIfCancellationRequested();
-        if (key != Connectors.ComposioKey || !session.Active || ChatLocalOnly(session.ProjectId) || settings.GoingDark && !session.CloudApproved)
+        if (key != Connectors.ComposioKey || !session.Active || ChatLocalOnly(session.ProjectId) || settings.GoingDark && !session.CloudApproved && !session.Needs.NativeMail)
             return "Error: Gmail access changed. Restart the request.";
         Track(session.ProjectId, new("Gmail", grant.Threads ? "Reading Gmail thread" : "Searching Gmail"));
         try

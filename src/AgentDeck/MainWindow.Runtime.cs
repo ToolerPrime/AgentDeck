@@ -449,15 +449,22 @@ public partial class MainWindow
         routeTrace = new RouteTrace(prompt);
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
-        // Going Dark routes every chat to the uncensored local model; the minors stop above and below is never relaxed.
+        // Offer only the existing, explicitly approved read-only connector to a private model.
+        var requestedAgent = routed.Pick is { } choiceName ? ProfileFor(choiceName) : ActiveAgent;
+        if (!screen && !routineRunning && !silentPrompt && !jarvisWorking && !ChatLocalOnly(project.Id) &&
+            LeadershipFor(project.Id).Local != LocalPolicy.Strict && !needs.Edits && !needs.Terminal && !needs.Desktop &&
+            (settings.GoingDark || ChatGpu != null || Thinker.Parse(requestedAgent?.Thinker) is { Agent: Agent.Ollama }) &&
+            UseCompactMail(needs with { NativeMail = true }, ask, requestedAgent?.Connections))
+            needs = needs with { NativeMail = true };
+        // Device consent and task capabilities are independent.
         if (GoingDark.Turn.Dark(settings.GoingDark))
         {
             var thinker = routed.Pick is { } requested ? ProfileFor(requested).Thinker : ActiveAgent?.Thinker;
-            if (!ConfirmDarkTurn(darkTurn, project, thinker, needs.Connector || needs.Globe || needs.GitHub)) return;
+            if (!ConfirmDarkTurn(darkTurn, project, thinker, needs.Connector && !needs.NativeMail || needs.Globe || needs.GitHub)) return;
             routeTrace.Ok(GoingDark.Turn.Cloud(project.Id) ? "Cloud access approved for this request only" :
                 DarkRental ? "Selected device approved for this request only" : "Going Dark · local models only");
         }
-        if (GoingDark.Uncensored(settings with { GoingDark = GoingDark.Turn.Dark(settings.GoingDark) && !GoingDark.Turn.Cloud(project.Id) }, uncensoredChats.Contains(project.Id), prompt))
+        if (uncensoredChats.Contains(project.Id) && !ModelCatalog.Minor().IsMatch(prompt))
             needs = needs with { Explicit = true, PreferUncensored = !uncensoredChats.Contains(project.Id) && !ModelCatalog.Explicit().IsMatch(prompt) &&
                 !System.Text.RegularExpressions.Regex.IsMatch(prompt, @"\b(?:uncensored|abliterated|unrestricted) (?:model|llm)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
@@ -496,10 +503,13 @@ public partial class MainWindow
         var approved = approvedPlan is { } pending && pending.Prompt == prompt ? pending.Tasks : null;
         approvedPlan = null;
         string? branch = null;
-        var preferred = routineRunning ? null : PreferenceFor(prompt, routed.Pick is not null);
+        var gpuSelected = DarkRental || ChatGpu is not null;
+        var preferred = routineRunning || gpuSelected ? null : PreferenceFor(prompt, routed.Pick is not null);
         if (preferred is not null) routeTrace.Ok($"Saved preference: {preferred.Agent} for \"{preferred.Topic}\" (capability checks still apply)");
         // "/delegate codex …" picks the agent for this one run; a saved preference is the weakest pick and never counts as a named one.
         var agent = screen ? null : routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
+        var pinnedModel = (routed.Pick is not null || ActiveAgent is not null) && (agent?.Worker is null or AgentKit.Auto) &&
+            Thinker.Parse(agent?.Thinker) is { Agent: Agent.Ollama, Auto: false, Model: { } fixedModel } ? fixedModel : null;
         var referenceClip = !planOnly && ReaVideo.Wants(ask, agent) ? sent.FirstOrDefault(x => x.IsVideo) : null;
         var ponyMode = store.Load("pony-mode:" + project.Id, "");
         if (ponyMode.Length > 0 && agent?.Skills is { } pinned)
@@ -547,7 +557,7 @@ public partial class MainWindow
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             var speechRequested = System.Text.RegularExpressions.Regex.IsMatch(ask, @"\b(transcri\w*|speech|audio|dialogue|captions?|said|script|voiceover)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             await TranscribeAttachments(sent.Where(x => x != referenceClip || speechRequested), CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
-            context = (!LocalOnly && UseCompactMail(needs, ask, agent?.Connections) ? CompactGmail.Hint : "") + ConnectorReplyHint(needs) + BuildContext(prompt, [.. sent]);
+            context = (UseCompactMail(needs, ask, agent?.Connections) ? CompactGmail.Hint : "") + ConnectorReplyHint(needs) + BuildContext(prompt, [.. sent]);
             Capability[]? blogCatalog = null;
             if (!screen && !routineRunning && !jarvisWorking && !silentPrompt && answerPrompt is null &&
                 BlogWorkflow.Plan(prompt, sent) is not null)
@@ -642,7 +652,7 @@ public partial class MainWindow
                 await RunObjectiveAsync(project, context);
                 return;
             }
-            var turnSettings = Smart.ForTurn(LocalOnly ? settings with { JevRouting = false } : settings, ask);
+            var turnSettings = Smart.ForTurn(LocalOnly || gpuSelected ? settings with { JevRouting = false } : settings, ask);
             var planExhausted = agent is not null && routed.Pick is null && PlanExhausted(agent.Thinker);
             if (planExhausted) routeTrace.Skip($"{agent!.Thinker} reached its plan threshold");
             if (screen)
@@ -713,7 +723,7 @@ public partial class MainWindow
             {
                 access = WorkspaceAccessFor(project.Root);
                 CapabilityRouter.CheckAccess(needs, access);
-                var automatic = routed.Pick is null && agent?.Id != "model" && settings.Mode != "Manual assignment";
+                var automatic = pinnedModel is null && routed.Pick is null && agent?.Id != "model" && settings.Mode != "Manual assignment";
                 var inventory = automatic ? UsagePreference.ForAuto(Effective(), EffectiveRoster()) : EffectiveRoster();
                 // Models can load and expire between turns and across agents. The
                 // discovery snapshot alone double-counts a warm model's own VRAM.
@@ -745,7 +755,7 @@ public partial class MainWindow
                     UsagePreference.PlansAvailable(Effective(), inventory, needs);
                 var gpuBudget = currentHardware ?? hardware;
                 var bridgeGb = gpuBudget is { AvailableVram: >= 0 } sampled ? sampled.AvailableVram : gpuBudget?.VramGb ?? 0;
-                var smallText = automatic && shortText && !strict && !delegated && !routineRunning &&
+                var smallText = !gpuSelected && automatic && shortText && !strict && !delegated && !routineRunning &&
                     !prompt.Contains("Hermes", StringComparison.OrdinalIgnoreCase) &&
                     (agent is null || agent.Thinker == AgentKit.Auto || agent.Thinker == "Hermes" && HermesClient.OnThisPc(hermesOptions))
                     ? CapabilityRouter.SmallText(Effective(), inventory, needs, bridgeGb) : null;
@@ -753,13 +763,21 @@ public partial class MainWindow
                 directImage = blog is null && !delegated && (agent is null || agent.Thinker == AgentKit.Auto) && routed.Pick is null && !strict
                     && ImageOnly(needs);
                 if (screen) routeLine = "Ultron · Screen Control";
+                else if (pinnedModel is not null)
+                {
+                    // Do not let GPU filtering quietly replace the named model; PlaceModel handles fit and explicit device approval.
+                    var chosen = CapabilityRouter.ResolvePinnedModel(Effective(), beforeFit, needs, pinnedModel);
+                    route = (Agent.Ollama, chosen);
+                    delegated = false;
+                    routeLine = $"{chosen.Label} - explicitly pinned; no automatic substitution";
+                }
                 else if (directImage) routeLine = "Image provider · direct, no chat model";
                 else if (agent?.Thinker == "Ultron" && !strict && UltronClient.Supports(needs, ultronOptions))
                 {
                     if (UltronClient.Blocker(ultronOptions, Effective(), LocalOnly) is { } off) throw new InvalidOperationException(off);
                     route = (Agent.Ultron, null); routeLine = "Ultron · " + ultronOptions.Model;
                 }
-                else if (!needs.Explicit && !preferHosted && agent is null && !delegated && !strict && (!jarvisWorking || speaker == "Ultron") && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly))
+                else if (!gpuSelected && !needs.Explicit && !preferHosted && agent is null && !delegated && !strict && (!jarvisWorking || speaker == "Ultron") && UltronClient.Leads(needs, jarvisWorking ? ultronOptions with { Primary = true } : ultronOptions, Effective(), LocalOnly))
                 {
                     route = (Agent.Ultron, null); autoUltron = true; routeLine = "Ultron · " + ultronOptions.Model + " · primary agent";
                 }
@@ -922,10 +940,10 @@ public partial class MainWindow
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(screenControl);
         cancellation.CancelAfter(RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : needs));
         WorkspaceSession? session = null;
-        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(ScopedAgentId(agent?.Id == "model" ? null : agent?.Id, project.Id), project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
+        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(ScopedAgentId(agent?.Id == "model" ? null : agent?.Id, project.Id), project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
             ScreenControl = screen, ToolNeeds = screen ? null : route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, agent, settings.ComputerUse, route.Agent, needs), DownloadsUnreviewed = needs.SkipDownloadReview,
-            RestrictTools = screen ? ["computer_windows", "computer_screenshot", "computer_elements", "computer_action"] : null,
-            Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = screen || LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
+            RestrictTools = needs.NativeMail ? ["gmail_lookup"] : screen ? ["computer_windows", "computer_screenshot", "computer_elements", "computer_action"] : null,
+            Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = screen || gpuSelected || LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
             CloudApproved = GoingDark.Turn.Cloud(project.Id), CompactMail = UseCompactMail(needs, ask, agent?.Connections), Communications = CommunicationSnapshot(agent), Attachments = sent, ReferenceVideo = referenceClip == null ? null : new ReaVideo(referenceClip, data), Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
@@ -990,7 +1008,7 @@ public partial class MainWindow
                 if (breakdown.StartsWith("Error:", StringComparison.Ordinal)) throw new InvalidOperationException(breakdown);
                 context += "\nLocal analysis of the first attached video:\n" + breakdown + "\n";
             }
-            foreach (var requiredApp in !planOnly && !routineRunning && needs.Connector &&
+            foreach (var requiredApp in !needs.NativeMail && !planOnly && !routineRunning && needs.Connector &&
                 (Connectors.Personal || Cloud.Session is not null) ? needs.RequiredApps : Array.Empty<string>())
             {
                 if (Connectors.Dedicated(requiredApp, session.ConnectionIds, route.Agent.ToString())) continue;
@@ -1060,7 +1078,7 @@ public partial class MainWindow
                 string? answer = null, partial = null;
                 // External MCP actions are not counted in session.Calls. Once dispatched,
                 // connector work cannot safely be replayed, even when no text streamed.
-                var canReplay = !needs.Connector;
+                var canReplay = !gpuSelected && !needs.Connector && pinnedModel is null;
                 try
                 {
                     context = translation && route.Agent == Agent.Ollama
@@ -1252,8 +1270,9 @@ public partial class MainWindow
                     var documentMissing = completed && session.DocumentMissing;
                     var downloadMissing = completed && needs.ExecutionRequired && missing.Length > 0;
                     var blenderMissing = completed && needs.Blender && session.SuccessfulActions == 0;
-                    var finished = completed && !documentMissing && !downloadMissing && !blenderMissing;
-                    var verified = completed && !documentMissing && (judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
+                    var imageMissing = completed && needs.ImageGeneration && !session.ImageAttached;
+                    var finished = completed && !imageMissing && !documentMissing && !downloadMissing && !blenderMissing;
+                    var verified = finished && (judged.ImageGeneration ? session.ImageAttached : judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
                     RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, finished, verified, failure, runClock.Elapsed.TotalSeconds, spent, needs.Work);
                     if (downloadMissing)
@@ -1275,6 +1294,13 @@ public partial class MainWindow
                         taskTrace.Fail("No successful document export was recorded.");
                         AddEntry(new Entry("AgentDeck", "I couldn't verify that the requested document was saved. Check the output before relying on it.", []));
                     }
+                    else if (imageMissing)
+                    {
+                        status = "Needs review: no image attached";
+                        taskTrace.Fail(status);
+                        AddEntry(new Entry("AgentDeck", "No image was attached. A path in a reply is not proof that the renderer saved a picture.", []));
+                    }
+                    else if (finished && session.ImageAttached) taskTrace.Ok("Verified image attached to chat");
                     else if (finished) taskTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : judged.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
                     taskTrace.Finish(!finished ? "NOT COMPLETED" : verified ? "COMPLETED and verified" : "COMPLETED, unverified", spent);
                 }
