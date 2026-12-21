@@ -230,6 +230,13 @@ public partial class MainWindow
         if (model == "higgsfield")
         {
             if (session.ProjectId is { } here && IsLocalOnly(here) || ModelCatalog.Explicit().IsMatch(all)) throw new InvalidOperationException("This chat is local-only (or Going Dark is on), so Higgsfield, a cloud service, is not used. Ask for a local video instead.");
+            if (!session.Goal.Contains("Higgsfield", StringComparison.OrdinalIgnoreCase) ||
+                routineRunning || silentPrompt || jarvisWorking || project?.Id != session.ProjectId ||
+                DeckBox.Show(this, "Send this video prompt to Higgsfield? This uses paid cloud credits.", "Confirm paid video",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                throw new InvalidOperationException("Higgsfield requires a direct request and confirmation. Nothing was sent.");
+            ct.ThrowIfCancellationRequested();
+            if (IsLocalOnly(session.ProjectId) || !session.Active) throw new InvalidOperationException("Session changed. Nothing was sent.");
             if (Vault.Key(Higgsfield.KeyIdName) is not { } id || Vault.Key(Higgsfield.SecretName) is not { } secret)
                 throw new InvalidOperationException("Higgsfield needs HF_API_KEY_ID and HF_API_KEY_SECRET under Settings > Keys and logins (console.higgsfield.ai).");
             try

@@ -116,12 +116,22 @@ public partial class MainWindow
         else { ComposerStatus.Text = $"{provider}: no usable model yet. Open the model picker to see why."; RefreshChips(); PickModel(this, new RoutedEventArgs()); }
     }
 
+    private void RememberChatChoice(string choice)
+    {
+        if (project is { } chat && string.IsNullOrEmpty(chat.Team) && !TeamScoped(chat.Id) && !routineRunning && !jarvisWorking)
+            store.Save("chat-choice:" + chat.Id, choice);
+    }
+
+    internal static string? SavedChatChoice(string choice, IEnumerable<string> available) =>
+        choice.Length > 0 && (PickedModel(choice) || available.Contains(choice)) ? choice : null;
+
     internal void SelectChoice(string choice)
     {
         if (agentProfiles.FirstOrDefault(a => !a.Archived && a.Name == choice) is { } contact &&
             !OpenAgentConversation(contact)) return;
         if (AgentPick.ItemsSource is string[] items && !items.Contains(choice)) AgentPick.ItemsSource = items.Append(choice).ToArray();
         AgentPick.SelectedItem = choice;
+        RememberChatChoice(choice);
         if (choice != SmartRouting && agentProfiles.All(a => a.Name != choice)) store.Save("llm-model:" + ProviderOfChoice(choice), choice);
         RefreshChips();
     }

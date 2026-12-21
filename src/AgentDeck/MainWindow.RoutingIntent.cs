@@ -115,6 +115,7 @@ public partial class MainWindow
             case RoutingIntent.Auto:
                 localOnlyChats.Remove(chat.Id);
                 AgentPick.SelectedItem = SmartRouting;
+                RememberChatChoice(SmartRouting);
                 return Done("Smart routing is on: AgentDeck picks the model for each task, cloud models included.");
             case RoutingIntent.LocalOnly:
                 localOnlyChats.Add(chat.Id);
@@ -131,6 +132,7 @@ public partial class MainWindow
         {
             case RoutingIntent.Switch:
                 AgentPick.SelectedItem = intent.Target;
+                RememberChatChoice(intent.Target!);
                 return Done($"Switched to {intent.Target}. It answers from here on; type /routing auto to go back to Smart routing.");
             case RoutingIntent.Review:
             {

@@ -105,6 +105,12 @@ public partial class MainWindow : Window
         RefreshTeamHeader();
         // A direct conversation restores its owner. Team projects keep their orchestrator.
         if (TeamScoped(selected.Id)) AgentPick.SelectedItem = SmartRouting;
+        else if (string.IsNullOrEmpty(selected.Team) && !routineRunning && !jarvisWorking &&
+            SavedChatChoice(store.Load("chat-choice:" + selected.Id, ""), AgentPick.Items.OfType<string>()) is { } savedChoice)
+        {
+            if (!AgentPick.Items.Contains(savedChoice)) RefreshAgents(savedChoice);
+            else AgentPick.SelectedItem = savedChoice;
+        }
         else if (selected is { Archived: false, Hidden: false, Agents: [var owner] } && string.IsNullOrEmpty(selected.Team) &&
             agentProfiles.FirstOrDefault(a => !a.Archived && a.Id == owner) is { } contact &&
             (selected.Root == null || store.Load("agent-chat:" + owner, "") == selected.Id || ActiveAgent is { Id: not "model" }))

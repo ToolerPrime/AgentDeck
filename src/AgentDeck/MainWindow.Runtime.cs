@@ -507,8 +507,8 @@ public partial class MainWindow
         var preferred = routineRunning || gpuSelected ? null : PreferenceFor(prompt, routed.Pick is not null);
         if (preferred is not null) routeTrace.Ok($"Saved preference: {preferred.Agent} for \"{preferred.Topic}\" (capability checks still apply)");
         // "/delegate codex …" picks the agent for this one run; a saved preference is the weakest pick and never counts as a named one.
-        var agent = screen ? null : routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
-        var pinnedModel = (routed.Pick is not null || ActiveAgent is not null) && (agent?.Worker is null or AgentKit.Auto) &&
+        var agent = screen ? null : requestedAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
+        var pinnedModel = requestedAgent is not null && (agent?.Worker is null or AgentKit.Auto) &&
             Thinker.Parse(agent?.Thinker) is { Agent: Agent.Ollama, Auto: false, Model: { } fixedModel } ? fixedModel : null;
         var referenceClip = !planOnly && ReaVideo.Wants(ask, agent) ? sent.FirstOrDefault(x => x.IsVideo) : null;
         var ponyMode = store.Load("pony-mode:" + project.Id, "");

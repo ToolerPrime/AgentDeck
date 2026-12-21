@@ -18,6 +18,9 @@ internal static class PrivateRoutingChecks
         }
         check(!PrivateRouting.AllowedDevice(remote), "No stale access");
         check(MainWindow.PickedModel("Ollama \u00b7 " + remote.Label), "Pinned device label survives refresh");
+        var label = "Ollama \u00b7 " + remote.Label;
+        check(MainWindow.SavedChatChoice(label, []) == label && MainWindow.SavedChatChoice("missing agent", []) == null,
+            "Restore the chosen model even before GPU discovery, without inventing agents");
         using var session = new WorkspaceSession { Needs = TaskNeeds.Analyze("Draw a picture of a blue truck", null, false) with { ImageGeneration = true }, Invoke = (_, _, _) => throw new Exception() };
         bool Rejects(string reply)
         {
@@ -32,7 +35,7 @@ internal static class PrivateRoutingChecks
         catch (UnexecutedToolTaskException) { rejected = true; }
         check(rejected, "Simulated terminal transcript rejected even in a text chat");
         chat.CheckToolOutput("An <invoke name='example'> tag is XML.");
-        var mail = chat.Needs with { Connector = true, NativeMail = true, RequiredApps = ["Gmail"] };
+        var mail = new TaskNeeds(false, false, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded, Connector: true, App: "Gmail") with { NativeMail = true };
         check(CompactGmail.Eligible(mail, "Search Gmail") && !CompactGmail.Eligible(mail, "Search Gmail and send a reply") &&
             CapabilityRouter.Exclusion(remote, new Settings(), mail) == null &&
             CapabilityRouter.Exclusion(remote, new Settings(), mail with { NativeMail = false }) != null, "Read-only Gmail capability stays scoped");
