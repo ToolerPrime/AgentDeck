@@ -53,7 +53,7 @@ public partial class MainWindow
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
         Closed += (_, _) =>
         {
-            routineClock.Stop(); syncTimer?.Stop(); teamTimer?.Stop(); thinkingClock?.Stop();
+            routineClock.Stop(); syncTimer?.Stop(); teamTimer?.Stop(); thinkingClock?.Stop(); gpuClock?.Stop(); idleGpuClock?.Stop(); cloudTimer?.Stop(); memoryClock?.Stop(); missionTimer?.Stop();
             CompositionTarget.Rendering -= TypeTick;
             typing.Clear(); tickOn = false;
             changeGeneration++; diffGeneration++;
