@@ -1,7 +1,6 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using System.Windows.Media.Imaging;
 
 namespace AgentDeck;
@@ -56,26 +55,11 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>The same order as the approval of Claude's and Codex's own-browser calls: Never allow rules, then reads without a card, then the card, which Full skips.</summary>
-    // shortcut: a stand-in while ConnectorApproval (d6b4619) is on another branch. After that merge the body is one call to it with DeckTools.IsReadOnly(name) as reads and !AsksIn as full.
-    private async Task<bool> OwnBrowserApproval(WorkspaceSession session, string name, JsonObject args, OwnBrowserClient link, CancellationToken ct)
-    {
-        var rules = agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)?.BlockRules ?? [];
-        var details = new JsonObject { ["task"] = session.Goal, ["browser"] = BrowserTool.Own.Name, ["page"] = link.Address, ["tool"] = name, ["control"] = link.Describe(RefArg(args["ref"])), ["arguments"] = args.DeepClone() };
-        if (NeverAllowed(rules, $"{BrowserTool.Own.Name} browser {name} {link.Address} {details["control"]} {args.ToJsonString()}"))
-        {
-            ComposerStatus.Text = $"Not run: {name} matches one of this agent's Never allow rules.";
-            return false;
-        }
-        if (DeckTools.IsReadOnly(name) || rules.Length == 0 && !Approvals.AsksIn(session.Permission)) return true;
-        return await ReviewToolAction($"Use your {BrowserTool.Own.Name}?", $"The agent wants to use {name} in your {BrowserTool.Own.Name}, where it acts in the accounts you are signed in to. Review this action before allowing it once.",
-            details, ct, always: rules.Length > 0) && session.Active && !ct.IsCancellationRequested;
-    }
-
-    /// <summary>Every word of a rule of four letters or more appears in the call. With any rule set, a call none of them covers is shown to the person, never assumed fine.</summary>
-    internal static bool NeverAllowed(string[] rules, string call) => rules.Any(r =>
-        Regex.Matches(r.ToLowerInvariant(), @"[\p{L}\p{N}]{4,}").Select(m => m.Value.TrimEnd('s')).Except(["never", "allow", "anything", "ever", "with", "from", "using", "thi", "that", "tool"]).ToArray() is { Length: > 0 } words
-        && words.All(w => call.Contains(w, StringComparison.OrdinalIgnoreCase)));
+    /// <summary>The gate Claude's and Codex's own-browser calls use, with the page and the control added so the card shows where the action lands.</summary>
+    private Task<bool> OwnBrowserApproval(WorkspaceSession session, string name, JsonObject args, OwnBrowserClient link, CancellationToken ct) =>
+        ConnectorApproval(session, "The agent in your signed-in " + BrowserTool.Own.Name, BrowserTool.Server, name,
+            JsonSerializer.SerializeToElement(new JsonObject { ["browser"] = BrowserTool.Own.Name, ["page"] = link.Address, ["control"] = link.Describe(RefArg(args["ref"])), ["arguments"] = args.DeepClone() }),
+            ct, reads: DeckTools.IsReadOnly(name), full: !Approvals.AsksIn(session.Permission));
 
     private async Task<string> OwnSignInHint(OwnBrowserClient link, CancellationToken ct)
     {

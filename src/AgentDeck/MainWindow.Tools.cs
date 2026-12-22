@@ -28,7 +28,21 @@ public partial class MainWindow
         // Native communication tools review the exact outbound transaction themselves; avoid two dialogs.
         // AgentDeck's own tools ask for approval themselves where one is needed; a second card from Codex left runs waiting unseen.
         if (server == DeckTools.Server) return true;
-        var parameters = metadata.Get("tool_params");
+        return await ConnectorApproval(session, "Codex", server, tool, metadata.Get("tool_params"), ct);
+    }
+
+    /// <summary>The one gate for a connector, personal browser or globe call that Codex or Claude Code (ClaudeMcpApproval) makes itself. The caller has checked that the session
+    /// may reach the server. reads: the server marks the tool read-only; full: the run mode does not ask. Never allow rules come before both, and before Bypass permissions.</summary>
+    private async Task<bool> ConnectorApproval(WorkspaceSession session, string agent, string server, string tool, JsonElement parameters, CancellationToken ct, bool reads = false, bool full = false)
+    {
+        var rules = agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)?.BlockRules ?? [];
+        if (Approvals.Blocked(rules, server + " " + Connectors.NameOf(server) + " " + tool, parameters))
+        {
+            ComposerStatus.Text = $"Not run: {tool} matches one of this agent's Never allow rules.";
+            return false;
+        }
+        if (ct.IsCancellationRequested) return false;
+        if (reads || full && rules.Length == 0) return true; // rules are plain words: with any set, an action they do not clearly cover is shown, not assumed fine
         var gmail = session.Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
             ? GmailRead.Parse(server, tool, parameters) : null;
         var step = server != DeckTools.Server ? ToolProgress.Connector(server, tool, parameters) : null;
@@ -38,15 +52,15 @@ public partial class MainWindow
             return true;
         }
         var details = new JsonObject { ["task"] = session.Goal, ["project"] = session.ProjectId, ["server"] = server, ["tool"] = tool,
-            ["arguments"] = metadata.Get("tool_params").ValueKind == JsonValueKind.Object ? JsonNode.Parse(metadata.Get("tool_params").GetRawText()) : null };
-        var title = gmail is null ? "Codex tool request" : "Read Gmail";
+            ["arguments"] = parameters.ValueKind == JsonValueKind.Object ? JsonNode.Parse(parameters.GetRawText()) : null };
+        var title = gmail is null ? agent + " tool request" : "Read Gmail";
         if (step is not null) Track(session.ProjectId, new(step.Brand, "Waiting for approval"));
-        Notify(NotifyEvent.Calling, gmail is null ? "Codex requests approval for " + tool : "Allow Gmail search and thread reading?");
+        Notify(NotifyEvent.Calling, gmail is null ? agent + " requests approval for " + tool : "Allow Gmail search and thread reading?");
         var grant = false;
         var ok = await ReviewToolAction(title, gmail is null
-            ? "Codex requests approval to run " + tool + ". Review this action before allowing it once."
+            ? agent + " requests approval to run " + tool + ". Review this action before allowing it once."
             : "Allow this search once, or let this task search Gmail and read threads through this connection until it finishes. Sending and changing mail still require separate permission.",
-            details, ct, gmail is null ? null : () => grant = true);
+            details, ct, gmail is null ? null : () => grant = true, always: rules.Length > 0);
         if (!session.Active || ct.IsCancellationRequested || session.Stop.IsCancellationRequested) return false;
         if (ok && grant && gmail is not null) session.AllowGmailReads(gmail);
         if (step is not null) Track(session.ProjectId, ok ? step : new(step.Brand, "Permission declined"));
@@ -110,9 +124,10 @@ public partial class MainWindow
         return new WorkspaceAccess(Browser: true, Files: root is not null, Terminal: true, ImageGeneration: store.Load("image-provider", new ImageProvider()).On || CodexImages && !LocalOnly || ComfyFolder is not null,
             Routines: true, PersonalBrowser: settings.BrowserAccess, RemoteComputer: remote is { Browser: true }, Connectors: Connectors.Active.Count > 0, Desktop: settings.ComputerUse != "never");
     }
+    private WorkspaceSession? ActiveSession(string? id) => live.Values.Select(c => c.Session).Append(workspaceSession).Concat(stepSessions.Values).FirstOrDefault(s => s is { Active: true } && s.Id == id);
     private async Task<string> SessionTool(string name, JsonObject args, string? session)
     {
-        if (live.Values.Select(c => c.Session).Append(workspaceSession).Concat(stepSessions.Values).FirstOrDefault(s => s is { Active: true } && s.Id == session) is not { } active) return "Error: this task session has ended or is not authorized.";
+        if (ActiveSession(session) is not { } active) return "Error: this task session has ended or is not authorized.";
         RunChat.Value = active.ProjectId; // calls from Codex, Claude and Hermes arrive on a pipe with no chat; results belong to the chat that asked
         DelegationChain.LocalOnlyRun.Value = active.LocalOnly || IsLocalOnly(active.ProjectId); // and so does its local-only rule: nothing from it goes to Jev
         return await active.CallAsync(name, args, active.Stop);

@@ -133,6 +133,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--config")) { ConfigEditChecks.Run(); return 0; }
         if (args.Contains("--websearch")) { await WebSearchChecks.RunAsync(); return 0; }
         if (args.Contains("--actions")) { await ActionLedgerChecks.RunAsync(); return 0; }
+        if (args.Contains("--claude-approval")) { ClaudeApprovalChecks.Run(); return 0; }
         if (args.Contains("--scope")) { await ScopeChecks.RunAsync(args); return 0; }
         if (args.Contains("--voicecontrol")) { VoiceControlChecks.Run(); return 0; }
         if (args.Contains("--artifacts")) { await ArtifactChecks.RunAsync(); return 0; }
@@ -199,6 +200,7 @@ static async Task<int> RunAsync(string[] args)
         await ModelInstallChecks.RunAsync();
         await ComfyChecks.RunAsync();
         ConnectorChecks.Run();
+        await ClaudeApprovalChecks.RunAloneAsync();
         await StatusChecks.RunAsync();
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO_KEY") is { Length: > 0 } composioKey) await ConnectorChecks.LiveComposioKeyAsync(composioKey);
