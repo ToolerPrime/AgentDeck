@@ -52,7 +52,8 @@ internal static class HermesClient
     // layer and head counts from api/show if a family proves far off.
     // A saved Hermes agent can use the same Ollama weights directly. Avoid the
     // 64K tool bridge on text turns and when its KV cache would spill to RAM.
-    internal static bool PreferNative(LocalModel model, TaskNeeds needs, double availableGb) =>
+    internal static bool PreferNative(LocalModel model, TaskNeeds needs, double availableGb, string? agentId = null) =>
+        agentId != "model" && // Hermes picked in the model picker stays Hermes on every turn
         model is { Source: "local", ViaOllama: true, Completion: true } &&
         (!needs.Tools || model.Capabilities.Contains("tools")) &&
         (!needs.Tools || !HermesFits(model, availableGb));

@@ -380,7 +380,7 @@ internal static class CapabilityRouter
     internal static Roster RefreshOllama(Roster roster, string[] loaded) => roster with
     {
         Models = roster.Models.Select(m => m.Source == "local" && m.ViaOllama
-            ? m with { Loaded = loaded.Contains(m.Name, StringComparer.OrdinalIgnoreCase) }
+            ? m with { Loaded = loaded.Contains(m.Name, StringComparer.OrdinalIgnoreCase) || OllamaClient.HeldByAlias(m.Name, loaded) }
             : m).ToArray()
     };
 

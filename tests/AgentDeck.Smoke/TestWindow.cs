@@ -37,6 +37,15 @@ internal static class TestWindow
         return ui!;
     });
 
+    /// <summary>Ends the UI thread before the process exits. Left running, WPF's ProcessExit cleanup empties its binding engine while the
+    /// thread is still pumping, and a queued DataBindEngine.DoCleanup then throws NullReferenceException after every check has passed.</summary>
+    public static void Stop()
+    {
+        if (!Ui.IsValueCreated) return;
+        Ui.Value.BeginInvokeShutdown(DispatcherPriority.Send);
+        Ui.Value.Thread.Join(TimeSpan.FromSeconds(10)); // bounded: a stuck UI thread must not hang a finished run
+    }
+
     public static void Run(string folder, Func<MainWindow, DeckStore, Task> body, Settings? settings = null, bool show = false, TimeSpan? limit = null)
     {
         Exception? failed = null;

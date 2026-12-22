@@ -887,7 +887,7 @@ public partial class MainWindow
                     }
                     else if (named is not null && routed.Pick is null && !delegated && !jarvisWorking &&
                         !prompt.Contains("Hermes", StringComparison.OrdinalIgnoreCase) &&
-                        HermesClient.PreferNative(named, needs, bridgeGb) && CapabilityRouter.Exclusion(named, Effective(), needs) is null)
+                        HermesClient.PreferNative(named, needs, bridgeGb, agent.Id) && CapabilityRouter.Exclusion(named, Effective(), needs) is null)
                     {
                         route = (Agent.Ollama, named);
                         routeLine = $"{named.Label} · {needs.Work} · {needs.Tier} · direct Ollama, no 64K Hermes load";
@@ -946,7 +946,7 @@ public partial class MainWindow
                     // A saved agent's model, or one picked in the composer, keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
                     var keepPick = (agent is { Id: "model" } || saved?.Agent == route.Agent && !strict && !planExhausted) && (route.Agent == Agent.Codex && inventory.Codex && !Effective().CodexPaused && !needs.Explicit
                         || route.Agent == Agent.Claude && inventory.Claude && !Effective().ClaudePaused && Effective().ClaudeCreditsOff && !needs.Explicit && !needs.Vision && !needs.Pdf
-                        || saved is not null && route.Agent == Agent.Gemini && inventory.Gemini && CapabilityRouter.ReadOnlyTask(needs)
+                        || route.Agent == Agent.Gemini && inventory.Gemini && CapabilityRouter.ReadOnlyTask(needs)
                         || route is (Agent.Ollama, { } picked) && CapabilityRouter.Exclusion(picked, Effective(), needs) is null);
                     var eligible = keepPick && saved is not null && (needs.Tools || needs.Vision)
                         ? new CapabilityRoute(route.Agent, route.Model, needs.Describe() + "; the saved agent's own model")
@@ -965,18 +965,20 @@ public partial class MainWindow
                         throw new InvalidOperationException($"{chosen.Label} cannot take this task ({unfit}), and the next choice runs off this PC, so nothing was sent. Pick a model that can, or Smart routing to let AgentDeck choose.");
                     // A saved model on this PC that cannot take a plain task gives way only to another model on this PC, pinned or not, as before.
                     var standIn = saved is { Agent: Agent.Ollama } && (saved.Cloud || pinExcluded is not null || eligible.Choice is (Agent.Ollama, { } near) && GoingDark.OnPc(near));
+                    // A composer pick that gives way says why too, not only a saved agent.
+                    var asked = saved ?? (agent is { Id: "model" } && Thinker.Parse(agent.Thinker) is { Auto: false } chose ? chose : null); // never Auto: it has no pick to explain
                     if (!keepPick && (preferHosted && agent?.Thinker == "Hermes" || planExhausted || ((agent is null || agent.Thinker == AgentKit.Auto) && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict || standIn))
                     {
                         var wanted = route;
                         route = eligible.Choice;
-                        if (saved is not null && handoff is null && (route.Agent != saved.Agent || saved.Agent == Agent.Ollama && route.Model?.Id != wanted.Model?.Id))
+                        if (asked is not null && handoff is null && (route.Agent != asked.Agent || asked.Agent == Agent.Ollama && route.Model?.Id != wanted.Model?.Id))
                         {
                             var why = strict ? $"the mode in Settings is {settings.Mode}"
                                 : planExhausted ? "it reached its plan threshold"
-                                : saved.Cloud && LocalOnly ? "this chat is set to local models only"
-                                : saved.Agent == Agent.Ollama ? (wanted.Model is { } own ? CapabilityRouter.Exclusion(own, Effective(), needs) : null) ?? "it is not available right now"
-                                : saved.Agent is Agent.Codex or Agent.Claude or Agent.Gemini
-                                    ? CapabilityRouter.Consider(Effective(), beforeFit, needs, DateTimeOffset.Now).First(c => c.Name == (saved.Agent == Agent.Gemini ? "Gemini CLI" : saved.Agent.ToString())).Excluded
+                                : asked.Cloud && LocalOnly ? "this chat is set to local models only"
+                                : asked.Agent == Agent.Ollama ? (wanted.Model is { } own ? CapabilityRouter.Exclusion(own, Effective(), needs) : null) ?? "it is not available right now"
+                                : asked.Agent is Agent.Codex or Agent.Claude or Agent.Gemini
+                                    ? CapabilityRouter.Consider(Effective(), beforeFit, needs, DateTimeOffset.Now).First(c => c.Name == (asked.Agent == Agent.Gemini ? "Gemini CLI" : asked.Agent.ToString())).Excluded
                                         ?? (needs.Connector ? "the app this task needs is not connected to it" : "usage credits are not confirmed off")
                                 : preferHosted ? "Settings prefer your signed-in plans" : $"AgentDeck does not give it {needs.Describe()}";
                             handoff = $"{agent!.Thinker} was not used: {why}. Automatic pick: ";
@@ -990,6 +992,9 @@ public partial class MainWindow
                         hermesOptions = hermesOptions with { Model = localHermes.Name, BaseUrl = "http://127.0.0.1:11434/v1", Secret = null }; route = (Agent.Hermes, localHermes); routeLine = "Hermes · " + localHermes.Name + " · Auto selected local model and scoped tools";
                     }
                 }
+                // A saved or composer pick was routed from the discovery list, which does not know what is in memory now.
+                if (route is (Agent.Ollama, { } listed) && beforeFit.Models.FirstOrDefault(m => m.Id == listed.Id && m.GgufPath == listed.GgufPath && m.Server == listed.Server) is { } fresh) // same file and server: two folders can hold one GGUF name
+                    route = (Agent.Ollama, fresh);
                 if (smallText != null && route is (Agent.Ollama, { Source: "local", Loaded: false } cold) && cold.Bytes > smallText.Bytes)
                 {
                     route = (Agent.Ollama, smallText);

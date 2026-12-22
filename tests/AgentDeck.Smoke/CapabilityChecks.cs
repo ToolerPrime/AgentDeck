@@ -129,6 +129,12 @@ internal static class CapabilityChecks
         var warm = CapabilityRouter.RefreshOllama(new Roster(false, false, [localVl, localVl with { Source = "rental", Device = "rented" }]), [localVl.Name]);
         Check(warm.Models[0].Loaded && !warm.Models[1].Loaded && CapabilityRouter.FitsGpu(warm, .6, true).Models.Contains(warm.Models[0])
             && !CapabilityRouter.RefreshOllama(warm, []).Models[0].Loaded, "Switching agents reuses the resident Ollama model without counting VRAM twice and respects later unloads");
+        // The names Hermes and Ultron load: PrepareContextModelAsync's hash of the base model name.
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(localVl.Name))).ToLowerInvariant()[..16];
+        Check(new[] { $"agentdeck-hermes-{hash}:64k", $"agentdeck-ultron-{hash}:64k" }.All(alias => CapabilityRouter.RefreshOllama(warm, [alias]).Models[0].Loaded)
+            && !CapabilityRouter.RefreshOllama(warm, ["agentdeck-hermes-0000000000000000:64k"]).Models[0].Loaded && OllamaClient.Owned.ContainsKey(localVl.Name),
+            "A model held through its Hermes or Ultron alias counts as loaded and stays AgentDeck's to unload");
+        OllamaClient.Owned.TryRemove(localVl.Name, out _);
         var file = localVl with { Name = "GGUF · a", GgufPath = @"C:\models\a.gguf" };
         var held = CapabilityRouter.RefreshGguf(new Roster(false, false, [file, file with { GgufPath = @"C:\models\b.gguf" }]), @"C:\MODELS\A.GGUF");
         Check(held.Models[0].Loaded && !held.Models[1].Loaded, "The warm GGUF server's model counts as loaded");
@@ -137,6 +143,8 @@ internal static class CapabilityChecks
         Check(Coordinator.CodingWorker(new Settings(), [tiny, coder]) == coder && Coordinator.CodingWorker(new Settings(), [tiny, coder], [tiny]) == tiny
             && Coordinator.CodingWorker(new Settings(LocalModel: "tiny:1b"), [tiny, coder]) == tiny, "Coding work takes the saved model, else the most capable one that fits");
         var pageNeeds = TaskNeeds.Analyze("Open youtube.com", null, false);
+        Check(!HermesClient.PreferNative(localVl, TaskNeeds.Analyze("What is the code word? Reply with only the code word.", null, false), 48, "model"),
+            "Hermes picked in the model picker stays on Hermes for a follow-up turn");
         Check(HermesClient.PreferNative(localVl, TaskNeeds.Analyze("Translate hello", null, false), 48)
             && HermesClient.PreferNative(localVl, pageNeeds, 10) && !HermesClient.PreferNative(localVl, pageNeeds, 48)
             && !HermesClient.PreferNative(text, pageNeeds, 10),

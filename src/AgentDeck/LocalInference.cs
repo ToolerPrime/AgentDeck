@@ -470,16 +470,19 @@ internal static class LocalInference
             var data = line[5..].Trim();
             if (data == "[DONE]")
             {
-                if (string.IsNullOrWhiteSpace(text.ToString()))
+                // A template llama.cpp does not parse leaves <think> in the content. The finished reply is the answer alone, as with Ollama;
+                // the streamed text keeps the tags, so the live view can hide open thinking.
+                var answer = structured ? text.ToString() : TextSafety.Answer(text.ToString());
+                if (string.IsNullOrWhiteSpace(text.ToString()) || finish != "length" && string.IsNullOrWhiteSpace(answer))
                     throw new InvalidOperationException($"{source} returned no answer.");
                 if (finish == "length")
                 {
                     if (structured) throw new InvalidOperationException("The model reached its output limit before finishing its structured reply. Try a smaller request or a different model.");
                     const string cut = "\n\n[The model reached its length limit, so this answer stops early. Ask it to continue.]";
-                    text.Append(cut);
+                    answer = (answer + cut).TrimStart();
                     delta(cut);
                 }
-                return new AgentResult(TextSafety.Clean(text.ToString()), input, output);
+                return new AgentResult(TextSafety.Clean(answer), input, output);
             }
             using var document = JsonDocument.Parse(data);
             var chunk = document.RootElement;

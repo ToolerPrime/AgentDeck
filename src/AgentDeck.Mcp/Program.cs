@@ -30,7 +30,7 @@ var tools = new JsonArray
               "task":{"type":"string","description":"Complete instructions and expected output format."},
               "project_root":{"type":"string","description":"Absolute project directory. Required when files are given."},
               "files":{"type":"array","items":{"type":"string"},"description":"Absolute paths of text files under project_root (each under 20 KB)."},
-              "model":{"type":"string","description":"Optional installed model name from list_local_models. Defaults to qwen3.5:9b when installed, otherwise the first text model."}},
+              "model":{"type":"string","description":"Optional installed model name from list_local_models. Defaults to qwen3.5:9b when installed, otherwise the first text model on this PC. Cloud models are refused."}},
              "required":["task"]}
             """)
     },
@@ -66,7 +66,7 @@ var tools = new JsonArray
     {
         ["name"] = "list_local_models",
         ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
-        ["description"] = "List installed GGUF, local-server and Ollama models and their reported capabilities (completion, vision, tools, thinking).",
+        ["description"] = "List installed GGUF, local-server and Ollama models and their reported capabilities (completion, vision, tools, thinking). Cloud models are never listed.",
         ["inputSchema"] = JsonNode.Parse("""{"type":"object","properties":{}}""")
     },
     new JsonObject
@@ -154,7 +154,7 @@ async Task<JsonObject> CallAsync(JsonNode? call)
     {
         if (name == "list_local_models")
         {
-            var installed = await LocalInference.DiscoverAsync(timeout.Token);
+            var installed = (await LocalInference.DiscoverAsync(timeout.Token)).Where(McpAgents.OnUserHardware).ToArray();
             return Text(installed.Length == 0 ? "No local models are available. Add a GGUF model or start Ollama." : string.Join("\n", installed.Select(m => m.ToString())));
         }
         if (name == "list_agents")
@@ -208,6 +208,8 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         var delegation = DelegationChain.Current;
         if (name == "delegate_task" && args["caller"]?.GetValue<string>() is { } caller && DelegationChain.CliAgents.Contains(caller.Trim().ToLowerInvariant()))
             delegation = delegation with { Visited = delegation.Visited.Append(caller.Trim().ToLowerInvariant()).Distinct().ToArray() };
+        // local_only covers this job too, not only what it delegates: a cloud agent named with it is refused.
+        if (args["local_only"]?.GetValue<bool>() == true) delegation = delegation with { LocalOnly = true };
         LocalModel[] found;
         try { found = await LocalInference.DiscoverAsync(timeout.Token); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { found = []; }
         var pick = McpAgents.Resolve(target, Settings(), found, delegation, ToolPath.Find);
@@ -225,6 +227,9 @@ async Task<JsonObject> CallAsync(JsonNode? call)
                 return Text($"{delegated.Text}\n\n[{pick.Label} via AgentDeck, read-only · {delegated.InputTokens}/{delegated.OutputTokens} tokens · depth {delegation.Depth + 1} of {DelegationChain.MaxDepth} · unverified, review before use]");
             }
         }
+
+        // A local-only chain also checks where the request would actually go, as the desktop does at dispatch.
+        if (delegation.LocalOnly && await RuntimeAttestation.LocalDispatchBlockerAsync(model, OllamaClient.Address, timeout.Token) is { } leaves) return Text(leaves, true);
 
         // Local models are text only: no tools.
         var result = await LocalInference.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);

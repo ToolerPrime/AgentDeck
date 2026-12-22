@@ -194,12 +194,23 @@ internal static class OllamaClient
         var data = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
         var context = data.Get("model_info").ValueKind == JsonValueKind.Object ? data.Get("model_info").EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var n) ? n : 0).DefaultIfEmpty().Max() : 0;
         if (context < tokens) throw new InvalidOperationException($"This model does not advertise the {tokens / 1000}K context that {char.ToUpperInvariant(engine[0]) + engine[1..]} needs. Choose a compatible model.");
-        var alias = $"agentdeck-{engine}-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(model))).ToLowerInvariant()[..16] + $":{tokens / 1000}k";
+        var alias = AliasPrefix(model, engine) + $"{tokens / 1000}k";
         using var created = await Http.PostAsJsonAsync("api/create", new { model = alias, from = model, parameters = new { num_ctx = tokens }, stream = false }, ct);
         created.EnsureSuccessStatusCode();
         var result = await created.Content.ReadFromJsonAsync<JsonElement>(ct);
         if (result.Str("status") != "success") throw new InvalidOperationException("Ollama did not confirm the model configuration: " + TextSafety.Clean(result.Str("error") ?? "unknown result"));
         return alias;
+    }
+    private static string AliasPrefix(string model, string engine) =>
+        $"agentdeck-{engine}-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(model))).ToLowerInvariant()[..16] + ":";
+
+    /// <summary>Hermes and Ultron run a model through AgentDeck's own alias of it (same weights), so a loaded alias is that model in memory.</summary>
+    internal static bool HeldByAlias(string model, string[] loaded)
+    {
+        string hermes = AliasPrefix(model, "hermes"), ultron = AliasPrefix(model, "ultron");
+        if (!loaded.Any(n => n.StartsWith(hermes, StringComparison.Ordinal) || n.StartsWith(ultron, StringComparison.Ordinal))) return false;
+        Owned.TryAdd(model, 0); // the model now reads as loaded, so a direct chat would not claim it and an unload would skip it
+        return true;
     }
     internal static async Task VerifyHermesContextAsync(string model, CancellationToken ct)
     {
