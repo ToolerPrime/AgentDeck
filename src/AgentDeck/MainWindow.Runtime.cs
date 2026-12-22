@@ -576,7 +576,7 @@ public partial class MainWindow
         var pinnedModel = requestedAgent is not null && (agent?.Worker is null or AgentKit.Auto) &&
             Thinker.Parse(agent?.Thinker) is { Agent: Agent.Ollama, Auto: false, Model: { } fixedModel } ? fixedModel : null;
         var referenceClip = !planOnly && ReaVideo.Wants(ask, agent) ? sent.FirstOrDefault(x => x.IsVideo) : null;
-        var ponyMode = store.Load("pony-mode:" + project.Id, "");
+        var ponyMode = PonyMode(project.Id);
         if (ponyMode.Length > 0 && agent?.Skills is { } pinned)
             agent = agent with { Skills = pinned.Where(path => !PonyPath(path)).ToArray() };
         // "make it darker" right after a ComfyUI picture changes that picture.
@@ -680,13 +680,36 @@ public partial class MainWindow
             }
             var skillBudget = planned ? 20000 - ponyRules.Length : shortText ? 20000 : CapabilityRegistry.ChatChars;
             if (agent != null) prelude = FitAgentSkills(agent, prelude, prompt, context.Length, everywhere, skillBudget);
+            var defaultsUsed = Array.Empty<Capability>();
+            if (!screen && !translation && !standalone && settings.AutoSkills)
+            {
+                var names = DefaultSkillNames;
+                var hidden = HiddenSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var installed = (await AutoSkills.CatalogAsync(project.Root, SkillVault)).Where(s => s.Kind == "Skill" && names.Contains(s.Name) && !hidden.Contains(s.Path)).ToArray();
+                var given = installed.Where(s => attached.Contains(s.Path)).Select(s => s.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var defaults = installed.Where(s => s.Portable && !given.Contains(s.Name) && (s.Name != "ponytail" || ponyMode != "off")).DistinctBy(s => s.Name).ToArray();
+                var list = "\n\nDefault skills, loaded when a task calls for them: " + string.Join(", ", defaults.Select(s => s.Name)) + ".";
+                if (defaults.Length > 0 && context.Length + prelude.Length + list.Length < skillBudget) context += list;
+                var loaded = new List<Capability>();
+                foreach (var skill in AutoSkills.DefaultsFor(prompt, needs, defaults))
+                    try
+                    {
+                        var text = "\n\n" + CapabilityRegistry.Instructions(skill);
+                        if (context.Length + prelude.Length + text.Length > skillBudget) continue;
+                        context += text;
+                        loaded.Add(skill);
+                    }
+                    catch (InvalidOperationException) { } // changed or unreadable since discovery: skip it, the run goes on
+                defaultsUsed = [.. loaded];
+                if (loaded.Count > 0) ComposerStatus.Text = "Skills: " + string.Join(", ", loaded.Select(s => s.Name));
+            }
             if (!translation && !standalone && settings.AutoSkills && context.Length + prelude.Length < skillBudget && !jarvisWorking && selectedSkills.Length < 3 && (images.Length == 0 || blog is not null))
             {
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
                 var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);
                 var hiddenSkills = HiddenSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var catalog = blogCatalog ?? await AutoSkills.CatalogAsync(project.Root, SkillVault);
-                var already = catalog.Where(s => attached.Contains(s.Path)).Concat(selectedSkills);
+                var already = catalog.Where(s => attached.Contains(s.Path)).Concat(selectedSkills).Concat(defaultsUsed);
                 // Keep ordinary portability, duplicate, hidden-skill and budget checks.
                 var skillQuery = blog is { Skills.Length: > 0 } ? string.Join(" ", blog.Skills) + " " + prompt : prompt;
                 var matched = AutoSkills.Pick(skillQuery, catalog.Where(s => !hiddenSkills.Contains(s.Path) && (ponyMode.Length == 0 || s.Name != "ponytail")), already, room);
@@ -700,7 +723,7 @@ public partial class MainWindow
                         used.Add(skill.Name);
                     }
                     catch (InvalidOperationException) { } // changed or unreadable since discovery: skip it, the run goes on
-                if (used.Count > 0) ComposerStatus.Text = "Skills: " + string.Join(", ", used);
+                if (used.Count > 0) ComposerStatus.Text = "Skills: " + string.Join(", ", defaultsUsed.Select(s => s.Name).Concat(used));
             }
             if (ponyRules.Length > 0)
             {
@@ -1493,7 +1516,7 @@ public partial class MainWindow
                     var blenderMissing = completed && needs.Blender && session.SuccessfulActions == 0;
                     var imageMissing = completed && needs.ImageGeneration && !session.ImageAttached && !(needs.VideoGeneration && session.VideoAttached); // a finished video answers an "image for a video" ask
                     var finished = completed && !imageMissing && !documentMissing && !downloadMissing && !blenderMissing;
-                    var verified = finished && (judged.ImageGeneration ? session.ImageAttached : judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
+                    var verified = finished && (judged.ImageGeneration ? session.ImageAttached : judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) && !(judged.SkillInstall && StoreCatalog.SearchOnly(ask)) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
                     RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, finished, verified, failure, runClock.Elapsed.TotalSeconds, spent, needs.Work);
                     if (downloadMissing)

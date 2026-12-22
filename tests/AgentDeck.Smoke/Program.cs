@@ -81,7 +81,7 @@ static async Task<int> RunAsync(string[] args)
             var vaultSkills = CapabilityRegistry.VaultSkills(args[vi + 1]);
             foreach (var group in vaultSkills.GroupBy(s => s.Compatibility)) Console.WriteLine($"{group.Key}: {group.Count()}");
             foreach (var vaultSkill in vaultSkills.Where(s => s.Portable)) _ = CapabilityRegistry.Instructions(vaultSkill);
-            foreach (var vaultSkill in vaultSkills.Where(s => s.Name is "compr-content" or "seo-audit" || s.Name.Contains("video")))
+            foreach (var vaultSkill in vaultSkills.Where(s => AutoSkills.DefaultNames.Contains(s.Name) || s.Name is "compr-content" or "seo-audit" || s.Name.Contains("video")))
                 Console.WriteLine($"{vaultSkill.Name}: {vaultSkill.Compatibility}");
             Require(vaultSkills.Length > 0 && vaultSkills.Any(s => s.Portable), "Vault skills read and portable instructions validated");
             return 0;
