@@ -1091,7 +1091,14 @@ public partial class MainWindow
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
         // A fallback route gets the kit its own engine can carry: a small local model must not inherit the full list.
-        void Rekit() { if (screen || route.Agent == Agent.Ultron) return; var kit = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow); session!.ToolNeeds = WithComputer(false, agent, settings.ComputerUse, route.Agent, kit) ?? (kit != needs ? kit : null); }
+        void Rekit()
+        {
+            session.InferenceDevice = PrivateRouting.PairedDevice(route.Model);
+            if (screen) return;
+            var kit = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow);
+            session.ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs)
+                : WithComputer(false, agent, settings.ComputerUse, route.Agent, kit) ?? (kit != needs ? kit : null);
+        }
         CodexClient.UserInput.Value = (question, ct) => Dispatcher.InvokeAsync(() => CodexUserInput(session, question, ct)).Task;
         CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(session, request, ct)).Task.Unwrap();
         runsStarted++;
@@ -1204,6 +1211,13 @@ public partial class MainWindow
                     {
                         var memberDelegated = false;
                         route = AgentRoute(member, false, ref memberDelegated);
+                        session.ClearMemberAccess();
+                        session.AgentId = member.Id;
+                        session.ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : member.Connections;
+                        session.CompactMail = UseCompactMail(needs, ask, member.Connections);
+                        session.Communications = CommunicationSnapshot(member);
+                        session.HermesHome = HermesProfile(ScopedAgentId(member.Id, project.Id), project.Id);
+                        Rekit();
                         ClaudeClient.Model.Value = ClaudeModel(member);
                         CodexClient.Model.Value = member.Thinker.StartsWith("Codex · ") ? member.Thinker[8..] : null;
                         await Coordinator.RunAsync(Workspace, route, AgentPrelude(member, project.Id) + context + SwarmContext(project.Id, member.Name), [], false,

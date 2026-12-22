@@ -74,7 +74,7 @@ internal static class TeamRoutingChecks
             lock (sent) sent.Clear();
             var step = new ObjectiveStep(new WorkTask("a", "Change the readme", "Write two in readme.txt", "It says two", []), ObjectiveRole.Implementation);
             var result = await (Task<AgentResult>)window.Invoke("RunObjectiveStepAsync", new Project("code", "code", root, ""), "run", true, false, new ObjectiveProvider(Agent.Codex, "Quill", Persona: "Writes careful C#"), step,
-                "Write two in readme.txt", null, steps, new System.Collections.Concurrent.ConcurrentDictionary<string, MainWindow.StepState>(), CancellationToken.None)!;
+                "Write two in readme.txt", null, new[] { step }, steps, new System.Collections.Concurrent.ConcurrentDictionary<string, MainWindow.StepState>(), CancellationToken.None)!;
             Check(sent is [var one] && one.Prompt.StartsWith("You are Quill, a specialist agent") && one.Prompt.Contains("Writes careful C#") && one.Prompt.Contains("complete new content") && shape is not null && result.Text.Contains("Changed files: readme.txt"),
                 "SCRIPTED: a coding task carries the agent's role and still asks for, and applies, the fixed edit format: " + result.Text.ReplaceLineEndings(" "));
             Check(File.ReadAllText(Path.Combine(root, "readme.txt")) == "one" && File.ReadAllText(Path.Combine(steps["a"].Worktree, "readme.txt")) == "two", "The edit is in the task's own worktree; the project's files are untouched");
