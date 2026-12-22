@@ -65,7 +65,11 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$target\Vo
 # (b) Back up before replacing anything. Copies only (never moves). Credentials are copied exactly as stored (DPAPI-protected), not exported or decrypted.
 # Model files and large caches are skipped by folder, extension and size: models and runtime can be re-fetched, and the backup should stay small.
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$backup = Join-Path $data "backups\$stamp"
+$backupRoot = Join-Path $data 'backups'
+# A backups folder moved to another drive is a link. Use its real place: a packaged app (Claude desktop) that runs this script cannot create folders in AppData through a link.
+$link = Get-Item -LiteralPath $backupRoot -Force -ErrorAction SilentlyContinue
+if ($link -and $link.LinkType) { $backupRoot = @($link.Target)[0] }
+$backup = Join-Path $backupRoot $stamp
 # runtimes (Ultron and Hermes Python environments) and worktrees (full git checkouts) are regenerable and large; models and runtime hold GGUF files and llama.cpp.
 $skipDirs = @('backups', 'models', 'runtime', 'runtimes', 'worktrees', 'cache', 'caches', 'node_modules')
 $skipExt = @('.gguf', '.safetensors', '.onnx', '.bin', '.pt', '.ckpt', '.npy', '.zip')
@@ -177,7 +181,6 @@ try {
 } catch { Show-Rollback; throw }
 # (e) Rollback, then keep only the newest 5 backups. Only folders named like this script's own timestamp (yyyyMMdd-HHmmss) are ever removed.
 Show-Rollback
-$backupRoot = Join-Path $data 'backups'
 if (Test-Path -LiteralPath $backupRoot) {
   $old = @(Get-ChildItem -LiteralPath $backupRoot -Directory -Force | Where-Object { $_.Name -match '^\d{8}-\d{6}$' -and $_.Name -ne $stamp } | Sort-Object Name -Descending | Select-Object -Skip 4)
   foreach ($folder in $old) {
