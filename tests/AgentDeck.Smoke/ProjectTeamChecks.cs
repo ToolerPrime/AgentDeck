@@ -56,6 +56,36 @@ internal static class ProjectTeamChecks
                 "Fork opens a visible copy with its history inside a collapsed project");
             return Task.CompletedTask;
         }, new Settings(SetupComplete:true, UpdateNotify:false, AutoSkills:false));
+        TestWindow.Run(Path.Combine(folder, "handoff"), async (w, _) =>
+        {
+            var seen = new List<(bool Computer, bool ReadOnly, bool Clean)>();
+            var blocked = false;
+            Coordinator.Transport = async (_, _, _, _, ct) =>
+            {
+                var session = WorkspaceSession.Current.Value!;
+                seen.Add((session.Allowed.Contains("computer_action"), session.IsReadOnly?.Invoke() == true, session.ApprovedSites.Count == 0));
+                session.ApprovedSites.Add("fixture.invalid");
+                if (seen.Count == 2 && session.IsReadOnly?.Invoke() == true)
+                    blocked = (await session.CallAsync("browser_click", new(), ct)).Contains("read only");
+                return new AgentResult("Fixture answer.", 1, 1);
+            };
+            try
+            {
+                w.Field("roster", new Roster(true, true, []));
+                w.Field("agentProfiles", new List<AgentProfile> {
+                    new("first", "First", "Codex", UseComputer: true), new("second", "Second", "Codex", Approvals: Approvals.ReadOnly) });
+                w.SetProjectsForTests(new Project("handoff", "Test", folder, "General", Agents: ["first","second"]));
+                w.RefreshSidebar();
+                w.RunMode.SelectedItem = "Swarm";
+                Check(w.SwarmMembers().Length == 2 && w.RunMode.SelectedItem is "Swarm", "Tool handoff starts with two participants");
+                w.Prompt.Text = "Compare the advantages of two different ways to organize meeting notes.";
+                await (Task)w.Invoke("SubmitPromptAsync")!;
+                Check(seen.SequenceEqual([(true, false, true), (false, true, true)]),
+                    "Tool handoff respects per-member tools, read-only policy and fresh approvals");
+                Check(blocked, "Tool handoff blocks an action at the read-only tool gate");
+            }
+            finally { Coordinator.Transport = null; }
+        }, new Settings(SetupComplete:true, UpdateNotify:false, AutoSkills:false));
         TestWindow.Run(folder, (w, store) =>
         {
             var chat = new Project("chat", "Chat Dec 20, 2:47 PM", folder, "General", Agents: ["z"]);

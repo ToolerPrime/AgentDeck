@@ -12,14 +12,14 @@ internal sealed class WorkspaceSession : IDisposable
     public string? ToolPipe { get; init; }
     public string? Root { get; init; }
     public string ProjectId { get; init; } = "";
-    public string? AgentId { get; init; }
-    public string[]? ConnectionIds { get; init; }
+    public string? AgentId { get; set; }
+    public string[]? ConnectionIds { get; set; }
     public GitHubLink? Repository { get; init; }
     public HermesOptions? Hermes { get; init; }
     // Tool callbacks arrive on a different thread while the Hermes process owns Ollama.
     internal volatile bool HermesHoldsInference;
     internal ResearchDrafts? Drafts { get; set; }
-    public string? HermesHome { get; init; }
+    public string? HermesHome { get; set; }
     public UltronOptions? Ultron { get; init; }
     public string? UltronHome { get; init; }
     /// <summary>For Ultron on the user's subscriptions: which provider and model to think with for this task, in order.</summary>
@@ -34,13 +34,13 @@ internal sealed class WorkspaceSession : IDisposable
     public Func<string, string, bool, Task<(bool Ok, string Why)>>? Approve { get; init; }
     /// <summary>Hands a text task to a stronger agent; null when none may be used for this task.</summary>
     public Func<string, CancellationToken, Task<string>>? Delegate { get; init; }
-    public Dictionary<string, CommunicationAccount> Communications { get; init; } = [];
+    public Dictionary<string, CommunicationAccount> Communications { get; set; } = [];
     public Dictionary<string, string> OutboundAttempts { get; } = [];
     public string[]? RestrictTools { get; init; }
     internal ReaVideo? ReferenceVideo { get; init; }
     public bool ScreenControl { get; init; }
     public Attachment[] Attachments { get; init; } = [];
-    internal string? InferenceDevice { get; init; }
+    internal string? InferenceDevice { get; set; }
     internal bool ImageAttached { get; set; }
     internal bool VideoAttached { get; set; }
 
@@ -85,6 +85,15 @@ internal sealed class WorkspaceSession : IDisposable
     private readonly HashSet<(string Server, string Session)> gmailReads = [];
     internal bool CanReadGmail(GmailRead read) => Active && !Stop.IsCancellationRequested && gmailReads.Contains((read.Server, read.Session));
     internal void AllowGmailReads(GmailRead read) => gmailReads.Add((read.Server, read.Session));
+    // A swarm shares task progress, but approvals and desktop state belong to one member.
+    internal void ClearMemberAccess()
+    {
+        gmailReads.Clear();
+        ApprovedSites.Clear();
+        ApprovedApps.Clear();
+        Frame = null;
+    }
+
     public HashSet<string> ApprovedSites { get; } = [];
     public HashSet<string> ApprovedApps { get; } = [];
     /// <summary>Where the last computer-use screenshot came from, so its pixels map back to the screen.</summary>
@@ -159,7 +168,7 @@ internal sealed class WorkspaceSession : IDisposable
     public string? CapturedImage { get; set; }
     /// <summary>Code mode (Settings, off by default): adds run_code when the task has at least two other tools to chain.</summary>
     public bool CloudApproved { get; init; }
-    public bool CompactMail { get; init; }
+    public bool CompactMail { get; set; }
     public bool CodeMode { get; init; }
     public string[] Allowed
     {
