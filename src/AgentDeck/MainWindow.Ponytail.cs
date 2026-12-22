@@ -46,7 +46,7 @@ public partial class MainWindow
         if (save) store.Save("pony-open:" + project.Id, open);
         PonyPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         if (!open) return;
-        var mode = store.Load("pony-mode:" + project.Id, "");
+        var mode = PonyMode(project.Id);
         PonyButtons.Children.Clear();
         void Add(string title, Action action, string tip, bool selected = false)
         {

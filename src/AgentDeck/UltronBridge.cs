@@ -14,7 +14,7 @@ namespace AgentDeck;
 /// <summary>One way Ultron can think: Codex or Claude, the models to use in order of preference (the first one offered wins; none means the provider's default), and Codex's effort.</summary>
 internal sealed record UltronPick(Agent Agent, string[] Models, string Effort);
 
-internal sealed class UltronBridge(UltronPick[] picks, string workspace) : IDisposable
+internal sealed class UltronBridge(UltronPick[] picks, string workspace, string speaker = "Ultron") : IDisposable
 {
     private CodexClient? codex; // one app-server for the whole run; each turn is its own ephemeral thread
     private int current;        // the pick in use; a pick that fails moves the run to the next one for good
@@ -87,7 +87,7 @@ internal sealed class UltronBridge(UltronPick[] picks, string workspace) : IDisp
     {
         if (picks.Length == 0) throw new InvalidOperationException("Codex and Claude are both paused in Settings, so Ultron has no subscription model to think with.");
         Directory.CreateDirectory(workspace);
-        var prompt = TextSafety.Clean(Prompt(messages, tools));
+        var prompt = TextSafety.Clean(Prompt(messages, tools, speaker));
         var failures = new List<string>();
         for (; current < picks.Length; current++)
         {
@@ -199,10 +199,10 @@ internal sealed class UltronBridge(UltronPick[] picks, string workspace) : IDisp
     }
 
     /// <summary>The whole turn as text: what the model is, the reply format, Ultron's tools, then the conversation with every tool call and result.</summary>
-    internal static string Prompt(JsonElement messages, JsonElement tools)
+    internal static string Prompt(JsonElement messages, JsonElement tools, string speaker = "Ultron")
     {
         var text = new StringBuilder();
-        text.AppendLine("You are the language model behind Ultron, the user's assistant agent inside AgentDeck on their Windows PC. You cannot act yourself here: "
+        text.AppendLine($"You are the language model behind {speaker}, the user's assistant agent inside AgentDeck on their Windows PC. You cannot act yourself here: "
             + "AgentDeck runs the tools listed below when you ask for them, and sends you their results in the next turn.");
         text.AppendLine();
         text.AppendLine("Reply with exactly one JSON object: {\"content\": string, \"tool_calls\": [{\"name\": string, \"args\": [{\"key\": string, \"value\": string}]}]}.");

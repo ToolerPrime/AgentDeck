@@ -17,7 +17,7 @@ internal static class SuiteRunner
 
     internal static readonly Suite[] Manifest =
     [
-        new("", "windows", ["WorkspaceUiChecks", "FeatureChecks", "ChatCopyChecks", "DraftCardChecks", "JarvisChecks", "UltronChecks", "GitHubChecks",
+        new("", "windows", ["WorkspaceUiChecks", "FeatureChecks", "ChatCopyChecks", "DraftCardChecks", "JarvisChecks", "UltronChecks", "VoicesChecks", "GitHubChecks",
             "CommunicationChecks", "ModelInstallChecks", "ComfyChecks", "ConnectorChecks", "LocalSkillChecks", "SmartChecks", "JevChecks", "GovernorChecks",
             "MemoryChecks", "DocumentChecks", "CapabilityChecks", "RoutingIntentChecks", "DelegationChecks", "AdaptiveRoutingChecks", "LocalServerChecks", "GeneralWorkspaceChecks",
             "HermesChecks", "ComputeChecks", "VaultChecks", "KeyChecks", "BrowserControlChecks", "ObjectiveChecks", "SchedulerChecks", "OrchestrationChecks",

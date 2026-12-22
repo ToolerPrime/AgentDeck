@@ -97,6 +97,8 @@ public partial class MainWindow
         var desktop = Switch("Let Ultron use the mouse and keyboard", saved.Desktop);
         var talk = Switch("Talk with Ultron: say \u201CUltron\u201D or click his red button, then ask", saved.Talk);
         var readReplies = Switch("Read his answers to typed messages out loud too", saved.ReadReplies);
+        var forJarvis = Switch("Let Jarvis use Ultron's brain and tools", saved.ForJarvis);
+        var jarvisReads = Switch("Let Jarvis read answers to typed messages out loud", saved.JarvisReads);
         var voice = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = JarvisVoices.Select(JarvisVoiceName).ToArray(), SelectedItem = JarvisVoiceName(saved.Voice), Margin = new Thickness(0, 4, 0, 10) };
         AutomationProperties.SetName(voice, "Ultron's voice");
         var hear = new Button { Content = "Hear Ultron", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
@@ -126,7 +128,7 @@ public partial class MainWindow
             local.SelectedItem = saved.BaseUrl == UltronClient.OllamaUrl && names.Contains(saved.Model) ? saved.Model : null;
             gguf.SelectedItem = UltronClient.IsManagedGguf(saved) && ggufNames.Contains(saved.Model) ? saved.Model : null;
             plan.SelectedItem = UltronClient.Subscriptions.Where(s => s.Url == saved.BaseUrl).Select(s => s.Model).FirstOrDefault();
-            primary.IsChecked = saved.Primary; desktop.IsChecked = saved.Desktop; talk.IsChecked = saved.Talk; readReplies.IsChecked = saved.ReadReplies;
+            primary.IsChecked = saved.Primary; desktop.IsChecked = saved.Desktop; talk.IsChecked = saved.Talk; readReplies.IsChecked = saved.ReadReplies; forJarvis.IsChecked = saved.ForJarvis; jarvisReads.IsChecked = saved.JarvisReads;
             endpoint.Text = saved.BaseUrl; customModel.Text = saved.Model;
             refreshing = false;
         }
@@ -155,6 +157,8 @@ public partial class MainWindow
         desktop.Click += (_, _) => Keep(saved with { Desktop = desktop.IsChecked == true });
         talk.Click += (_, _) => { Keep(saved with { Talk = talk.IsChecked == true }); ApplyJarvis(); };
         readReplies.Click += (_, _) => { Keep(saved with { ReadReplies = readReplies.IsChecked == true }); if (saved.ReadReplies) _ = LoadVoiceAsync(null); else StopVoice(); };
+        forJarvis.Click += (_, _) => Keep(saved with { ForJarvis = forJarvis.IsChecked == true });
+        jarvisReads.Click += (_, _) => { Keep(saved with { JarvisReads = jarvisReads.IsChecked == true }); if (saved.JarvisReads) _ = LoadVoiceAsync(null); else StopVoice(); };
         voice.SelectionChanged += (_, _) => Keep(saved with { Voice = JarvisVoices[Math.Max(0, voice.SelectedIndex)] });
         off.Click += (_, _) => { Keep(saved with { On = false }); UltronClient.Stop(); ApplyJarvis(); };
         save.Click += async (_, _) => await Run(saved with { BaseUrl = endpoint.Text.Trim().TrimEnd('/'), Model = customModel.Text.Trim(), Secret = secret.Password.Length > 0 ? Connectors.Protect(secret.Password)
@@ -168,6 +172,8 @@ public partial class MainWindow
             Note("Mouse and keyboard control asks once per app and never works in terminals, File Explorer, system windows, code editors or AgentDeck itself. Sites you did not name, closing apps, moving files, purchases and power actions always follow the chat's approval setting."));
         Section(body, "Voice", talk, readReplies, Note("Voice"), voice, hear,
             Note("He listens for his name with Windows speech recognition, writes down what you say with Whisper and speaks, all on this PC. The voice downloads once (164 MB). Say \u201CUltron, stop\u201D to cut him off or cancel a run, or \u201CUltron, stop listening\u201D to close the mic."));
+        Section(body, "Jarvis", forJarvis, jarvisReads,
+            Note("Jarvis keeps his name, voice and look, and Ultron's engine does the work, except Skyrim modding. Screen control works for him too, with the switch above. Ultron gets the HUD's weather, markets and headlines when you speak to him. Tasks Ultron cannot take go to your other agents as before. If you turn on both read-aloud switches, Ultron reads his own answers and Jarvis reads the rest."));
         body.Children.Add(Fold("Advanced", "Another model endpoint", "", Note("OpenAI-compatible endpoint. An endpoint other than Ollama on this PC counts as a cloud model: your messages and tool results go there, and chats set to local models only will not use Ultron."), endpoint,
             Note("Model name"), customModel, Note("API key (blank keeps the saved one for the same endpoint)"), secret, save));
         Refresh();

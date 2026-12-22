@@ -148,7 +148,7 @@ public partial class MainWindow
         var codeMode = new CheckBox { Content = Wrapped("Code mode: give agents a run_code tool that chains several workspace tools in one short sandboxed script"), IsChecked = settings.CodeMode,
             ToolTip = "Runs JavaScript in a sandbox inside AgentDeck with no file, network or process access of its own. It can only call the tools this task already has, through the same approvals. Up to 30 tool calls and 2 minutes per script." };
         var autoSkills = new CheckBox { Content = Wrapped("Use matching skills from Claude, Codex and shared folders automatically"),
-            IsChecked = settings.AutoSkills, ToolTip = "Adds up to two portable skills whose description fits the task (one in Token-max). Skills that need their own tools or scripts stay manual." };
+            IsChecked = settings.AutoSkills, ToolTip = "Loads your default skills when a task calls for them, and adds up to two portable skills whose description fits the task (one in Token-max). Skills that need their own tools or scripts stay manual." };
         // Options only show in the modes that read them: the manual agent in Manual assignment, answer length and Jev routing in Smart and Token-max.
         var styleLabel = new TextBlock { Text = "Answer length" };
         void ShowModeOptions()

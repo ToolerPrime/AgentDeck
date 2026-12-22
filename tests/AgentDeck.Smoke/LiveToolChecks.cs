@@ -87,7 +87,7 @@ internal static class LiveToolChecks
             using var session = active = new WorkspaceSession
             {
                 ToolPipe = window.Field<string>("taskToolPipe"), Root = root, ProjectId = "check", Repository = link, Goal = goal, Stop = ct,
-                Permission = "Build", Hermes = hermes, HermesHome = Path.Combine(folder,"profile"), RestrictTools = [tool],
+                Permission = "Full", Hermes = hermes, HermesHome = Path.Combine(folder,"profile"), RestrictTools = [tool],
                 Needs = TaskNeeds.Analyze(goal, null, false) with { Terminal = task == "terminal", Browser = task == "browser" },
                 Invoke = async (name,args,token) =>
                 {

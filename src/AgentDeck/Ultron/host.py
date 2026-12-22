@@ -259,6 +259,7 @@ class Host:
     def __init__(self, brain, browser, config):
         self.brain, self.browser, self.config = brain, browser, config
         self.task, self.offered, self.deck = {}, [], {}
+        self.speaker = "Ultron"
         self.agreed, self.refused, self.declined, self.calls = set(), set(), False, 0
         self._run_tool = brain._run_tool
         import httpx
@@ -314,7 +315,7 @@ class Host:
     def guide(self):
         names = {t["function"]["name"] for t in self.offered}
         return (
-            "You are Ultron, the user's primary agent inside AgentDeck on their Windows PC. Do what the user asks with your tools, every step, "
+            f"You are {self.speaker}, the user's primary agent inside AgentDeck on their Windows PC. Do what the user asks with your tools, every step, "
             "in order, then say briefly what happened. Never claim something was done, opened, saved or found unless a tool result says so. "
             "When no tool is needed, answer directly from what you know. Use web_search for anything current and get_weather for weather. "
             "The tools offered to you now are the ones you have. If earlier replies in this chat said a tool was missing or something could not be "
@@ -392,7 +393,7 @@ class Host:
             if not app:
                 return "Error: no window found for that app. Is it open?"
             if app in NEVER_DRIVE:
-                return f"Error: AgentDeck does not let Ultron click or type in {app}. Tell the user what to do there instead."
+                return f"Error: AgentDeck does not let {self.speaker} click or type in {app}. Tell the user what to do there instead."
             if "win" in re.split(r"[+\s]+", str(args.get("keys") or "").lower()):
                 return "Error: Windows-key shortcuts are not allowed."
             return self._once(f"Use the app {app} on this PC?", said)
@@ -461,6 +462,9 @@ class Host:
         self.brain._FINAL.clear()
         self.deck = {t["name"]: t for t in task.get("tools") or []}
         drop = DROP | set(self.deck) | set(task.get("drop") or [])
+        self.speaker = "Jarvis" if task.get("speaker") == "Jarvis" else "Ultron"  # set on every message: both share this worker
+        if self.speaker == "Jarvis":
+            drop |= housecarl.NAMES  # Skyrim modding stays with Ultron; gated() refuses what is not offered
         upstream = [*self.brain.TOOLS, *(t for m in self.modules()[1:] for t in m.TOOLS)]
         if task.get("screen_only"):
             upstream = [t for t in upstream if t["function"]["name"] == "open_app"]

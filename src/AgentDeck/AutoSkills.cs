@@ -25,6 +25,24 @@ internal static partial class AutoSkills
 
     static HashSet<string> Tokens(string text) => [.. Words().Matches(text.ToLowerInvariant()).Where(m => !Stop.Contains(m.Value)).Select(m => m.Value.TrimEnd('s')).Where(w => w.Length >= 3 && !Stop.Contains(w))];
 
+    /// <summary>On in every chat and agent until the user turns one off. The model always sees the names; the full text loads only when the task calls for it.</summary>
+    internal static readonly string[] DefaultNames = ["find-skills", "ponytail", "design-taste-frontend", "web-design-guidelines", "playwright-cli"];
+
+    [GeneratedRegex(@"\bskills?\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SkillWord();
+
+    [GeneratedRegex(@"\b(ui|ux|front-?end|landing page|web ?page|website|web ?site|dashboard|css|tailwind|redesign|layout)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex FrontendWord();
+
+    /// <summary>The default skills whose full text this task needs. Ponytail is left out: its own mode loads it for coding.</summary>
+    internal static Capability[] DefaultsFor(string prompt, TaskNeeds needs, IEnumerable<Capability> defaults) => defaults.Where(s =>
+        s.Name != "ponytail" && (prompt.Contains(s.Name, StringComparison.OrdinalIgnoreCase) || s.Name switch
+        {
+            "find-skills" => needs.SkillInstall && SkillWord().IsMatch(prompt),
+            "design-taste-frontend" or "web-design-guidelines" or "playwright-cli" => needs.Work == "coding" && FrontendWord().IsMatch(prompt),
+            _ => Pick(prompt, [s], [], 1, threshold: 1).Count > 0
+        })).ToArray();
+
     /// <summary>Best matches first. Needs two shared words and a rarity-weighted score, so a stray common word never pulls a skill in.</summary>
     public static List<Capability> Pick(string prompt, IEnumerable<Capability> all, IEnumerable<Capability> exclude, int max, double threshold = 5.0)
     {

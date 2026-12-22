@@ -290,6 +290,44 @@ internal static partial class StoreCatalog
         return new[] { Path.Combine(user, ".agents", "skills"), Path.Combine(user, ".claude", "skills"), Directory.Exists(hermes) ? hermes : null }.OfType<string>().ToArray();
     }
 
+    // ---- skills.sh, the open skills directory Vercel's find-skills searches ----
+    [GeneratedRegex(@"^(?<repo>[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9._-]{0,99})@(?<skill>[A-Za-z0-9][A-Za-z0-9._-]{0,80})$")]
+    private static partial Regex OpenSkillId();
+    internal static (string Repo, string Skill)? OpenSkill(string id) => OpenSkillId().Match(id.Trim()) is { Success: true } m ? (m.Groups["repo"].Value, m.Groups["skill"].Value) : null;
+
+    /// <summary>"Find me a skill for X" is finished by a search; "install the X skill" is not.</summary>
+    internal static bool SearchOnly(string ask) => Regex.IsMatch(ask, @"\b(find|search|look|recommend|which|what|is there|are there)\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(ask, @"\b(install|add|download|get)\b", RegexOptions.IgnoreCase);
+
+    internal static string OpenSkillList(JsonElement reply)
+    {
+        var rows = reply.Get("skills").Items().Select(s => (Id: s.Str("source") + "@" + s.Str("skillId"), Page: "https://skills.sh/" + s.Str("id"), Installs: s.Get("installs") is { ValueKind: JsonValueKind.Number } n ? n.GetInt64() : 0))
+            .Where(s => OpenSkill(s.Id) is not null).OrderByDescending(s => s.Installs).Select(s => $"{s.Id} · {s.Installs:N0} installs · {s.Page}").ToArray();
+        return rows.Length == 0 ? "No skill on skills.sh matches. Try other words." : string.Join("\n", rows);
+    }
+
+    internal static async Task<string> FindOpenSkillsAsync(string query, CancellationToken ct) =>
+        OpenSkillList(await Get($"https://skills.sh/api/search?q={Uri.EscapeDataString(query.Trim())}&limit=10", ct));
+
+    /// <summary>Installs one skill for this user with Vercel's skills CLI, which runs its own audit check and keeps the skill updatable.</summary>
+    internal static async Task<string> InstallOpenSkillAsync(string repo, string skill, CancellationToken ct)
+    {
+        var folder = Path.Combine(SkillRoots()[0], skill);
+        if (Directory.Exists(folder)) throw new InvalidOperationException($"You already have a skill at {folder}. Remove it first to install another copy.");
+        var start = new System.Diagnostics.ProcessStartInfo("cmd") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in new[] { "/c", "npx", "-y", "skills", "add", repo, "--skill", skill, "-g", "-y" }) start.ArgumentList.Add(arg); // repo and skill passed OpenSkillId, so cmd sees no special characters
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromMinutes(3));
+        using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("The skills installer did not start.");
+        process.StandardInput.Close();
+        var output = process.StandardOutput.ReadToEndAsync(limit.Token);
+        var error = process.StandardError.ReadToEndAsync(limit.Token);
+        try { await process.WaitForExitAsync(limit.Token); await Task.WhenAll(output, error); }
+        catch (OperationCanceledException) { try { process.Kill(true); } catch (InvalidOperationException) { } throw; }
+        if (File.Exists(Path.Combine(folder, "SKILL.md"))) return folder;
+        var said = Regex.Replace(await error + "\n" + await output, @"\x1B\[[0-9;?]*[A-Za-z]", "").Trim();
+        throw new InvalidOperationException($"{repo}@{skill} was not installed (Node.js is required). " + said[Math.Max(0, said.Length - 400)..]);
+    }
+
     private const string StoreMark = ".agentdeck-store"; // holds the owner/slug of the Store skill that made the folder
 
     /// <summary>Downloads a skill's ZIP from ClawHub and unpacks it into every skill folder. Rejects paths that escape the folder and oversized archives.</summary>

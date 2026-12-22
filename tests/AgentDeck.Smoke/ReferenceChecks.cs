@@ -20,6 +20,11 @@ internal static class ReferenceChecks
         using (var ps = System.Text.Json.JsonDocument.Parse("""{"models":[{"name":"test","size_vram":4294967296,"context_length":8192},{"name":"other","size_vram":4294967296,"context_length":4096}]}"""))
             Check(OllamaClient.LiveContext(model, ps.RootElement, 2) == (8192, 8192) && OllamaClient.LiveContext(model with { Name = "new" }, ps.RootElement, 2) == (8192, 0) && OllamaClient.LiveContext(model, default, 2) == (2048, 0),
                 "Memory held by resident Ollama models counts as free for the next window");
+        using (var tight = System.Text.Json.JsonDocument.Parse("""{"models":[{"name":"test","size":8053063680,"size_vram":8053063680,"context_length":4096}]}"""))
+        using (var spilled = System.Text.Json.JsonDocument.Parse("""{"models":[{"name":"test","size":8053063680,"size_vram":7516192768,"context_length":4096}]}"""))
+            Check(OllamaClient.LiveContext(model, tight.RootElement, 0.5) == (4096, 4096) && OllamaClient.LiveContext(model, spilled.RootElement, 0.5) == (2048, 0),
+                "A window already running fully on the GPU is kept, one that spills to the CPU is not");
+        Check(OllamaClient.PlannedContext(model with { Name = "running", Loaded = true, ResidentVram = model.Bytes, ResidentContext = 4096, SampledAt = Environment.TickCount64 }) >= 4096, "A running model never plans a smaller window than it has");
         var victoria = new AgentProfile("v","Victoria","Auto");
         Check(ReaVideo.Wants("Break down this reel", victoria), "Victoria reference");
         Check(!ReaVideo.Wants("transcript only", victoria) && !ReaVideo.Wants("analyze this without REA Video", victoria), "Opt out");

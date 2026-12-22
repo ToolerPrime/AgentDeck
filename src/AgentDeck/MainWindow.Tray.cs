@@ -29,7 +29,7 @@ public partial class MainWindow
         var body = new StackPanel { Margin = new Thickness(22) };
         body.Children.Add(new TextBlock { Text = "Close AgentDeck, or keep it running?", FontSize = 17, FontWeight = FontWeights.SemiBold });
         body.Children.Add(Muted("Keep running hides the window in the notification area by the clock. Routines, running tasks and Jarvis carry on, and loaded models stay in memory. Quit stops everything and frees the models."));
-        var remember = new CheckBox { Content = "Do this every time (change it in Settings, Look and sound)", IsChecked = true, Margin = new Thickness(0, 10, 0, 0) };
+        var remember = new CheckBox { Content = "Do this every time (change it in Settings, Look and sound)", Margin = new Thickness(0, 10, 0, 0) };
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         var dialog = Dialog("Close AgentDeck", body, 520);
         var choice = "";

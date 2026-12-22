@@ -10,6 +10,10 @@ public partial class MainWindow
 
     // Skill files turned on for every chat and agent ("Everywhere").
     internal string[] GlobalSkillPaths => store.Load<string[]>("skills-global", []);
+    // Skills on by default in every chat and agent, by name so any installed copy counts. Loaded only when a task calls for them.
+    internal string[] DefaultSkillNames => store.Load<string[]>("skills-default", AutoSkills.DefaultNames);
+    // No choice made for this chat: Ponytail follows the default skills. The pre-run rules still keep it to coding work.
+    private string PonyMode(string id) => store.Load("pony-mode:" + id, settings.AutoSkills && DefaultSkillNames.Contains("ponytail") ? "full" : "");
     // Skill files the user never wants to see: out of search, stacks and automatic picks until shown again.
     internal string[] HiddenSkillPaths => store.Load<string[]>("skills-hidden", []);
 
@@ -195,7 +199,11 @@ public partial class MainWindow
                     selectedSkills = chat.IsChecked == true ? [.. selectedSkills.Where(s => s.Path != skill.Path), skill] : selectedSkills.Where(s => s.Path != skill.Path).ToArray();
                     RefreshSkillsLabel();
                 };
-                controls.Children.Add(Labeled(everywhere, "Everywhere")); controls.Children.Add(AgentsButton(skill)); controls.Children.Add(Labeled(chat, "This chat"));
+                everywhere.ToolTip = "Send the full skill with every message";
+                var byDefault = Switch("Default", DefaultSkillNames.Contains(skill.Name), skill.Portable);
+                byDefault.ToolTip = "On in every chat and agent; the full text loads only when a task calls for it";
+                byDefault.Click += (_, _) => store.Save("skills-default", WithPath(DefaultSkillNames, skill.Name, byDefault.IsChecked == true));
+                controls.Children.Add(Labeled(byDefault, "Default")); controls.Children.Add(Labeled(everywhere, "Everywhere")); controls.Children.Add(AgentsButton(skill)); controls.Children.Add(Labeled(chat, "This chat"));
                 if (skill.Path.Length > 0)
                 {
                     var hide = Quiet("Hide", "Never show this skill. You can bring it back from the Hidden tab.");
@@ -230,13 +238,13 @@ public partial class MainWindow
                     .OrderByDescending(s => on.Contains(s.Path) || selectedSkills.Any(a => a.Path == s.Path))
                     .ThenByDescending(s => s.Portable).ThenByDescending(s => s.Ecosystem == "Second Brain").First()).ToArray();
             var ranked = RankSkills(pool, search.Text);
-            if (search.Text.Trim().Length == 0) ranked = ranked.OrderByDescending(s => on.Contains(s.Path)).ToArray();
+            if (search.Text.Trim().Length == 0) ranked = ranked.OrderByDescending(s => on.Contains(s.Path)).ThenByDescending(s => DefaultSkillNames.Contains(s.Name)).ToArray();
             results.Children.Clear();
             foreach (var skill in ranked.Take(60)) results.Children.Add(SkillCard(skill));
             status.Text = view == "hidden"
                 ? pool.Length == 0 ? "Nothing hidden. Use Hide on a skill you never want to see." : $"{pool.Length} hidden. They stay out of search, stacks and automatic picks until you show them again."
                 : search.Text.Trim().Length == 0
-                ? $"{on.Count} on everywhere · showing {Math.Min(60, ranked.Length)} of {pool.Length}. Type what you want to do to find the right ones."
+                ? $"{DefaultSkillNames.Length} on by default · {on.Count} on everywhere · showing {Math.Min(60, ranked.Length)} of {pool.Length}. Type what you want to do to find the right ones."
                 : ranked.Length == 0 ? "No skills match. Try other words, or open Stacks for ready-made kits." : $"{ranked.Length} match · best first";
         }
         copies.Click += (_, _) => RefreshList();

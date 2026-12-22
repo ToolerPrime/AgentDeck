@@ -40,7 +40,7 @@ internal static class Intents
         new("find file", R(@"\b(find|where is|locate|search for)\b.{0,40}\b(my )?(file|files|folder|document|pdf|photo|photos|download|downloads|spreadsheet)\b"), false, true, false,
             "To find files on this PC: search with Get-ChildItem -Recurse -Filter in the user's folders (Documents, Desktop, Downloads) and list full paths."),
         new("skill", R(@"\b(install|add|get|find|download)\b.{0,40}\b(a |an |the )?skills?\b|\bskills? (for|to|that)\b"), false, false, true,
-            "To add a skill: use skill_install with what the skill should do; it searches ClawHub and installs the best match for every agent. Then say what it does."),
+            "For skills: use skill_find where a guide says npx skills find, and compare install counts and publishers. If the user only asked to find one, show the best options with their pages and stop. If they asked to install one, use skill_install with the owner/repo@skill you chose (npx skills add), then say what it does."),
         new("connector", R(@"\b(install|add|get|find|download|connect|set up|setup|look|search)\b.{0,80}\b(mcp|mcps|connectors?)\b"), false, false, true,
             "To add an MCP server or connector: use connector_install with the app or service name; it searches AgentDeck's Store and the official MCP registry and switches the best match on. Then say what it can do and whether it needs a sign-in."),
     ];

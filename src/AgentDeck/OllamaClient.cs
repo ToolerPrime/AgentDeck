@@ -369,13 +369,20 @@ internal static class OllamaClient
     /// <summary>The ceiling and current window from a live api/ps reading. Memory Ollama's models hold counts as free: this model reuses its own, and Ollama evicts the others to load it.</summary>
     internal static (int Ceiling, int Window) LiveContext(LocalModel model, JsonElement loaded, double freeVramGb)
     {
-        double held = 0; var context = 0;
+        double held = 0; var context = 0; var onGpu = false;
         foreach (var item in loaded.Get("models").Items())
         {
             if (item.Get("size_vram") is { ValueKind: JsonValueKind.Number } size && size.TryGetInt64(out var bytes)) held += bytes / 1073741824d;
-            if (string.Equals(item.Str("name"), model.Name, StringComparison.OrdinalIgnoreCase)) context = item.Int("context_length") ?? 0;
+            if (string.Equals(item.Str("name"), model.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                context = item.Int("context_length") ?? 0;
+                onGpu = item.Get("size") is { ValueKind: JsonValueKind.Number } all && all.TryGetInt64(out var total) && total > 0 &&
+                    item.Get("size_vram") is { ValueKind: JsonValueKind.Number } gpu && gpu.TryGetInt64(out var used) && used >= total;
+            }
         }
         var ceiling = ContextCeiling(model with { Loaded = false }, freeVramGb < 0 ? freeVramGb : freeVramGb + held); // Loaded off: its memory is already in held
+        // A window already running fully on the GPU fits, whatever the estimate says.
+        if (onGpu) ceiling = Math.Max(ceiling, Math.Min(context, model.ContextTokens > 0 ? Math.Min(model.ContextTokens, 32768) : 8192));
         return (ceiling, context <= ceiling ? context : 0);
     }
 
@@ -388,7 +395,9 @@ internal static class OllamaClient
             if (!WarmFor(model, now))
             {
                 var ceiling = ContextCeiling(model, FreeVram());
-                var existing = model.Loaded && now - model.SampledAt < 10000 && model.ResidentContext > 0 && model.ResidentContext <= ceiling ? model.ResidentContext : 0;
+                var resident = model.Loaded && now - model.SampledAt < 10000 ? model.ResidentContext : 0;
+                if (model.Bytes > 0 && model.ResidentVram >= model.Bytes) ceiling = Math.Max(ceiling, Math.Min(resident, model.ContextTokens > 0 ? Math.Min(model.ContextTokens, 32768) : 8192)); // same rule as LiveContext
+                var existing = resident > 0 && resident <= ceiling ? resident : 0;
                 warm = (model.Id, model.Digest, model.Bytes, model.ContextTokens, now, ceiling, existing);
             }
             warm.At = now;

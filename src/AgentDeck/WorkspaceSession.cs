@@ -24,6 +24,8 @@ internal sealed class WorkspaceSession : IDisposable
     public string? HermesHome { get; init; }
     public UltronOptions? Ultron { get; init; }
     public string? UltronHome { get; init; }
+    /// <summary>The name Ultron's engine answers under: Jarvis when it works for him.</summary>
+    public string UltronSpeaker { get; init; } = "Ultron";
     /// <summary>For Ultron on the user's subscriptions: which provider and model to think with for this task, in order.</summary>
     public UltronPick[]? UltronPicks { get; init; }
     /// <summary>The tools this task may use when they differ from what its words asked for (Ultron's everyday kit); null means Needs decides.</summary>
@@ -42,7 +44,7 @@ internal sealed class WorkspaceSession : IDisposable
     internal ReaVideo? ReferenceVideo { get; init; }
     public bool ScreenControl { get; init; }
     public Attachment[] Attachments { get; init; } = [];
-    internal string? InferenceDevice { get; init; }
+    internal string? InferenceDevice { get; set; }
     internal bool ImageAttached { get; set; }
     internal bool VideoAttached { get; set; }
 
@@ -80,7 +82,7 @@ internal sealed class WorkspaceSession : IDisposable
     }
 
     public string Goal { get; init; } = "";
-    public required TaskNeeds Needs { get; init; }
+    public required TaskNeeds Needs { get; set; }
     public string Permission { get; init; } = "Ask";
     public required Func<string, JsonObject, CancellationToken, Task<string>> Invoke { get; init; }
     public CancellationToken Stop { get; init; }
@@ -216,7 +218,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Communications) names.Add("communications");
         if (needs.Download) names.AddRange(["download_file", "nexus_download"]);
         if (needs.Download && needs.Browser && needs.Target == ToolTarget.Embedded) names.Add("release_download");
-        if (needs.SkillInstall) names.AddRange(["skill_install", "connector_install"]);
+        if (needs.SkillInstall) names.AddRange(["skill_find", "skill_install", "connector_install"]);
         if (needs.Desktop) names.AddRange(["computer_windows", "computer_screenshot", "computer_elements", "computer_action"]);
         if (needs.Settings) names.AddRange(["settings_list", "settings_update"]);
         if (needs.Team) names.AddRange(["agent_list", "agent_read", "agent_send", "agent_start"]);

@@ -59,10 +59,10 @@ def main():
     def read():
         return json.loads(host.stdout.readline())
 
-    def run(prompt, *steps, allow=True, tools=(), context=""):
+    def run(prompt, *steps, allow=True, tools=(), context="", **more):
         """Runs one message; returns every event, answering questions with `allow`."""
         script[:], seen[:] = list(steps), []
-        send(type="run", chat="c", context=context, prompt=prompt, tools=list(tools))
+        send(type="run", chat="c", context=context, prompt=prompt, tools=list(tools), **more)
         events = []
         while True:
             e = read()
@@ -139,6 +139,16 @@ def main():
     ev = run("patch my skyrim", ("skyrim_call", {"tool": "hc_write", "args": {"x": 1}}), "ok")
     check("WROTE" in json.dumps(seen[-1][1]), "an allowed houseCARL write runs")
     check("routine_list" not in {t["function"]["name"] for t in seen[0][1]["tools"]}, "AgentDeck tools are gone when the next task does not include them")
+
+    skyrim = {"skyrim_find", "skyrim_tool_help", "skyrim_call"}
+    offered = lambda: {t["function"]["name"] for t in seen[0][1]["tools"]}
+    system = lambda: seen[0][1]["messages"][0]["content"]
+    ev = run("patch my skyrim", ("skyrim_call", {"tool": "hc_write", "args": {"x": 1}}), "ok", speaker="Jarvis")
+    check(not offered() & skyrim and "skyrim" not in system().lower() and "open_app" in offered(), "Jarvis gets Ultron's tools without the Skyrim ones or their guide text")
+    check(not any(e["type"] == "tool" for e in ev) and "unknown tool" in json.dumps(seen[-1][1]) and "WROTE" not in json.dumps(seen[-1][1]), "a Skyrim call made for Jarvis is refused")
+    check("You are Jarvis, the user's primary agent" in system() and "You are Ultron" not in system(), "Jarvis keeps his name in the worker's guide")
+    run("hi", "Hello")
+    check(skyrim <= offered() and "You are Ultron, the user's primary agent" in system() and "You are Jarvis" not in system(), "the next message to Ultron has his name and his Skyrim tools again")
 
     # Subscription bridge: no endpoint; every model turn comes back to AgentDeck as a "complete" event.
     bridged = subprocess.Popen([sys.executable, str(HOST)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")

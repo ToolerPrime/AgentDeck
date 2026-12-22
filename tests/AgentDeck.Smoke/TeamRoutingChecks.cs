@@ -165,13 +165,19 @@ internal static class TeamRoutingChecks
             new(Task("c", "```finding\n- From a task that failed\n```", "Failed"), ObjectiveRole.Routine)], [], "Completed", Answer: "Summary.\n" + lesson);
         var blocks = MainWindow.RunLessons(run);
         Check(blocks.Length == 2 && blocks.Count(b => b.Contains("sidebar width")) == 1 && blocks.Any(b => b.StartsWith("```decision")), "A run's lesson blocks come from its finished tasks and its answer, each once");
-        window.SetProjectsForTests(new Project("learn", "Learn", null, ""));
-        window.Invoke("LearnFromRun", run, "learn", true);
-        window.Invoke("LearnFromRun", run, "learn", true);
-        var guide = File.ReadAllText(Path.Combine(window.Library, "FIELD_GUIDE.md"));
+        var root = Path.Combine(window.Library, "lesson-root");
+        Directory.CreateDirectory(root);
+        window.SetProjectsForTests(new Project("learn", "Learn", null, ""), new Project("private", "Private", root, ""));
+        string Guide() => File.Exists(Path.Combine(window.Library, "FIELD_GUIDE.md")) ? File.ReadAllText(Path.Combine(window.Library, "FIELD_GUIDE.md")) : "";
+        window.Invoke("LearnFromRun", run with { Id = "private-run" }, "private", true);
+        Check(!Guide().Contains("sidebar width") && !File.Exists(Path.Combine(root, "DECISIONS.md")) && ProjectMemory.All(store, "private") is { Count: 2 } kept && kept.All(m => m.Local)
+            && !ProjectMemory.Context(store, "private", "sidebar", cloud: true).Contains("sidebar") && ProjectMemory.Context(store, "private", "sidebar").Contains("sidebar width"),
+            "Lessons and decisions from a local-only run stay out of the shared files and cloud prompts, and local models still get them");
+        window.Invoke("LearnFromRun", run, "learn", false);
+        window.Invoke("LearnFromRun", run, "learn", false);
+        var guide = Guide();
         Check(guide.Split("Check the sidebar width first").Length == 2 && ProjectMemory.All(store, "learn").Count(m => m.Kind == "decision" && m.Text.Contains("Keep the sidebar")) == 1,
             "An Orchestrate run saves its lessons to the field guide and its decisions to project memory, once");
-        Check(ProjectMemory.All(store, "learn").Where(m => m.Text.Contains("Keep the sidebar")).All(m => m.Local), "What a local-only run decided is kept out of cloud prompts, also when only that run was local");
     }
 
     // The sidebar's own drop handler, with a drag as Windows would deliver it.

@@ -105,11 +105,18 @@ public partial class MainWindow
         var owner = projects.FirstOrDefault(p => p.Id == id);
         if (projectId is not null && owner is null) return; // deleted while the run was in flight
         var folder = id is not null && TeamScoped(id) ? TeamMemoryFolder(id) : null;
+        var stays = local ?? (id is not null && IsLocalOnly(id));
         foreach (System.Text.RegularExpressions.Match m in LessonBlocks().Matches(TextSafety.Clean(output)))
         {
             var lines = m.Groups[2].Value.Split('\n').Select(x => x.Trim().TrimStart('-', ' ')).Where(x => x.Length > 0).Take(10).Select(x => "- " + Cap(x, 300)).ToArray();
             if (lines.Length == 0) continue;
-            if (m.Groups[1].Value == "field-guide")
+            // FIELD_GUIDE.md and DECISIONS.md go to cloud models too, so a local-only chat keeps its lessons in the project's marked memory.
+            if (stays)
+            {
+                if (FamilyOf(id) is { } mine)
+                    foreach (var line in lines) ProjectMemory.Add(store, mine, m.Groups[1].Value is "field-guide" ? "finding" : m.Groups[1].Value, line[2..], "agent", local: true);
+            }
+            else if (m.Groups[1].Value == "field-guide")
             {
                 var file = Path.Combine(folder ?? Library, "FIELD_GUIDE.md");
                 if (folder is not null && !CapabilityRegistry.SafePath(file)) continue;
@@ -121,7 +128,7 @@ public partial class MainWindow
             {
                 // Project memory works without a folder; DECISIONS.md stays for projects that have one.
                 if (FamilyOf(id) is { } family)
-                    foreach (var line in lines) ProjectMemory.Add(store, family, m.Groups[1].Value, line[2..], "agent", local: local ?? (id is not null && IsLocalOnly(id)));
+                    foreach (var line in lines) ProjectMemory.Add(store, family, m.Groups[1].Value, line[2..], "agent");
                 if (m.Groups[1].Value == "decision" && (folder ?? owner?.Root) is { } root && Directory.Exists(root))
                 {
                     var file = Path.Combine(root, "DECISIONS.md");

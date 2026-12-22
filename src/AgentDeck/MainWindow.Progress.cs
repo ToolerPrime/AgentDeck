@@ -29,6 +29,7 @@ public partial class MainWindow
             "browser_download" or "download_file" => "Downloading a file",
             "brain_search" => "Searching Second Brain",
             "agent_update" => "Updating agent settings",
+            "skill_find" => "Searching for skills",
             "skill_install" => "Installing a skill",
             _ => Doing(name, args)
         };

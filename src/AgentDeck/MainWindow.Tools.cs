@@ -198,6 +198,7 @@ public partial class MainWindow
             "routine_create" or "routine_update" or "routine_list" => "Setting up the routine",
             "communications" => "Checking messages",
             "github_status" or "github_sync" => "Syncing with GitHub",
+            "skill_find" => "Searching for skills",
             "skill_install" => "Installing a skill",
             "app_connect" => "Connecting an app",
             "key_request" => "Asking for a key",
@@ -265,10 +266,24 @@ public partial class MainWindow
                 }
                 case "agent_update" or "agent_add_skill" or "agent_connect": return AgentManagementTool(name, args);
                 case "agent_list" or "agent_read" or "agent_send" or "agent_start": return await AgentTeamToolAsync(name, args, session, ct);
+                case "skill_find":
+                {
+                    var query = args["query"]?.GetValue<string>()?.Trim() ?? "";
+                    if (query.Length < 2) throw new InvalidOperationException("Say what the skill should do.");
+                    return await StoreCatalog.FindOpenSkillsAsync(query, ct);
+                }
                 case "skill_install":
                 {
                     var query = args["query"]?.GetValue<string>()?.Trim() ?? "";
                     if (query.Length < 2) throw new InvalidOperationException("Say what the skill should do.");
+                    if (StoreCatalog.OpenSkill(query) is var (repo, skill))
+                    {
+                        if (session.Permission != "Full" && !await ReviewToolAction("Install a skill", $"Install the skill {skill} from github.com/{repo}? Skills are instructions and scripts every agent can use.", args, ct))
+                            return "Error: the user declined installing " + skill + ".";
+                        var at = await StoreCatalog.InstallOpenSkillAsync(repo, skill, ct);
+                        AgentActivity.Report(ActivityKind.Skill, skill);
+                        return $"Installed {skill} from {repo}\n{at}";
+                    }
                     var found = (await StoreCatalog.SkillsAsync("All time", "All", query, ct, 10)).OrderByDescending(s => s.Name.Equals(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Count).FirstOrDefault()
                         ?? throw new InvalidOperationException("No skill on ClawHub matches " + query + ".");
                     if (session.Permission != "Full" && !await ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct))
