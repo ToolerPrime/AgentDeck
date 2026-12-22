@@ -101,6 +101,7 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--voice-live") is var vl and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.VoiceLive(args[vl + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (Array.IndexOf(args, "--jarvis-live") is var j and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.Live(args[j + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--ultron")) { RunUltron(); return 0; }
+        if (args.Contains("--voices")) { VoicesChecks.Run(); return 0; }
         if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--builder")) { BuilderChecks.Run(); return 0; }
         if (args.Contains("--builder-live")) { await BuilderChecks.Live(); return 0; }
@@ -179,6 +180,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--leadership")) { using var leadLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await LeadershipChecks.RunAsync(leadLimit.Token); return 0; }
         WorkspaceUiChecks.Run(args.Contains("--browser-local"));
         RunUltron();
+        VoicesChecks.Run();
         await GitHubChecks.RunAsync();
         await CommunicationChecks.RunAsync();
         await ModelInstallChecks.RunAsync();

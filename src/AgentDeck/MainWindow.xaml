@@ -75,7 +75,7 @@
           <TextBlock Text="AgentDeck" FontWeight="SemiBold" FontSize="21" VerticalAlignment="Center"/>
           <Button x:Name="ScreenControlButton" Content="Screen Control" Style="{StaticResource QuietButton}"
                   Margin="24,0,0,0" Padding="10,6" WindowChrome.IsHitTestVisibleInChrome="True"
-                  Click="StartScreenControl" ToolTip="Speak to Ultron. Right-click to type a screen request."
+                  Click="StartScreenControl" ToolTip="Speak a screen request to Ultron, or to Jarvis if he uses Ultron&apos;s tools. Right-click to type it."
                   AutomationProperties.Name="Screen Control">
             <Button.ContextMenu>
               <ContextMenu>
@@ -85,7 +85,7 @@
           </Button>
           <Button x:Name="StopScreenControlButton" Content="Stop" Style="{StaticResource QuietButton}"
                   Visibility="Collapsed" Margin="4,0,0,0" Padding="10,6" WindowChrome.IsHitTestVisibleInChrome="True"
-                  Click="StopScreenControl" ToolTip="Stop Ultron's screen control" AutomationProperties.Name="Stop screen control"/>
+                  Click="StopScreenControl" ToolTip="Stop screen control" AutomationProperties.Name="Stop screen control"/>
         </StackPanel>
       </DockPanel>
     </Border>

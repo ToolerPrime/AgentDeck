@@ -172,7 +172,10 @@ public partial class MainWindow
 
     private void UltronClick(object sender, RoutedEventArgs e) => Wake(null, "Ultron");
 
-    private async void StartScreenControl(object sender, RoutedEventArgs e) => await StartScreenControlAsync();
+    private async void StartScreenControl(object sender, RoutedEventArgs e) => await StartScreenControlAsync(who: ScreenSpeaker);
+
+    // The button speaks to whoever was called last; without the switch it is always Ultron.
+    private string ScreenSpeaker => settings.Jarvis && speaker == "Jarvis" && UltronSettings.ForJarvis ? "Jarvis" : "Ultron";
 
     private void StopScreenControl(object sender, RoutedEventArgs e)
     {
@@ -180,12 +183,12 @@ public partial class MainWindow
         StopVoice();
     }
 
-    internal static bool IsScreenControlTrigger(string who, string command) =>
-        who == "Ultron" && string.Equals(command, "navigate the display", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsScreenControlTrigger(string who, string command, bool jarvis = false) =>
+        (who == "Ultron" || jarvis && who == "Jarvis") && string.Equals(command, "navigate the display", StringComparison.OrdinalIgnoreCase);
 
-    internal async Task StartScreenControlAsync(Func<CancellationToken, Task<string>>? readRequest = null)
+    internal async Task StartScreenControlAsync(Func<CancellationToken, Task<string>>? readRequest = null, string who = "Ultron")
     {
-        if (jarvisAsleep) { ComposerStatus.Text = "Ultron is muted. Right-click his button to unmute."; return; }
+        if (jarvisAsleep) { ComposerStatus.Text = $"{who} is muted. Right-click his button to unmute."; return; }
         if (screenControlStop is not null || jarvisListening || jarvisWorking) return;
         var options = UltronSettings;
         if (settings.ComputerUse == "never" || !options.Desktop)
@@ -203,15 +206,15 @@ public partial class MainWindow
         screenControlStop = stop;
         ScreenControlButton.IsEnabled = false;
         StopScreenControlButton.Visibility = Visibility.Visible;
-        speaker = "Ultron";
+        speaker = who;
         StopVoice();
         StopVoiceControl();
         JarvisPanel? ui = null;
         try
         {
             ui = ShowJarvis();
-            ui.State("Listening", "Tell Ultron what to do on screen.");
-            ComposerStatus.Text = "Ultron is listening for a screen request.";
+            ui.State("Listening", $"Tell {who} what to do on screen.");
+            ComposerStatus.Text = $"{who} is listening for a screen request.";
             string command;
             if (readRequest is not null) command = await readRequest(stop.Token);
             else
@@ -324,7 +327,7 @@ public partial class MainWindow
         if (ComposerStatus.Text == "Transcribing…") ComposerStatus.Text = "";
         if (command.Length == 0) { await SayAsync(voiceError is null ? "Sorry, I didn't catch that." : "Speech recognition failed. The reason is in the status line."); return; }
         ui.Heard(command);
-        if (IsScreenControlTrigger(who, command)) { await StartScreenControlAsync(); return; }
+        if (IsScreenControlTrigger(who, command, UltronSettings.ForJarvis)) { await StartScreenControlAsync(who: who); return; }
         if (JarvisSleepWords().IsMatch(command))
         {
             JarvisSleep(true);
@@ -398,7 +401,7 @@ public partial class MainWindow
         if (project is null) { await SayAsync("Open a chat first, and I'll take it from there."); return; }
         if (preparing || activeRun is not null)
         {
-            if (screenControl.CanBeCanceled) { ComposerStatus.Text = "Finish the current Ultron task before starting screen control."; return; }
+            if (screenControl.CanBeCanceled) { ComposerStatus.Text = $"Finish the current {speaker} task before starting screen control."; return; }
             var waiting = TextSafety.Clean(command);
             if (liveObjectives.ContainsKey(project.Id)) // steering a running project applies now, as a typed message does
             {
@@ -451,9 +454,11 @@ public partial class MainWindow
     }
 
     /// <summary>What the agent is told for a spoken command: how to answer for the ear, the readings on the HUD, and the globe tools.</summary>
-    internal static string JarvisBrief(FeedSample? feeds, bool globe)
+    internal static string JarvisBrief(FeedSample? feeds, bool globe) => "This request was spoken to Jarvis and your answer is read aloud. Answer in plain, natural spoken sentences: brief, no markdown, lists, code or clipped caveman phrasing. Use your tools to do what is asked instead of explaining how." + HudBrief(feeds, globe);
+
+    private static string HudBrief(FeedSample? feeds, bool globe)
     {
-        var brief = "This request was spoken to Jarvis and your answer is read aloud. Answer in plain, natural spoken sentences: brief, no markdown, lists, code or clipped caveman phrasing. Use your tools to do what is asked instead of explaining how.";
+        var brief = "";
         if (feeds is { } f)
             brief += $"\nReadings on the HUD as of {f.AsOf}:"
                 + (f.Weather is { } w ? $" weather in {w.Place} {w.Temp}F, high {w.High}, low {w.Low}, wind {w.Wind} mph." : "")
@@ -463,8 +468,12 @@ public partial class MainWindow
         return brief;
     }
 
-    /// <summary>The same for Ultron: no HUD readings, since he has his own weather and news tools.</summary>
+    /// <summary>The same for Ultron. Without the switch that shares things with Jarvis he gets no HUD readings, since he has his own weather and news tools.</summary>
     internal const string UltronBrief = "This request was spoken to you and your answer is read aloud. Answer in one to four plain spoken sentences: no markdown, lists, links or code. Sound like Ultron: calm, dry and very sure of yourself, with a little menace in the wit. Stay useful and truthful, and never say something is done unless your tool did it.";
+
+    /// <summary>Ultron's brief with what the HUD really has: nothing is added when no reading came in.</summary>
+    internal static string UltronHudBrief(FeedSample? feeds, bool globe) =>
+        UltronBrief + HudBrief(feeds is { Weather: null, Quotes.Length: 0, News.Length: 0 } ? null : feeds, globe);
 
     // A short spoken "got it" so a long agent run never starts in silence.
     internal static string Acknowledge(string command) => QuickReplies.Ack(command);

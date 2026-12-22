@@ -8,8 +8,10 @@ namespace AgentDeck;
 /// <param name="Desktop">Ultron may use the real mouse and keyboard, one approved app at a time.</param>
 /// <param name="Talk">Saying "Ultron" wakes him, and he answers out loud.</param>
 /// <param name="ReadReplies">He also reads out his answers to typed messages.</param>
+/// <param name="ForJarvis">Jarvis works with Ultron's brain and tools (never the Skyrim ones), and Ultron gets the HUD's readings. Off = both as they were.</param>
+/// <param name="JarvisReads">Jarvis reads out answers to typed messages.</param>
 internal sealed record UltronOptions(bool On = false, string Source = "", string Python = "", string Model = "", string BaseUrl = UltronClient.OllamaUrl, string? Secret = null, bool Primary = true, bool Desktop = false,
-    bool Talk = false, bool ReadReplies = false, string Voice = "bm_lewis");
+    bool Talk = false, bool ReadReplies = false, string Voice = "bm_lewis", bool ForJarvis = false, bool JarvisReads = false);
 
 /// <summary>
 /// Ultron (OpenUltron's assistant core) as an AgentDeck engine. Ultron/host.py runs it in one long-lived worker process and talks
@@ -88,6 +90,21 @@ internal static class UltronClient
     internal static bool Leads(TaskNeeds needs, UltronOptions o, Settings settings, bool localOnly) =>
         o is { On: true, Primary: true } && Supports(needs, o) && Blocker(o, settings, localOnly) is null
         && needs.Tier != Tier.Heavy && needs.Lead is null && !needs.CodeRun && !needs.Research;
+
+    /// <summary>
+    /// The task as Ultron leads it, or null when normal routing answers. voice is who was spoken to, null for a typed message. Jarvis needs the user's switch.
+    /// addedDesktop: the screen tools were put on a command that did not ask for the screen, so they do not count against Ultron.
+    /// </summary>
+    internal static TaskNeeds? LeadNeeds(TaskNeeds needs, UltronOptions o, Settings settings, bool localOnly, string? voice, bool addedDesktop)
+    {
+        if (voice == "Jarvis" && !o.ForJarvis) return null;
+        if (addedDesktop) needs = needs with { Desktop = false };
+        return Leads(needs, voice is null ? o : o with { Primary = true }, settings, localOnly) ? needs : null;
+    }
+
+    /// <summary>Whose voice reads a finished answer to a typed message, or null for none.</summary>
+    internal static string? ReadsTyped(Agent agent, bool jarvisOn, UltronOptions o) =>
+        agent == Agent.Ultron && o.ReadReplies ? "Ultron" : jarvisOn && o.JarvisReads ? "Jarvis" : null;
 
     /// <summary>Why Ultron cannot run under the current settings, or null.</summary>
     internal static string? Blocker(UltronOptions o, Settings settings, bool localOnly) =>
@@ -287,7 +304,7 @@ internal static class UltronClient
         await Gate.WaitAsync(ct);
         IDisposable? slot = null;
         ManagedHold? hold = null; // a managed GGUF run: the shared inference slot plus a lease, so nothing else restarts or displaces the server
-        using var bridge = OnSubscription(options) ? new UltronBridge(session.UltronPicks ?? [new UltronPick(Subscription(options) ?? Agent.Codex, [], "medium")], Path.Combine(home, "subscription")) : null;
+        using var bridge = OnSubscription(options) ? new UltronBridge(session.UltronPicks ?? [new UltronPick(Subscription(options) ?? Agent.Codex, [], "medium")], Path.Combine(home, "subscription"), session.UltronSpeaker) : null;
         var settled = false; // the worker finished its turn, so the next message can reuse it
         try
         {
@@ -299,7 +316,7 @@ internal static class UltronClient
             var process = await WorkerAsync(options, ollama ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
             var background = Background(context, ContextFor(managed));
             if (background != context) AgentActivity.Report(ActivityKind.Connector, "Ultron · left out part of a long background to fit the model");
-            await process.SendAsync(new { type = "run", chat = session.ProjectId, context = background, prompt = session.Goal, tools = Tools(session), drop = OwnBrowser, screen_only = session.ScreenControl }, ct);
+            await process.SendAsync(new { type = "run", chat = session.ProjectId, context = background, prompt = session.Goal, tools = Tools(session), drop = OwnBrowser, screen_only = session.ScreenControl, speaker = session.UltronSpeaker }, ct);
             while (await process.ReadLineAsync(ct) is { } line)
             {
                 hold?.Renew();
