@@ -196,7 +196,7 @@ public partial class MainWindow
         var telemetryOff = new CheckBox { Content = Wrapped("Stop AgentDeck's run recorder from writing flight logs"), IsChecked = settings.TelemetryOff };
         var captureChats = new CheckBox { Content = Wrapped("Save chats to the second brain's raw/ folder (agents turn them into wiki notes when asked)"), IsChecked = settings.CaptureChats };
         var testLessons = new CheckBox { Content = Wrapped("Test each new lesson before agents share it"), IsChecked = settings.TestLessons, Margin = new Thickness(0, 12, 0, 0),
-            ToolTip = "Runs short practice tasks with and without the lesson on a model on this PC, while no chat is running. Only a lesson that clearly helps joins the field guide by itself. The rest wait below for you." };
+            ToolTip = "Runs short practice tasks with and without the lesson on a model on this PC, while no chat is running. Each lesson then waits below with its result, and agents share it only if you keep it." };
         var brainSearch = new CheckBox { Content = Wrapped("Second brain search: run qmd on this PC so agents can search the wiki (free, no key)"), IsChecked = settings.BrainSearch };
 
         // Updates

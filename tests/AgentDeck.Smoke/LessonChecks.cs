@@ -22,7 +22,7 @@ internal static class LessonChecks
         Task<string> Helped(string p, CancellationToken c) => p.Contains("magic") ? Right(p, c) : Task.FromResult("no");
         Task<string> Hurt(string p, CancellationToken c) => p.Contains("magic") ? Task.FromResult("no") : Right(p, c);
         Task<string> Mixed(string p, CancellationToken c) => p.Contains("Triage") == p.Contains("magic") ? Right(p, c) : Task.FromResult("no");
-        Check((await LessonTrial.RunAsync("- magic", Helped, ct)).Verdict == LessonVerdict.Helped, "A lesson that turns wrong answers right is kept");
+        Check((await LessonTrial.RunAsync("- magic", Helped, ct)).Verdict == LessonVerdict.Helped, "A lesson that turns wrong answers right is marked as helpful");
         Check((await LessonTrial.RunAsync("- magic", Hurt, ct)).Verdict == LessonVerdict.Hurt, "A lesson that turns right answers wrong is marked as harmful");
         Check((await LessonTrial.RunAsync("- magic", Mixed, ct)).Verdict == LessonVerdict.Hurt, "A lesson that helps one kind of task and breaks another is harmful");
         Check((await LessonTrial.RunAsync("- magic", Right, ct)) is { Verdict: LessonVerdict.Unproven, Note: var note } && note.Contains("20 to 20 of 20"), "A lesson that changes nothing is unproven, with its scores");
@@ -55,11 +55,13 @@ internal static class LessonChecks
             w.Learn(say);
             Check(w.Lessons.Length == 1 && !Guide(w).Contains("- magic"), "On: a new lesson waits for its test");
             await w.LessonsForTests;
-            Check(w.Lessons.Length == 0 && Guide(w).Contains("- magic"), "A lesson that wins joins the field guide");
+            Check(w.Lessons is [{ Verdict: LessonVerdict.Helped }] && !Guide(w).Contains("- magic"), "A lesson that wins is marked as helpful and still waits for the user");
+            w.KeepLesson(w.Lessons[0]);
+            Check(w.Lessons.Length == 0 && Guide(w).Contains("- magic"), "The user keeps it and it joins the field guide");
             w.TestLessonModel = Right;
             w.Learn(say.Replace("magic", "plain"));
             await w.LessonsForTests;
-            Check(w.Lessons is [{ Verdict: LessonVerdict.Unproven }] && !Guide(w).Contains("- plain"), "A lesson that does not win stays out and waits for the user");
+            Check(w.Lessons is [{ Verdict: LessonVerdict.Unproven }] && !Guide(w).Contains("- plain"), "A lesson that does not win waits for the user too");
             w.Learn(say.Replace("magic", "plain"));
             Check(w.Lessons is [{ Verdict: LessonVerdict.Unproven }], "The same lesson is not queued or tested twice");
             w.Invoke("EditSettings", "Second brain");

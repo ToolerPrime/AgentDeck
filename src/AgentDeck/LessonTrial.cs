@@ -4,11 +4,12 @@ namespace AgentDeck;
 
 internal enum LessonVerdict { Waiting, Helped, Unproven, Hurt }
 
-/// <summary>A lesson an agent wrote that is not in a field guide yet. File is the guide it joins if it wins or the user keeps it.</summary>
+/// <summary>A lesson an agent wrote that is not in a field guide yet. File is the guide it joins if the user keeps it.</summary>
 internal sealed record Lesson(string Text, string File, DateTimeOffset At, LessonVerdict Verdict = LessonVerdict.Waiting, string Note = "");
 
 /// <summary>Runs Arena tasks with and without one lesson on the same model. The idea is from Google's Harness² paper (arXiv 2610.14224):
-/// a change to an agent's instructions is kept only when runs show it helped.</summary>
+/// a change to an agent's instructions is judged by runs, not by the agent that wrote it. The result is advice: on a 4B model "never use JSON" won,
+/// because shorter answers broke fewer plans, so no lesson joins a guide until the user keeps it.</summary>
 internal static class LessonTrial
 {
     public const string StoreKey = "lesson-trials";

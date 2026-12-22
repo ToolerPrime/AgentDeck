@@ -6,7 +6,7 @@ using System.Windows.Media;
 
 namespace AgentDeck;
 
-// Lesson tests (off by default): a lesson an agent writes waits here until Arena shows it helps a model on this PC, or the user keeps it.
+// Lesson tests (off by default): a lesson an agent writes is tried on Arena tasks by a model on this PC, then waits here for the user to keep or drop it.
 public partial class MainWindow
 {
     private const int MaxLessons = 50;
@@ -25,9 +25,9 @@ public partial class MainWindow
         var guide = File.Exists(file) ? File.ReadAllLines(file) : [];
         var fresh = lines.Distinct().Where(l => !guide.Contains(l) && !known.Any(k => k.File == file && k.Text == l)).Select(l => new Lesson(l, file, DateTimeOffset.Now)).ToArray();
         if (fresh.Length == 0) return;
-        // A full list drops its oldest tested lesson first, so one still waiting for its test is the last to go.
+        // A full list drops the oldest harmful lesson first, then unproven, then helpful, then untested ones.
         var all = known.Concat(fresh).ToList();
-        while (all.Count > MaxLessons) all.Remove(all.FirstOrDefault(l => l.Verdict != LessonVerdict.Waiting) ?? all[0]);
+        while (all.Count > MaxLessons) all.Remove(all.MaxBy(l => l.Verdict)!);
         store.Save(LessonTrial.StoreKey, all.ToArray());
         Log($"{fresh.Length} new {(fresh.Length == 1 ? "lesson waits" : "lessons wait")} for a test before joining the field guide");
         StartLessonTests();
@@ -69,8 +69,7 @@ public partial class MainWindow
                 }
                 var (verdict, note) = await Task.Run(() => LessonTrial.RunAsync(lesson.Text, Polite, ct), ct);
                 if (!Lessons.Any(l => SameLesson(l, lesson))) continue; // the user kept or dropped it during the test
-                if (verdict == LessonVerdict.Helped) KeepLesson(lesson);
-                else store.Save(LessonTrial.StoreKey, Lessons.Select(l => SameLesson(l, lesson) ? l with { Verdict = verdict, Note = note } : l).ToArray());
+                store.Save(LessonTrial.StoreKey, Lessons.Select(l => SameLesson(l, lesson) ? l with { Verdict = verdict, Note = note } : l).ToArray());
                 Log($"Lesson test: {verdict}. {note}");
             }
         }
@@ -97,11 +96,12 @@ public partial class MainWindow
         void Paint()
         {
             list.Children.Clear();
-            foreach (var lesson in Lessons.Reverse())
+            foreach (var lesson in Lessons.Reverse().OrderByDescending(l => l.Verdict == LessonVerdict.Helped))
             {
                 list.Children.Add(new TextBlock { Text = lesson.Text.TrimStart('-', ' '), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 2) });
                 list.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Text = lesson.Verdict switch
                 {
+                    LessonVerdict.Helped => "Helped on practice tasks. ",
                     LessonVerdict.Hurt => "Made answers worse. ",
                     LessonVerdict.Unproven => "No clear difference. ",
                     _ => "Waiting for its test.",
