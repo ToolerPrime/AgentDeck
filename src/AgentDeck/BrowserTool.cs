@@ -40,29 +40,15 @@ internal static class BrowserTool
     public static bool Control { get; set; }
     public static bool Active => Enabled || Control;
     public const string Server = "agentdeck_chrome";
-    private const string Package = "chrome-devtools-mcp@1.15.0";
 
-    // Saved logins in the vault. When there are any and the proxy is installed, Chrome is reached through it so {{vault:...}} placeholders work.
-    // Brave and Edge always go through it when it is installed, because it can say in plain words that remote debugging is off.
     public static int VaultEntries { get; set; }
 
-    static string? Proxy => VaultEntries == 0 && Own.Folder is null ? null : ProxyExe;
-    /// <summary>The program that runs BrowserProxy, or null in a build without one.</summary>
-    internal static string? ProxyExe
-    {
-        get
-        {
-            var beside = Path.Combine(AppContext.BaseDirectory, "AgentDeck.Mcp.exe");
-            if (File.Exists(beside)) return beside;
-            // A source checkout keeps the proxy under artifacts\mcp. Only trust a parent folder that is the checkout itself,
-            // so an installed copy never runs an exe someone dropped higher up the drive.
-            for (var dir = new DirectoryInfo(AppContext.BaseDirectory).Parent; dir is not null; dir = dir.Parent)
-                if (Directory.Exists(Path.Combine(dir.FullName, "src", "AgentDeck.Mcp")) && Path.Combine(dir.FullName, "artifacts", "mcp", "AgentDeck.Mcp.exe") is var built && File.Exists(built))
-                    return built;
-            // The installed app ships no separate proxy exe; it can run the proxy itself.
-            return Environment.ProcessPath is { } self && Path.GetFileName(self).Equals("AgentDeck.exe", StringComparison.OrdinalIgnoreCase) ? self : null;
-        }
-    }
+    /// <summary>The program that runs BrowserProxy: always this app's own, never an older copy. The browser is reached only through it, because the check
+    /// that an agent stays in its own tabs is there.</summary>
+    internal static string ProxyExe => Path.Combine(AppContext.BaseDirectory, "AgentDeck.exe");
+    // How the proxy reaches this window to ask for one of the person's own tabs.
+    internal const string PipeVariable = "AGENTDECK_TOOL_PIPE", SessionVariable = "AGENTDECK_TOOL_SESSION", OwnerVariable = "AGENTDECK_TOOL_OWNER";
+    private static (string Name, string Value)[] ProxyEnvironment => [(PipeVariable, DeckTools.TargetPipe), (SessionVariable, DeckTools.Session), (OwnerVariable, Environment.ProcessId.ToString())];
 
     // The person's own browser only: with its switch on, for a task that asked for their browser, and never for a read-only agent
     // (the DevTools server's tools do not pass the read-only floor in WorkspaceSession.CallAsync).
@@ -77,21 +63,14 @@ internal static class BrowserTool
     // Claude Code asks before each call too (ClaudeApproval), but keeps them for requests that ask for a connected app.
     internal static bool CodexConnectors => Connectable(WantsApps);
     internal static bool WantsApps(WorkspaceSession session) => session.Needs.Connector || session.ToolNeeds?.Connector == true;
-    // Quoted and joined; a JSON string list is also a valid TOML one.
-    private static string Joined(IEnumerable<string> args) => string.Join(", ", args.Select(a => System.Text.Json.JsonSerializer.Serialize(a)));
-    // Chrome keeps the bare switch it always had.
-    private static string ProxyArgs => Joined(Own.Folder is null ? ["--browser-proxy"] : ["--browser-proxy", Own.Id]);
-    private static string DirectArgs => Joined(["/c", "npx", "-y", Package, .. Own.Args]);
+    // A JSON string is also a valid TOML one.
+    private static string Quoted(string text) => System.Text.Json.JsonSerializer.Serialize(text);
 
     private static string ClaudeChrome => !AttachChrome ? ""
-        : Proxy is { } proxy
-            ? ",\"" + Server + "\":{\"command\":" + System.Text.Json.JsonSerializer.Serialize(proxy) + ",\"args\":[" + ProxyArgs + "]}"
-            : ",\"" + Server + "\":{\"command\":\"cmd\",\"args\":[" + DirectArgs + "]}";
+        : $",\"{Server}\":{{\"command\":{Quoted(ProxyExe)},\"args\":[\"--browser-proxy\",{Quoted(Own.Id)}],\"env\":{{{string.Join(",", ProxyEnvironment.Select(e => $"\"{e.Name}\":{Quoted(e.Value)}"))}}}}}";
 
     private static string CodexChrome => !AttachChrome ? ""
-        : Proxy is { } proxy
-            ? ", " + Server + " = { command = " + System.Text.Json.JsonSerializer.Serialize(proxy) + ", args = [" + ProxyArgs + "], startup_timeout_sec = 60 }"
-            : ", " + Server + " = { command = \"cmd\", args = [" + DirectArgs + "], startup_timeout_sec = 60 }";
+        : $", {Server} = {{ command = {Quoted(ProxyExe)}, args = [\"--browser-proxy\", {Quoted(Own.Id)}], env = {{ {string.Join(", ", ProxyEnvironment.Select(e => $"{e.Name} = {Quoted(e.Value)}"))} }}, startup_timeout_sec = 60, tool_timeout_sec = 3600 }}"; // a card may wait on the person
 
     // Gods Eye View's own MCP server, for tasks about the live globe. AgentDeck launches agents with only the servers it names, so it is named here.
     internal static string? Globe => WorkspaceSession.Current.Value?.Needs.Globe == true ? MainWindow.GodsEyeStdio : null;

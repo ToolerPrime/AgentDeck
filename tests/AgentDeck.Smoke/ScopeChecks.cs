@@ -292,7 +292,7 @@ internal static class ScopeChecks
             using (var mine = Session(ToolTarget.PersonalBrowser, false))
             {
                 WorkspaceSession.Current.Value = mine;
-                Check(Chrome() && !Raw() && BrowserTool.CodexConfig.Contains("--autoConnect"), "SCRIPTED: only a task that asked for the person's own Chrome, with the Chrome switch on, attaches to it (Chrome asks per connection)");
+                Check(Chrome() && !Raw() && BrowserTool.CodexConfig.Contains("--browser-proxy"), "SCRIPTED: only a task that asked for the person's own Chrome, with the Chrome switch on, attaches to it (Chrome asks per connection)");
                 BrowserTool.Enabled = false;
                 Check(!Chrome(), "SCRIPTED: with the Chrome switch off even that task gets no DevTools server");
                 BrowserTool.Enabled = true;

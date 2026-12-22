@@ -13,7 +13,8 @@ namespace AgentDeck;
 // shortcut: each message in a chat starts a new tab, keep the connection per chat if people ask to go on in the same one.
 internal sealed class OwnBrowserClient(OwnBrowser own, Func<ProviderProcess>? start = null) : IDisposable
 {
-    private sealed class Failure(string message) : Exception(message);
+    private class Failure(string message) : Exception(message);
+    private sealed class TabGone(OwnBrowser own) : Failure($"the tab this task was using in {own.Name} is gone. Open the page again with browser_open.");
     internal sealed record Control(string Uid, string Role, string Name, string Url, string Value, bool Disabled, string Near)
     {
         public string Label => $"{Role} \"{(Name.Length > 80 ? Name[..80] : Name)}\"";
@@ -35,18 +36,20 @@ internal sealed class OwnBrowserClient(OwnBrowser own, Func<ProviderProcess>? st
     /// <summary>The address of the task's tab as last seen, or empty.</summary>
     public string Address { get; private set; } = "";
 
-    private static ProviderProcess Launch(OwnBrowser own) => new(BrowserTool.ProxyExe ?? throw new InvalidOperationException("this build has no browser helper"),
-        AppContext.BaseDirectory, ["--browser-proxy", own.Id]);
+    private static ProviderProcess Launch(OwnBrowser own) => new(BrowserTool.ProxyExe, AppContext.BaseDirectory, ["--browser-proxy", own.Id]);
 
     /// <summary>What a ref was listed as, for the approval card.</summary>
-    public string? Describe(int? reference) => reference is { } r && listed.TryGetValue(r, out var c) ? c.Label : null;
+    public string? Describe(int? reference, string? text) => RefIn(reference, text) is { } r && listed.TryGetValue(r, out var c) ? c.Label : null;
+
+    // Small models put the ref in the text.
+    private int? RefIn(int? reference, string? text) => reference ?? (Regex.Match(text ?? "", @"^\s*\[?(\d{4,9})\]?\s*$") is { Success: true } loose && int.TryParse(loose.Groups[1].Value, out var number) && listed.ContainsKey(number) ? number : null);
 
     public Task<string> OpenAsync(Uri url, CancellationToken ct) => RunAsync(async () =>
     {
         if (url.Scheme is not ("http" or "https")) throw new Failure("only web addresses can be opened.");
         string reply;
         try { reply = page is null ? await NewTabAsync(url, ct) : await TextAsync("navigate_page", new() { ["pageId"] = page, ["type"] = "url", ["url"] = url.AbsoluteUri, ["timeout"] = 30000 }, ct); }
-        catch (Failure) when (page is null && !disposed && process is not null && Address.Length > 0) { reply = await NewTabAsync(url, ct); } // the person closed the tab: open another
+        catch (TabGone) { reply = await NewTabAsync(url, ct); } // the person closed the tab: open another
         var (title, address) = Own(reply);
         return $"{(reply.Contains("Unable to navigate in the selected page", StringComparison.Ordinal) ? "Still loading or failed" : "Loaded")}: {title}\n{address}";
     }, ct);
@@ -105,24 +108,20 @@ internal sealed class OwnBrowserClient(OwnBrowser own, Func<ProviderProcess>? st
         return text.ToString().TrimEnd();
     }, ct);
 
-    public Task<string> ClickAsync(int? reference, string? text, CancellationToken ct) => RunAsync(async () =>
+    public Task<string> ClickAsync(int? reference, string? text, string approved, CancellationToken ct) => RunAsync(async () =>
     {
         if (reference is null && string.IsNullOrWhiteSpace(text)) throw new Failure($"give a ref from browser_elements or the visible text. Clicking by x and y does not work in {own.Name}.");
-        var target = Find(await SnapshotAsync(ct), reference, text, field: false);
+        var target = Find(await ApprovedAsync(approved, ct), reference, text, field: false);
         var reply = await TextAsync("click", new() { ["pageId"] = page, ["uid"] = target.Uid }, ct);
         return $"Clicked {target.Label}." + (reply.Contains("## Opened pages", StringComparison.Ordinal) ? " It opened a new tab, which this task does not use: to go there, open the link's address with browser_open." : "") + await WhereAsync(ct);
     }, ct);
 
-    public Task<string> TypeAsync(int? reference, string? field, string text, bool submit, CancellationToken ct) => RunAsync(async () =>
+    public Task<string> TypeAsync(int? reference, string? field, string text, bool submit, string approved, CancellationToken ct) => RunAsync(async () =>
     {
-        var target = Find(await SnapshotAsync(ct), reference, field, field: true);
-        var secretBox = await ScriptAsync<bool?>("""
-            el => { const i = el.tagName === 'INPUT' ? el : null, auto = i ? (i.getAttribute('autocomplete') || '').toLowerCase() : '';
-              return !!i && (i.type === 'password' || i.maxLength === 1 || auto.includes('password') || auto.includes('one-time-code') || i.style.getPropertyValue('-webkit-text-security') === 'disc'); }
-            """, target.Uid, ct) ?? throw new Failure("AgentDeck could not check what kind of field that is, so nothing was typed.");
-        var saved = Regex.IsMatch(text.Trim(), @"^\{\{vault:[^{}]+\.(?:password|code)\}\}$");
-        if (secretBox && !saved) throw new Failure($"AgentDeck never types passwords or codes for an agent. Use a saved login as {{{{vault:label.password}}}}, call browser_ask_login with the site, or ask the person to sign in themselves in {own.Name}.");
-        if (!secretBox && Regex.IsMatch(text, @"\{\{vault:[^{}]+\.password\}\}")) throw new Failure("that is not a password box, so the saved password was not typed.");
+        var target = Find(await ApprovedAsync(approved, ct), reference, field, field: true);
+        var kind = await ScriptAsync<string[]>(BrowserProxy.BoxScript, target.Uid, ct) is [_, var box] ? box : throw new Failure("AgentDeck could not check what kind of field that is, so nothing was typed.");
+        var saved = Regex.IsMatch(text.Trim(), @"^\{\{vault:[^{}]+\.(?:password|code)\}\}$"); // the proxy checks that the box and its frame are the right ones for it
+        if (kind is "password" or "code" && !saved) throw new Failure($"AgentDeck never types passwords or codes for an agent. Use a saved login as {{{{vault:label.password}}}}, call browser_ask_login with the site, or ask the person to sign in themselves in {own.Name}.");
         await TextAsync("fill", new() { ["pageId"] = page, ["uid"] = target.Uid, ["value"] = saved ? text.Trim() : text }, ct);
         if (submit) await TextAsync("press_key", new() { ["pageId"] = page, ["key"] = "Enter" }, ct);
         return $"Typed into {target.Label}{(submit ? " and pressed Enter" : "")}." + await WhereAsync(ct);
@@ -137,8 +136,7 @@ internal sealed class OwnBrowserClient(OwnBrowser own, Func<ProviderProcess>? st
         return (image, error);
     }
 
-    private int Tab => page ?? throw new Failure(Address.Length == 0 ? "no page is open yet. Call browser_open first."
-        : $"the tab this task was using in {own.Name} is gone. Open the page again with browser_open.");
+    private int Tab => page ?? throw (Address.Length == 0 ? new Failure("no page is open yet. Call browser_open first.") : new TabGone(own));
 
     private static string Cut(string text, int max) => text.Length > max ? text[..max] : text;
 
@@ -152,8 +150,7 @@ internal sealed class OwnBrowserClient(OwnBrowser own, Func<ProviderProcess>? st
     private Control Find(Snapshot seen, int? reference, string? text, bool field)
     {
         Control target;
-        if (reference is null && Regex.Match(text ?? "", @"^\s*\[?(\d{4,9})\]?\s*$") is { Success: true } loose && int.TryParse(loose.Groups[1].Value, out var number) && listed.ContainsKey(number)) reference = number; // small models put the ref in the text
-        if (reference is { } r)
+        if (RefIn(reference, text) is { } r)
         {
             if (!listed.TryGetValue(r, out var was) || seen.Controls.FirstOrDefault(c => c.Uid == was.Uid) is not { } now) throw new Failure($"ref {r} is not on the page any more. Call browser_elements again.");
             if (now.Role != was.Role || now.Name != was.Name) throw new Failure($"ref {r} now says {now.Label}, not what it was listed as, so nothing was done. Call browser_elements again.");
@@ -181,6 +178,13 @@ internal sealed class OwnBrowserClient(OwnBrowser own, Func<ProviderProcess>? st
         return seen;
     }
 
+    /// <summary>A fresh look at the page, which must still be on the site the person was shown.</summary>
+    private async Task<Snapshot> ApprovedAsync(string approved, CancellationToken ct)
+    {
+        var seen = await SnapshotAsync(ct);
+        return BrowserProxy.SameHost(seen.Url, approved) ? seen : throw new Failure($"the tab moved to another site since you last looked, so nothing was done. It now shows {Cut(seen.Url, 140)}. Call browser_elements again.");
+    }
+
     private static Snapshot Parse(string text)
     {
         var (title, url, heading, before) = ("", "", "", "");
@@ -200,7 +204,7 @@ internal sealed class OwnBrowserClient(OwnBrowser own, Func<ProviderProcess>? st
 
     private (string Title, string Url) Own(string reply)
     {
-        if (BrowserProxy.Pages(reply).FirstOrDefault(p => p.Id == page) is not { } mine) { page = null; throw new Failure($"the tab this task was using in {own.Name} is gone. Open the page again with browser_open."); }
+        if (BrowserProxy.Pages(reply).FirstOrDefault(p => p.Id == page) is not { } mine) { page = null; throw new TabGone(own); }
         Address = mine.Url;
         return (mine.Title, mine.Url);
     }
@@ -217,16 +221,14 @@ internal sealed class OwnBrowserClient(OwnBrowser own, Func<ProviderProcess>? st
         // Only AgentDeck's fixed scripts: a model cannot run one here.
         var args = new JsonObject { ["pageId"] = Tab, ["function"] = function, ["waitForStableDom"] = false };
         if (uid is not null) args["args"] = new JsonArray(uid);
-        var reply = await TextAsync("evaluate_script", args, ct);
-        var (from, to) = (reply.IndexOf("```json\n", StringComparison.Ordinal), reply.LastIndexOf("\n```", StringComparison.Ordinal));
-        try { return from >= 0 && to >= from + 8 ? JsonSerializer.Deserialize<T>(reply[(from + 8)..to]) : default; } catch (JsonException) { return default; }
+        return BrowserProxy.ScriptValue<T>(await TextAsync("evaluate_script", args, ct));
     }
 
     private async Task<string> TextAsync(string tool, JsonObject args, CancellationToken ct)
     {
         var (text, _, error) = await CallAsync(tool, args, ct);
         if (!error) return text;
-        if (text.Contains("No page found", StringComparison.OrdinalIgnoreCase)) { page = null; throw new Failure($"the tab this task was using in {own.Name} is gone. Open the page again with browser_open."); }
+        if (text.Contains("No page found", StringComparison.OrdinalIgnoreCase)) { page = null; throw new TabGone(own); }
         if (text.Contains("A dialog is open", StringComparison.Ordinal) && page is { } tab)
         {
             await CallAsync("handle_dialog", new() { ["pageId"] = tab, ["action"] = "dismiss" }, ct); // cancelling agrees to nothing
@@ -246,7 +248,7 @@ internal sealed class OwnBrowserClient(OwnBrowser own, Func<ProviderProcess>? st
             if (process is null)
             {
                 process = start?.Invoke() ?? Launch(own);
-                if (disposed) throw new Failure("this task has ended."); // Stop came while it was starting
+                if (disposed) { Reset(); throw new Failure("this task has ended."); } // Stop came while it was starting
                 await RequestAsync("initialize", new() { ["protocolVersion"] = "2025-06-18", ["capabilities"] = new JsonObject(), ["clientInfo"] = new JsonObject { ["name"] = "AgentDeck", ["version"] = "1" } }, limit.Token);
                 await process.SendAsync(new JsonObject { ["jsonrpc"] = "2.0", ["method"] = "notifications/initialized" }, limit.Token);
             }

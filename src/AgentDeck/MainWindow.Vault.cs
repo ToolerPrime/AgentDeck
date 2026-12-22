@@ -37,7 +37,6 @@ public partial class MainWindow
         finally { resume(); }
         if (form is null && tab is not null) tab.SecretTyped = typed;
         if (form is null) return "Error: the person closed the sign-in form. Ask them how to continue; do not open the form again right away.";
-        var proxied = session.ManagedBrowser || BrowserTool.VaultEntries > 0 || BrowserTool.Own.Folder is not null; // Chrome goes through the vault proxy only when the task started with saved logins; Brave, Edge and the managed tools always do
         if (tab is not null)
         {
             if (FillRefusal(tab) is not null) return "Error: the page changed and a script ran on it while the form was open, so nothing was typed or saved. Load the sign-in page again with browser_open and call browser_ask_login again.";
@@ -47,10 +46,7 @@ public partial class MainWindow
         var told = await CompleteLoginAsync(web, host, kind, form, store, a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
         if (tab is not null) tab.SecretTyped = true;
         BrowserTool.VaultEntries = Vault.Load(store).Count;
-        // ponytail: a first login saved mid-task in Chrome fills from the next task; always proxying Chrome would lift this.
-        return web is null && !proxied && !told.StartsWith("Error", StringComparison.Ordinal)
-            ? told + $" This task's {BrowserTool.Own.Name} connection started before any login was saved, so placeholders work from the next task: for now ask the person to finish signing in in {BrowserTool.Own.Name}, then continue."
-            : told;
+        return told;
     }
 
     /// <summary>Saves what the person typed and fills it into the page. Returns what the agent is told, which never holds a value.</summary>

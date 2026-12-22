@@ -29,10 +29,11 @@ internal static class ClaudeApproval
         return [.. own, "--settings", JsonSerializer.Serialize(new { hooks = new { PreToolUse = new[] { new { matcher, hooks = new[] { hook } } } } })];
     }
 
-    // The DevTools server marks these read-only (readOnlyHint, chrome-devtools-mcp 1.15.0). A hook is not told a tool's annotations, so they are named here;
-    // connectors and the globe have no such list and always ask. take_snapshot can write a file, so its server does not mark it.
-    internal static bool ReadsOnly(string server, string tool) => server == BrowserTool.Server &&
-        tool is "list_pages" or "select_page" or "wait_for" or "list_console_messages" or "get_console_message" or "list_network_requests";
+    // The one browser tool that shows no page: BrowserProxy lists only the run's own tabs. wait_for, console and network lists return what a page holds, so they
+    // ask, whatever the server's readOnlyHint says. Connectors and the globe always ask.
+    internal static bool ReadsOnly(string server, string tool) => server == BrowserTool.Server && tool == "list_pages";
+    // BrowserProxy puts up the card for this one itself, with the tab's title and address on it. A second card before that one would say less.
+    internal static bool AsksItself(string server, string tool) => server == BrowserTool.Server && tool == BrowserProxy.OpenTab;
 
     // ---- hook side: AgentDeck.exe --claude-approval <pipe> <session> <AgentDeck process id> ----
     /// <summary>Exit 0 with an allow decision only when the window said so. Anything else is exit 2, which blocks the call.</summary>
@@ -43,14 +44,7 @@ internal static class ClaudeApproval
         {
             var call = JsonNode.Parse(new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)).ReadToEnd())!;
             var ask = new JsonObject { ["tool_name"] = call["tool_name"]!.GetValue<string>(), ["tool_input"] = call["tool_input"]!.AsObject().DeepClone() };
-            using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-            pipe.Connect(3000);
-            // A pipe name can be served by more than one program; only the AgentDeck that started this run may answer.
-            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) || server.ToString() != owner) throw new IOException();
-            using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-            writer.WriteLine(new JsonObject { ["approve"] = ask, ["session"] = session }.ToJsonString());
-            using var reader = new StreamReader(pipe, new UTF8Encoding(false), leaveOpen: true);
-            if (JsonSerializer.Deserialize<string>(reader.ReadLine()!) == Allow)
+            if (Send(pipeName, session, owner, ask))
             {
                 using var output = Console.OpenStandardOutput();
                 output.Write(JsonSerializer.SerializeToUtf8Bytes(new { hookSpecificOutput = new { hookEventName = "PreToolUse", permissionDecision = Allow, permissionDecisionReason = "Approved in AgentDeck." } }));
@@ -62,6 +56,25 @@ internal static class ClaudeApproval
         using var error = Console.OpenStandardError();
         error.Write(Encoding.UTF8.GetBytes(reason));
         return 2;
+    }
+
+    private static bool Send(string pipeName, string session, string owner, JsonObject ask)
+    {
+        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        pipe.Connect(3000);
+        // A pipe name can be served by more than one program; only the AgentDeck that started this run may answer.
+        if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) || server.ToString() != owner) throw new IOException();
+        using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+        writer.WriteLine(new JsonObject { ["approve"] = ask, ["session"] = session }.ToJsonString());
+        using var reader = new StreamReader(pipe, new UTF8Encoding(false), leaveOpen: true);
+        return JsonSerializer.Deserialize<string>(reader.ReadLine()!) == Allow;
+    }
+
+    /// <summary>BrowserProxy's question about one of the person's own tabs. Anything but a yes from the window is a no.</summary>
+    internal static bool Ask(string pipeName, string session, string owner, JsonObject ask)
+    {
+        try { return Send(pipeName, session, owner, ask); }
+        catch (Exception) { return false; }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -100,7 +113,9 @@ public partial class MainWindow
         if (session.IsReadOnly?.Invoke() == true || ClaudeApproval.Servers.FirstOrDefault(s => name.StartsWith("mcp__" + s + "__", StringComparison.Ordinal)) is not { } server) return false;
         var tool = name[("mcp__" + server + "__").Length..];
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(session.Stop, gone);
+        // open_tab: BrowserProxy asks for a tab the person already had open (RunHook never sends that mark). Always a card, in Full and with Bypass permissions too.
+        if (call["open_tab"] is not null) return await ConnectorApproval(session, "The agent in your signed-in " + BrowserTool.Own.Name, server, tool, JsonSerializer.SerializeToElement(call["tool_input"]), stop.Token, always: true);
         return await ConnectorApproval(session, "Claude Code", server, tool, JsonSerializer.SerializeToElement(call["tool_input"]), stop.Token,
-            reads: ClaudeApproval.ReadsOnly(server, tool), full: !Approvals.AsksIn(session.Permission));
+            reads: ClaudeApproval.ReadsOnly(server, tool) || ClaudeApproval.AsksItself(server, tool), full: !Approvals.AsksIn(session.Permission));
     }
 }

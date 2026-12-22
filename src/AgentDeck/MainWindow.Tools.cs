@@ -28,12 +28,12 @@ public partial class MainWindow
         // Native communication tools review the exact outbound transaction themselves; avoid two dialogs.
         // AgentDeck's own tools ask for approval themselves where one is needed; a second card from Codex left runs waiting unseen.
         if (server == DeckTools.Server) return true;
-        return await ConnectorApproval(session, "Codex", server, tool, metadata.Get("tool_params"), ct);
+        return await ConnectorApproval(session, "Codex", server, tool, metadata.Get("tool_params"), ct, reads: ClaudeApproval.AsksItself(server, tool));
     }
 
     /// <summary>The one gate for a connector, personal browser or globe call that Codex or Claude Code (ClaudeMcpApproval) makes itself. The caller has checked that the session
-    /// may reach the server. reads: the server marks the tool read-only; full: the run mode does not ask. Never allow rules come before both, and before Bypass permissions.</summary>
-    private async Task<bool> ConnectorApproval(WorkspaceSession session, string agent, string server, string tool, JsonElement parameters, CancellationToken ct, bool reads = false, bool full = false)
+    /// may reach the server. reads: the server marks the tool read-only; full: the run mode does not ask; always: a card even with Bypass permissions on. Never allow rules come before both, and before Bypass permissions.</summary>
+    private async Task<bool> ConnectorApproval(WorkspaceSession session, string agent, string server, string tool, JsonElement parameters, CancellationToken ct, bool reads = false, bool full = false, bool always = false)
     {
         var rules = agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)?.BlockRules ?? [];
         if (Approvals.Blocked(rules, server + " " + Connectors.NameOf(server) + " " + tool, parameters))
@@ -60,7 +60,7 @@ public partial class MainWindow
         var ok = await ReviewToolAction(title, gmail is null
             ? agent + " requests approval to run " + tool + ". Review this action before allowing it once."
             : "Allow this search once, or let this task search Gmail and read threads through this connection until it finishes. Sending and changing mail still require separate permission.",
-            details, ct, gmail is null ? null : () => grant = true, always: rules.Length > 0);
+            details, ct, gmail is null ? null : () => grant = true, always: always || rules.Length > 0);
         if (!session.Active || ct.IsCancellationRequested || session.Stop.IsCancellationRequested) return false;
         if (ok && grant && gmail is not null) session.AllowGmailReads(gmail);
         if (step is not null) Track(session.ProjectId, ok ? step : new(step.Brand, "Permission declined"));

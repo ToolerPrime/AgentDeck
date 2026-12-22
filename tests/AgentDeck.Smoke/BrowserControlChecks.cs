@@ -19,7 +19,7 @@ internal static class BrowserControlChecks
         BrowserTool.Enabled = false; BrowserTool.Control = false;
         Require(!BrowserTool.ClaudeConfig.Contains(BrowserTool.Server) && !BrowserTool.CodexConfig.Contains(BrowserTool.Server), "Both browser switches off: agents get no Chrome tools (AgentDeck's own terminal and browser stay)");
         BrowserTool.Enabled = true;
-        Require(BrowserTool.CodexConfig.Contains("--autoConnect") && !BrowserTool.CodexConfig.Contains("browserUrl"), "Chrome toggle alone keeps the read-only Chrome connection");
+        Require(BrowserTool.CodexConfig.Contains("--browser-proxy") && !BrowserTool.CodexConfig.Contains("browserUrl"), "Chrome toggle alone keeps the read-only Chrome connection");
         BrowserTool.Enabled = false; BrowserTool.Control = true;
         Require(!BrowserTool.ClaudeConfig.Contains(BrowserTool.Server) && !BrowserTool.CodexConfig.Contains(BrowserTool.Server) && !BrowserTool.CodexConfig.Contains("browserUrl") && BrowserTool.Active,
             "Control switch alone adds no raw DevTools server: Codex and Claude Code drive the in-app browser through AgentDeck's managed tools");
@@ -99,7 +99,7 @@ internal static class BrowserControlChecks
         Require(TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && mine.Select(e => e.Id).SequenceEqual(["a1", "b1", "b2"]), "Team chat merges the other PC's messages in time order");
         File.AppendAllLines(Path.Combine(TeamChat.Dir(shared), "chat-pcB.jsonl"), [System.Text.Json.JsonSerializer.Serialize(new Entry("You", "forged", [], t0.AddSeconds(1), Id: "x1", Origin: "pcA"))]);
         Require(TeamChat.ReadOthers(shared, "pcA").All(e => e.Id != "x1"), "A message in another PC's file that claims to be ours is ignored");
-        Require(BrowserProxy.FillTool("fill") && BrowserProxy.FillTool("fill_form") && BrowserProxy.FillTool("type_text") && !BrowserProxy.FillTool("evaluate_script") && !BrowserProxy.FillTool("navigate_page"),
+        Require(BrowserProxy.FillTool("fill") && BrowserProxy.FillTool("fill_form") && !BrowserProxy.FillTool("type_text") && !BrowserProxy.FillTool("evaluate_script") && !BrowserProxy.FillTool("navigate_page"),
             "Saved logins are only handed to typing tools, never to scripts or navigation");
         Require(!BrowserProxy.Withhold(System.Text.Json.Nodes.JsonNode.Parse("""{"id":1,"result":{"content":[{"type":"text","text":"page-secret"}]}}""")!).ToJsonString().Contains("page-secret")
             && BrowserProxy.Withhold(System.Text.Json.Nodes.JsonNode.Parse("""{"id":2,"result":{"tools":[]}}""")!)["result"]!["tools"] is not null,

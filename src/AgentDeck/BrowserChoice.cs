@@ -16,13 +16,19 @@ internal static partial class BrowserChoice
     internal static bool OwnBrowserDefaultForClaude = true;
 
     private const string Word = @"br(?:ow|wo|o)s?w?e?r";
+    private const string Others = "firefox|safari|opera|vivaldi"; // browsers AgentDeck cannot attach to
+    private const string Lead = @"(?:\b(?:in|on|with|using|use|via|through|my)\s+|\()(?:my\s+)?(?:own\s+)?(?:google\s+|microsoft\s+|mozilla\s+)?";
+    private const string Tail = @"(?=\s*(?:" + Word + @"|tab|window)?\s*(?:$|[.,;:!?)\n]|\b(?:and|then|to|for|please|so|instead|now|go|open|look|find|search|check|buy|order|book|play|watch";
     [GeneratedRegex(@"\b(?:agentdeck(?:'?s)?(?: own)?(?: (?:built[- ]?in|in[- ]?app))?|in[- ]?app|built[- ]?in|your(?: own)?) " + Word + @"\b", RegexOptions.IgnoreCase)]
     private static partial Regex BuiltIn();
-    [GeneratedRegex(@"\b(?:don'?t|do not|never|not|without|instead of|rather than)\b[^.,;!?\n]{0,30}?\b(?:" + Word + @"|brave|chrome|edge)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:don'?t|do not|never|not|without|instead of|rather than)\b[^.,;!?\n]{0,30}?\b(?:" + Word + @"|brave|chrome|edge|" + Others + @")\b", RegexOptions.IgnoreCase)]
     private static partial Regex Negated();
     // "in Brave" at the end of a phrase, so "a brave new world" and "edge functions" are not browsers.
-    [GeneratedRegex(@"(?:\b(?:in|on|with|using|use|via|through|my)\s+|\()(?:my\s+)?(?:own\s+)?(?:google\s+|microsoft\s+)?(?<name>brave|chrome|(?<!\bon\s)edge)(?=\s*(?:" + Word + @"|tab|window)?\s*(?:$|[.,;:!?)\n]|\b(?:and|then|to|for|please|so|instead|now|go|open|look|find|search|check|buy|order|book|play|watch)\b))", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(Lead + @"(?<name>brave|chrome|(?<!\bon\s)edge)" + Tail + @")\b))", RegexOptions.IgnoreCase)]
     private static partial Regex Bare();
+    // The same for work that has to be done on a page, where more words can follow ("in Chrome real quick") and other browsers count.
+    [GeneratedRegex(Lead + @"(?<name>brave|chrome|firefox|vivaldi|(?<!\bon\s)(?:edge|safari|opera))" + Tail + @"|real|really|right|quick|quickly|asap|today|tonight|tomorrow|just|if|when|while|because|since|at|but|or|not|this|that|again|first|thanks?|thx|pls|plz)\b))", RegexOptions.IgnoreCase)]
+    private static partial Regex Place();
     [GeneratedRegex(@"\b(?:brave|chrome|edge)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Names();
     [GeneratedRegex(@"\b(?:open|go to|visit|navigate|pull up|bring up|load|play|watch|put on|throw on|log ?in|sign ?in|buy|order|book|reserve|shop|search|find|look|check|browse|post|fill|submit)\b", RegexOptions.IgnoreCase)]
@@ -66,11 +72,14 @@ internal static partial class BrowserChoice
         var inside = BuiltIn().Match(text);
         var mine = TaskNeeds.OwnBrowserWords.Match(text);
         var bare = Browses().IsMatch(text) && !Coding().IsMatch(text) ? Bare().Match(text) : Match.Empty;
+        if (!bare.Success && NeedsTab(text)) bare = Place().Match(text);
         var outside = mine.Success ? mine : bare;
         if (inside.Success && (!outside.Success || inside.Index <= outside.Index)) return new(builtIn);
         if (outside.Success)
         {
             var name = (Names().Match(outside.Value) is { Success: true } inWords ? inWords.Value : bare.Groups["name"].Value).ToLowerInvariant();
+            if (name.Length > 0 && OwnBrowser.Find(name) is null)
+                return new(needs, Refusal: $"You asked for {char.ToUpperInvariant(name[0])}{name[1..]}, which AgentDeck cannot use. Settings, Computer and browser, My own browser is set to {facts.Own.Name}, and Chrome, Brave and Edge can be picked there. Ask for {facts.Own.Name} instead. Nothing was sent.");
             if (OwnBrowser.Find(name) is { } asked && asked.Id != facts.Own.Id)
                 return new(needs, Refusal: $"You asked for {asked.Name}, but Settings, Computer and browser, My own browser is set to {facts.Own.Name}. Change it to {asked.Name} there, then send this again. Nothing was sent.");
             if (facts.ReadOnly) return new(builtIn, $"This agent is read only, so it uses AgentDeck's browser instead of your {facts.Own.Name}.");

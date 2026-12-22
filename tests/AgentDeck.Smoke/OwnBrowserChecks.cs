@@ -67,20 +67,14 @@ internal static class OwnBrowserChecks
             // What Claude and Codex are given
             WorkspaceSession.Current.Value = null;
             BrowserTool.Enabled = true; BrowserTool.VaultEntries = 0; BrowserTool.Own = chrome;
-            string[] Claude()
-            {
-                using var config = JsonDocument.Parse(BrowserTool.ClaudeConfig);
-                return config.RootElement.GetProperty("mcpServers").GetProperty(BrowserTool.Server).GetProperty("args").EnumerateArray().Select(a => a.GetString()!).ToArray();
-            }
-            Require(Claude().SequenceEqual([.. npx, "--autoConnect"])
-                && BrowserTool.CodexConfig.Contains("args = [\"/c\", \"npx\", \"-y\", \"chrome-devtools-mcp@1.15.0\", \"--autoConnect\"], startup_timeout_sec = 60"), "Chrome's configuration for Claude and Codex is unchanged");
-            foreach (var pick in new[] { brave, edge })
+            foreach (var pick in new[] { chrome, brave, edge })
             {
                 BrowserTool.Own = pick;
-                // Through the proxy when it is built here, straight to npx otherwise.
-                var args = Claude();
-                Require((args.SequenceEqual(["--browser-proxy", pick.Id]) || args.SequenceEqual([.. npx, .. pick.Args]))
-                    && BrowserTool.CodexConfig.Contains("args = [" + string.Join(", ", args.Select(a => JsonSerializer.Serialize(a))) + "], startup"), $"Claude and Codex are both pointed at {pick.Name}");
+                using var config = JsonDocument.Parse(BrowserTool.ClaudeConfig);
+                var server = config.RootElement.GetProperty("mcpServers").GetProperty(BrowserTool.Server);
+                Require(server.GetProperty("command").GetString() == Path.Combine(AppContext.BaseDirectory, "AgentDeck.exe") && server.GetProperty("args").EnumerateArray().Select(a => a.GetString()).SequenceEqual(["--browser-proxy", pick.Id])
+                    && server.GetProperty("env").GetProperty("AGENTDECK_TOOL_OWNER").GetString() == Environment.ProcessId.ToString()
+                    && BrowserTool.CodexConfig.Contains($"args = [\"--browser-proxy\", \"{pick.Id}\"], env = {{ AGENTDECK_TOOL_PIPE = ") && BrowserTool.CodexConfig.Contains("startup_timeout_sec = 60, tool_timeout_sec = 3600"), $"Claude and Codex reach {pick.Name} only through the proxy that keeps them in their own tabs, with or without saved logins");
             }
 
             // The choice is the person's
@@ -125,6 +119,11 @@ internal static class OwnBrowserChecks
 
         var wrong = For("open facebook.com in Chrome", first);
         Require(wrong.Refusal is { } said && said.Contains("Chrome") && said.Contains("Brave") && said.Contains("Settings, Computer and browser, My own browser"), "Naming a browser that is not the selected one says so and names the setting");
+        foreach (var (ask, name) in new[] { ("open https://youtube.com in Chrome real quick", "Chrome"), ("open https://youtube.com in Firefox", "Firefox"), ("go to reddit.com in Safari real quick", "Safari"), ("open facebook.com using Google Chrome today", "Chrome"), ("open facebook.com in Edge if you can", "Edge") })
+            Require(For(ask, first).Refusal is { } no && no.Contains(name) && no.Contains("Settings, Computer and browser, My own browser") && no.Contains("Brave"), "A browser named as the place for the work is never swapped for the default: " + ask);
+        Require(Mine(For("open https://youtube.com in Brave real quick", first)) && !For("open https://youtube.com in Brave real quick", first).ByDefault, "The chosen browser named that way is used");
+        foreach (var ask in new[] { "fix the CSS in Chrome", "is Firefox faster", "is Firefox faster than Chrome", "what changed in Chrome this week", "open an article about edge functions on wikipedia.org", "open facebook.com but not in Firefox", "find tickets to the opera tonight" })
+            Require(For(ask, first).Refusal is null, "Talk about a browser is not a request for it: " + ask);
         Require(For("open facebook.com in Brave", first with { Own = off }).Refusal is { } how && how.Contains("brave://inspect/#remote-debugging") && For("open facebook.com in Brave", first with { Own = off, ReadOnly = true }) is { Refusal: null, Note: not null },
             "Asked for by name with remote debugging off, nothing is sent and the fix is shown; a read-only agent gets the built-in browser and a note");
         var closed = For("open facebook.com in Brave", first with { Access = false });

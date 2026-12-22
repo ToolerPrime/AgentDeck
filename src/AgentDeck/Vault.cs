@@ -65,8 +65,8 @@ internal static partial class Vault
 
     public static bool HasPlaceholder(string text) => text.Contains("{{vault:");
 
-    /// <summary>Replaces placeholders with real values. Fails closed: unknown label, or a page that is not the entry's site, throws.</summary>
-    public static string Resolve(string text, IReadOnlyList<VaultEntry> entries, string? pageHost, Action<VaultAudit> audit) =>
+    /// <summary>Replaces placeholders with real values. Fails closed: unknown label, or a page that is not the entry's site, throws. made hears every one-time code, for scrubbing.</summary>
+    public static string Resolve(string text, IReadOnlyList<VaultEntry> entries, string? pageHost, Action<VaultAudit> audit, Action<string>? made = null) =>
         Placeholder().Replace(text, m =>
         {
             var label = m.Groups[1].Value;
@@ -84,7 +84,10 @@ internal static partial class Vault
                 throw new InvalidOperationException($"'{label}' has no 2FA key saved. Ask the person for the code, or to add the key in Settings, Saved logins.");
             }
             audit(new(DateTimeOffset.Now, label, pageHost, field, true));
-            return field switch { "username" => entry.Username, "password" => Unprotect(entry.Secret), _ => Totp(Unprotect(entry.Totp!), DateTimeOffset.UtcNow) };
+            if (field != "code") return field == "username" ? entry.Username : Unprotect(entry.Secret);
+            var code = Totp(Unprotect(entry.Totp!), DateTimeOffset.UtcNow);
+            made?.Invoke(code); // before it is typed, so no reply can carry it
+            return code;
         });
 
     /// <summary>RFC 6238 code from a base32 setup key or an otpauth:// link (SHA1, SHA256 or SHA512; 6 to 8 digits; any period).</summary>

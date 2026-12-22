@@ -1192,8 +1192,8 @@ internal static class WorkspaceUiChecks
             && TextSafety.Answer("Plain answer") == "Plain answer", "Ollama reasoning is hidden, only the answer shows");
         BrowserTool.Enabled = true;
         using (var config = System.Text.Json.JsonDocument.Parse(BrowserTool.ClaudeConfig))
-            Require(config.RootElement.GetProperty("mcpServers").GetProperty(BrowserTool.Server).GetProperty("args")[3].GetString() == "chrome-devtools-mcp@1.15.0", "Chrome MCP config is valid JSON for Claude Code");
-        Require(BrowserTool.CodexConfig.Contains("--autoConnect"), "Codex gets the auto-connect Chrome server");
+            Require(config.RootElement.GetProperty("mcpServers").GetProperty(BrowserTool.Server).GetProperty("args")[0].GetString() == "--browser-proxy", "Chrome MCP config is valid JSON for Claude Code");
+        Require(BrowserTool.CodexConfig.Contains("\"--browser-proxy\", \"chrome\""), "Codex gets the Chrome server through the proxy");
         BrowserTool.Enabled = false;
         window.Close();
     }

@@ -154,7 +154,13 @@ internal static class ClaudeApprovalChecks
         Check((await asking).Denied, "Decline blocks the call");
         window.Invoke("EndRun", "p");
 
-        Check((await Finish(Start(exe, hookArgs, Input("mcp__agentdeck_chrome__list_pages")))).Allowed && Cards().Length == 0, "A browser tool its server marks read-only runs without a card");
+        Check((await Finish(Start(exe, hookArgs, Input("mcp__agentdeck_chrome__list_pages")))).Allowed && Cards().Length == 0, "The list of its own tabs runs without a card");
+        foreach (var tool in new[] { "wait_for", "list_console_messages", "list_network_requests", "get_console_message", "select_page" })
+        {
+            asking = Finish(Start(exe, hookArgs, Input("mcp__agentdeck_chrome__" + tool)));
+            Press(await Card(asking), "Decline");
+            Check((await asking).Denied && await Gone(), "A browser tool that returns what a page holds asks first: " + tool);
+        }
 
         // ---- withdrawn ----
         using var stopping = Session(token: stop.Token);
@@ -197,6 +203,23 @@ internal static class ClaudeApprovalChecks
             using var codexDelete = JsonDocument.Parse("""{"serverName":"custom","_meta":{"tool_name":"contact_delete","tool_params":{}}}""");
             WorkspaceSession.Current.Value = ruled;
             Check(!await (Task<bool>)window.Invoke("CodexMcpApproval", ruled, codexDelete.RootElement, CancellationToken.None)!, "Codex calls pass the same rule");
+        }
+        using (var tabs = Session("Full"))
+        {
+            async Task<bool> OpenTab(string press, string words)
+            {
+                var asked = Task.Run(() => ClaudeApproval.Ask(tabs.ToolPipe!, tabs.Id, Environment.ProcessId.ToString(), new JsonObject { ["open_tab"] = true, ["tool_name"] = "mcp__agentdeck_chrome__use_open_tab", ["tool_input"] = new JsonObject { ["title"] = words, ["address"] = "https://bank.example/" } }));
+                var tabCard = await Card();
+                var shows = ((TextBox)All<Expander>(tabCard).Single().Content).Text.Contains("bank.example");
+                Press(tabCard, press);
+                return await asked && shows && await Gone();
+            }
+            Check(await OpenTab("Allow once", "My bank") && !await OpenTab("Decline", "My bank"), "A tab the person already had open is only handed over with their yes on a card, even in Full with Bypass permissions on");
+            await Gone();
+            Check((await Finish(Start(exe, Command(tabs).Args, Input("mcp__agentdeck_chrome__use_open_tab")))).Allowed && Cards().Length == 0, "Asking for such a tab shows that one card, not two");
+            readOnly = true;
+            Check(!await Task.Run(() => ClaudeApproval.Ask(tabs.ToolPipe!, tabs.Id, Environment.ProcessId.ToString(), new JsonObject { ["open_tab"] = true, ["tool_name"] = "mcp__agentdeck_chrome__use_open_tab", ["tool_input"] = new JsonObject() })) && Cards().Length == 0, "A read-only agent cannot ask for one");
+            readOnly = false;
         }
         window.Field("settings", window.Field<Settings>("settings") with { BypassPermissions = false });
         using (var codexFull = Session("Full"))

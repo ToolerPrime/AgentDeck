@@ -22,6 +22,7 @@ public partial class MainWindow
             session.Ended += link.Dispose;
             session.Stop.Register(link.Dispose);
         }
+        var approved = link.Address; // the page on the card; a click or typing fails if the tab is on another site by then
         if (!await OwnBrowserApproval(session, name, args, link, ct)) return "Error: the user declined. Do not retry the same action.";
         string Arg(string key) => args[key]?.ToString() ?? throw new InvalidOperationException($"{key} is required.");
         AgentActivity.Report(ActivityKind.Browser, name);
@@ -34,8 +35,8 @@ public partial class MainWindow
                 var text = await link.ReadAsync(RefArg(args["from"]) ?? 0, Math.Clamp(RefArg(args["max_chars"]) ?? 12_000, 1, 100_000), ct);
                 return text.StartsWith("Error:", StringComparison.Ordinal) ? text : await JevScreenAsync(name, text, ct) + await OwnSignInHint(link, ct);
             case "browser_elements": return await link.ElementsAsync(args["query"]?.ToString(), RefArg(args["from"]) ?? 0, Math.Clamp(RefArg(args["wait_seconds"]) ?? 3, 0, 30), ct);
-            case "browser_click": return await link.ClickAsync(RefArg(args["ref"]), args["text"]?.ToString(), ct);
-            case "browser_type": return await link.TypeAsync(RefArg(args["ref"]), args["field"]?.ToString(), Arg("text"), args["submit"]?.ToString() == "true", ct);
+            case "browser_click": return await link.ClickAsync(RefArg(args["ref"]), args["text"]?.ToString(), approved, ct);
+            case "browser_type": return await link.TypeAsync(RefArg(args["ref"]), args["field"]?.ToString(), Arg("text"), args["submit"]?.ToString() == "true", approved, ct);
             case "browser_screenshot":
                 var (image, error) = await link.ScreenshotAsync(ct);
                 if (image is null) return error;
@@ -58,7 +59,7 @@ public partial class MainWindow
     /// <summary>The gate Claude's and Codex's own-browser calls use, with the page and the control added so the card shows where the action lands.</summary>
     private Task<bool> OwnBrowserApproval(WorkspaceSession session, string name, JsonObject args, OwnBrowserClient link, CancellationToken ct) =>
         ConnectorApproval(session, "The agent in your signed-in " + BrowserTool.Own.Name, BrowserTool.Server, name,
-            JsonSerializer.SerializeToElement(new JsonObject { ["browser"] = BrowserTool.Own.Name, ["page"] = link.Address, ["control"] = link.Describe(RefArg(args["ref"])), ["arguments"] = args.DeepClone() }),
+            JsonSerializer.SerializeToElement(new JsonObject { ["browser"] = BrowserTool.Own.Name, ["page"] = link.Address, ["control"] = link.Describe(RefArg(args["ref"]), args[name == "browser_type" ? "field" : "text"]?.ToString()), ["arguments"] = args.DeepClone() }),
             ct, reads: DeckTools.IsReadOnly(name), full: !Approvals.AsksIn(session.Permission));
 
     private async Task<string> OwnSignInHint(OwnBrowserClient link, CancellationToken ct)
