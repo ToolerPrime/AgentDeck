@@ -75,6 +75,48 @@ public partial class MainWindow
         return gb <= (pc.AvailableVram >= 0 ? Math.Min(pc.AvailableVram, pc.VramGb) : pc.VramGb) ? "Runs on your GPU" : gb <= (pc.AvailableRam >= 0 ? Math.Min(pc.AvailableRam, pc.RamGb * 0.7) : pc.RamGb * 0.7) ? "Fits in RAM (slower, CPU)" : "Too big for this PC";
     }
 
+    private static readonly HttpClient ResidentModels = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { BaseAddress = OllamaClient.Address, Timeout = TimeSpan.FromSeconds(1.5) };
+    private readonly Dictionary<string, string> placedModels = []; // chat id to the model on this PC it was last given
+
+    /// <summary>GPU memory this model could use, counting what idle Ollama models hold: they are evicted to load it. Null when that cannot be read.
+    /// Both readings are taken now, one after the other: the model list can be minutes old, and adding old sizes to new free memory counts it twice.</summary>
+    private Hardware? HardwareWithIdleModels(LocalModel model)
+    {
+        if (!OllamaClient.Address.IsLoopback) return null; // its models are not in this PC's GPU
+        JsonElement loaded;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "api/ps");
+            using var response = ResidentModels.Send(request);
+            if (!response.IsSuccessStatusCode) return null;
+            using var body = response.Content.ReadAsStream();
+            loaded = JsonSerializer.Deserialize<JsonElement>(body);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or System.IO.IOException) { return null; }
+        return DetectHardware() is { VramGb: > 0, AvailableVram: >= 0 } now ? CreditIdleModels(now, model, loaded, ModelInUse, OllamaClient.Owned.Keys) : null;
+    }
+
+    /// <summary>Adds back the GPU memory of loaded Ollama models that make room for this one, never past the card's total. This model's own weights count too.
+    /// Only an Ollama model makes Ollama evict any idle one; before another runtime loads, AgentDeck unloads just the models it loaded itself (owned).</summary>
+    internal static Hardware CreditIdleModels(Hardware pc, LocalModel model, JsonElement loaded, Func<string, bool> inUse, ICollection<string> owned)
+    {
+        if (pc.VramGb <= 0 || pc.AvailableVram < 0) return pc;
+        double held = 0;
+        foreach (var item in loaded.Get("models").Items())
+        {
+            if (item.Str("name") is not { } name || item.Get("size_vram") is not { ValueKind: JsonValueKind.Number } size || !size.TryGetInt64(out var bytes) || bytes <= 0) continue;
+            var own = model.ViaOllama && name.Equals(model.Name, StringComparison.OrdinalIgnoreCase);
+            if (own || !inUse(name) && (model.ViaOllama || owned.Contains(name))) held += bytes / 1073741824d;
+        }
+        return pc with { AvailableVram = Math.Min(pc.VramGb, pc.AvailableVram + held) };
+    }
+
+    // Hermes and Ultron run a model under an agentdeck- alias that does not name it, so while anything runs every alias counts as used.
+    private bool ModelInUse(string name) =>
+        (live.Count > 0 || !stepSessions.IsEmpty) && name.StartsWith("agentdeck-", StringComparison.OrdinalIgnoreCase)
+        || live.Keys.Any(id => placedModels.TryGetValue(id, out var used) && used.Equals(name, StringComparison.OrdinalIgnoreCase))
+        || ResourceGovernor.Shared.Active.Any(l => l.Local && name.Equals(l.Model, StringComparison.OrdinalIgnoreCase));
+
     internal static Quant? BestQuant(IEnumerable<Quant> quants, Hardware pc)
     {
         var ranked = quants.Where(q => Array.IndexOf(QuantOrder, q.Tag.ToUpperInvariant()) >= 0).OrderBy(q => Array.IndexOf(QuantOrder, q.Tag.ToUpperInvariant())).ToArray();

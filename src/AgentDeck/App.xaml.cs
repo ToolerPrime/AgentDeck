@@ -22,9 +22,9 @@ public partial class App : Application
             Shutdown(DeckTools.RunMcp());
             return;
         }
-        if (e.Args is ["--browser-proxy"])
+        if (e.Args is ["--browser-proxy", .. var which])
         {
-            Shutdown(Task.Run(BrowserProxy.RunAsync).GetAwaiter().GetResult());
+            Shutdown(Task.Run(() => BrowserProxy.RunAsync(which)).GetAwaiter().GetResult());
             return;
         }
         if (e.Args is ["--transcribe", var wav, var output]) // voice self-test for the installed single-file build
@@ -64,6 +64,7 @@ public partial class App : Application
             Directory.CreateDirectory(data);
             store = new DeckStore(Path.Combine(data, "agentdeck.db"));
             try { store.TrimJournal(); } catch (InvalidOperationException ex) { LogError(ex); } // a busy database trims at the next start
+            BrowserTool.Own = OwnBrowser.Saved(store.Load("settings", new Settings()).OwnBrowser);
             MainWindow = new MainWindow(store, data);
             MainWindow.Show();
             _ = ((MainWindow)MainWindow).SetUpSecondBrainAsync();

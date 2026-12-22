@@ -43,9 +43,11 @@ public partial class MainWindow
           };
           // The words of a field's own <label>, without the text of the controls inside it (a dropdown's choices, for one).
           const caption = x => [...(x.labels || [])].map(l => { const c = l.cloneNode(true); c.querySelectorAll('input,select,textarea,button,script,style').forEach(e => e.remove()); return c.textContent; }).join(' ').trim();
+          // A password or one-time code, also one spread over a box per digit: its value is never listed.
+          const secret = x => x.tagName === 'INPUT' && (x.type === 'password' || x.maxLength === 1 || (x.getAttribute('autocomplete') || '').includes('one-time-code') || x.style.getPropertyValue('-webkit-text-security') === 'disc');
           const label = x => {
             const img = x.querySelector && x.querySelector('img[alt]');
-            return (x.getAttribute('aria-label') || caption(x) || x.innerText || (x.type === 'password' ? '' : x.value) || x.title || x.getAttribute('placeholder') || (img ? img.alt : '') || '')
+            return (x.getAttribute('aria-label') || caption(x) || x.innerText || (secret(x) ? '' : x.value) || x.title || x.getAttribute('placeholder') || (img ? img.alt : '') || '')
               .toString().trim().replace(/\s+/g, ' ');
           };
           const menu = x => { for (let p = x; p; p = up(p)) if (p.matches && p.matches('nav,header,footer,[role=navigation],[role=menu],[role=menubar]')) return true; return false; };
@@ -93,7 +95,7 @@ public partial class MainWindow
           };
           const live = x => x.isConnected && !!x.ownerDocument.defaultView;
           const refs = () => window.__agentdeckRefs && window.__agentdeckRefs.byRef ? window.__agentdeckRefs : (window.__agentdeckRefs = { byRef: new Map(), byEl: new WeakMap(), next: 0 });
-          return { all, up, offset, label, menu, kind, controls, around, print, live, refs };
+          return { all, up, offset, label, secret, menu, kind, controls, around, print, live, refs };
         })();
         """;
 
@@ -130,7 +132,7 @@ public partial class MainWindow
             let line = '[' + refOf(x) + '] ' + k + ' "' + name.slice(0, 80) + '"';
             if (terms.length || names.get(name) > 1) { const where = ad.around(x); if (where && where !== name) line += ' in "' + where.slice(0, 180) + '"'; }
             if (k === 'link' && x.href && String(x.href).startsWith('http')) line += ' -> ' + String(x.href).slice(0, 140);
-            if (k === 'textbox' || k === 'select') line += ' = "' + String(x.value || x.innerText || '').slice(0, 40) + '"';
+            if (k === 'textbox' || k === 'select') line += ad.secret(x) && x.value ? ' (filled)' : ' = "' + String(x.value || x.innerText || '').slice(0, 40) + '"';
             if (x.disabled || x.getAttribute('aria-disabled') === 'true') line += ' (disabled)';
             if (ad.menu(x)) line += ' (site menu)';
             return line;

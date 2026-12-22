@@ -5,6 +5,17 @@ var exitCode = await ProviderChecks.StandInAsync(args) ?? await RunAsync(args);
 TestWindow.Stop();
 return exitCode;
 
+// Agents working together: model fit, the own browser choice, plan cards, ask_user, agent messages and sub-agents. No live model.
+static async Task RunTeamwork()
+{
+    ModelFitChecks.Run();
+    OwnBrowserChecks.Run();
+    PlanCardChecks.Run();
+    await AskUserChecks.RunAsync();
+    await AgentToolsChecks.RunAsync();
+    await SubAgentChecks.RunAsync();
+}
+
 static async Task<int> RunAsync(string[] args)
 {
     try
@@ -128,6 +139,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--assets")) { await AssetChecks.RunAsync(); return 0; }
         if (args.Contains("--project-team")) { ProjectWorkerChecks.Run(); ProjectTeamChecks.Run(); return 0; }
         if (args.Contains("--team")) { TeamRoutingChecks.Run(); return 0; }
+        if (args.Contains("--teamwork")) { await RunTeamwork(); return 0; }
         if (args.Contains("--build-info")) { BuildInfoChecks.Run(); return 0; }
         if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
         if (args.Contains("--memory")) { await MemoryChecks.RunAsync(); return 0; }
@@ -205,6 +217,8 @@ static async Task<int> RunAsync(string[] args)
         VaultChecks.Run();
         KeyChecks.Run();
         BrowserControlChecks.Run();
+        // In a process of its own: a WebView2 never starts here once the window checks above ended the thread that owned the app.
+        Require(await SuiteRunner.RunAsync(["--only", "teamwork"]) == 0, "Agents working together: the --teamwork suite passes");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
         var ct = timeout.Token;
         var directory = Path.Combine(Path.GetTempPath(), "AgentDeck-smoke", Guid.NewGuid().ToString("N"));

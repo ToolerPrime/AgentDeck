@@ -14,12 +14,13 @@ public partial class MainWindow
 
     private void InitGpu()
     {
-        gpuClock = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, async (_, _) => { ShowGpu(); await MonitorVastAsync(); }, Dispatcher);
+        gpuClock = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, async (_, _) => { if (closed) return; ShowGpu(); await MonitorVastAsync(); }, Dispatcher);
         ShowGpu();
     }
 
     internal void ShowGpu()
     {
+        if (closed) return; // a tick or a provider answer that lands after closing
         CheckGpuReminders(); var rentals = Rentals();
         if (rentals.Count == 0)
         {

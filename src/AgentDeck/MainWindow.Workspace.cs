@@ -529,7 +529,8 @@ public partial class MainWindow
             {
                 // Your own request asking for the browser is the permission; only saved-password sign-in still asks.
                 // Consent is per site, like Grok Bot's page consent: a script on a new site asks again.
-                var web = await AgentBrowser();
+                var tab = await AgentTabAsync();
+                var web = tab.Web;
                 if (WorkspaceSession.Current.Value is { } scope)
                 {
                     var site = SiteOf(web.Source?.ToString());
@@ -544,9 +545,24 @@ public partial class MainWindow
                     args["x"] is { } x && args["y"] is { } y ? (x.GetValue<double>(), y.GetValue<double>()) : null);
                 if (name == "browser_type") return await BrowserTypeAsync(RefArg(args["ref"]), args["field"]?.GetValue<string>(), Arg("text"), args["submit"]?.GetValue<bool>() == true);
                 if (name == "browser_sign_in")
-                    return await SignInAsync(web, Arg("label"), Arg("field"), args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
+                {
+                    var secret = Arg("field") is "password" or "code";
+                    if (secret && FillRefusal(tab) is { } unsafePage) return unsafePage;
+                    var typed = tab.SecretTyped;
+                    if (secret) tab.SecretTyped = tab.EverSecret = true; // before the fill, so no script gets in between
+                    var told = await SignInAsync(web, Arg("label"), Arg("field"), args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } },
+                        code => RememberCode(tab, WorkspaceSession.Current.Value, code));
+                    // With a reason in the error nothing was typed; without one the page went away mid-fill, so the guard stays.
+                    if (secret) tab.SecretTyped = typed || !told.StartsWith("Error: ", StringComparison.Ordinal) || told == "Error: .";
+                    return told;
+                }
+                // A script could read the password or code out of its box and return it encoded, past the scrub.
+                if (TabGroup(tab).Any(t => t.SecretTyped))
+                    return "Error: page scripts are off while this page has had a password or one-time code typed into it. Use browser_click on its sign-in, verify or continue button; they work again on the next page. To go on without signing in, load the page again with browser_open.";
                 Log("Agent ran a script in the Browser");
-                return await RunPageScriptAsync(web.CoreWebView2, Arg("script"));
+                MarkScripted(tab);
+                try { return await RunPageScriptAsync(web.CoreWebView2, Arg("script")); }
+                finally { MarkScripted(tab); } // the page may have changed while the script was on its way
             }
             case "computer_windows" or "computer_screenshot" or "computer_elements" or "computer_action":
                 return await ComputerToolAsync(name, args);
@@ -571,14 +587,15 @@ public partial class MainWindow
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Host.Length > 0 ? (uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host).ToLowerInvariant() : "this page";
 
     /// <summary>browser_sign_in: AgentDeck reads the page's host itself (the model cannot claim a site), resolves the saved value, and types it. The reply never holds the value.</summary>
-    internal static async Task<string> SignInAsync(WebView2 web, string label, string field, string? selector, IReadOnlyList<VaultEntry> entries, Action<VaultAudit> audit)
+    internal static async Task<string> SignInAsync(WebView2 web, string label, string field, string? selector, IReadOnlyList<VaultEntry> entries, Action<VaultAudit> audit, Action<string>? remember = null)
     {
         if (field is not ("username" or "password" or "code")) return "Error: field must be username, password or code.";
         if (!System.Text.RegularExpressions.Regex.IsMatch(label, "^[A-Za-z0-9 _-]{1,40}$")) return $"Error: no saved login named '{label}'.";
         var host = web.Source is { Scheme: "http" or "https" } page ? page.IdnHost : null;
         string value;
         try { value = Vault.Resolve($"{{{{vault:{label}.{field}}}}}", entries, host, audit); }
-        catch (InvalidOperationException ex) { return "Error: " + ex.Message.Replace("in Chrome", "in the Browser tab"); }
+        catch (InvalidOperationException ex) { return "Error: " + ex.Message.Replace("in " + BrowserTool.Own.Name, "in the Browser tab"); }
+        if (field == "code") remember?.Invoke(value); // before it is typed, so no reply can carry it
         var result = System.Text.Json.JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync(Vault.FillScript(selector, field, value, host!)));
         return result == "ok" ? $"Filled the {(field == "code" ? "2FA code" : field)} for {label} on {host}." : "Error: " + result + ".";
     }

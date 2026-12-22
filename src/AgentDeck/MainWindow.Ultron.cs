@@ -24,18 +24,16 @@ public partial class MainWindow
     }
 
     /// <summary>Claude Code or Codex, when signed in, not paused and allowed in this delegation chain.</summary>
-    private McpPick? StrongerAgent() => new[] { (Id: "claude", On: roster.Claude), (Id: "codex", On: roster.Codex) }.Where(a => a.On)
-        .Select(a => McpAgents.Resolve(a.Id, Effective(), roster.Models, DelegationChain.Current, ToolPath.Find)).FirstOrDefault(p => p.Refusal is null);
+    private McpPick? StrongerAgent(DelegationChain? chain = null) => new[] { (Id: "claude", On: roster.Claude), (Id: "codex", On: roster.Codex) }.Where(a => a.On)
+        .Select(a => McpAgents.Resolve(a.Id, Effective(), roster.Models, chain ?? DelegationChain.Current, ToolPath.Find)).FirstOrDefault(p => p.Refusal is null);
 
     private async Task<string> AskStrongerAgentAsync(WorkspaceSession session, string task, CancellationToken ct)
     {
-        if (!session.Active || StrongerAgent() is not { } pick) return "Error: no stronger agent is available right now. Answer with what you know and say what is missing.";
-        if (string.IsNullOrWhiteSpace(task) || task.Length > 12000) return "Error: task is required and must be under 12,000 characters.";
-        WorkspaceSession.Current.Value = session;
-        Log($"Ultron asked {pick.Label}");
+        if (!session.Active || StrongerAgent(ChildChain(session.ProjectId)) is not { } pick) return "Error: no stronger agent is available right now. Answer with what you know and say what is missing.";
+        var (child, why) = StartChild(session, task, pick, false);
+        if (child is null) return why;
         routeTrace?.Ok($"Ultron handed part of this to {pick.Label}");
-        var reply = await Coordinator.ExecuteAsync(pick.Agent, null, "Asked by Ultron", TextSafety.Clean(task), [], null, Workspace, _ => { }, RecordAssignment, ct);
-        return $"{pick.Label} answered:\n{reply.Text}";
+        return await FinishChildAsync(child, ct);
     }
 
     /// <summary>The user's own default, else the model Ultron was tested with, else the smallest fit. DeepSeek R1 and uncensored remixes list tools but rarely call them.</summary>

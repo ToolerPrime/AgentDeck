@@ -11,10 +11,12 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     public bool NativeMail { get; init; }
     public bool Blender { get; init; }
     public bool Document { get; init; }
+    /// <summary>Offers the tools for seeing, messaging and starting other agents.</summary>
+    public bool Team { get; init; }
     public string Subject { get; init; } = "general";
     public string Work => VideoGeneration || NoExecutor == "video generation" ? "video" : ImageGeneration ? "image" : Speech ? "speech" : Research ? "research"
         : Terminal || Edits || CodeRun ? "coding" : Connector || Communications ? "apps" : Browser ? "browser" : Vision ? "vision" : Subject;
-    public bool Tools => Document || Brain || Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    public bool Tools => Document || Team || Brain || Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public string[] RequiredApps { get; private init; } = App is null ? [] : [App];
@@ -174,7 +176,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; download = false; }
         // Playing music or a podcast needs the user's real, logged-in browser (Spotify, YouTube Music), not the in-app tab, so it routes to a capable agent instead of a local text model.
         var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
-            : intents.Any(i => i.Name == "listen") || Has(@"\b(my browser|my chrome|my brave|existing browser|personal browser)\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
+            : intents.Any(i => i.Name == "listen") || Has(@"\bmy+ (?:own |real |regular )?(?:browser|chrome|brave|edge(?! (?:functions?|cases?|workers?|runtime|devices?|nodes?|config)))\b|\b(?:open|play|use|using|go|pull|put|watch)\b.{0,60}\b(?:brave|chrome|edge) browser\b|\b(?:open|play|put|pull|watch|go)\b.{0,60}\b(?:in|on|with|using) brave\b|\b(?:existing|personal) browser\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
         var tier = Smart.Heuristic(text).Item1;
         if (browser || files || terminal || routines || generate || connector || download || document) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
         var management = Has(@"\b(add|attach|learn|change|update|rename|connect|call yourself)\b.{0,70}\b(skill|skills|connection|connections|your name|your role|yourself)\b");

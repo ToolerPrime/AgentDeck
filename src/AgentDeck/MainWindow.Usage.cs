@@ -18,7 +18,7 @@ public partial class MainWindow
         if (settings.ClaudePaused || !force && DateTimeOffset.Now - claudeLimitsTried < TimeSpan.FromMinutes(1)) return;
         claudeLimitsTried = DateTimeOffset.Now;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        if (!await ClaudeClient.ReadPlanUsageAsync(timeout.Token)) return;
+        if (!await ClaudeClient.ReadPlanUsageAsync(timeout.Token) || closed) return;
         claudeLimitsRead = DateTimeOffset.Now;
         RenderUsage();
     }

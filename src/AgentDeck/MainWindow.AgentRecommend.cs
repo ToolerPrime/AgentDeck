@@ -7,7 +7,7 @@ namespace AgentDeck;
 internal static class AgentStack
 {
     // Only a cloud agent can do these: hosted connectors (Composio apps, AgentMail/Phone, Higgsfield, Postiz), your own signed-in browser, vision and desktop control.
-    private static readonly Regex CloudOnlyRe = new(@"\b(connector|apps?|gmail|slack|notion|hubspot|salesforce|calendar|google drive|crm|higgsfield|postiz|composio|e-?mails?|inbox|sms|texts?|calls?|phone|my (?:browser|chrome|brave)|personal browser|desktop|screenshot|vision)\b", RegexOptions.IgnoreCase);
+    private static readonly Regex CloudOnlyRe = new(@"\b(connector|apps?|gmail|slack|notion|hubspot|salesforce|calendar|google drive|crm|higgsfield|postiz|composio|e-?mails?|inbox|sms|texts?|calls?|phone|my (?:browser|chrome|brave|edge(?! (?:functions?|cases?|workers?|runtime|devices?|nodes?|config)))|personal browser|desktop|screenshot|vision)\b", RegexOptions.IgnoreCase);
     // Hermes runs these on a local model: terminal, git, files, the app's own browser, scraping and SEO.
     private static readonly Regex EmbeddedToolsRe = new(@"\b(brows\w*|internet|online|web|github|push|commit|pull request|terminal|command|shell|deploy|ship|git|repo|scrap\w*|crawl|files?|search console|harvest)\b", RegexOptions.IgnoreCase);
     private static readonly Regex CodingRe = new(@"\b(cod\w*|program\w*|refactor|debug|repo|git|pull request|bug|typescript|python|react|backend|frontend|sql)\b", RegexOptions.IgnoreCase);

@@ -881,6 +881,7 @@ public partial class MainWindow
             if (!LocalOnly) FindCompute(task, model);
             return null;
         }
+        if (model.Source == "local" && project is { } chat) placedModels[chat.Id] = model.Name;
         if (model.Source != "local" || model.Bytes <= 0 || !store.Load("compute-fit-check", true)) return model;
         // Reuse only the sample for this dispatch. The Devices page can be hours out of date.
         var pc = currentHardware ?? DetectHardware();
@@ -889,6 +890,8 @@ public partial class MainWindow
         // Resident weights already count against reported free VRAM. Do not charge for them twice.
         if (model.Loaded && !exceedsCapacity) return model;
         var fit = Fit(model.Bytes, pc);
+        // An idle Ollama model gives its memory up to the next one, so it is no reason to stop.
+        if (fit != "Runs on your GPU" && !exceedsCapacity && pc.AvailableVram >= 0 && HardwareWithIdleModels(model) is { } room) fit = Fit(model.Bytes, room);
         if (fit == "Runs on your GPU" || pc.VramGb <= 0 && fit == "Fits in RAM (slower, CPU)") return model;
 
         // A busy GPU must not silently turn a local request into a network request.

@@ -76,7 +76,7 @@ internal static partial class Vault
             if (pageHost is null || !HostMatches(entry.Site, pageHost))
             {
                 audit(new(DateTimeOffset.Now, label, pageHost ?? "unknown", field, false, "page does not match site"));
-                throw new InvalidOperationException($"Refused: the page in Chrome ({pageHost ?? "unknown"}) is not {entry.Site}, so '{label}' was not filled.");
+                throw new InvalidOperationException($"Refused: the page in {BrowserTool.Own.Name} ({pageHost ?? "unknown"}) is not {entry.Site}, so '{label}' was not filled.");
             }
             if (field == "code" && entry.Totp is null)
             {
@@ -169,6 +169,9 @@ internal static partial class Vault
               if (!(el instanceof HTMLInputElement)) return 'that selector is not an input box';
               if (field === 'password' && el.type !== 'password') return 'a password only goes into a password box';
               el.focus();
+              const hide = [el];
+              if (field === 'code') hide.push(...document.querySelectorAll(pick), ...(el.form || document).querySelectorAll('input[maxlength="1"]')); // the site may spread it over one box per digit
+              if (field !== 'username') hide.forEach(e => e.style.setProperty('-webkit-text-security', 'disc', 'important'));
               Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, {{Js(value)}});
               el.dispatchEvent(new Event('input', { bubbles: true }));
               el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -226,7 +229,7 @@ internal static partial class Vault
     public static string Prompt(IReadOnlyList<VaultEntry> entries) =>
         "\n\nSigning in: never ask the person for a password or code in chat, and never type one yourself. If a page needs a login with nothing saved for its site, " +
         "or a code the site texted or emailed, call browser_ask_login: AgentDeck asks the person in a secure form, saves the login and types it in, and you continue the task. " +
-        "For a saved login, call browser_sign_in (label, and field username, password or code) in AgentDeck's Browser tab; in Chrome, type the placeholder text exactly. " +
+        "For a saved login, call browser_sign_in (label, and field username, password or code) in AgentDeck's Browser tab; in " + BrowserTool.Own.Name + ", type the placeholder text exactly. " +
         "AgentDeck fills real values only on the matching site. If a site needs something no form can carry (a captcha, a passkey, a new-device approval), " +
         "ask the person to finish that step in the browser and continue when they say they are done." +
         (entries.Count == 0 ? "" : "\nSaved logins:\n") +

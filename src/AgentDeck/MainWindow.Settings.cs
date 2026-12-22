@@ -53,10 +53,17 @@ public partial class MainWindow
         };
 
         // Devices and tools
-        var browser = new CheckBox { Content = Wrapped("Let agents use my Chrome (Chrome asks before each connection)"),
-            IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
+        var browser = new CheckBox { Content = Wrapped("Let Codex and Claude Code use my own browser"), IsChecked = settings.BrowserAccess, ToolTip = "Needs Node.js for npx." };
+        var ownBrowser = Pick(OwnBrowser.All.Select(b => b.Name).ToArray(), OwnBrowser.Saved(settings.OwnBrowser).Name);
+        AutomationProperties.SetName(ownBrowser, "My own browser");
+        var ownBrowserNote = Note("");
+        OwnBrowser PickedBrowser() => OwnBrowser.All[Math.Max(0, ownBrowser.SelectedIndex)];
+        void ShowOwnBrowser() => ownBrowserNote.Text = $"Turn on remote debugging once in {PickedBrowser().Name}, at {PickedBrowser().InspectPage}."
+            + (PickedBrowser().Folder is null ? " Chrome asks before each connection." : PickedBrowser().NotReady is null ? "" : " It is off now.");
+        ownBrowser.SelectionChanged += (_, _) => ShowOwnBrowser();
+        ShowOwnBrowser();
         var control = new CheckBox { Content = Wrapped("Let agents control the browser (click, type, navigate in the Browser tab)"),
-            IsChecked = settings.BrowserControl, ToolTip = "Separate from the Chrome toggle. Local models drive the Browser tab directly; Codex and Claude Code use AgentDeck's own browser tools, each task in its own tab. No debugging port is opened." };
+            IsChecked = settings.BrowserControl, ToolTip = "Separate from your own browser. Local models drive the Browser tab directly; Codex and Claude Code use AgentDeck's own browser tools, each task in its own tab. No debugging port is opened." };
         var grokTools = new CheckBox { Content = Wrapped("Let Grok Build use AgentDeck's tools (browser, files, terminal, documents). Off by default."), IsChecked = settings.GrokTools,
             ToolTip = "Grok's own shell and file tools stay off. It calls AgentDeck's tools instead, and each one asks here like Claude and Codex do." };
         var trustedNote = new TextBlock { Text = "Sites agents may download from without asking, one per line (a site covers its subdomains). The download card's Always allow adds to this.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Foreground = (Brush)FindResource("Muted") };
@@ -276,7 +283,7 @@ public partial class MainWindow
         {
             var previousLibrary = settings.LibraryPath;
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
-                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
+                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, OwnBrowser = PickedBrowser().Id, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
                 GoingDarkTor = darkTor.IsChecked == true, TorMode = (string)torMode.SelectedItem, TorDir = torDir.Text.Trim(),
                 VpnClient = VpnOf(vpn), WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true, TelemetryOff = telemetryOff.IsChecked == true, ComputerUse = ComputerUseOf(computer), SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
@@ -308,6 +315,7 @@ public partial class MainWindow
             ApplyGoingDark();
             FollowBrainSwitch();
             if (GoingDark.Effective(settings).BrainSearch && (!Connectors.BrainUp || previousLibrary != settings.LibraryPath)) _ = StartBrainSearch(Library);
+            BrowserTool.Own = OwnBrowser.Saved(settings.OwnBrowser);
             BrowserTool.Enabled = settings.BrowserAccess && !settings.GoingDark;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             CliAgent.GrokTools = settings.GrokTools;
@@ -563,15 +571,15 @@ public partial class MainWindow
         Section(keysPage, "API keys", keyList,
             Fold("Add a key", "Any name, like OPENAI_API_KEY", "", new TextBlock { Text = "Name" }, keyName, new TextBlock { Text = "Value" }, keyValue, keyAdd),
             Fold("Paste a .env file", "Import many keys at once", "", keyBulk, keyImport), keyNote);
-        Section(keysPage, "Saved logins", Note("Every model can sign in, in AgentDeck's Browser tab or in Chrome. AgentDeck types the password and 2FA code itself, only on the saved site, and removes them from anything the model reads. " +
+        Section(keysPage, "Saved logins", Note("Every model can sign in, in AgentDeck's Browser tab or in your own browser. AgentDeck types the password and 2FA code itself, only on the saved site, and removes them from anything the model reads. " +
             "If a site asks for something not saved (a captcha, a texted code), the agent asks you to finish it in the browser."), vaultList,
             Fold("Add a login", "Site, username, password and an optional 2FA key", "", new TextBlock { Text = "Label" }, vaultLabel, new TextBlock { Text = "Site" }, vaultSite,
                 new TextBlock { Text = "Username or email" }, vaultUser, new TextBlock { Text = "Password" }, vaultPass, new TextBlock { Text = "2FA setup key (optional)" }, vaultTotp, vaultAdd, vaultNote));
         foreach (var (title, icon, detail, go) in ConnectionLinks()) Link(title, icon, detail, () => { Save(); go(); }); // opens another panel: keep edits first
 
         Group("Privacy and control");
-        Section(Page("Computer and browser", "\uE7F4", () => $"Computer use {ComputerUseOf(computer)}, Chrome access {OnOff(browser)}, browser control {OnOff(control)}"), "What agents may use",
-            new TextBlock { Text = "Computer use" }, computer, browser, control, trustedNote, trusted, searxNote, searx);
+        Section(Page("Computer and browser", "\uE7F4", () => $"Computer use {ComputerUseOf(computer)}, own browser {OnOff(browser)}, browser control {OnOff(control)}"), "What agents may use",
+            new TextBlock { Text = "Computer use" }, computer, browser, ownBrowser, ownBrowserNote, control, trustedNote, trusted, searxNote, searx);
         // Turning it on here uses the Tor and VPN choices on this page, so they are applied first.
         darkToggle.Click += (_, e) =>
         {

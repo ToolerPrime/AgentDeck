@@ -118,7 +118,7 @@ internal static class UltronClient
     /// Ultron is the user's everyday agent: whatever the words looked like, it may browse in AgentDeck's Browser tab, download and use the
     /// terminal. Each of those still passes WorkspaceSession.CallAsync and asks the user where AgentDeck always asks.
     /// </summary>
-    internal static TaskNeeds Kit(TaskNeeds needs) => needs with { Browser = true, Download = true, Terminal = true, Settings = true };
+    internal static TaskNeeds Kit(TaskNeeds needs) => needs with { Browser = true, Download = true, Terminal = true, Settings = true, Team = true };
 
     /// <summary>AgentDeck tools Ultron gets for this task. Websites open in AgentDeck's own Browser tab; Ultron's desktop control replaces AgentDeck's computer use.
     /// No browser_screenshot: host.py passes only text back, so the picture would never reach the model.</summary>
@@ -331,6 +331,7 @@ internal static class UltronClient
                         {
                             var args = JsonNode.Parse(item.Get("args").GetRawText()) as JsonObject ?? [];
                             var name = item.Str("name") ?? "";
+                            if (name == "agent_start") hold?.Yield(); // as for ask_agent below
                             if (name != AskAgent) text = await session.CallAsync(name, args, ct);
                             else
                             {

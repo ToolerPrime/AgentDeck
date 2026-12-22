@@ -452,7 +452,7 @@ internal static class GeneralWorkspaceChecks
             await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
             await process.StandardInput.FlushAsync();
             using var list = JsonDocument.Parse((await process.StandardOutput.ReadLineAsync(timeout.Token))!);
-            Check(list.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().All(t => t.GetProperty("name").GetString() is "files_list" or "file_read"), "MCP discovery exposes only the active task's allowed tools");
+            Check(list.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().All(t => t.GetProperty("name").GetString() is "files_list" or "file_read" or "ask_user"), "MCP discovery exposes only the active task's allowed tools");
             await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"file_read","arguments":{"path":"pipe-readable.md"}}}""");
             await process.StandardInput.FlushAsync();
             return JsonDocument.Parse((await process.StandardOutput.ReadLineAsync(timeout.Token))!).RootElement.Clone();

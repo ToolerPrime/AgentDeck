@@ -13,6 +13,8 @@ internal sealed class WorkspaceSession : IDisposable
     public string? Root { get; init; }
     public string ProjectId { get; init; } = "";
     public string? AgentId { get; init; }
+    /// <summary>This one run stays on this PC even if its chat is not local-only. Tool calls that come in on the pipe read it here.</summary>
+    public bool LocalOnly { get; init; }
     public string[]? ConnectionIds { get; init; }
     public GitHubLink? Repository { get; init; }
     public HermesOptions? Hermes { get; init; }
@@ -157,6 +159,15 @@ internal sealed class WorkspaceSession : IDisposable
     /// <summary>True while this task's agent is in read-only approval mode. Checked on every call, so a mode change applies at once.</summary>
     public Func<bool>? IsReadOnly { get; init; }
     public string? CapturedImage { get; set; }
+    private readonly List<string> codes = [];
+    /// <summary>One-time codes typed into a page for this task, so every reply can be scrubbed of them. In memory only: never saved or logged.</summary>
+    internal string[] Codes { get { lock (codes) return codes.ToArray(); } }
+    internal void RememberCode(string code)
+    {
+        var plain = code.Replace(" ", "").Replace("-", "");
+        var (first, last) = (plain[..(plain.Length / 2)], plain[(plain.Length / 2)..]);
+        lock (codes) codes.AddRange([code, plain, first + " " + last, first + "-" + last]); // pages like to show 123456 as 123 456
+    }
     /// <summary>Code mode (Settings, off by default): adds run_code when the task has at least two other tools to chain.</summary>
     public bool CloudApproved { get; init; }
     public bool CompactMail { get; init; }
@@ -173,7 +184,9 @@ internal sealed class WorkspaceSession : IDisposable
             if (CompactMail && Needs.Connector && Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
                 && (ConnectionIds is null || ConnectionIds.Contains("composio")) && (RestrictTools is null || RestrictTools.Contains("gmail_lookup")))
                 names = [.. names, "gmail_lookup"];
-            return CodeMode && names.Length >= 2 ? [.. names, CodeRunner.Tool] : names;
+            if (CodeMode && names.Length >= 2) names = [.. names, CodeRunner.Tool];
+            // Asking the person goes with any other tool. Added last, so it is not one of the two tools worth chaining.
+            return names.Length > 0 && (RestrictTools is null || RestrictTools.Contains("ask_user")) ? [.. names, "ask_user"] : names;
         }
     }
     public static string[] Names(TaskNeeds needs, string? root)
@@ -206,8 +219,11 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.SkillInstall) names.AddRange(["skill_install", "connector_install"]);
         if (needs.Desktop) names.AddRange(["computer_windows", "computer_screenshot", "computer_elements", "computer_action"]);
         if (needs.Settings) names.AddRange(["settings_list", "settings_update"]);
+        if (needs.Team) names.AddRange(["agent_list", "agent_read", "agent_send", "agent_start"]);
         return names.ToArray();
     }
+    /// <summary>True while a run_code script runs: messages from other agents wait, so they do not end up in what the script parses.</summary>
+    internal bool InScript { get; private set; }
     public async Task<string> CallAsync(string name, JsonObject arguments, CancellationToken ct)
     {
         if (!Active || Stop.IsCancellationRequested) throw new InvalidOperationException("This task's tool session has ended. Start a new task.");
@@ -217,14 +233,19 @@ internal sealed class WorkspaceSession : IDisposable
         {
             // Each tool the script calls comes back through this method, so it is counted, scoped and approved like a direct call.
             // Screenshots stay direct calls: their image rides on the call that took it, which a script's text result cannot carry.
-            var inner = Allowed.Where(n => n is not CodeRunner.Tool and not "browser_screenshot" and not "computer_screenshot" and not "web_image").ToArray();
+            var inner = Allowed.Where(n => n is not CodeRunner.Tool and not "browser_screenshot" and not "computer_screenshot" and not "web_image"
+                and not "ask_user" and not "agent_send" and not "agent_start").ToArray(); // a script never questions the person or drives other agents
             var code = arguments["code"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : "";
             if (code.Trim().Length == 0) return "Error: run_code needs a code string.";
-            return await CodeRunner.RunAsync(code, inner, (tool, args, token) => tool == CodeRunner.Tool
-                ? Task.FromResult("Error: run_code cannot call itself.") : CallAsync(tool, args, token), linked.Token);
+            InScript = true;
+            try
+            {
+                return await CodeRunner.RunAsync(code, inner, (tool, args, token) => tool == CodeRunner.Tool
+                    ? Task.FromResult("Error: run_code cannot call itself.") : CallAsync(tool, args, token), linked.Token);
+            }
+            finally { InScript = false; }
         }
-        // Connecting an account is setup, never proof that the requested work ran.
-        if (name is not ("app_connect" or "video_analyze")) Calls++;
+        if (DeckTools.CountsAsWork(name)) Calls++;
         // The floor under every per-tool approval prompt: a read-only agent cannot reach a tool that is not read-only, whichever path called it.
         if (IsReadOnly?.Invoke() == true && !DeckTools.AllowedWhenReadOnly(name))
         {
@@ -246,7 +267,7 @@ internal sealed class WorkspaceSession : IDisposable
                 if (name == "image_generate") result += drafts.Summary();
             }
             if (ok) lock (steps) steps.Add(Step(name, result));
-            if (ok && name is not ("app_connect" or "video_analyze")) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
+            if (ok && DeckTools.CountsAsWork(name)) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
             return result;
         }
         finally { ToolAudit.Record(name, true, ok, clock.ElapsedMilliseconds); }
@@ -256,7 +277,19 @@ internal sealed class WorkspaceSession : IDisposable
     /// <summary>An engine's own tool, outside <see cref="CallAsync"/>: counted before it acts, so a crash half way is never retried as if nothing ran.</summary>
     public void Began() => Calls++;
     public void Succeeded() { SuccessfulCalls++; SuccessfulActions++; }
-    public void Dispose() { Active = false; if (Current.Value == this) Current.Value = null; }
+    /// <summary>Counts what an agent started by this task really did, so its actions and files are this task's too.</summary>
+    internal void Absorb(WorkspaceSession helper)
+    {
+        Calls += helper.Calls; NativeCalls += helper.NativeCalls; SuccessfulCalls += helper.SuccessfulCalls; SuccessfulActions += helper.SuccessfulActions;
+        string[] done;
+        lock (helper.steps) done = helper.steps.ToArray();
+        lock (steps) steps.AddRange(done);
+        foreach (var file in helper.Downloads) RecordDownload(file);
+        ImageAttached |= helper.ImageAttached; VideoAttached |= helper.VideoAttached;
+    }
+    /// <summary>Raised when the session ends, so the agents it started end with it.</summary>
+    internal event Action? Ended;
+    public void Dispose() { Active = false; if (Current.Value == this) Current.Value = null; Ended?.Invoke(); }
 }
 
 /// <summary>One tool invocation seen at the broker. Never holds arguments or results, which can contain secrets or file contents.</summary>
@@ -357,7 +390,7 @@ internal static class LocalWorkspace
             (attached.Contains("terminal_run") ? "terminal_run operates on the user's Windows PC. It has no rental shell access. " : "");
         var encoded = new List<string>();
         foreach (var image in images) encoded.Add(Convert.ToBase64String(await System.IO.File.ReadAllBytesAsync(image.Path, ct)));
-        var single = session.Needs is { Tools: true, ExecutionRequired: true } && tools is [JsonObject only]
+        var single = session.Needs is { Tools: true, ExecutionRequired: true } && tools.Cast<JsonObject>().Where(t => t["function"]?["name"]?.ToString() != "ask_user").ToArray() is [var only]
             ? $" Use the supplied {only["function"]?["name"]} function unless you need clarification. When quoting a tool result, reproduce the exact text, including every number. Do not describe the call."
             : "";
         var messages = new List<object>
@@ -371,6 +404,7 @@ internal static class LocalWorkspace
         var input = 0; var output = 0; var failures = 0; var corrected = false; var nudged = false; var owed = false;
         var rambled = false;
         var refused = false; // a person, a permission or a sign-in stands in the way; another model would meet the same thing
+        var unanswered = false; // the person did not answer ask_user and the model was told to stop, so it is not pushed to act
         var guard = new RepeatGuard(); // a small model can call the same thing forever
         var total = new Dictionary<string, int>();
         var toolMsgs = new List<JsonObject>(); // older tool results get shortened to keep the window inside the model's context
@@ -450,7 +484,7 @@ internal static class LocalWorkspace
                     messages.Add(new { role = "user", content = "The requested document has not been saved. Use document_create with the requested format and full content now. Do not repeat earlier actions. If blocked, explain what is missing." });
                     continue;
                 }
-                if (!session.DocumentMissing && session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !answer.Contains("```question", StringComparison.Ordinal) && !(answer.EndsWith('?') && answer.Length < 1800))
+                if (!session.DocumentMissing && session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !unanswered && !answer.Contains("```question", StringComparison.Ordinal) && !(answer.EndsWith('?') && answer.Length < 1800))
                 {
                     if (corrected) throw new UnexecutedToolTaskException("The model returned an action claim without executing a workspace tool. No success has been recorded; switching to a compatible adapter is required.");
                     corrected = true;
@@ -491,6 +525,7 @@ internal static class LocalWorkspace
                     else
                     {
                         result = await session.CallAsync(name, parsed, ct);
+                        unanswered = result == MainWindow.NoAnswer;
                         // A screenshot's reply is a new file name every time; the picture itself shows whether anything changed.
                         var evidence = name.EndsWith("_screenshot", StringComparison.Ordinal) && session.CapturedImage is { } shot && System.IO.File.Exists(shot)
                             ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await System.IO.File.ReadAllBytesAsync(shot, ct))) : result;
@@ -507,7 +542,10 @@ internal static class LocalWorkspace
                     else result = "Error: this model cannot see pictures.";
                 }
                 // A small model runs on a small context window; keep each result short so a few of them do not fill it.
-                var toolMsg = new JsonObject { ["role"] = "tool", ["tool_name"] = name, ["content"] = BrowserDriver.Fit(result, model.Parameters is > 0 and < 9 ? 4000 : 14000) };
+                var size = model.Parameters is > 0 and < 9 ? 4000 : 14000;
+                // Messages from other agents sit at the end and are handed over once, so the cut falls in the tool's own text.
+                var mail = result.LastIndexOf(MainWindow.MailMark, StringComparison.Ordinal);
+                var toolMsg = new JsonObject { ["role"] = "tool", ["tool_name"] = name, ["content"] = mail < 0 || result.Length - mail > 14000 ? BrowserDriver.Fit(result, size) : BrowserDriver.Fit(result[..mail], size) + result[mail..] };
                 messages.Add(toolMsg); toolMsgs.Add(toolMsg);
                 if (session.CapturedImage is { } path && model.Vision)
                 {

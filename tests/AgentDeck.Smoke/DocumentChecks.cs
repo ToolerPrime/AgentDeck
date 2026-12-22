@@ -74,6 +74,8 @@ internal static class DocumentChecks
         };
         var previous = WorkspaceSession.Current.Value;
         WorkspaceSession.Current.Value = session;
+        var freeVram = OllamaClient.TestFreeVram;
+        OllamaClient.TestFreeVram = 15; // a scripted model: its window must not follow what this PC's GPU is doing
         try
         {
             var step = 0;
@@ -93,7 +95,7 @@ internal static class DocumentChecks
             Require(!session.DocumentMissing && await File.ReadAllTextAsync(output) == "Region,Total\r\nNorth,12", "CSV export produces the expected file after a premature answer");
             Require(called.SequenceEqual(["file_read", "document_create"]), "A premature completion after reading triggers the missing export exactly once");
         }
-        finally { WorkspaceSession.Current.Value = previous; File.Delete(output); }
+        finally { WorkspaceSession.Current.Value = previous; OllamaClient.TestFreeVram = freeVram; File.Delete(output); }
     }
 
     static void Require(bool condition, string message)

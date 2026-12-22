@@ -114,9 +114,10 @@ public partial class MainWindow
     {
         if (live.Values.Select(c => c.Session).Append(workspaceSession).Concat(stepSessions.Values).FirstOrDefault(s => s is { Active: true } && s.Id == session) is not { } active) return "Error: this task session has ended or is not authorized.";
         RunChat.Value = active.ProjectId; // calls from Codex, Claude and Hermes arrive on a pipe with no chat; results belong to the chat that asked
+        DelegationChain.LocalOnlyRun.Value = active.LocalOnly || IsLocalOnly(active.ProjectId); // and so does its local-only rule: nothing from it goes to Jev
         return await active.CallAsync(name, args, active.Stop);
     }
-    // Every tool reply is scrubbed of saved passwords, 2FA keys and API keys before a model reads it (a script could read back a filled box).
+    // Every tool reply is scrubbed of saved passwords, 2FA keys, API keys and this task's one-time codes before a model reads it (a script could read back a filled box).
     private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         // The shimmering status line says what the agent is doing right now, not just that it is busy.
@@ -141,12 +142,14 @@ public partial class MainWindow
         string result;
         try
         {
-            result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
+            result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), [.. Vault.Secrets(store), .. session.Codes]);
             Mark(!ct.IsCancellationRequested && !result.StartsWith("Error:", StringComparison.OrdinalIgnoreCase));
         }
         catch { Mark(false); throw; }
         // Local browser_read screens its page text before AgentDeck's own sign-in hint; a remote PC's page is screened here.
-        return name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
+        // What another chat said is labelled as data already, and an ask_user answer is the person's own: neither goes to Jev.
+        var reply = name is "agent_list" or "agent_read" or "agent_send" or "agent_start" or "ask_user" || name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
+        return !ct.IsCancellationRequested && CarriesMail(name, reply, session) ? reply + TakeMail(session.ProjectId, 12500) : reply;
     }
 
     /// <summary>Jev's injection warning in front of untrusted tool content, when Settings turns it on. Secrets are scrubbed before the text leaves.</summary>
@@ -155,7 +158,7 @@ public partial class MainWindow
         if (!settings.JevScreen || !Jev.Ready || DelegationChain.LocalOnlyRun.Value || content.StartsWith(Jev.InjectionWarning, StringComparison.Ordinal)) return content; // a paired PC may have screened it already
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(8)); // a slow screen must not stall the agent; no answer means no warning, as before Jev
-        return Jev.Flag(content, await Jev.InjectionAsync(tool, Vault.Scrub(content, Vault.Secrets(store)), limit.Token));
+        return Jev.Flag(content, await Jev.InjectionAsync(tool, Vault.Scrub(content, [.. Vault.Secrets(store), .. WorkspaceSession.Current.Value?.Codes ?? []]), limit.Token));
     }
 
     internal static string Doing(string tool, JsonObject args)
@@ -198,6 +201,10 @@ public partial class MainWindow
             "skill_install" => "Installing a skill",
             "app_connect" => "Connecting an app",
             "key_request" => "Asking for a key",
+            "ask_user" => "Waiting for your answer",
+            "agent_list" or "agent_read" => "Checking on other agents",
+            "agent_send" => "Messaging another agent",
+            "agent_start" => "Working with another agent",
             "browser_hand_off" => "Waiting for you in the browser",
             "settings_list" or "settings_update" => "Changing settings",
             "connector_install" => "Adding a connector",
@@ -219,6 +226,7 @@ public partial class MainWindow
             {
                 case "communications": return await CommunicationTool(args, session, ct);
                 case "browser_ask_login": return await AskLoginAsync(args, session, ct);
+                case "ask_user": return await AskUserToolAsync(args, session, ct);
                 case "browser_hand_off": return await HandOffBrowserAsync(args, ct);
                 case "settings_list" or "settings_update": return await SettingsToolAsync(name, args);
                 case "brain_search":
@@ -256,6 +264,7 @@ public partial class MainWindow
                     return await CaptureBrowserToolAsync(false);
                 }
                 case "agent_update" or "agent_add_skill" or "agent_connect": return AgentManagementTool(name, args);
+                case "agent_list" or "agent_read" or "agent_send" or "agent_start": return await AgentTeamToolAsync(name, args, session, ct);
                 case "skill_install":
                 {
                     var query = args["query"]?.GetValue<string>()?.Trim() ?? "";

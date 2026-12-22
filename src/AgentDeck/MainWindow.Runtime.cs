@@ -33,6 +33,11 @@ public partial class MainWindow
         public List<ToolProgress> Steps { get; } = [];
         public List<UIElement> PendingCards { get; } = [];
         public DateTime Started { get; } = DateTime.Now;
+        public int Sends; // messages this run sent to other agents
+        public int Hops; // how many agents the longest message chain that reached this run went through
+        public int Held; // cards in this chat waiting on the person now
+        public List<SubAgent> Children { get; } = []; // agents this run started
+        public long ChildTokens; // what they reported
         public Action<bool>? Waiting { get; set; } // true when an approval card starts waiting on the person, false when it is answered
     }
     private readonly Dictionary<string, LiveChat> live = [];
@@ -43,6 +48,7 @@ public partial class MainWindow
     private LiveChat BeginRun(Project owner, List<Entry> chatEntries, CancellationTokenSource stop, bool locked)
     {
         var chat = live[owner.Id] = new LiveChat(stop, chatEntries, locked);
+        chat.Waiting = asking => chat.Held += asking ? 1 : -1;
         RunChat.Value = owner.Id;
         stoppedByHand.Remove(owner.Id); // a late Stop click from the last run
         if (GoingDark.Turn.Dark(settings.GoingDark)) darkRuns[owner.Id] = 0;
@@ -97,10 +103,13 @@ public partial class MainWindow
 
     private void EndRun(string id)
     {
-        live.Remove(id);
+        live.Remove(id, out var ended);
+        foreach (var child in ended?.Children ?? []) child.Kill(); // nobody is left to read their answers
+        if (agentMail.TryGetValue(id, out var box)) box.RemoveAll(m => m.Child);
         darkRuns.TryRemove(id, out _);
         if (project?.Id == id) SetBusy(false);
         else MarkRunning(); // the chat on screen keeps its own progress
+        TellWatchers(id, ended);
     }
     private bool preparing;
     private CancellationTokenSource? setupStop; // Stop for a message that has no run yet
@@ -109,6 +118,7 @@ public partial class MainWindow
     readonly HashSet<string> uncensoredChats = []; // chats a model declined in; later turns go straight to an unrestricted model, one on this PC first (until restart)
     private bool largePdf;
     private int healthGeneration;
+    private bool closed;
     private string Workspace => Path.Combine(data, "provider-workspace");
 
     private void InitializeRuntime()
@@ -130,6 +140,7 @@ public partial class MainWindow
         Closing += OnClosing;
         // A hidden helper window (the dictation pill) kept the process alive after the main window closed: no window, but the
         // single-instance lock stayed held, so AgentDeck would not reopen and late callbacks failed on the closed window.
+        Closed += (_, _) => { closed = true; healthGeneration++; }; // a check still waiting on a CLI or server must not paint a closed window or read its closed store
         Closed += (_, _) => { if (Application.Current is App { IsTestHost: false } app) app.Shutdown(); };
         RefreshUsage();
     }
@@ -174,6 +185,7 @@ public partial class MainWindow
 
     private async void UpdateHealth()
     {
+        if (closed) return;
         var generation = ++healthGeneration;
         var snapshot = settings;
         CodexHealth.Text = HealthText("Codex", "codex", snapshot.CodexPaused);
@@ -374,13 +386,16 @@ public partial class MainWindow
 
     /// <summary>The full kit instead of a guess from wording: the model sees the workspace's tools and chooses. Needs still says what the request requires.
     /// Kept narrow only where it protects the user (private and local-only chats, screen control) or the engine cannot carry it.</summary>
-    internal static TaskNeeds OpenKit(TaskNeeds needs, (Agent Agent, LocalModel? Model) route, WorkspaceAccess access, bool video, bool restricted)
+    internal static TaskNeeds OpenKit(TaskNeeds needs, (Agent Agent, LocalModel? Model) route, WorkspaceAccess access, bool video, bool restricted, bool team = false)
     {
         // shortcut: small local models keep the guessed set (a long tool list overflows their context on this PC); widen once they are tested live.
         var carries = route.Agent is Agent.Codex or Agent.Claude or Agent.Hermes
             || route is (Agent.Ollama, { } m) && m.Capabilities.Contains("tools") && (m.Source != "local" || m.Parameters >= 20);
-        if (restricted || !carries || needs.Explicit || needs.NoExecutor is not null || needs.Target != ToolTarget.Embedded) return needs;
-        return needs with { Browser = true, Files = true, Terminal = true, CodeRun = true, ImageGeneration = needs.ImageGeneration || access.ImageGeneration,
+        if (restricted || !carries || needs.Explicit || needs.NoExecutor is not null || needs.Target != ToolTarget.Embedded)
+            // A narrow kit gets the agent tools only when the request is about other agents: they show and carry nothing that privacy keeps back.
+            return team && needs.NoExecutor is null && (route.Agent is Agent.Codex or Agent.Claude or Agent.Hermes or Agent.Grok
+                || route is (Agent.Ollama, { } small) && small.Capabilities.Contains("tools")) ? needs with { Team = true } : needs;
+        return needs with { Team = true, Browser = true, Files = true, Terminal = true, CodeRun = true, ImageGeneration = needs.ImageGeneration || access.ImageGeneration,
             VideoGeneration = needs.VideoGeneration || video,
             Connector = needs.Connector || access.Connectors && route.Agent is Agent.Codex or Agent.Claude }; // only these load the connector servers app_connect leads to
     }
@@ -1184,9 +1199,10 @@ public partial class MainWindow
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(screenControl);
         // "Delegate to Ollama" keeps the narrow kit: the handoff tells the local worker it writes text only, so it must not inherit the senior agent's tools.
         var kitAccess = WorkspaceAccessFor(project.Root); var kitVideo = VideoGeneration.LocalReady() || Higgsfield.Ready; var kitNarrow = screen || rentalLog || needs.NativeMail || LocalOnly || planOnly || delegated && !worktreeRun && !swarm;
-        var offered = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow);
+        var teamAsk = AsksForAgents(ask) && !(screen || rentalLog || needs.NativeMail || planOnly || delegated && !worktreeRun && !swarm);
+        var offered = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow, teamAsk);
         const string kitHint = "\nEvery workspace tool is attached for this turn. Use one only when the request calls for it, and answer plain questions directly.";
-        if (offered != needs && !swarm) context += kitHint; // a swarm member gets this line with its own kit
+        if ((offered with { Team = needs.Team }) != needs && !swarm) context += kitHint; // a swarm member gets this line with its own kit
         var limit = RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : offered); // one limit for the whole run (in a swarm, for each member): resets and "time left" read the same number
         cancellation.CancelAfter(limit);
         WorkspaceSession? session = null;
@@ -1201,7 +1217,7 @@ public partial class MainWindow
         WorkspaceSession.Current.Value = session;
         // A fallback route gets the kit its own engine can carry: a small local model must not inherit the full list.
         // narrow: a model that takes over after a decline gets only what the request itself needs: no full kit and no added computer use on top.
-        void Rekit(bool narrow = false) { if (screen || route.Agent == Agent.Ultron) return; var kit = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow || narrow); session!.ToolNeeds = (narrow ? null : WithComputer(false, agent, settings.ComputerUse, route.Agent, kit)) ?? (kit != needs ? kit : null); }
+        void Rekit(bool narrow = false) { if (route.Model is { Source: "local" } took) placedModels[project.Id] = took.Name; if (screen || route.Agent == Agent.Ultron) return; var kit = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow || narrow, teamAsk && !narrow); session!.ToolNeeds = (narrow ? null : WithComputer(false, agent, settings.ComputerUse, route.Agent, kit)) ?? (kit != needs ? kit : null); }
         // A swarm member works as itself, on the route just picked for it: its own approval mode, read-only switch, connectors, memory scope,
         // Hermes profile, tool kit, tool counters and time limit, never the picked agent's.
         WorkspaceSession SwarmSession(AgentProfile member, TaskNeeds kit, CancellationToken stop)
@@ -1219,6 +1235,7 @@ public partial class MainWindow
         CodexClient.UserInput.Value = (question, ct) => Dispatcher.InvokeAsync(() => CodexUserInput(session, question, ct)).Task;
         CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(session, request, ct)).Task.Unwrap();
         runsStarted++;
+        if (approved is not null) planStarted?.Invoke();
         // Like Grok Bot's skill-change card: what the agent's files and installed skills were before this turn.
         var skillsBefore = SkillSnapshot(agent is null ? [] : SkillFolders(agent), StoreCatalog.SkillRoots());
         // after the setup above, which can throw, so a failed start never leaves Run disabled
@@ -1236,7 +1253,7 @@ public partial class MainWindow
         var runStart = DateTimeOffset.Now;
         var cardsOpen = 0;
         var timer = cancellation; // whose clock an open card pauses: the run's, or in a swarm the member's whose turn it is
-        chat.Waiting = asking =>
+        chat.Waiting += asking =>
         {
             if (live.GetValueOrDefault(project.Id) != chat) return; // answered after the run ended
             if (asking)
@@ -1313,6 +1330,9 @@ public partial class MainWindow
                 runClock.Restart();
                 context += $"\n{requiredApp} is connected through {Connectors.AppsServer}. Use its tools now for the original request. Verify results before reporting success.";
             }
+            // What other agents left for this chat goes along as labelled data. It waits when the run below sends no context or runs in the background.
+            if (!(screen || rentalLog || routineRunning || translation || standalone || directImage || worktreeRun || needs.NativeMail))
+                context += TakeMail(project.Id, CapabilityRegistry.ChatChars - context.Length);
             if (planOnly)
             {
                 var files = await GitWorkspace.ListFilesAsync(project.Root!, cancellation.Token);
@@ -1339,14 +1359,14 @@ public partial class MainWindow
                         route = AgentRoute(member, false, ref memberDelegated);
                         ClaudeClient.Model.Value = ClaudeModel(member);
                         CodexClient.Model.Value = member.Thinker.StartsWith("Codex · ") ? member.Thinker[8..] : null;
-                        var memberKit = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow);
+                        var memberKit = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow, teamAsk);
                         WorkspaceSession theirs = memberSession = SwarmSession(member, memberKit, turn.Token);
                         workspaceSession = theirs; WorkspaceSession.Current.Value = theirs; chat.Session = theirs;
                         CodexClient.UserInput.Value = (question, ct) => Dispatcher.InvokeAsync(() => CodexUserInput(theirs, question, ct)).Task;
                         CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(theirs, request, ct)).Task.Unwrap();
                         limit = RunLimit(false, theirs.ToolNeeds ?? needs);
                         timer = turn; runClock.Restart(); turn.CancelAfter(limit);
-                        await Coordinator.RunAsync(Workspace, route, AgentPrelude(member, project.Id) + context + (memberKit != needs ? kitHint : "") + SwarmContext(project.Id, member.Name), [], false,
+                        await Coordinator.RunAsync(Workspace, route, AgentPrelude(member, project.Id) + context + ((memberKit with { Team = needs.Team }) != needs ? kitHint : "") + SwarmContext(project.Id, member.Name), [], false,
                             e => { if (e.Final && e.Output is not null) said = e.Output; ShowEvent(e); }, RecordAssignment, turn.Token);
                     }
                     catch (Exception ex) when (!cancellation.IsCancellationRequested)
@@ -1875,31 +1895,6 @@ public partial class MainWindow
             "Full" => project?.Root is null ? "Chat in Ask mode until you choose a folder for edits" : "Workers edit, kept if validation passes",
             _ => "Answers only, no edits"
         };
-    }
-
-    private void AddPlanCard(string prompt, WorkTask[] tasks)
-    {
-        var text = string.Join("\n\n", tasks.Select(t =>
-            $"{t.Id}{(t.DependsOn.Length > 0 ? $" (after {string.Join(", ", t.DependsOn)})" : "")} · {t.Title}\n{t.Objective}\nDone when: {t.Acceptance}"));
-        var entry = new Entry("AgentDeck · Plan for review", text, []);
-        if (project is null) return;
-        entries.Add(entry = Stamp(entry));
-        SaveEntries();
-        var card = (StackPanel)RenderEntry(entry).Parent;
-        var build = new Button { Content = "Build this plan in a worktree" };
-        build.Click += async (_, _) =>
-        {
-            if (preparing || activeRun is not null) return;
-            approvedPlan = (prompt, tasks);
-            RunMode.SelectedItem = "Build";
-            Prompt.Text = prompt;
-            build.IsEnabled = false;
-            var before = runsStarted;
-            await SubmitAsync();
-            if (runsStarted == before) build.IsEnabled = true; // approval was cancelled or setup failed: the plan can still be built
-        };
-        card.Children.Add(build);
-        ConversationScroll.ScrollToEnd();
     }
 
     /// <summary>Escalations go to whichever senior the balanced router picks now, so neither provider is the default fixer.</summary>

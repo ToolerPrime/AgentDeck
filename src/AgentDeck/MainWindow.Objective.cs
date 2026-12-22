@@ -152,9 +152,10 @@ public partial class MainWindow
             if (context is not null) store.Save(RunModeKey(current.Id), runMode);
             var code = TeamEdits(runMode, owner.Root);
             // One download or browser task may take 30 minutes (RunLimit), so the run around it needs longer. Calls, tokens and cloud calls are capped separately.
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(90));
+            using var cancellation = new CancellationTokenSource();
             objectiveStops[owner.Id] = cancellation;
-            BeginRun(owner, entries, cancellation, true);
+            var chat = BeginRun(owner, entries, cancellation, true);
+            using var runClock = new CardClock(chat, cancellation, TimeSpan.FromMinutes(90)); // a card that waits on the person does not use up the run
             if (localOnly) DelegationChain.LocalOnlyRun.Value = true; // a local-only leadership policy counts like a local-only chat
             DelegationChain.StoppedRun.Value = policy.Stopped; // a one-run "without Claude" is already used up above, so BeginRun cannot see it
             ProjectsList.IsEnabled = false;
@@ -198,9 +199,14 @@ public partial class MainWindow
                 var codeSteps = store.Load<Dictionary<string, CodeStep>>(CodeStepsKey(current.Id), []);
                 var states = new System.Collections.Concurrent.ConcurrentDictionary<string, StepState>();
                 var options = new ObjectiveOptions(
-                    Run: (provider, step, prompt, schema, ct) => RunObjectiveStepAsync(owner, current.Id, code, localOnly, provider, step, prompt, schema, current.Steps, codeSteps, states, ct),
+                    Run: (provider, step, prompt, schema, ct) =>
+                    {
+                        Task<AgentResult> Step(CancellationToken stop) => RunObjectiveStepAsync(owner, current.Id, code, localOnly, provider, step, prompt, schema, current.Steps, codeSteps, states, stop);
+                        return ObjectiveCallLimit(code, provider, step) is { } limit ? WithinAsync(chat, limit, Step, ct) : Step(ct);
+                    },
                     Lease: LeaseFor,
-                    Limit: (provider, step) => ObjectiveCallLimit(code, provider, step),
+                    // A tool task can wait on a card, so its time is kept above, by a clock a card pauses, and not by the scheduler. Text calls keep the scheduler's limit.
+                    Limit: (provider, step) => ObjectiveCallLimit(code, provider, step) is null ? null : Timeout.InfiniteTimeSpan,
                     Bias: (provider, role) =>
                     {
                         var (executor, capability, now) = (RouteStats.Key(provider.Agent, provider.Model), SwarmCapability(role), DateTimeOffset.Now);
@@ -325,7 +331,7 @@ public partial class MainWindow
         var stage = step is null ? "Objective" : $"Objective · {step.Task.Id}";
         var state = step is null ? new StepState() : states.GetOrAdd(step.Task.Id, _ => new());
         using var tools = ObjectiveToolSession(owner, code, provider, step, schema, step is null ? "Follow the instructions in the supplied context exactly and return only what they ask for."
-            : $"{step.Task.Title}\n{step.Task.Objective}\nAcceptance criteria: {step.Task.Acceptance}", ct, store.Load<string?>(RunModeKey(runId), null)); // the mode this run started in
+            : $"{step.Task.Title}\n{step.Task.Objective}\nAcceptance criteria: {step.Task.Acceptance}", ct, store.Load<string?>(RunModeKey(runId), null), localOnly); // the mode this run started in
         if (tools is not null)
         {
             // Saved and checked by an earlier attempt at this same task, and still on disk unchanged; a file deleted or changed since is owed again.
@@ -392,7 +398,7 @@ public partial class MainWindow
     /// role. Each session has its own browser tab. Hermes and Ultron only run inside a session, so theirs exists for text calls too, with no tools in it. A local model gets the same
     /// empty session: without one its chat falls back to the browser-only loop, which would let a planning or review call act.
     /// Codex and Claude get it too: with no session they start with every connector, the person's Chrome when that switch is on, and all of AgentDeck's own tools.</summary>
-    internal WorkspaceSession? ObjectiveToolSession(Project owner, bool code, ObjectiveProvider provider, ObjectiveStep? step, object? schema, string goal, CancellationToken ct, string? runMode = null)
+    internal WorkspaceSession? ObjectiveToolSession(Project owner, bool code, ObjectiveProvider provider, ObjectiveStep? step, object? schema, string goal, CancellationToken ct, string? runMode = null, bool localOnly = false)
     {
         if (WorkspaceSession.Current.Value is not null) return null;
         var needs = schema is null ? ObjectiveToolNeeds(code, provider, step) : null;
@@ -404,7 +410,7 @@ public partial class MainWindow
         WorkspaceSession session = null!;
         session = new WorkspaceSession
         {
-            ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = IsLocalOnly(owner.Id) && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Goal = goal,
+            LocalOnly = localOnly, ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = IsLocalOnly(owner.Id) && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Goal = goal,
             Needs = needs ?? TextOnly, ToolNeeds = WithComputer(code, agent, settings.ComputerUse, provider.Agent, needs), Permission = TeamMode(runMode, settings.PermissionMode, owner.Root), CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
             Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(ScopedAgentId(agent?.Id, owner.Id), owner.Id + (step is null ? "" : ":" + step.Task.Id)) : null,
             Ultron = ultron, UltronHome = ultron is null ? null : UltronHome, UltronPicks = ultron is null ? null : UltronClient.Picks(ultron, settings, (needs ?? TextOnly).Tier),
@@ -462,7 +468,7 @@ public partial class MainWindow
     internal static string? CannotDo(bool code, ObjectiveProvider provider, ObjectiveStep step) =>
         OwesDownload(code, step) && ObjectiveToolNeeds(code, provider, step) is null ? "has no tools here to download a file" : null;
 
-    /// <summary>A tool task gets the time a normal chat gives the same work, because downloads and approval cards count against it.</summary>
+    /// <summary>A tool task gets the time a normal chat gives the same work, because downloads count against it. Time spent waiting on a card does not.</summary>
     internal static TimeSpan? ObjectiveCallLimit(bool code, ObjectiveProvider provider, ObjectiveStep? step) =>
         ObjectiveToolNeeds(code, provider, step) is { } needs ? RunLimit(false, needs) : null;
 

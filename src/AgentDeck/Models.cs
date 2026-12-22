@@ -64,7 +64,9 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // seo_harvest's proxies, used in turn: host:port or http://user:pass@host:port. Unset = a direct connection. web_read never uses them.
     string[]? SeoProxies = null, bool GoingDark = false, bool GoingDarkTor = true, string TorMode = "auto", string TorDir = "", string VpnClient = "",
     string WireguardConf = "", bool GoingDarkAllowRental = false, bool TelemetryOff = false,
-    bool PreferSubscriptions = false, bool AllowPaidApiAuto = false);
+    bool PreferSubscriptions = false, bool AllowPaidApiAuto = false,
+    // Which of the person's own browsers BrowserAccess attaches to: an OwnBrowser id. Only the Settings window changes it.
+    string OwnBrowser = "chrome");
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

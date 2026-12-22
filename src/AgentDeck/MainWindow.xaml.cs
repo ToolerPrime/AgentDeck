@@ -38,7 +38,8 @@ public partial class MainWindow : Window
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
         CliAgent.GrokTools = settings.GrokTools;
         Dispatcher.BeginInvoke(ApplyGoingDark, System.Windows.Threading.DispatcherPriority.Loaded);
-        store.Sealed = key => key.Split(':', 2) is ["entries" or "summary" or "goal", var id] && projects?.Any(p => p.Hidden && p.Id == id) == true;
+        // Plan cards are sealed for every chat, so hiding one has nothing left to re-seal.
+        store.Sealed = key => key.StartsWith(PlanCardKey, StringComparison.Ordinal) || key.Split(':', 2) is ["entries" or "summary" or "goal", var id] && projects?.Any(p => p.Hidden && p.Id == id) == true;
         // A copy of the saved folder, not a read of this window's store: routing runs on any thread and may outlive the window.
         var comfySetting = store.Load("comfyui-folder", "");
         VideoGeneration.LocalReady = () => ComfyUi.Folder(comfySetting) is not null;
@@ -1056,6 +1057,7 @@ public partial class MainWindow : Window
         Conversation.Children.Add(row);
         ShowAnswer(content, entry.Text, human: human);
         ShowWhenText(content);
+        AttachPlanCard(entry, card);
         return content;
     }
 

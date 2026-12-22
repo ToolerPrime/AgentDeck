@@ -21,6 +21,7 @@ public partial class MainWindow
     private async void RefreshSync()
     {
         var found = await Task.Run(ExternalCli.Scan);
+        if (closed) return;
         var appeared = found.Where(n => n.Running > 0 && !cliStates.Any(o => o.Name == n.Name && o.Running > 0)).Select(n => n.Name).ToArray();
         cliStates = found;
         SyncStatus.Text = "Sync: " + string.Join("\n" + new string(' ', 6), found.Select(x => x.Status));
@@ -125,7 +126,7 @@ public partial class MainWindow
         {
             var others = await Task.Run(() => TeamChat.ReadOthers(folder, machine));
             lastTeamError = "";
-            if (project?.Id != current.Id || project.Team != folder || activeRun is not null) return;
+            if (closed || project?.Id != current.Id || project.Team != folder || activeRun is not null) return;
             if (!TeamChat.Merge(entries, others, Compacted(current.Id))) return;
             store.Save($"entries:{current.Id}", entries);
             RenderAll();
@@ -133,7 +134,7 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (ex.Message != lastTeamError) Log("Team folder is not readable: " + (lastTeamError = ex.Message));
+            if (!closed && ex.Message != lastTeamError) Log("Team folder is not readable: " + (lastTeamError = ex.Message));
         }
         finally { teamReading = false; }
     }

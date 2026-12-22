@@ -68,6 +68,11 @@ internal static class CapabilityChecks
         Check(HermesClient.Interpreter(venvPython) == (venvPython, null) && HermesClient.Interpreter(Path.Combine(uvHome.FullName, "real", "python.exe")).Venv is null,
             "A venv whose home is a plain folder, and a plain interpreter, start as before; only a linked uv home is started directly");
         uvHome.Delete(true);
+        foreach (var ask in new[] { "can you open it in myy brave browser?", "open it in brave", "play white collar in my Brave" })
+            Check(TaskNeeds.Analyze(ask, null, false).Target == ToolTarget.PersonalBrowser, "Asks for the person's own browser: " + ask);
+        Check(TaskNeeds.Analyze("write a poem about a brave knight", null, false).Target == ToolTarget.Embedded, "The word brave alone is not a browser");
+        foreach (var ask in new[] { "deploy my edge function", "handle my edge cases", "fix the CSS bug in the Chrome browser" })
+            Check(TaskNeeds.Analyze(ask, null, false).Target == ToolTarget.Embedded, "Work that only mentions a browser's name does not ask for the person's own: " + ask);
         Check(TaskNeeds.Analyze("try to show me a justin bieber song on my browser", null, false) is { Target: ToolTarget.PersonalBrowser } mine
             && WorkspaceSession.Names(mine, null) is var tools && tools.Contains("browser_open") && tools.Contains("browser_click") && !tools.Contains("browser_sign_in"),
             "\"On my browser\" keeps AgentDeck's Browser tab as the fallback when the person's Chrome is unreachable (Brave, no debugging port)");

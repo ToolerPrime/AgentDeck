@@ -2,13 +2,40 @@ using System.IO;
 
 namespace AgentDeck;
 
-// Chrome DevTools MCP in --autoConnect mode: agents attach to the user's running Chrome (remote debugging on at
+/// <summary>The person's own browsers AgentDeck can attach to. Folder is the profile folder that holds the browser's debugging port
+/// (null: the DevTools server finds Chrome's itself). Only an id from this list is ever accepted, never a folder.</summary>
+internal sealed record OwnBrowser(string Id, string Name, string? Folder)
+{
+    private static string Local(params string[] parts) => Path.Combine([Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), .. parts]);
+
+    public static readonly OwnBrowser[] All =
+    [
+        new("chrome", "Chrome", null),
+        new("brave", "Brave", Local("BraveSoftware", "Brave-Browser", "User Data")),
+        new("edge", "Edge", Local("Microsoft", "Edge", "User Data")),
+    ];
+
+    public static OwnBrowser? Find(string? id) => All.FirstOrDefault(b => b.Id == id);
+    /// <summary>The saved choice; a value this version does not know means Chrome.</summary>
+    public static OwnBrowser Saved(string? id) => Find(id) ?? All[0];
+
+    public string InspectPage => Id + "://inspect/#remote-debugging";
+    public string[] Args => Folder is null ? ["--autoConnect"] : ["--autoConnect", "--userDataDir=" + Folder];
+
+    /// <summary>What to tell the person when the browser has no debugging port to connect to; null when it has one, and for Chrome, where the DevTools server says so itself.</summary>
+    public string? NotReady => Folder is null || File.Exists(Path.Combine(Folder, "DevToolsActivePort")) ? null
+        : $"AgentDeck cannot connect to {Name}: remote debugging is off. Ask the person to open {Name}, go to {InspectPage}, turn on remote debugging, and then try again.";
+}
+
+// Chrome DevTools MCP in --autoConnect mode: agents attach to the user's running Chrome, Brave or Edge (remote debugging on at
 // chrome://inspect/#remote-debugging) and Chrome asks for permission on each connection. Off unless Settings turns it on.
 // AgentDeck's own Browser tab is never offered as raw DevTools: a debugging port reaches every tab, so agents drive it only
 // through AgentDeck's managed browser tools, which keep each task in its own tab and pass WorkspaceSession.CallAsync.
 internal static class BrowserTool
 {
     public static bool Enabled { get; set; }
+    // Which of the person's browsers Enabled attaches to. Only their own pick in Settings sets it.
+    public static OwnBrowser Own { get; set; } = OwnBrowser.All[0];
     // Control: agents drive the in-app browser through AgentDeck's managed tools. It never adds a raw DevTools server.
     public static bool Control { get; set; }
     public static bool Active => Enabled || Control;
@@ -16,13 +43,14 @@ internal static class BrowserTool
     private const string Package = "chrome-devtools-mcp@1.15.0";
 
     // Saved logins in the vault. When there are any and the proxy is installed, Chrome is reached through it so {{vault:...}} placeholders work.
+    // Brave and Edge always go through it when it is installed, because it can say in plain words that remote debugging is off.
     public static int VaultEntries { get; set; }
 
     static string? Proxy
     {
         get
         {
-            if (VaultEntries == 0) return null;
+            if (VaultEntries == 0 && Own.Folder is null) return null;
             var beside = Path.Combine(AppContext.BaseDirectory, "AgentDeck.Mcp.exe");
             if (File.Exists(beside)) return beside;
             // A source checkout keeps the proxy under artifacts\mcp. Only trust a parent folder that is the checkout itself,
@@ -35,7 +63,7 @@ internal static class BrowserTool
         }
     }
 
-    // The person's own Chrome only: with the Chrome switch on, for a task that asked for their browser, and never for a read-only agent
+    // The person's own browser only: with its switch on, for a task that asked for their browser, and never for a read-only agent
     // (the DevTools server's tools do not pass the read-only floor in WorkspaceSession.CallAsync).
     internal static bool AttachChrome => WorkspaceSession.Current.Value is { } session
         ? Enabled && session.Needs.Target == ToolTarget.PersonalBrowser && session.IsReadOnly?.Invoke() != true
@@ -48,17 +76,21 @@ internal static class BrowserTool
     // Claude Code has no such card yet, so it keeps them for requests that ask for a connected app.
     internal static bool CodexConnectors => Connectable(WantsApps);
     internal static bool WantsApps(WorkspaceSession session) => session.Needs.Connector || session.ToolNeeds?.Connector == true;
-    private const string Arg = "--autoConnect";
+    // Quoted and joined; a JSON string list is also a valid TOML one.
+    private static string Joined(IEnumerable<string> args) => string.Join(", ", args.Select(a => System.Text.Json.JsonSerializer.Serialize(a)));
+    // Chrome keeps the bare switch it always had.
+    private static string ProxyArgs => Joined(Own.Folder is null ? ["--browser-proxy"] : ["--browser-proxy", Own.Id]);
+    private static string DirectArgs => Joined(["/c", "npx", "-y", Package, .. Own.Args]);
 
     private static string ClaudeChrome => !AttachChrome ? ""
         : Proxy is { } proxy
-            ? ",\"" + Server + "\":{\"command\":" + System.Text.Json.JsonSerializer.Serialize(proxy) + ",\"args\":[\"--browser-proxy\"]}"
-            : ",\"" + Server + "\":{\"command\":\"cmd\",\"args\":[\"/c\",\"npx\",\"-y\",\"" + Package + "\",\"" + Arg + "\"]}";
+            ? ",\"" + Server + "\":{\"command\":" + System.Text.Json.JsonSerializer.Serialize(proxy) + ",\"args\":[" + ProxyArgs + "]}"
+            : ",\"" + Server + "\":{\"command\":\"cmd\",\"args\":[" + DirectArgs + "]}";
 
     private static string CodexChrome => !AttachChrome ? ""
         : Proxy is { } proxy
-            ? ", " + Server + " = { command = " + System.Text.Json.JsonSerializer.Serialize(proxy) + ", args = [\"--browser-proxy\"], startup_timeout_sec = 60 }"
-            : ", " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"" + Arg + "\"], startup_timeout_sec = 60 }";
+            ? ", " + Server + " = { command = " + System.Text.Json.JsonSerializer.Serialize(proxy) + ", args = [" + ProxyArgs + "], startup_timeout_sec = 60 }"
+            : ", " + Server + " = { command = \"cmd\", args = [" + DirectArgs + "], startup_timeout_sec = 60 }";
 
     // Gods Eye View's own MCP server, for tasks about the live globe. AgentDeck launches agents with only the servers it names, so it is named here.
     internal static string? Globe => WorkspaceSession.Current.Value?.Needs.Globe == true ? MainWindow.GodsEyeStdio : null;

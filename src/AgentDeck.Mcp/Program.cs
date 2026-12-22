@@ -7,7 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentDeck;
 
-if (args.Contains("--browser-proxy")) return await BrowserProxy.RunAsync();
+if (args is ["--browser-proxy", .. var which]) return await BrowserProxy.RunAsync(which);
 
 // AgentDeck MCP server: lets Claude Code and Codex hand simple jobs to a local model.
 // Speaks newline-delimited JSON-RPC 2.0 over stdio. Diagnostics go to stderr only.

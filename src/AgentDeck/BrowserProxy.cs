@@ -15,19 +15,39 @@ internal static class BrowserProxy
     static readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> Waiting = new();
     static int counter;
 
-    // Default attaches to the user's own Chrome. AGENTDECK_BROWSER_URL points it at any Chrome started with a debugging port instead (a separate test profile; AgentDeck never sets it for its own Browser tab).
-    static string Connect => Environment.GetEnvironmentVariable("AGENTDECK_BROWSER_URL") is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsLoopback
-        ? "--browserUrl " + u.GetLeftPart(UriPartial.Authority) : "--autoConnect";
+    // Default attaches to the user's own browser. AGENTDECK_BROWSER_URL points it at any Chrome started with a debugging port instead (a separate test profile; AgentDeck never sets it for its own Browser tab).
+    static string? TestUrl => Environment.GetEnvironmentVariable("AGENTDECK_BROWSER_URL") is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsLoopback
+        ? u.GetLeftPart(UriPartial.Authority) : null;
 
-    public static async Task<int> RunAsync()
+    /// <summary>The browser named after --browser-proxy: none means Chrome, and anything but one known id is refused (null).</summary>
+    internal static OwnBrowser? Pick(string[] args) => args is [] ? OwnBrowser.All[0] : args is [var id] ? OwnBrowser.Find(id) : null;
+
+    internal static ProcessStartInfo Command(OwnBrowser own)
     {
-        // Raw streams, not Console encodings: the desktop exe has no console, and setting an encoding on one throws.
-        var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
-        var child = Process.Start(new ProcessStartInfo("cmd", $"/c npx -y {Package} " + Connect)
+        var start = new ProcessStartInfo("cmd")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false)
-        }) ?? throw new InvalidOperationException("Could not start chrome-devtools-mcp.");
+        };
+        // ArgumentList quotes the profile folder, which has a space in it.
+        foreach (var arg in (string[])["/c", "npx", "-y", Package, .. TestUrl is { } url ? ["--browserUrl", url] : own.Args]) start.ArgumentList.Add(arg);
+        return start;
+    }
+
+    /// <summary>A tool result that says why the call was not made.</summary>
+    internal static string Refusal(JsonNode? id, string message) => new JsonObject
+    {
+        ["jsonrpc"] = "2.0", ["id"] = id?.DeepClone(),
+        ["result"] = new JsonObject { ["isError"] = true, ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = message } } }
+    }.ToJsonString();
+
+    /// <param name="args">What followed --browser-proxy on the command line.</param>
+    public static async Task<int> RunAsync(string[] args)
+    {
+        if (Pick(args) is not { } own) return 2; // never guess a browser
+        // Raw streams, not Console encodings: the desktop exe has no console, and setting an encoding on one throws.
+        var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+        var child = Process.Start(Command(own)) ?? throw new InvalidOperationException("Could not start chrome-devtools-mcp.");
         var childIn = child.StandardInput;
         var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
         var writeLock = new object();
@@ -51,7 +71,10 @@ internal static class BrowserProxy
             if (string.IsNullOrWhiteSpace(input)) continue;
             JsonNode? request = null;
             try { request = JsonNode.Parse(input); } catch (System.Text.Json.JsonException) { }
-            if (request?["method"]?.GetValue<string>() != "tools/call" || !Vault.HasPlaceholder(input)) { ToChild(input); continue; }
+            var call = request?["method"]?.GetValue<string>() == "tools/call";
+            // Checked on every call, so it works as soon as the person turns remote debugging on.
+            if (call && TestUrl is null && own.NotReady is { } why) { ToClient(Refusal(request?["id"], why)); continue; }
+            if (request is null || !call || !Vault.HasPlaceholder(input)) { ToChild(input); continue; }
             try
             {
                 // A script or navigation tool could hand the real value straight back (or to another site), so only typing tools get one.
@@ -67,11 +90,7 @@ internal static class BrowserProxy
             catch (InvalidOperationException ex)
             {
                 // Refuse without touching the browser. The model sees why, never a secret.
-                ToClient(new JsonObject
-                {
-                    ["jsonrpc"] = "2.0", ["id"] = request?["id"]?.DeepClone(),
-                    ["result"] = new JsonObject { ["isError"] = true, ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = ex.Message } } }
-                }.ToJsonString());
+                ToClient(Refusal(request?["id"], ex.Message));
             }
         }
         try { childIn.Close(); child.WaitForExit(3000); } catch (Exception) { }
