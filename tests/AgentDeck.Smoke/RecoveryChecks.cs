@@ -227,13 +227,13 @@ internal static class RecoveryChecks
         {
             TestWindow.Run(folder, async (window, store) =>
             {
-                async Task<string> Send(string id, bool localOnly)
+                async Task<string> Send(string id, bool localOnly, Roster? available = null)
                 {
                     lock (sent) sent.Clear();
                     window.SetProjectsForTests(new Project(id, id, folder, ""));
                     window.Field<HashSet<string>>("localOnlyChats").Clear();
                     if (localOnly) window.Field<HashSet<string>>("localOnlyChats").Add(id);
-                    window.Field("roster", new Roster(true, true, [Model, new("gemma:12b", ["completion", "tools"])]));
+                    window.Field("roster", available ?? new Roster(true, true, [Model, new("gemma:12b", ["completion", "tools"])]));
                     window.Field<System.Collections.IList>("entries").Clear();
                     ((TextBox)window.FindName("Prompt")).Text = "Read the file notes.txt in this folder and tell me the answer in it";
                     var chat = (Panel)window.FindName("Conversation");
@@ -265,6 +265,43 @@ internal static class RecoveryChecks
                 fails = agent => agent == Agent.Ollama ? new InvalidOperationException("Stopped: the task needs your permission or a sign-in.") : null;
                 var denied = await Send("h4", false);
                 Check(sent.Count == 1 && denied.Contains("permission"), $"SCRIPTED: a task that waits for a permission or sign-in spends no cloud call ({Who()}) {denied}");
+
+                // Saved agents keep their own model for tool work; automatic routing steps in only when that model cannot do it.
+                fails = _ => null;
+                string Trace() => window.Field<RouteTrace>("routeTrace").ToString()!;
+                LocalModel other = Model with { Name = "gemma:12b" }, talker = new("talker:9b", ["completion"]) { ContextTokens = 65536 };
+                window.Field<List<AgentProfile>>("agentProfiles").AddRange([new("opus1", "Opal", "Claude Opus"), new("qwen1", "Quill", "Ollama · " + Model.Name, other.Name),
+                    new("gemma1", "Gem", "Ollama · " + other.Name, Model.Name), new("talk1", "Tally", "Ollama · " + talker.Name)]);
+                window.Invoke("RefreshAgents", "Opal");
+                await Send("p1", false);
+                Check(sent.Count == 1 && sent[0].Agent == Agent.Claude, $"SCRIPTED: a saved Claude agent keeps a file task that automatic routing would give to a local model ({Who()})");
+                foreach (var (name, model) in new[] { ("Quill", Model.Name), ("Gem", other.Name) })
+                {
+                    window.Invoke("RefreshAgents", name);
+                    await Send("p-" + name, false, new Roster(true, true, [Model, other]));
+                    Check(sent.Count == 1 && sent[0].Model == model, $"SCRIPTED: {name} keeps its own local model for a file task ({Who()})");
+                }
+                // With its own tool worker the saved model has no pin: a plain question still never leaves this PC.
+                var allOn = window.Field<Settings>("settings");
+                window.Field("settings", allOn with { PreferSubscriptions = true, Mode = new Settings().Mode }); // automatic routing would now pick a signed-in plan
+                window.Invoke("RefreshAgents", "Quill");
+                lock (sent) sent.Clear();
+                window.SetProjectsForTests(new Project("p-off", "p-off", folder, ""));
+                window.Field("roster", new Roster(true, true, [Model with { ContextTokens = 1024 }, other])); // too small a window for any task
+                ((TextBox)window.FindName("Prompt")).Text = "What is the capital of France? Answer in one sentence.";
+                await (Task)window.Invoke("SubmitPromptAsync")!;
+                Check(sent.Count >= 1 && sent.All(s => s.Agent == Agent.Ollama), $"SCRIPTED: a saved model on this PC with its own tool worker never hands a plain question to a cloud agent ({Who()}) {((TextBlock)window.FindName("ComposerStatus")).Text}");
+                window.Field("settings", allOn);
+                window.Invoke("RefreshAgents", "Tally");
+                await Send("p2", false, new Roster(true, true, [Model, talker]));
+                Check(sent.Count == 1 && sent[0].Model == Model.Name && Trace().Contains(talker.Name) && Trace().Contains("Tool worker") && Trace().Contains("missing execution tools"), $"SCRIPTED: a saved model without tools gives way to one on this PC, and the trace names it and why ({Who()}) {Trace()}");
+                lock (sent) sent.Clear();
+                window.SetProjectsForTests(new Project("p3", "p3", folder, ""));
+                window.Field("roster", new Roster(true, true, [talker]));
+                ((TextBox)window.FindName("Prompt")).Text = "Read the file notes.txt in this folder and tell me the answer in it";
+                await (Task)window.Invoke("SubmitPromptAsync")!;
+                var refused = ((TextBlock)window.FindName("ComposerStatus")).Text;
+                Check(sent.Count == 0 && refused.Contains("missing execution tools") && refused.Contains("nothing was sent"), $"SCRIPTED: a private saved model is never swapped for a cloud one: {refused}");
             }, new Settings(CodexPaused: false, ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true, UpdateNotify: false, Mode: "Local-first"));
         }
         finally { Coordinator.Transport = null; }

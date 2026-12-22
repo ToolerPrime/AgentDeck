@@ -92,6 +92,12 @@ internal sealed class WorkspaceSession : IDisposable
     public bool Active { get; private set; } = true;
     public int Calls { get; private set; }
     public int SuccessfulCalls { get; private set; }
+    /// <summary>Tool activity Claude or Codex reported in its own event stream. Only a count: no names, arguments or results.</summary>
+    public int NativeCalls { get; private set; }
+    internal void NativeCall() => NativeCalls++;
+    /// <summary>An action was asked for, no tool ran and the answer is not a question back. Only Claude and Codex report their own tools, so no other agent is judged.</summary>
+    internal bool NoToolRan(TaskNeeds needs, Agent agent, string answer) => agent is Agent.Codex or Agent.Claude && needs is { Tools: true, ExecutionRequired: true } &&
+        SuccessfulCalls == 0 && NativeCalls == 0 && !answer.Contains("```question", StringComparison.Ordinal) && !answer.TrimEnd().EndsWith('?');
     private readonly List<string> steps = [];
     // What a step did, without addresses (a link can carry a sign-in token), arguments or page text.
     private static string Step(string name, string result) =>

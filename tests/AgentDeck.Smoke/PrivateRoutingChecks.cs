@@ -160,6 +160,21 @@ internal static class PrivateRoutingChecks
         catch (UnexecutedToolTaskException) { rejected = true; }
         check(rejected, "Simulated terminal transcript rejected even in a text chat");
         chat.CheckToolOutput("An <invoke name='example'> tag is XML.");
+        var act = Route("check git version");
+        bool Idle(string answer = "Done.", Agent agent = Agent.Codex, string? codex = null, string? claude = null, TaskNeeds? asked = null)
+        {
+            using var idle = new WorkspaceSession { Needs = act, Invoke = (_, _, _) => throw new Exception() };
+            WorkspaceSession.Current.Value = idle; // Dispose clears it
+            if (codex is not null) AgentActivity.FromCodex(System.Text.Json.JsonSerializer.SerializeToElement(new { type = codex }));
+            if (claude is not null) AgentActivity.FromClaude(System.Text.Json.JsonSerializer.SerializeToElement(new { type = "assistant", message = new { content = new[] { new { type = "tool_use", name = claude } } } }));
+            return idle.NoToolRan(asked ?? act, agent, answer);
+        }
+        check(act is { Tools: true, ExecutionRequired: true } && Idle() && Idle(agent: Agent.Claude) && Idle(codex: "agentMessage") && Idle(codex: "reasoning") && Idle(claude: "TodoWrite"),
+            "An action answered by Codex or Claude with no tool activity needs review; messages, reasoning and to-do lists are not tools");
+        check(new[] { "commandExecution", "webSearch", "fileChange", "mcpToolCall", "somethingNew" }.All(t => !Idle(codex: t)) && !Idle(claude: "Bash") && !Idle(claude: "mcp__" + DeckTools.Server + "__terminal_run"),
+            "Any native or unknown tool activity keeps the run completed");
+        check(!Idle("Which folder?\n") && !Idle("```question\n{}\n```") && !Idle(agent: Agent.Gemini) && !Idle(asked: act with { ExecutionRequired = false }) && !Idle(asked: chat.Needs),
+            "A question back, an agent that does not report its tools and a plain answer are not flagged");
         var mail = new TaskNeeds(false, false, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded, Connector: true, App: "Gmail") with { NativeMail = true };
         check(CompactGmail.Eligible(mail, "Search Gmail") && !CompactGmail.Eligible(mail, "Search Gmail and send a reply") &&
             CapabilityRouter.Exclusion(remote, new Settings(), mail) == null &&

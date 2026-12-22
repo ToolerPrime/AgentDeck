@@ -10,7 +10,7 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private WorkspaceSession? workspaceSession;
-    private bool CodexMcpApproval(WorkspaceSession owner, JsonElement request, CancellationToken ct)
+    private async Task<bool> CodexMcpApproval(WorkspaceSession owner, JsonElement request, CancellationToken ct)
     {
         if (owner is not { Active: true } session || ct.IsCancellationRequested) return false;
         var server = request.Str("serverName") ?? "";
@@ -37,7 +37,7 @@ public partial class MainWindow
         if (step is not null) Track(session.ProjectId, new(step.Brand, "Waiting for approval"));
         Notify(NotifyEvent.Calling, gmail is null ? "Codex requests approval for " + tool : "Allow Gmail search and thread reading?");
         var grant = false;
-        var ok = ReviewToolAction(title, gmail is null
+        var ok = await ReviewToolAction(title, gmail is null
             ? "Codex requests approval to run " + tool + ". Review this action before allowing it once."
             : "Allow this search once, or let this task search Gmail and read threads through this connection until it finishes. Sending and changing mail still require separate permission.",
             details, ct, gmail is null ? null : () => grant = true);
@@ -254,7 +254,7 @@ public partial class MainWindow
                     if (query.Length < 2) throw new InvalidOperationException("Say what the skill should do.");
                     var found = (await StoreCatalog.SkillsAsync("All time", "All", query, ct, 10)).OrderByDescending(s => s.Name.Equals(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Count).FirstOrDefault()
                         ?? throw new InvalidOperationException("No skill on ClawHub matches " + query + ".");
-                    if (session.Permission != "Full" && !ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct))
+                    if (session.Permission != "Full" && !await ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct))
                         return "Error: the user declined installing " + found.Name + ".";
                     var installed = await StoreCatalog.InstallSkillAsync(found, StoreCatalog.SkillRoots(), ct);
                     AgentActivity.Report(ActivityKind.Skill, found.Name);
@@ -267,7 +267,7 @@ public partial class MainWindow
                     var found = (await StoreCatalog.ConnectorsAsync("All time", query, ct, 10)).OrderByDescending(c => c.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(c => c.Official).ThenByDescending(c => c.Count).FirstOrDefault()
                         ?? throw new InvalidOperationException("No hosted MCP server in the Store matches " + query + ". Try one or two words, or browse for its setup page.");
                     var url = await StoreCatalog.McpUrlAsync(found, ct);
-                    if (session.Permission != "Full" && !ReviewToolAction("Add a connector", $"Add the connector {found.Name} ({found.Publisher}) at {new Uri(url).Host}? Your agents can then call its tools.", args, ct))
+                    if (session.Permission != "Full" && !await ReviewToolAction("Add a connector", $"Add the connector {found.Name} ({found.Publisher}) at {new Uri(url).Host}? Your agents can then call its tools.", args, ct))
                         return "Error: the user declined adding " + found.Name + ".";
                     var id = AddStoreConnector(found, url);
                     AgentActivity.Report(ActivityKind.Skill, found.Name);
@@ -283,7 +283,7 @@ public partial class MainWindow
                     if (name == "github_status") return JsonSerializer.Serialize(await GitHubSync.State(link, ct));
                     var action = args["action"]?.GetValue<string>() ?? "";
                     if (action is not ("fetch" or "pull" or "push")) throw new InvalidOperationException("Choose fetch, pull or push.");
-                    if (action != "fetch" && session.Permission != "Full" && !ReviewToolAction("GitHub " + action, $"{action} {link.Repo} with account {link.Account} in {link.Folder}", args, ct)) return "Error: GitHub action was declined.";
+                    if (action != "fetch" && session.Permission != "Full" && !await ReviewToolAction("GitHub " + action, $"{action} {link.Repo} with account {link.Account} in {link.Folder}", args, ct)) return "Error: GitHub action was declined.";
                     var account = GitAccounts.FirstOrDefault(a => a.Login == link.Account) ?? throw new InvalidOperationException("Reconnect the repository's GitHub account first.");
                     AgentActivity.Report(ActivityKind.File, "GitHub " + action + " · " + link.Repo);
                     var state = await GitHubSync.Sync(link, account, action, ct); RefreshOverview(); return JsonSerializer.Serialize(state);

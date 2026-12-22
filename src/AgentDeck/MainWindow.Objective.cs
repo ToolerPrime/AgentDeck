@@ -294,7 +294,7 @@ public partial class MainWindow
             stepSessions[tools.Id] = tools;
             if (provider.Agent == Agent.Codex)
             {
-                CodexClient.McpApproval.Value = (request, ict) => Dispatcher.InvokeAsync(() => CodexMcpApproval(tools, request, ict)).Task;
+                CodexClient.McpApproval.Value = (request, ict) => Dispatcher.InvokeAsync(() => CodexMcpApproval(tools, request, ict)).Task.Unwrap();
                 CodexClient.UserInput.Value = (request, ict) => Dispatcher.InvokeAsync(() => CodexUserInput(tools, request, ict)).Task;
             }
         }

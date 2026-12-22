@@ -40,7 +40,7 @@ public partial class MainWindow
                 {
                     ct.ThrowIfCancellationRequested();
                     if (activeRun is not null || preparing) return "Error: the owner is busy with another task.";
-                    if (!ReviewToolAction("Remote browser request", "A paired computer requests " + name + " in this computer's browser.", args, ct, always: true)) return "Error: the owner declined this action.";
+                    if (!await ReviewToolAction("Remote browser request", "A paired computer requests " + name + " in this computer's browser.", args, ct, always: true)) return "Error: the owner declined this action.";
                     await OpenBrowserForAgentAsync();
                     if (name == "browser_screenshot") return await CaptureBrowserToolAsync(true);
                     // This PC's own saved secrets come out here, before the page leaves for the paired PC (and any screen it runs).
@@ -51,7 +51,7 @@ public partial class MainWindow
         catch (Exception ex) { ComposerStatus.Text = "Device sharing: " + ShortError(ex); }
     }
 
-    private bool ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct, Action? allowReads = null, bool always = false)
+    private async Task<bool> ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct, Action? allowReads = null, bool always = false)
     {
         var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (detail.Length > 32000)
@@ -64,7 +64,7 @@ public partial class MainWindow
         if (settings.BypassPermissions && !always) return true; // Bypass permissions: no approval cards, except a request from another computer and a message or call that costs money
         // In the task's own chat the request is a card in the conversation (an editable draft for an email or text), like Grok's;
         // anywhere else it stays a dialog so it is never missed.
-        if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return ReviewCard(title, prompt, args, detail, ct, allowReads);
+        if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return await ReviewCard(title, prompt, args, detail, ct, allowReads);
         var body = new StackPanel { Margin = new Thickness(22) };
         body.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, FontSize = 15, Margin = new Thickness(0, 0, 0, 12) });
         body.Children.Add(new TextBox { Text = detail, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
@@ -79,7 +79,6 @@ public partial class MainWindow
         return !ct.IsCancellationRequested && dialog.ShowDialog() == true;
     }
 
-    // Waits on a nested frame, as ShowDialog does, so every caller keeps its yes/no answer.
     private static Button GrantReadsButton(Action grant, Action accept)
     {
         var button = new Button { Content = "Allow Gmail reads for this task", Margin = new Thickness(8, 0, 0, 0) };
@@ -87,10 +86,11 @@ public partial class MainWindow
         return button;
     }
 
-    private bool ReviewInline(string title, string prompt, JsonObject args, string detail, CancellationToken ct) =>
+    private Task<bool> ReviewInline(string title, string prompt, JsonObject args, string detail, CancellationToken ct) =>
         ReviewCard(title, prompt, args, detail, ct, null);
 
-    private bool ReviewCard(string title, string prompt, JsonObject args, string detail, CancellationToken ct, Action? allowReads)
+    // Each card waits on its own task, never a nested frame: nested frames unwind last in, first out, so one open card held back another's answer.
+    private async Task<bool> ReviewCard(string title, string prompt, JsonObject args, string detail, CancellationToken ct, Action? allowReads)
     {
         var draft = args["to"] is not null && args["text"] is not null;
         var body = new StackPanel();
@@ -123,9 +123,8 @@ public partial class MainWindow
             }, System.Windows.Threading.DispatcherPriority.Loaded);
             body.Children.Add(details);
         }
-        var frame = new System.Windows.Threading.DispatcherFrame();
-        var ok = false;
-        void Decide(bool yes) { ok = yes; frame.Continue = false; }
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Decide(bool yes) => done.TrySetResult(yes);
         var yes = new Button { Content = draft ? (args["service"]?.ToString() == "phone" ? "Send text" : "Send") : "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(8, 0, 0, 0), IsDefault = false };
         var no = new Button { Content = draft ? "Discard" : "Decline", Style = (Style)FindResource("QuietButton") };
         yes.Click += (_, _) => Decide(true); no.Click += (_, _) => Decide(false);
@@ -137,8 +136,9 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(card, title);
         var detach = AttachPendingCard(card, WorkspaceSession.Current.Value?.ProjectId ?? project?.Id);
         Notify(NotifyEvent.Question, title);
+        bool ok;
         using (ct.Register(() => Dispatcher.BeginInvoke(() => Decide(false))))
-            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            ok = await done.Task;
         detach();
         Conversation.Children.Remove(card);
         if (!ok || ct.IsCancellationRequested) return false;

@@ -356,7 +356,7 @@ internal static class GeneralWorkspaceChecks
                 {
                     window.Title = "AgentDeck approval test (temporary database)"; window.Show();
                     CodexClient.UserInput.Value = (question, ct) => window.Dispatcher.InvokeAsync(() => (JsonElement)typeof(MainWindow).GetMethod("CodexUserInput", Flags)!.Invoke(window, [session, question, ct])!).Task;
-                    CodexClient.McpApproval.Value = (request, ct) => window.Dispatcher.InvokeAsync(() => (bool)typeof(MainWindow).GetMethod("CodexMcpApproval", Flags)!.Invoke(window, [session, request, ct])!).Task;
+                    CodexClient.McpApproval.Value = (request, ct) => window.Dispatcher.InvokeAsync(() => (Task<bool>)typeof(MainWindow).GetMethod("CodexMcpApproval", Flags)!.Invoke(window, [session, request, ct])!).Task.Unwrap();
                 }
                 try
                 {

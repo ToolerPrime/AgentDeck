@@ -38,7 +38,7 @@ public partial class MainWindow
             if (session.OutboundAttempts.TryGetValue(key, out var prior)) return prior;
             session.OutboundAttempts[key] = "Error: this outbound request is awaiting an owner decision. It will not be submitted twice.";
             var review = (JsonObject)args.DeepClone(); review["from_identity"] = account.Identity;
-            if (!ReviewToolAction("Approve " + service + " " + action, "Review the recipient and exact content. Provider charges may apply. Allow this action once?", review, ct, always: true)) return session.OutboundAttempts[key] = "Error: outbound communication was declined. Nothing was sent.";
+            if (!await ReviewToolAction("Approve " + service + " " + action, "Review the recipient and exact content. Provider charges may apply. Allow this action once?", review, ct, always: true)) return session.OutboundAttempts[key] = "Error: outbound communication was declined. Nothing was sent.";
             foreach (var field in new[] { "to", "subject", "text" }) if (review[field] is { } edited) args[field] = edited.DeepClone();
             session.OutboundAttempts[key] = "Error: this outbound request was already attempted. Its outcome may be unknown; check message/call history before retrying. AgentDeck will not resend automatically.";
             var result = await Communications.Act(service, account, action, args, ct);
@@ -119,7 +119,7 @@ public partial class MainWindow
                 var account = Communication(service); var to = Communications.Recipient(service, recipient.Text.Trim());
                 var args = new JsonObject { ["to"] = to, ["subject"] = "AgentDeck connection test", ["text"] = "AgentDeck connection test." };
                 var review = (JsonObject)args.DeepClone(); review["from_identity"] = account.Identity;
-                if (!ReviewToolAction("Approve connection test", "Send this test once? Provider charges may apply.", review, ct, always: true)) { testStatus.Text = "Declined. Nothing was sent."; return; }
+                if (!await ReviewToolAction("Approve connection test", "Send this test once? Provider charges may apply.", review, ct, always: true)) { testStatus.Text = "Declined. Nothing was sent."; return; }
                 await Communications.Act(service, account, "send", args, ct);
                 testStatus.Text = "Sent to " + name + ". Check your " + (service == "email" ? "inbox" : "phone") + ".";
             });

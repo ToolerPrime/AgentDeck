@@ -162,10 +162,14 @@ class Model:
     """
 
     def __init__(self, httpx, endpoint, name, key, ollama, bridge=None):
-        self._httpx, self._url, self._name, self._ollama, self._bridge = httpx, endpoint.rstrip("/") + "/chat/completions", name, ollama, bridge
+        self._httpx, self._name, self._ollama, self._bridge = httpx, name, ollama, bridge
+        self.connect(endpoint, key)
+        self.reset()
+
+    def connect(self, endpoint, key):
+        self._url = endpoint.rstrip("/") + "/chat/completions"
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
         self._local = urlparse(endpoint).hostname in ("127.0.0.1", "localhost", "::1")
-        self.reset()
 
     def reset(self):
         self.input = self.output = 0
@@ -337,6 +341,15 @@ class Host:
 
     # -- questions to AgentDeck ---------------------------------------------------
 
+    def reply(self):
+        """AgentDeck's answer. A managed model that gave up the GPU meanwhile runs again at a new address with a new key."""
+        answer = receive()
+        if self.config.get("managed") and answer.get("endpoint"):
+            if urlparse(answer["endpoint"]).hostname != "127.0.0.1" or not answer.get("api_key"):
+                raise RuntimeError("AgentDeck did not provide a managed model endpoint.")
+            self.model.connect(answer["endpoint"], answer["api_key"])
+        return answer
+
     def ask(self, title, detail="", ask=True):
         """(allowed, why not). ask=False still lets a read-only agent refuse the action."""
         if title in self.agreed:
@@ -344,7 +357,7 @@ class Host:
         if (title, detail) in self.refused:  # small models try again; the user should not have to say no twice
             return False, "Error: the user already declined this. Stop and tell the user it was not done."
         send(type="ask", title=title, detail=detail[:2000], ask=ask)
-        answer = receive()
+        answer = self.reply()
         if answer.get("ok"):
             return True, ""
         self.declined = True
@@ -353,7 +366,7 @@ class Host:
 
     def deck_tool(self, name, args, _said):
         send(type="call", name=name, args=args)
-        text = receive().get("text") or ""
+        text = self.reply().get("text") or ""
         return text if text.startswith("Error:") else {"untrusted": f"AgentDeck's {name}", "data": text}
 
     def _app(self, args):
@@ -473,7 +486,7 @@ class Host:
 
 def load(config):
     if config.get("managed"):
-        # AgentDeck's own llama-server: address and key come only from the environment, are removed from it at once (so tools Ultron starts cannot inherit them) and are never printed.
+        # AgentDeck's own llama-server: address and key come from the environment (after a restart mid-run, from Host.reply), are removed from it at once (so tools Ultron starts cannot inherit them) and are never printed.
         config = {**config, "endpoint": os.environ.pop("AGENTDECK_ULTRON_ENDPOINT", ""), "api_key": os.environ.pop("AGENTDECK_ULTRON_KEY", "") or None}
         if urlparse(config["endpoint"]).hostname != "127.0.0.1" or not config["api_key"]:
             raise RuntimeError("AgentDeck did not provide a managed model endpoint.")

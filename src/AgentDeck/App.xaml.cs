@@ -61,6 +61,7 @@ public partial class App : Application
             var data = Path.Combine(home, "AgentDeck");
             Directory.CreateDirectory(data);
             store = new DeckStore(Path.Combine(data, "agentdeck.db"));
+            try { store.TrimJournal(); } catch (InvalidOperationException ex) { LogError(ex); } // a busy database trims at the next start
             MainWindow = new MainWindow(store, data);
             MainWindow.Show();
             _ = ((MainWindow)MainWindow).SetUpSecondBrainAsync();

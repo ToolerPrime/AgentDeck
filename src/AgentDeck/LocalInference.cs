@@ -330,9 +330,11 @@ internal static class LocalInference
     /// <summary>How long a restart or GPU release waits for an attested lease (Ultron mid-run) before it refuses.</summary>
     internal static TimeSpan LeaseWait { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Waits until no lease holds this server, or throws once LeaseWait has passed. The idle timer already respects leases; this covers every other way to stop it.</summary>
+    /// <summary>Waits until no lease holds this server, or throws once LeaseWait has passed. The idle timer already respects leases; this covers every other way to stop it.
+    /// A tool or approval of the Ultron run that holds the lease does not wait: that run is paused for it and starts the server again afterwards.</summary>
     internal static async Task WaitUnleasedAsync(int pid, CancellationToken ct)
     {
+        UltronClient.ManagedHold.Mine?.Yield();
         var until = DateTime.UtcNow + LeaseWait;
         while (RuntimeAttestation.InUse(pid))
         {

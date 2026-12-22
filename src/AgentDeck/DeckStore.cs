@@ -87,6 +87,17 @@ internal sealed class DeckStore : IDisposable
     public void Append<T>(string kind, T value) =>
         Run("INSERT INTO journal (kind, value) VALUES (?1, ?2)", kind, JsonSerializer.Serialize(value));
 
+    // Only kinds named here are trimmed, so vault-audit, tool-audit (allowed or denied calls) and any later audit kind are kept whole. Readers ask for at most 2,000 rows.
+    private static readonly string[] Trimmed = ["route-outcome", "route-feedback", RoutePolicy.GateJournal, "mcp-delegation"];
+
+    /// <summary>Drops all but the newest rows of each journal kind that is not a security record.</summary>
+    public void TrimJournal(int keep = 5000)
+    {
+        foreach (var kind in Trimmed)
+            Run("DELETE FROM journal WHERE kind = ?1 AND id <= (SELECT id FROM journal WHERE kind = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+                kind, keep.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     /// <summary>Most recent journal rows of one kind, oldest first.</summary>
     public List<T> Journal<T>(string kind, int limit)
     {

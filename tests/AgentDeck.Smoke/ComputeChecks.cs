@@ -53,6 +53,10 @@ internal static class ComputeChecks
         Check(rejected, "Malformed instance list fails visibly instead of hiding billed rentals");
         Check(GpuRental.LaunchedId(JsonNode.Parse("""[{"id":7,"label":null},{"id":8,"label":"mine"}]"""), "mine") == "8" && GpuRental.LaunchedId(JsonNode.Parse("""[{"id":"pod1","name":"mine"}]"""), "mine") == "pod1"
             && GpuRental.LaunchedId(JsonNode.Parse("""[{"id":9,"label":"other"}]"""), "mine") is null, "A rental whose create reply was lost is found by its own label, never someone else's machine");
+        var cloud = System.IO.File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Cloud.cs"));
+        var stopAt = cloud.IndexOf("stop.Click += async (_, _) =>", StringComparison.Ordinal); var removeAt = cloud.IndexOf("remove.Click += (_, _) =>", StringComparison.Ordinal);
+        Check(stopAt > 0 && removeAt > stopAt && cloud[stopAt..removeAt] is var stopping && stopping.Contains("MessageBoxResult.OK) return;") && stopping.Contains("PauseExistingAsync(instance.Id") && stopping.Contains("Stop unconfirmed")
+            && !stopping.Contains("computeNodes.RemoveAll") && !stopping.Contains("Children.Remove(row)"), "A paired Vast rental stops only after a confirmation, and a failed stop shows an error and keeps its row");
     }
     public static async Task RunAsync()
     {

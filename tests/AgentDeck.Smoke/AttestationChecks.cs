@@ -140,6 +140,27 @@ internal static class AttestationChecks
                 hold.Dispose(); hold.Dispose();
                 Check(slotsHeld == 0 && !RuntimeAttestation.InUse(srv.Pid), "Disposing the hold frees the slot and the lease, twice is harmless");
 
+                // A tool of the paused run that needs the GPU gets it at once, and the run moves to the server that is started afterwards.
+                LocalInference.LeaseWait = TimeSpan.Zero;
+                var gpu = UltronClient.ManagedHold.AcquireAsync(ultronB, CancellationToken.None).GetAwaiter().GetResult();
+                UltronClient.ManagedHold.Mine = gpu;
+                Check(Refuses(() => LocalInference.WaitUnleasedAsync(srv.Pid, CancellationToken.None).GetAwaiter().GetResult()) && RuntimeAttestation.InUse(srv.Pid), "Nothing takes the GPU while Ultron is generating");
+                gpu.Pause(); UltronClient.ManagedHold.Mine = null;
+                Check(Refuses(() => LocalInference.WaitUnleasedAsync(srv.Pid, CancellationToken.None).GetAwaiter().GetResult()), "Another chat cannot take the GPU from a paused Ultron run");
+                Check(gpu.ResumeAsync(ultronB, CancellationToken.None).GetAwaiter().GetResult() is null, "A tool that left the GPU alone costs no restart and no move");
+                gpu.Pause(); UltronClient.ManagedHold.Mine = gpu;
+                LocalInference.WaitUnleasedAsync(srv.Pid, CancellationToken.None).GetAwaiter().GetResult();
+                Check(!RuntimeAttestation.InUse(srv.Pid), "A tool of the paused run takes the GPU without waiting");
+                RuntimeAttestation.Clear(srv.Pid);
+                RuntimeAttestation.EnsureRunning = (_, _) => { srv = RuntimeAttestation.Register(RuntimeAttestation.Gguf, 4242, exe, runtime, model, 50557, Key.Replace('0', '9')); return Task.CompletedTask; };
+                var moved = gpu.ResumeAsync(ultronB, CancellationToken.None).GetAwaiter().GetResult();
+                Check(moved == srv && gpu.Runtime == srv && moved.Port == 50557 && gpu.HoldsSlot && RuntimeAttestation.InUse(srv.Pid), "Ultron resumes on the restarted server, with its new address, a slot and a lease");
+                gpu.Pause(); gpu.Yield();
+                RuntimeAttestation.EnsureRunning = (_, _) => throw new InvalidOperationException("start failed");
+                Check(Refuses(() => gpu.ResumeAsync(ultronB, CancellationToken.None).GetAwaiter().GetResult()) && slotsHeld == 0, "A server that does not start again releases the slot");
+                gpu.Dispose(); UltronClient.ManagedHold.Mine = null; LocalInference.LeaseWait = waitWas;
+                RuntimeAttestation.EnsureRunning = (_, _) => Task.CompletedTask;
+
                 // A runtime replaced while Ultron waited is refused, and the slot is not left held.
                 var held2 = UltronClient.ManagedHold.AcquireAsync(ultronB, CancellationToken.None).GetAwaiter().GetResult();
                 held2.Pause();
@@ -170,7 +191,7 @@ internal static class AttestationChecks
                 LocalInference.WaitUnleasedAsync(srv.Pid, CancellationToken.None).GetAwaiter().GetResult();
                 Check(true, "A runtime nobody holds does not make a restart wait");
             }
-            finally { UltronClient.ManagedHold.Slot = slotter; LocalInference.LeaseWait = waitWas; RuntimeAttestation.Clear(srv.Pid); }
+            finally { UltronClient.ManagedHold.Mine = null; UltronClient.ManagedHold.Slot = slotter; LocalInference.LeaseWait = waitWas; RuntimeAttestation.Clear(srv.Pid); }
 
             // The context Ultron plans for never exceeds what the server was started with.
             running[4343] = t0; running[4344] = t0; running[4345] = t0;

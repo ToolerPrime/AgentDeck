@@ -643,6 +643,39 @@ public partial class MainWindow
                     {
                         store.Save("gpu-rate:" + nodeId, instance.PerHour);
                         row.Children.Add(Muted("Paired. Open the model controls above."));
+                        if (rented is null) // AgentDeck's own rentals already have Stop, which ends them and their billing
+                        {
+                            var stop = Quiet("Stop instance"); var remove = Quiet("Remove from AgentDeck");
+                            var controls = new WrapPanel(); controls.Children.Add(stop); controls.Children.Add(remove); row.Children.Add(controls);
+                            stop.Click += async (_, _) =>
+                            {
+                                if (DeckBox.Show(dialog, $"Stop {instance.Gpu} #{instance.Id} on Vast.ai? This interrupts anything running on it, including other apps. Storage can still cost money while stopped.",
+                                    "Stop instance", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+                                stop.IsEnabled = false;
+                                try
+                                {
+                                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+                                    await GpuRental.PauseExistingAsync(instance.Id, ProviderKey(), deadline.Token);
+                                    limits.Remove(nodeId); ShowPaired();
+                                    rentState.Text = $"Vast.ai acknowledged stop for #{instance.Id}. Verify billing in the console.";
+                                }
+                                catch (Exception ex)
+                                {
+                                    rentState.Text = $"Stop unconfirmed for #{instance.Id}. Check Vast.ai immediately. {ShortError(ex)}"; stop.IsEnabled = true;
+                                    if (!dialog.IsVisible) Notify(NotifyEvent.Notification, rentState.Text);
+                                }
+                            };
+                            remove.Click += (_, _) =>
+                            {
+                                if (DeckBox.Show(dialog, $"Remove {instance.Gpu} #{instance.Id} from AgentDeck? This does not stop the instance or its billing, and it turns off any auto-stop limit set here.",
+                                    "Remove from AgentDeck", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+                                computeNodes.RemoveAll(n => n.Id == nodeId); store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
+                                limits.Remove(nodeId);
+                                if (PreferredDevice() == nodeId) PreferDevice("", "");
+                                existingRows.Children.Remove(row); ShowPaired(); ShowGpu();
+                                rentState.Text = $"Removed #{instance.Id} from AgentDeck. Its status and billing on Vast.ai are unchanged.";
+                            };
+                        }
                         ShowPaired();
                     }
                     else if (instance.Status == "running" && instance.Url is not null)

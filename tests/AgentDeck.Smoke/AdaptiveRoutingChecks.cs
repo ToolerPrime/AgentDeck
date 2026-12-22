@@ -174,6 +174,12 @@ internal static class AdaptiveRoutingChecks
             Check(again.Load<RoutePolicy?>(RoutePolicy.StoreKey, null) is { } kept && kept.Same(learned.Candidate) && again.Load<RoutePolicy?>(RoutePolicy.PreviousKey, null) is { } previous && previous.Same(RoutePolicy.Default),
                 "The active and previous policies survive a restart, so rollback has something to return to");
             Check(again.Journal<PolicyGate.Verdict>(RoutePolicy.GateJournal, 1).Single().Reason == learned.Reason, "Each gate decision is kept in the journal");
+            foreach (var kind in new[] { "route-outcome", "vault-audit", "tool-audit" })
+                for (var i = 0; i < 4; i++) again.Append(kind, i);
+            again.TrimJournal(2);
+            Check(again.Journal<int>("route-outcome", 10).SequenceEqual([2, 3]) && again.Journal<PolicyGate.Verdict>(RoutePolicy.GateJournal, 10).Count == 1,
+                "The startup trim keeps the newest rows of a journal kind and leaves a short one alone");
+            Check(again.Journal<int>("vault-audit", 10).Count == 4 && again.Journal<int>("tool-audit", 10).Count == 4, "The startup trim never touches the audit kinds");
         }
         var judge = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Routing.cs"));
         Check(judge.Contains("if (!verdict.Promote) return;", StringComparison.Ordinal), "The app writes a new policy only after the gate says promote");

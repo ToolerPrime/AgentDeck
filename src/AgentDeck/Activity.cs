@@ -18,6 +18,8 @@ internal static class AgentActivity
     // Codex app-server item/completed payloads.
     public static void FromCodex(JsonElement item)
     {
+        // Anything that is not plain conversation counts, so an item type added later is never read as "no tool ran".
+        if (item.Str("type") is not ("userMessage" or "hookPrompt" or "agentMessage" or "plan" or "reasoning" or "contextCompaction")) WorkspaceSession.Current.Value?.NativeCall();
         switch (item.Str("type"))
         {
             case "mcpToolCall" when item.Str("server") is { } server:
@@ -45,6 +47,7 @@ internal static class AgentActivity
                 WorkChecklist.Updates.Value?.Invoke(WorkChecklist.Parse(block.Get("input").Get("todos")));
                 continue;
             }
+            WorkspaceSession.Current.Value?.NativeCall();
             if (!name.StartsWith("mcp__"))
             {
                 ToolProgress.Current.Value?.Invoke(name switch

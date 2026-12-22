@@ -159,7 +159,7 @@ internal static class UltronClient
         return started;
     }
 
-    /// <summary>The managed runtime's address and key reach the worker through its environment only: never argv, the init message, prompts or logs.</summary>
+    /// <summary>The managed runtime's address and key reach the worker through its environment, or its private stdin pipe when the server restarted mid-run: never argv, the init message, prompts or logs.</summary>
     private static Dictionary<string, string> WorkerEnvironment(RuntimeAttestation? managed)
     {
         var env = new Dictionary<string, string> { ["PYTHONDONTWRITEBYTECODE"] = "1", ["GMAIL_ADDRESS"] = "", ["GMAIL_APP_PASSWORD"] = "" };
@@ -173,7 +173,8 @@ internal static class UltronClient
     /// <summary>
     /// Everything a managed-GGUF Ultron run holds: the one local inference slot (the same one a GGUF chat takes, so Ollama and other models wait
     /// instead of killing or displacing the server) and a lease on the attested runtime. The slot is released while Ultron waits for an approval or
-    /// a tool, because those need the GPU or other local models (a second take of the slot by this process would wait forever); the lease stays.
+    /// a tool, because those need the GPU or other local models (a second take of the slot by this process would wait forever). The lease stays until
+    /// one of them really needs the GPU (a local render, another local model): then this run gives it up and ResumeAsync starts the server again.
     /// </summary>
     internal sealed class ManagedHold : IDisposable
     {
@@ -183,6 +184,9 @@ internal static class UltronClient
         private RuntimeAttestation.Lease? lease;
         public RuntimeAttestation Runtime { get; private set; } = null!;
         public bool HoldsSlot => slot is not null;
+        private static readonly AsyncLocal<ManagedHold?> mine = new();
+        /// <summary>The hold of the Ultron run this code works for, set in RunAsync. It flows into that run's tools and approvals and no other chat's.</summary>
+        internal static ManagedHold? Mine { get => mine.Value; set => mine.Value = value; }
 
         public static async Task<ManagedHold> AcquireAsync(UltronOptions o, CancellationToken ct)
         {
@@ -199,15 +203,27 @@ internal static class UltronClient
 
         public void Pause() { var held = slot; slot = null; held?.Dispose(); }
 
-        /// <summary>Takes the slot again and checks the same server process still runs; a restarted one has a new key and a half-finished run cannot move to it.</summary>
-        public async Task ResumeAsync(UltronOptions o, CancellationToken ct)
+        /// <summary>Lets this run's own tool or approval take the GPU. Only while paused: a generating Ultron keeps its server.</summary>
+        public void Yield() { if (slot is null) Interlocked.Exchange(ref lease, null)?.Dispose(); }
+
+        /// <summary>Takes the slot again. After Yield the server is started again if it was stopped, and the new runtime is returned so the worker can move to it.
+        /// Otherwise checks the same server process still runs, and returns null.</summary>
+        public async Task<RuntimeAttestation?> ResumeAsync(UltronOptions o, CancellationToken ct)
         {
             slot = await Slot(ct);
+            if (lease is null)
+            {
+                var before = Runtime;
+                try { Runtime = await ManagedAsync(o, ct); lease = RuntimeAttestation.Acquire(Runtime); }
+                catch { Pause(); throw; }
+                return ReferenceEquals(before, Runtime) ? null : Runtime;
+            }
             if (RuntimeAttestation.ForModel(o.Model) is not { } live || live.Pid != Runtime.Pid || live.StartUtc != Runtime.StartUtc)
             {
                 Pause();
                 throw new InvalidOperationException($"{o.Model} was restarted while Ultron waited, so this run cannot continue. Try again.");
             }
+            return null;
         }
 
         public void Renew() => lease?.Renew();
@@ -258,6 +274,7 @@ internal static class UltronClient
             var ollama = UsesOllama(options);
             if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
             if (IsManagedGguf(options)) hold = await ManagedHold.AcquireAsync(options, ct);
+            ManagedHold.Mine = hold;
             var managed = hold?.Runtime;
             var process = await WorkerAsync(options, ollama ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
             await process.SendAsync(new { type = "run", chat = session.ProjectId, context, prompt = session.Goal, tools = Tools(session), drop = OwnBrowser, screen_only = session.ScreenControl }, ct);
@@ -280,8 +297,8 @@ internal static class UltronClient
                         slot?.Dispose(); slot = null; hold?.Pause();
                         var (ok, why) = session.Approve is null ? (false, "Error: this task cannot ask for approval.") : await session.Approve(item.Str("title") ?? "Ultron", item.Str("detail") ?? "", item.True("ask"));
                         if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
-                        if (hold is not null) await hold.ResumeAsync(options, ct);
-                        await process.SendAsync(new { type = "reply", ok, why }, ct);
+                        var moved = hold is null ? null : await hold.ResumeAsync(options, ct);
+                        await process.SendAsync(new { type = "reply", ok, why, endpoint = moved?.Endpoint.AbsoluteUri.TrimEnd('/'), api_key = moved?.RevealKey() }, ct);
                         break;
                     }
                     case "call":
@@ -296,13 +313,14 @@ internal static class UltronClient
                             else
                             {
                                 AgentActivity.Report(ActivityKind.Connector, "Ultron · " + AskAgent);
+                                hold?.Yield(); // that agent's own tool calls come back over a pipe, where Mine is not set
                                 text = session.Delegate is null ? "Error: no other agent is available." : await session.Delegate(args["task"]?.ToString() ?? "", ct);
                             }
                         }
                         catch (Exception ex) when (ex is InvalidOperationException or JsonException or UnauthorizedAccessException or ArgumentException or IOException) { text = "Error: " + TextSafety.Clean(ex.Message); }
                         if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
-                        if (hold is not null) await hold.ResumeAsync(options, ct);
-                        await process.SendAsync(new { type = "reply", text = text.Length > 14000 ? text[..14000] + "\n[truncated]" : text }, ct);
+                        var moved = hold is null ? null : await hold.ResumeAsync(options, ct);
+                        await process.SendAsync(new { type = "reply", text = text.Length > 14000 ? text[..14000] + "\n[truncated]" : text, endpoint = moved?.Endpoint.AbsoluteUri.TrimEnd('/'), api_key = moved?.RevealKey() }, ct);
                         break;
                     }
                     case "complete":
@@ -321,7 +339,7 @@ internal static class UltronClient
                     }
                     case "error":
                         settled = true;
-                        throw new InvalidOperationException("Ultron: " + Redact(item.Str("message") ?? "the run failed", options, managed));
+                        throw new InvalidOperationException("Ultron: " + Redact(item.Str("message") ?? "the run failed", options, hold?.Runtime));
                     case "done":
                     {
                         settled = true;
@@ -329,7 +347,7 @@ internal static class UltronClient
                         if (answer.Length == 0) throw new InvalidOperationException("Ultron returned no answer.");
                         if (session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !item.True("declined") && !answer.EndsWith('?'))
                             throw new UnexecutedToolTaskException("Ultron answered without carrying out any action. No success was recorded.");
-                        return new AgentResult(Redact(answer, options, managed), item.Int("input"), item.Int("output"));
+                        return new AgentResult(Redact(answer, options, hold?.Runtime), item.Int("input"), item.Int("output"));
                     }
                 }
             }

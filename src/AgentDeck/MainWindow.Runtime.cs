@@ -828,6 +828,12 @@ public partial class MainWindow
                 }
                 capabilityRoster = inventory;
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
+                // A saved agent keeps the engine and model it was given whenever they can do the task; null for Smart routing agents and composer picks.
+                var saved = agent is { Id: not "model" } && Thinker.Parse(agent.Thinker) is { Auto: false } thinks ? thinks : null;
+                bool Own(LocalModel m) => saved is { Agent: Agent.Ollama, Model: { } own } && (m.Id == own || m.Name == own || m.Label == own);
+                // Set when a saved agent's pinned model cannot do this task, so automatic routing takes over.
+                var pinExcluded = pinnedModel is not null && routed.Pick is null && !strict && beforeFit.Models.Where(Own).ToArray() is { Length: > 0 } pins
+                    && pins.All(m => CapabilityRouter.Exclusion(m, Effective(), needs) is not null) ? CapabilityRouter.Exclusion(pins[0], Effective(), needs) : null;
                 if (routed.Pick == "Ultron" && !UltronClient.Supports(needs, ultronOptions))
                     throw new InvalidOperationException("Ultron cannot take this task: it needs " + needs.Describe() + ". Name another agent, or send it without one so Smart routing picks one that can.");
                 var preferHosted = automatic && !delegated && !strict && !needs.Explicit && !jarvisWorking &&
@@ -846,7 +852,7 @@ public partial class MainWindow
                     && ImageOnly(needs);
                 if (screen) routeLine = "Ultron · Screen Control";
                 else if (useLocalPicture) routeLine = "Local ComfyUI on this PC. Chat model stays pinned.";
-                else if (pinnedModel is not null)
+                else if (pinnedModel is not null && pinExcluded is null)
                 {
                     // Do not let GPU filtering quietly replace the named model; PlaceModel handles fit and explicit device approval.
                     var chosen = CapabilityRouter.ResolvePinnedModel(Effective(), beforeFit, needs, pinnedModel);
@@ -906,6 +912,8 @@ public partial class MainWindow
                         : $"{agent.Thinker} cannot take this task: it needs {needs.Describe()}, which AgentDeck does not give it. Pick another agent, or Smart routing to let AgentDeck choose.");
                 else
                 {
+                    if (saved is not null && !planExhausted && (needs.Tools || needs.Vision))
+                        route = (saved.Agent, beforeFit.Models.Concat(EffectiveRoster().Models).FirstOrDefault(Own));
                     var selection = CapabilityRouter.ForSavedTools(Effective(), inventory, needs,
                         !LocalOnly && agent is { Id: not "model" } && routed.Pick is null ? agent.Thinker : null);
                     if (agent is { Id: "model" } && route.Model is { Source: Venice.Source } venicePick &&
@@ -927,11 +935,22 @@ public partial class MainWindow
                                 "Going Dark · local fallback", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                             throw new InvalidOperationException(why + " Nothing was sent.");
                     }
-                    var eligible = CapabilityRouter.Select(selection, inventory, needs, access, usage, DateTimeOffset.Now, !automatic);
-                    // A model picked in the composer keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
-                    var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && inventory.Codex && !Effective().CodexPaused && !needs.Explicit
+                    var pool = inventory;
+                    // The agent was pinned to a private model, so only another model on this PC may stand in for it.
+                    if (pinExcluded is not null && saved is { Cloud: false })
+                    {
+                        pool = new(false, false, inventory.Models.Where(GoingDark.OnPc).ToArray());
+                        if (!pool.Models.Any(m => CapabilityRouter.Exclusion(m, selection, needs with { Explicit = needs.Explicit && !needs.PreferUncensored }) is null))
+                            throw new InvalidOperationException($"{agent!.Thinker} cannot take this task ({pinExcluded}), and no other model on this PC can right now, so nothing was sent. Pick a model that can, or Smart routing to let AgentDeck choose.");
+                    }
+                    // A saved agent's model, or one picked in the composer, keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
+                    var keepPick = (agent is { Id: "model" } || saved?.Agent == route.Agent && !strict && !planExhausted) && (route.Agent == Agent.Codex && inventory.Codex && !Effective().CodexPaused && !needs.Explicit
                         || route.Agent == Agent.Claude && inventory.Claude && !Effective().ClaudePaused && Effective().ClaudeCreditsOff && !needs.Explicit && !needs.Vision && !needs.Pdf
+                        || saved is not null && route.Agent == Agent.Gemini && inventory.Gemini && CapabilityRouter.ReadOnlyTask(needs)
                         || route is (Agent.Ollama, { } picked) && CapabilityRouter.Exclusion(picked, Effective(), needs) is null);
+                    var eligible = keepPick && saved is not null && (needs.Tools || needs.Vision)
+                        ? new CapabilityRoute(route.Agent, route.Model, needs.Describe() + "; the saved agent's own model")
+                        : CapabilityRouter.Select(selection, pool, needs, access, usage, DateTimeOffset.Now, !automatic && pinExcluded is null);
                     // Only delegate tool gaps. A model pin never overrides a capability or privacy check.
                     string? handoff = null;
                     if (route is (Agent.Ollama, { } named) && CapabilityRouter.Exclusion(named, Effective(), needs) is { } cannot)
@@ -944,8 +963,27 @@ public partial class MainWindow
                     // A local model picked in the composer is never swapped for one that runs off this PC without a word: the chip kept showing the local pick while the task went to a cloud key.
                     if (agent is { Id: "model" } && route is (Agent.Ollama, { Source: "local" } chosen) && CapabilityRouter.Exclusion(chosen, Effective(), needs) is { } unfit && eligible.Choice is not (Agent.Ollama, { Source: "local" }))
                         throw new InvalidOperationException($"{chosen.Label} cannot take this task ({unfit}), and the next choice runs off this PC, so nothing was sent. Pick a model that can, or Smart routing to let AgentDeck choose.");
-                    if (!keepPick && (preferHosted && agent?.Thinker == "Hermes" || planExhausted || ((agent is null || agent.Thinker == AgentKit.Auto) && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
-                    autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
+                    // A saved model on this PC that cannot take a plain task gives way only to another model on this PC, pinned or not, as before.
+                    var standIn = saved is { Agent: Agent.Ollama } && (saved.Cloud || pinExcluded is not null || eligible.Choice is (Agent.Ollama, { } near) && GoingDark.OnPc(near));
+                    if (!keepPick && (preferHosted && agent?.Thinker == "Hermes" || planExhausted || ((agent is null || agent.Thinker == AgentKit.Auto) && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict || standIn))
+                    {
+                        var wanted = route;
+                        route = eligible.Choice;
+                        if (saved is not null && handoff is null && (route.Agent != saved.Agent || saved.Agent == Agent.Ollama && route.Model?.Id != wanted.Model?.Id))
+                        {
+                            var why = strict ? $"the mode in Settings is {settings.Mode}"
+                                : planExhausted ? "it reached its plan threshold"
+                                : saved.Cloud && LocalOnly ? "this chat is set to local models only"
+                                : saved.Agent == Agent.Ollama ? (wanted.Model is { } own ? CapabilityRouter.Exclusion(own, Effective(), needs) : null) ?? "it is not available right now"
+                                : saved.Agent is Agent.Codex or Agent.Claude or Agent.Gemini
+                                    ? CapabilityRouter.Consider(Effective(), beforeFit, needs, DateTimeOffset.Now).First(c => c.Name == (saved.Agent == Agent.Gemini ? "Gemini CLI" : saved.Agent.ToString())).Excluded
+                                        ?? (needs.Connector ? "the app this task needs is not connected to it" : "usage credits are not confirmed off")
+                                : preferHosted ? "Settings prefer your signed-in plans" : $"AgentDeck does not give it {needs.Describe()}";
+                            handoff = $"{agent!.Thinker} was not used: {why}. Automatic pick: ";
+                            routeTrace.Skip($"{agent.Thinker} replaced: {why}");
+                        }
+                    }
+                    autoCli = !keepPick && route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
                     routeLine = handoff + (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
                     if (automatic && needs.Tools && !strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, bridgeGb))
                     {
@@ -1050,7 +1088,7 @@ public partial class MainWindow
         // A fallback route gets the kit its own engine can carry: a small local model must not inherit the full list.
         void Rekit() { if (screen || route.Agent == Agent.Ultron) return; var kit = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow); session!.ToolNeeds = WithComputer(false, agent, settings.ComputerUse, route.Agent, kit) ?? (kit != needs ? kit : null); }
         CodexClient.UserInput.Value = (question, ct) => Dispatcher.InvokeAsync(() => CodexUserInput(session, question, ct)).Task;
-        CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(session, request, ct)).Task;
+        CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(session, request, ct)).Task.Unwrap();
         runsStarted++;
         // Like Grok Bot's skill-change card: what the agent's files and installed skills were before this turn.
         var skillsBefore = SkillSnapshot(agent is null ? [] : SkillFolders(agent), StoreCatalog.SkillRoots());
@@ -1465,6 +1503,13 @@ public partial class MainWindow
                         AddEntry(new Entry("AgentDeck", "No image was attached. A path in a reply is not proof that the renderer saved a picture.", []));
                     }
                     else if (finished && session.ImageAttached) taskTrace.Ok("Verified image attached to chat");
+                    // Swarm members and worktree workers run tools this session does not count. Memory and lesson notes can follow a question.
+                    else if (finished && !swarm && !worktreeRun && entries.LastOrDefault(e => e.Route is not null) is { } final &&
+                        session.NoToolRan(judged, route.Agent, MemoryBlocks().Replace(LessonBlocks().Replace(final.Text, ""), "")))
+                    {
+                        status = "Needs review: no tool ran";
+                        taskTrace.Fail("No tool ran, so nothing could be verified");
+                    }
                     else if (finished) taskTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : judged.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
                     taskTrace.Finish(!finished ? "NOT COMPLETED" : verified ? "COMPLETED and verified" : "COMPLETED, unverified", spent);
                 }
