@@ -155,6 +155,8 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--runtime")) { RuntimePlanChecks.Run(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
         if (args.Contains("--attest")) { AttestationChecks.Run(); return 0; }
+        if (args.Contains("--lessons")) { await LessonChecks.RunAsync(); return 0; }
+        if (Array.IndexOf(args, "--lesson-live") is var ll and >= 0) { await LessonChecks.LiveAsync(args[ll + 1], args[ll + 2]); return 0; }
         if (args.Contains("--arena")) { await ArenaChecks.RunAsync(); return 0; }
         if (Array.IndexOf(args, "--arena-live") is var al and >= 0) { var arenaOk = await ArenaChecks.LiveAsync(args[al + 1]); return args.Contains("--strict") && !arenaOk ? 1 : 0; }
         if (args.Contains("--swarm")) { using var swarmLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await SchedulerChecks.RunAsync(swarmLimit.Token); await OrchestrationChecks.RunAsync(swarmLimit.Token); return 0; }

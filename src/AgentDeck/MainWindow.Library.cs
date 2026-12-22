@@ -99,7 +99,7 @@ public partial class MainWindow
     private static partial System.Text.RegularExpressions.Regex LessonBlocks();
 
     // Cursor's swarm lessons: one shared, line-capped field guide for every agent, and a planner-owned DECISIONS.md per project.
-    internal void Learn(string output, string? projectId = null, bool? local = null)
+    internal void Learn(string output, string? projectId = null, bool? local = null, bool fromUser = false)
     {
         var id = projectId ?? project?.Id;
         var owner = projects.FirstOrDefault(p => p.Id == id);
@@ -119,10 +119,8 @@ public partial class MainWindow
             else if (m.Groups[1].Value == "field-guide")
             {
                 var file = Path.Combine(folder ?? Library, "FIELD_GUIDE.md");
-                if (folder is not null && !CapabilityRegistry.SafePath(file)) continue;
-                var old = File.Exists(file) ? File.ReadAllLines(file).Skip(1) : [];
-                File.WriteAllLines(file, old.Where(l => l.Trim().Length > 0).Concat(lines).TakeLast(GuideLines).Prepend("# Field guide")); // oldest lessons fall off
-                Log($"Field guide learned {lines.Length} {(lines.Length == 1 ? "lesson" : "lessons")}");
+                if (settings.TestLessons && !fromUser) QueueLessons(file, lines); // what the user said is never put to a test
+                else AddToGuide(file, lines);
             }
             else
             {
@@ -138,6 +136,14 @@ public partial class MainWindow
                 }
             }
         }
+    }
+
+    private void AddToGuide(string file, string[] lines)
+    {
+        if (!file.Equals(Path.Combine(Library, "FIELD_GUIDE.md"), StringComparison.OrdinalIgnoreCase) && !CapabilityRegistry.SafePath(file)) return;
+        var old = File.Exists(file) ? File.ReadAllLines(file).Skip(1) : [];
+        File.WriteAllLines(file, old.Where(l => l.Trim().Length > 0).Concat(lines).TakeLast(GuideLines).Prepend("# Field guide")); // oldest lessons fall off
+        Log($"Field guide learned {lines.Length} {(lines.Length == 1 ? "lesson" : "lessons")}");
     }
 
     internal string[] LibraryFiles() => Directory.EnumerateFiles(Library, "*.md", SearchOption.AllDirectories)

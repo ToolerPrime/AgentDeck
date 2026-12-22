@@ -195,6 +195,8 @@ public partial class MainWindow
         var darkRental = new CheckBox { Content = Wrapped("Offer one-turn approval for a selected rented or borrowed GPU in Going Dark. Nothing is sent automatically."), IsChecked = settings.GoingDarkAllowRental };
         var telemetryOff = new CheckBox { Content = Wrapped("Stop AgentDeck's run recorder from writing flight logs"), IsChecked = settings.TelemetryOff };
         var captureChats = new CheckBox { Content = Wrapped("Save chats to the second brain's raw/ folder (agents turn them into wiki notes when asked)"), IsChecked = settings.CaptureChats };
+        var testLessons = new CheckBox { Content = Wrapped("Test each new lesson before agents share it"), IsChecked = settings.TestLessons, Margin = new Thickness(0, 12, 0, 0),
+            ToolTip = "Runs short practice tasks with and without the lesson on a model on this PC, while no chat is running. Only a lesson that clearly helps joins the field guide by itself. The rest wait below for you." };
         var brainSearch = new CheckBox { Content = Wrapped("Second brain search: run qmd on this PC so agents can search the wiki (free, no key)"), IsChecked = settings.BrainSearch };
 
         // Updates
@@ -303,7 +305,7 @@ public partial class MainWindow
                 AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
                 LibraryPath = library.Text.Trim() is not { Length: > 0 } path ? null : Directory.Exists(path) ? path : previousLibrary,
-                CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true,
+                CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true, TestLessons = testLessons.IsChecked == true,
                 Jarvis = jarvisOn.IsChecked == true, JarvisVoice = JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)],
                 JarvisEngine = engineOf[(string)jarvisEngine.SelectedItem], JarvisServer = jarvisServer.Text.Trim(), JarvisShare = jarvisShare.IsChecked == true, JarvisClip = cloneClip.Text.Trim(), JarvisClipText = cloneText.Text.Trim(),
                 GodsEye = godsEye.IsChecked == true, GodsEyeDir = godsEyeDir.Text.Trim(), WorldMonitor = worldMonitor.IsChecked == true, WorldMonitorDir = worldMonitorDir.Text.Trim(),
@@ -318,6 +320,7 @@ public partial class MainWindow
             ApplyJarvis();
             ApplyGoingDark();
             FollowBrainSwitch();
+            StartLessonTests();
             if (GoingDark.Effective(settings).BrainSearch && (!Connectors.BrainUp || previousLibrary != settings.LibraryPath)) _ = StartBrainSearch(Library);
             BrowserTool.Own = OwnBrowser.Saved(settings.OwnBrowser);
             BrowserTool.Enabled = settings.BrowserAccess && !settings.GoingDark;
@@ -615,7 +618,7 @@ public partial class MainWindow
         Section(lookPage, "Closing the window", new TextBlock { Text = "When I click the X" }, CloseBehaviorPick(), Note("In the tray, routines, running tasks and Jarvis carry on. Right-click the tray icon to quit."));
 
         Section(Page("Second brain", "\uE8F1", () => (library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder") + (brainSearch.IsChecked == true ? ", search on" : "")), "Markdown library folder", library,
-            Note("Choose your vault folder to share notes across projects. Local search needs no Obsidian API key. Keep MAIN.md short because every chat receives it."), browse, captureChats, brainSearch);
+            Note("Choose your vault folder to share notes across projects. Local search needs no Obsidian API key. Keep MAIN.md short because every chat receives it."), browse, captureChats, brainSearch, testLessons, LessonList());
 
         // Account, sharing and paired devices on one page; each part saves with its own button, so Save above leaves them alone.
         var devicesPage = Page("Devices and sharing", "\uE77B", AccountSummary);

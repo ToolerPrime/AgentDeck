@@ -142,6 +142,8 @@ public partial class MainWindow
         // single-instance lock stayed held, so AgentDeck would not reopen and late callbacks failed on the closed window.
         Closed += (_, _) => { closed = true; healthGeneration++; }; // a check still waiting on a CLI or server must not paint a closed window or read its closed store
         Closed += (_, _) => { if (Application.Current is App { IsTestHost: false } app) app.Shutdown(); };
+        Closed += (_, _) => lessonStop.Cancel();
+        StartLessonTests();
         RefreshUsage();
     }
 
@@ -171,6 +173,7 @@ public partial class MainWindow
     // Quitting should leave no model resident: Ollama keeps models warm (keep_alive) and a GGUF/LM Studio server keeps its weights in RAM.
     private async Task FreeModelsThenCloseAsync()
     {
+        lessonStop.Cancel(); // or a test would load the model again
         try
         {
             ExecutionStatus.Text = "Freeing models and shutting down…";

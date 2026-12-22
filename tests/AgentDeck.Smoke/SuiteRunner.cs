@@ -38,6 +38,7 @@ internal static class SuiteRunner
         new("--suites", "unit", ["SuiteRunnerChecks", "LiveBenchChecks"]),
         new("--probe-checks", "unit", ["ProbeChecks"]),
         new("--config", "unit", ["ConfigEditChecks"]),
+        new("--lessons", "windows", ["LessonChecks"]),
         new("--websearch", "unit", ["WebSearchChecks"]),
         new("--actions", "windows", ["ActionLedgerChecks"]),
         new("--claude-approval", "windows", ["ClaudeApprovalChecks"]),

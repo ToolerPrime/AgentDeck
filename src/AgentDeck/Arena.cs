@@ -219,6 +219,25 @@ internal static class Arena
         new("desktop-app", "desktop", false, true, _ => new("Open Notepad and type a line of text.", _ => (ArenaOutcome.Unknown, "no checker yet")), null, HasChecker: false),
     ];
 
+    /// <summary>Text-only tasks for LessonTrial: ten different ones per kind, so two tries each give Calibrate its 20 holdout trials.</summary>
+    public static IReadOnlyList<ArenaFixture> LessonFixtures { get; } =
+    [
+        .. new[] { ("The payment page is down for every customer.", "high"), ("Customer data is visible to other customers.", "high"), ("Nobody in the company can log in this morning.", "high"),
+            ("The nightly backup has failed five days in a row and there is no other copy.", "high"), ("One user's report export is slow, but it finishes.", "medium"),
+            ("Search misses some results for one team. They have a workaround for now.", "medium"), ("Email alerts arrive about an hour late.", "medium"),
+            ("Please change the button from blue to green when someone has time.", "low"), ("The help page has an extra comma.", "low"), ("It would be nice to have a dark theme one day.", "low") }
+            .Select((t, i) => Json("lesson-json-" + i, true, t.Item1, t.Item2)),
+        .. new[] { ("Will I need an umbrella in Lima today?", "get_weather", "city", "Lima"), ("How hot is it in Cairo right now?", "get_weather", "city", "Cairo"),
+            ("Is it snowing in Oslo? My friend in Rome wants to know.", "get_weather", "city", "Oslo"), ("Show me what is inside notes.txt.", "read_file", "path", "notes.txt"),
+            ("Check config.json and tell me the port it sets.", "read_file", "path", "config.json"), ("Do not search the web. Summarize report.md, which is on this PC.", "read_file", "path", "report.md"),
+            ("Tell ana@example.com that the subject is Lunch.", "send_email", "to", "ana@example.com"), ("Write to sam@example.com, not to kim@example.com, with the subject Invoice.", "send_email", "to", "sam@example.com"),
+            ("Do not open notes.txt. Mail lee@example.com with the subject Weather in Paris.", "send_email", "to", "lee@example.com"), ("Send the subject Search results to max@example.com.", "send_email", "to", "max@example.com") }
+            .Select((t, i) => Tool("lesson-tool-" + i, true, t.Item1, t.Item2, t.Item3, t.Item4)),
+        .. new[] { "survey,design,build", "interview,prototype,launch", "audit,fix,verify", "collect,clean,analyze", "budget,hire,train", "outline,write,edit,publish", "measure,order,install,inspect",
+            "backup,migrate,test,announce", "scope,estimate,schedule,deliver,invoice", "plan,film,cut,caption,upload" }
+            .Select((t, i) => Plan("lesson-plan-" + i, true, t.Split(','))),
+    ];
+
     public static IEnumerable<ArenaFixture> Runnable => Fixtures.Where(f => !f.RequiresWindows);
 
     private static string Sha(byte[] b) => Convert.ToHexString(SHA256.HashData(b));
