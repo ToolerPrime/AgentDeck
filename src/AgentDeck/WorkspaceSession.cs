@@ -40,7 +40,7 @@ internal sealed class WorkspaceSession : IDisposable
     internal ReaVideo? ReferenceVideo { get; init; }
     public bool ScreenControl { get; init; }
     public Attachment[] Attachments { get; init; } = [];
-    internal string? InferenceDevice { get; init; }
+    internal string? InferenceDevice { get; set; }
     internal bool ImageAttached { get; set; }
     internal bool VideoAttached { get; set; }
 
@@ -203,7 +203,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Communications) names.Add("communications");
         if (needs.Download) names.AddRange(["download_file", "nexus_download"]);
         if (needs.Download && needs.Browser && needs.Target == ToolTarget.Embedded) names.Add("release_download");
-        if (needs.SkillInstall) names.AddRange(["skill_install", "connector_install"]);
+        if (needs.SkillInstall) names.AddRange(["skill_find", "skill_install", "connector_install"]);
         if (needs.Desktop) names.AddRange(["computer_windows", "computer_screenshot", "computer_elements", "computer_action"]);
         if (needs.Settings) names.AddRange(["settings_list", "settings_update"]);
         return names.ToArray();
