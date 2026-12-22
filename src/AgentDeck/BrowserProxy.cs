@@ -16,7 +16,7 @@ internal static class BrowserProxy
     static int counter;
 
     // Default attaches to the user's own browser. AGENTDECK_BROWSER_URL points it at any Chrome started with a debugging port instead (a separate test profile; AgentDeck never sets it for its own Browser tab).
-    static string? TestUrl => Environment.GetEnvironmentVariable("AGENTDECK_BROWSER_URL") is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsLoopback
+    internal static string? TestUrl => Environment.GetEnvironmentVariable("AGENTDECK_BROWSER_URL") is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsLoopback
         ? u.GetLeftPart(UriPartial.Authority) : null;
 
     /// <summary>The browser named after --browser-proxy: none means Chrome, and anything but one known id is refused (null).</summary>
@@ -80,7 +80,8 @@ internal static class BrowserProxy
                 // A script or navigation tool could hand the real value straight back (or to another site), so only typing tools get one.
                 var tool = request["params"]?["name"]?.GetValue<string>() ?? "";
                 if (!FillTool(tool)) throw new InvalidOperationException($"Saved logins can only be typed into a page (fill, fill_form or type_text), not passed to '{tool}'.");
-                var host = await SelectedHostAsync(ToChild);
+                var pageId = request["params"]?["arguments"]?["pageId"];
+                var host = await HostAsync(ToChild, pageId);
                 using var store = OpenStore();
                 var entries = Vault.Load(store);
                 void Audit(VaultAudit a) { try { store.Append("vault-audit", a); } catch (Exception) { } }
@@ -108,8 +109,8 @@ internal static class BrowserProxy
         return new DeckStore(Path.Combine(data, "agentdeck.db"));
     }
 
-    // The proxy asks Chrome itself which page is selected, so the model cannot claim a site it is not on. Null when unsure: the caller then refuses.
-    static async Task<string?> SelectedHostAsync(Action<string> toChild)
+    // The proxy asks Chrome itself which site the page is on, so the model cannot claim a site it is not on. Null when unsure: the caller then refuses.
+    static async Task<string?> HostAsync(Action<string> toChild, JsonNode? pageId)
     {
         var id = "av-" + Interlocked.Increment(ref counter);
         var waiter = Waiting[id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -119,17 +120,23 @@ internal static class BrowserProxy
         Waiting.TryRemove(id, out _);
         if (done != waiter.Task) return null;
         var text = string.Join("\n", (waiter.Task.Result?["result"]?["content"] as JsonArray ?? []).Select(c => c?["text"]?.GetValue<string>() ?? ""));
-        return SelectedHost(text);
+        return HostOf(text, pageId?.ToJsonString());
     }
 
-    // ponytail: assumes list_pages marks the active page with "selected" on its line. If that format changes this returns null and every fill is refused (fails closed).
-    internal static string? SelectedHost(string listPages)
+    /// <summary>The site the text will land on: the page the call names, which need not be the selected one, or the selected page when it names none.</summary>
+    internal static string? HostOf(string listPages, string? pageId)
     {
-        // The marker must be outside the URL: a background tab at https://site/?selectedTab=1 is not the selected page.
-        var line = listPages.Split('\n').FirstOrDefault(l => Regex.Replace(l, @"https?://[^\s\]\)]+", "").Contains("selected", StringComparison.OrdinalIgnoreCase));
-        var url = line is null ? null : Regex.Match(line, @"https?://[^\s\]\)]+").Value;
-        return Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : null;
+        var page = Pages(listPages).FirstOrDefault(p => pageId is null ? p.Selected : p.Id.ToString() == pageId);
+        return Uri.TryCreate(page?.Url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? uri.Host : null;
     }
+
+    internal sealed record PageLine(int Id, string Title, string Url, bool Selected);
+
+    // "3: Title (https://site/) [selected]". The address is the last bracket: a title is the page's own words and may itself look like an address or a mark.
+    // ponytail: if the server changes this format nothing matches, and every fill is refused (fails closed).
+    internal static PageLine[] Pages(string listPages) => listPages.Split('\n')
+        .Select(l => Regex.Match(l.TrimEnd('\r'), @"^(\d{1,9}): (?:(.*) \((\S+)\)|(\S+))( \[selected\])?(?: isolatedContext=\S+)?(?: webauthn=\S+)?$")).Where(m => m.Success)
+        .Select(m => new PageLine(int.Parse(m.Groups[1].Value), m.Groups[2].Value, m.Groups[3].Success ? m.Groups[3].Value : m.Groups[4].Value, m.Groups[5].Success)).ToArray();
 
     static void Rewrite(JsonNode? node, Func<string, string> replace)
     {

@@ -223,6 +223,7 @@ public partial class MainWindow
                 return await RemoteWorkspaceTool(name, args, session, ct);
             if (GoingDark.NetworkRefusal(settings, name, GoingDark.VpnUp) is { } refused) return "Error: " + refused;
             if (GoingDark.TorBypass(settings, name) is { } bypass) return "Error: " + bypass;
+            if (session.DrivesOwnBrowser && name.StartsWith("browser_", StringComparison.Ordinal) && name != "browser_ask_login") return await OwnBrowserToolAsync(name, args, session, ct);
             switch (name)
             {
                 case "communications": return await CommunicationTool(args, session, ct);

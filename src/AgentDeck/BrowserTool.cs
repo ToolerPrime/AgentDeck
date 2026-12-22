@@ -46,11 +46,12 @@ internal static class BrowserTool
     // Brave and Edge always go through it when it is installed, because it can say in plain words that remote debugging is off.
     public static int VaultEntries { get; set; }
 
-    static string? Proxy
+    static string? Proxy => VaultEntries == 0 && Own.Folder is null ? null : ProxyExe;
+    /// <summary>The program that runs BrowserProxy, or null in a build without one.</summary>
+    internal static string? ProxyExe
     {
         get
         {
-            if (VaultEntries == 0 && Own.Folder is null) return null;
             var beside = Path.Combine(AppContext.BaseDirectory, "AgentDeck.Mcp.exe");
             if (File.Exists(beside)) return beside;
             // A source checkout keeps the proxy under artifacts\mcp. Only trust a parent folder that is the checkout itself,
@@ -66,7 +67,7 @@ internal static class BrowserTool
     // The person's own browser only: with its switch on, for a task that asked for their browser, and never for a read-only agent
     // (the DevTools server's tools do not pass the read-only floor in WorkspaceSession.CallAsync).
     internal static bool AttachChrome => WorkspaceSession.Current.Value is { } session
-        ? Enabled && session.Needs.Target == ToolTarget.PersonalBrowser && session.IsReadOnly?.Invoke() != true
+        ? Enabled && session.Needs.Target == ToolTarget.PersonalBrowser && !session.ManagedBrowser && session.IsReadOnly?.Invoke() != true
         : Enabled;
     // Connector tools do not pass WorkspaceSession.CallAsync either, so a read-only agent gets none of their servers.
     private static bool Connectable(Func<WorkspaceSession, bool> asks) => WorkspaceSession.Current.Value is not { } session ||
@@ -101,8 +102,8 @@ internal static class BrowserTool
     // AgentDeck's own Terminal and Browser tools are always on; Chrome when Settings allows it; then the user's connectors.
     public static string ClaudeConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + ClaudeChrome + ClaudeGlobe + (IncludeConnectors ? Connectors.ClaudeServers : "") + "}}";
 
-    // Grok Build gets AgentDeck's servers but no connectors: their tools do not pass WorkspaceSession.CallAsync.
-    public static string GrokConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + ClaudeChrome + ClaudeGlobe + "}}";
+    // Grok Build gets AgentDeck's servers only: the raw browser, globe and connector servers do not pass WorkspaceSession.CallAsync, and Grok has no approval card for them.
+    public static string GrokConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + "}}";
 
     public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (AttachChrome ? ",mcp__" + Server : "") + (Globe is null ? "" : ",mcp__gods-eye") + (IncludeConnectors ? Connectors.ClaudeAllowed : "");
 

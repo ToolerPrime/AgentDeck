@@ -66,7 +66,9 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     string WireguardConf = "", bool GoingDarkAllowRental = false, bool TelemetryOff = false,
     bool PreferSubscriptions = false, bool AllowPaidApiAuto = false,
     // Which of the person's own browsers BrowserAccess attaches to: an OwnBrowser id. Only the Settings window changes it.
-    string OwnBrowser = "chrome");
+    string OwnBrowser = "chrome",
+    // Browser tasks in a chat go to that browser unless the words say otherwise (BrowserChoice). Only the Settings window changes it.
+    bool OwnBrowserFirst = false);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

@@ -83,6 +83,17 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         conversation.Reverse().Where(e => e.Author == "You" && !e.Answer).Take(12)
             .FirstOrDefault(e => !Continuation(e.Text))?.Text;
 
+    /// <summary>The words a request stands for: a bare "try again" means the task before it.</summary>
+    internal static string Asked(string prompt, string? goal)
+    {
+        var text = prompt.Trim();
+        return goal is null ? text : Continuation(text) ? goal.Trim()
+            : Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|resume it|change that|update it)\b", RegexOptions.IgnoreCase) ? text + "\n" + goal : text;
+    }
+
+    /// <summary>The person asking for a browser of their own.</summary>
+    internal static readonly Regex OwnBrowserWords = new(@"\bmy+ (?:own |real |regular )?(?:browser|chrome|brave|edge(?! (?:functions?|cases?|workers?|runtime|devices?|nodes?|config)))\b|\b(?:open|play|use|using|go|pull|put|watch)\b.{0,60}\b(?:brave|chrome|edge) browser\b|\b(?:open|play|put|pull|watch|go)\b.{0,60}\b(?:in|on|with|using) brave\b|\b(?:existing|personal) browser\b", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
     {
         var text = prompt.Trim();
@@ -98,8 +109,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
                 return new(false, images, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded, NoExecutor: "install target");
             text = goal.Trim();
         }
-        else if (goal is not null && Continuation(text)) text = goal.Trim();
-        else if (goal is not null && Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|resume it|change that|update it)\b", RegexOptions.IgnoreCase)) text += "\n" + goal;
+        else text = Asked(text, goal);
         // A picture from ComfyUI is one job with words about anything in it ("a boy reading files"), so no other tool is read into them.
         var comfy = ComfyUi.Asks(text);
         // A request for research and illustrated articles still needs the agent and its sources.
@@ -176,7 +186,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; download = false; }
         // Playing music or a podcast needs the user's real, logged-in browser (Spotify, YouTube Music), not the in-app tab, so it routes to a capable agent instead of a local text model.
         var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
-            : intents.Any(i => i.Name == "listen") || Has(@"\bmy+ (?:own |real |regular )?(?:browser|chrome|brave|edge(?! (?:functions?|cases?|workers?|runtime|devices?|nodes?|config)))\b|\b(?:open|play|use|using|go|pull|put|watch)\b.{0,60}\b(?:brave|chrome|edge) browser\b|\b(?:open|play|put|pull|watch|go)\b.{0,60}\b(?:in|on|with|using) brave\b|\b(?:existing|personal) browser\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
+            : intents.Any(i => i.Name == "listen") || OwnBrowserWords.IsMatch(text) ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
         var tier = Smart.Heuristic(text).Item1;
         if (browser || files || terminal || routines || generate || connector || download || document) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
         var management = Has(@"\b(add|attach|learn|change|update|rename|connect|call yourself)\b.{0,70}\b(skill|skills|connection|connections|your name|your role|yourself)\b");
@@ -336,7 +346,6 @@ internal static class CapabilityRouter
         : needs.Vision && !m.Vision ? "cannot read images"
         : needs.Tools && !m.Capabilities.Contains("tools") ? "missing execution tools"
         : (m.ContextTokens == 0 ? 8192 : m.ContextTokens) < needs.ContextTokens + 2048 ? "context too small for this task"
-        : needs.Target == ToolTarget.PersonalBrowser ? "cannot drive your own browser"
         : null;
 
     /// <summary>Every executor and why it was left out, for the routing inspector.</summary>
@@ -353,8 +362,8 @@ internal static class CapabilityRouter
     }
 
     /// <summary>Gemini CLI and Grok Build run read-only with their own web search: text questions only, no AgentDeck tools or images.</summary>
-    /// <summary>Grok Build with AgentDeck's tools (Settings toggle): embedded tool work only, never images, vision, PDFs, connectors or uncensored work.</summary>
-    internal static bool GrokCanTool(Settings s, TaskNeeds n) => s.GrokTools && n.Tools && n.Target == ToolTarget.Embedded && !n.ImageGeneration && !n.Vision && !n.Pdf && !n.Explicit && !n.Connector;
+    /// <summary>Grok Build with AgentDeck's tools (Settings toggle): tool work on this PC only, never images, vision, PDFs, connectors, the globe or uncensored work.</summary>
+    internal static bool GrokCanTool(Settings s, TaskNeeds n) => s.GrokTools && n.Tools && n.Target != ToolTarget.RemoteComputer && !n.Globe && !n.ImageGeneration && !n.Vision && !n.Pdf && !n.Explicit && !n.Connector;
 
     internal static bool ReadOnlyTask(TaskNeeds needs) => !needs.Vision && !needs.Explicit && !needs.Pdf && needs.Target == ToolTarget.Embedded && !(needs with { Browser = false }).Tools;
 

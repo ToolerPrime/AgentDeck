@@ -11,8 +11,8 @@ public partial class MainWindow
     // Folders AgentDeck installs updates or runs programs from stay out of an agent's reach: one approved card would let it run anything.
     // BypassPermissions is the person's own switch in the effort menu: it would turn off every approval card after this one.
     // Going Dark is the person's own switch in Settings: an agent never turns it on (it changes routing and capture) or reads the tunnel path.
-    // OwnBrowser is the person's own pick of which signed-in browser agents attach to.
-    private static readonly string[] HiddenSettings = ["SetupComplete", "UpdateFolder", "GodsEyeDir", "WorldMonitorDir", "GoingDark", "GoingDarkTor", "TorMode", "TorDir", "VpnClient", "WireguardConf", "GoingDarkAllowRental", "TelemetryOff", "AllowPaidApiAuto", "BypassPermissions", "OwnBrowser"];
+    // OwnBrowser is the person's own pick of which signed-in browser agents attach to, and OwnBrowserFirst of whether browser tasks go there by default.
+    private static readonly string[] HiddenSettings = ["SetupComplete", "UpdateFolder", "GodsEyeDir", "WorldMonitorDir", "GoingDark", "GoingDarkTor", "TorMode", "TorDir", "VpnClient", "WireguardConf", "GoingDarkAllowRental", "TelemetryOff", "AllowPaidApiAuto", "BypassPermissions", "OwnBrowser", "OwnBrowserFirst"];
 
     internal static Dictionary<string, string[]> SettingChoices() => new()
     {

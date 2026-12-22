@@ -53,13 +53,17 @@ public partial class MainWindow
         };
 
         // Devices and tools
-        var browser = new CheckBox { Content = Wrapped("Let Codex and Claude Code use my own browser"), IsChecked = settings.BrowserAccess, ToolTip = "Needs Node.js for npx." };
+        var browser = new CheckBox { Content = Wrapped("Let agents use my own browser"), IsChecked = settings.BrowserAccess, ToolTip = "Needs Node.js for npx." };
         var ownBrowser = Pick(OwnBrowser.All.Select(b => b.Name).ToArray(), OwnBrowser.Saved(settings.OwnBrowser).Name);
         AutomationProperties.SetName(ownBrowser, "My own browser");
         var ownBrowserNote = Note("");
         OwnBrowser PickedBrowser() => OwnBrowser.All[Math.Max(0, ownBrowser.SelectedIndex)];
         void ShowOwnBrowser() => ownBrowserNote.Text = $"Turn on remote debugging once in {PickedBrowser().Name}, at {PickedBrowser().InspectPage}."
             + (PickedBrowser().Folder is null ? " Chrome asks before each connection." : PickedBrowser().NotReady is null ? "" : " It is off now.");
+        var browserFirst = Pick(new[] { "AgentDeck's browser", "My own browser" }, settings.OwnBrowserFirst ? "My own browser" : "AgentDeck's browser");
+        AutomationProperties.SetName(browserFirst, "Default browser for tasks");
+        var browserFirstNote = Note("With My own browser, a chat task that needs a web page runs there, and the agent acts as you in every account you are signed in to. " +
+            "Say \"in the AgentDeck browser\" to keep one task out of it. Routines, teams, read-only agents and local-only chats always use AgentDeck's browser.");
         ownBrowser.SelectionChanged += (_, _) => ShowOwnBrowser();
         ShowOwnBrowser();
         var control = new CheckBox { Content = Wrapped("Let agents control the browser (click, type, navigate in the Browser tab)"),
@@ -283,7 +287,7 @@ public partial class MainWindow
         {
             var previousLibrary = settings.LibraryPath;
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
-                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, OwnBrowser = PickedBrowser().Id, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
+                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, OwnBrowser = PickedBrowser().Id, OwnBrowserFirst = browserFirst.SelectedIndex == 1, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
                 GoingDarkTor = darkTor.IsChecked == true, TorMode = (string)torMode.SelectedItem, TorDir = torDir.Text.Trim(),
                 VpnClient = VpnOf(vpn), WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true, TelemetryOff = telemetryOff.IsChecked == true, ComputerUse = ComputerUseOf(computer), SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
@@ -579,7 +583,7 @@ public partial class MainWindow
 
         Group("Privacy and control");
         Section(Page("Computer and browser", "\uE7F4", () => $"Computer use {ComputerUseOf(computer)}, own browser {OnOff(browser)}, browser control {OnOff(control)}"), "What agents may use",
-            new TextBlock { Text = "Computer use" }, computer, browser, ownBrowser, ownBrowserNote, control, trustedNote, trusted, searxNote, searx);
+            new TextBlock { Text = "Computer use" }, computer, browser, ownBrowser, ownBrowserNote, new TextBlock { Text = "Default browser for tasks" }, browserFirst, browserFirstNote, control, trustedNote, trusted, searxNote, searx);
         // Turning it on here uses the Tor and VPN choices on this page, so they are applied first.
         darkToggle.Click += (_, e) =>
         {

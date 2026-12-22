@@ -1,7 +1,7 @@
 using System.IO;
 using AgentDeck;
 
-var exitCode = await ProviderChecks.StandInAsync(args) ?? await RunAsync(args);
+var exitCode = await ProviderChecks.StandInAsync(args) ?? FakeDevTools.StandIn(args) ?? await RunAsync(args);
 TestWindow.Stop();
 return exitCode;
 
@@ -10,6 +10,7 @@ static async Task RunTeamwork()
 {
     ModelFitChecks.Run();
     OwnBrowserChecks.Run();
+    await ManagedBrowserChecks.RunAsync();
     PlanCardChecks.Run();
     await AskUserChecks.RunAsync();
     await AgentToolsChecks.RunAsync();

@@ -83,7 +83,7 @@ internal static class UltronClient
 
     /// <summary>What Ultron can do at all. Repository edits, images, PDFs, connected apps and other computers stay with the agents built for them.</summary>
     internal static bool Supports(TaskNeeds needs, UltronOptions o) =>
-        !needs.Edits && !needs.Pdf && !needs.Explicit && !needs.Connector && !needs.GitHub && !needs.Globe && needs.NoExecutor is null && needs.Target == ToolTarget.Embedded
+        !needs.Edits && !needs.Pdf && !needs.Explicit && !needs.Connector && !needs.GitHub && !needs.Globe && needs.NoExecutor is null && needs.Target != ToolTarget.RemoteComputer
         && (needs.Desktop ? o.Desktop || needs.AppOnly : !needs.Vision);
 
     /// <summary>Whether Smart routing gives Ultron this task first. Hard, long or specialist work goes to the capability router instead.</summary>

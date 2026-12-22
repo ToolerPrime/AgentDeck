@@ -59,6 +59,6 @@ internal static class Intents
     })).ToArray();
 
     /// <summary>One line per matched scenario, added to the task so every engine finishes it the same way.</summary>
-    public static string Hints(string prompt) => Match(prompt) is { Length: > 0 } found ? "\nHow to finish this kind of request:\n" + string.Join("\n", found.Select(i => "- " + i.Hint))
-        + (found.Any(i => i.Browser) ? "\n- Use AgentDeck's own Browser tab (browser_open). Never start an outside browser from the terminal, and never answer with only a link: open it." : "") + "\n" : "";
+    public static string Hints(string prompt, bool ownBrowser = false) => Match(prompt) is { Length: > 0 } found ? "\nHow to finish this kind of request:\n" + string.Join("\n", found.Select(i => "- " + i.Hint))
+        + (found.Any(i => i.Browser) && !ownBrowser ? "\n- Use AgentDeck's own Browser tab (browser_open). Never start an outside browser from the terminal, and never answer with only a link: open it." : "") + "\n" : "";
 }

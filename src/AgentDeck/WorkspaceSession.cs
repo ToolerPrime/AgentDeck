@@ -174,13 +174,19 @@ internal sealed class WorkspaceSession : IDisposable
     public bool CloudApproved { get; init; }
     public bool CompactMail { get; init; }
     public bool CodeMode { get; init; }
+    /// <summary>The engine cannot attach to the person's own browser itself, so for a task there the browser_ tools act in it through <see cref="OwnBrowserClient"/>.</summary>
+    internal bool ManagedBrowser { get; set; }
+    internal bool DrivesOwnBrowser => ManagedBrowser && Needs.Target == ToolTarget.PersonalBrowser;
+    internal OwnBrowserClient? OwnBrowserLink { get; set; }
+    /// <summary>These work in AgentDeck's own tab only, so a task in the person's browser is not offered them.</summary>
+    private static readonly string[] BuiltInTabOnly = ["browser_run_js", "browser_download", "browser_hand_off"];
     public string[] Allowed
     {
         get
         {
             // The terminal works in the real checkout. An edit gets it only in Ask, where each command needs approval; Plan, Build, Full and Swarm do not.
             var noShell = (ToolNeeds ?? Needs).Edits && Permission != "Ask";
-            var names = Names(ToolNeeds ?? Needs, Root).Where(n => (RestrictTools is null || RestrictTools.Contains(n)) && !(noShell && n is "terminal_run" or "terminal_read")).ToArray();
+            var names = Names(ToolNeeds ?? Needs, Root).Where(n => (RestrictTools is null || RestrictTools.Contains(n)) && !(noShell && n is "terminal_run" or "terminal_read") && !(DrivesOwnBrowser && BuiltInTabOnly.Contains(n))).ToArray();
             if (ReferenceVideo != null && (RestrictTools is null || RestrictTools.Contains("video_analyze")))
                 names = [.. names, "video_analyze"];
             if (CompactMail && Needs.Connector && Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)

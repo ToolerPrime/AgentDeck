@@ -57,8 +57,8 @@ internal static class CapabilityChecks
             "can you open up Facebook in your browser", "open facebook.com", "pull up YouTube" })
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
         foreach (var prompt in new[] { "put on a justin bieber song", "throw on some lofi music", "play the Joe Rogan podcast" })
-            Check(TaskNeeds.Analyze(prompt, null, false) is { Target: ToolTarget.PersonalBrowser } play && !HermesClient.Supports(play),
-                "Playing music or a podcast targets the real browser, so a local text model never takes it: " + prompt);
+            Check(TaskNeeds.Analyze(prompt, null, false) is { Target: ToolTarget.PersonalBrowser } play && HermesClient.Supports(play),
+                "Playing music or a podcast targets the real browser, which every agent with AgentDeck's tools can use: " + prompt);
         Check(Thinker.Parse("Venice · gemini-4-carbon @ Venice API (cloud)") is { Agent: Agent.Ollama, Cloud: true } && Thinker.Parse("LM Studio · qwen3 @ LM Studio on this PC") is { Cloud: false } && Thinker.Parse("Nonsense · x") is null,
             "A model picked from Venice, OpenRouter or a local server is a known thinker, and only the cloud ones count as cloud");
         var uvHome = Directory.CreateTempSubdirectory("agentdeck-venv");

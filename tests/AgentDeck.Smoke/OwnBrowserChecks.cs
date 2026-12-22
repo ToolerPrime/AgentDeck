@@ -87,6 +87,9 @@ internal static class OwnBrowserChecks
             var saved = new Settings(OwnBrowser: "edge");
             var changed = MainWindow.ChangeSetting(saved, "OwnBrowser", "brave", null);
             Require(changed.Next is null && changed.Error is not null && !MainWindow.SettingsList(saved).Contains("OwnBrowser"), "An agent can neither see nor change which browser is attached");
+            Require(!JsonSerializer.Deserialize<Settings>("{}")!.OwnBrowserFirst && !new Settings().OwnBrowserFirst && MainWindow.ChangeSetting(saved, "OwnBrowserFirst", "true", null).Next is null && !MainWindow.SettingsList(saved).Contains("OwnBrowserFirst"),
+                "Tasks stay in AgentDeck's browser until the person picks otherwise, and an agent cannot change that");
+            Decisions(off, new OwnBrowser("brave", "Brave", Directory.CreateDirectory(Path.Combine(temp, "off")).FullName));
             Require(MainWindow.ChangeSetting(saved, "BrowserAccess", "true", null).Next is { BrowserAccess: true, OwnBrowser: "edge" }, "Changing another setting keeps the person's browser");
             Require(OwnBrowser.Saved(JsonSerializer.Deserialize<Settings>("{}")!.OwnBrowser) == chrome && OwnBrowser.Saved("other") == chrome, "Older or unknown saved settings mean Chrome");
         }
@@ -96,5 +99,66 @@ internal static class OwnBrowserChecks
             (BrowserTool.Enabled, BrowserTool.Own, BrowserTool.VaultEntries, WorkspaceSession.Current.Value) = (enabled, own, logins, session);
             Directory.Delete(temp, true);
         }
+    }
+
+    // Which browser a request gets. ready is Brave with remote debugging on, off is Brave with it off.
+    private static void Decisions(OwnBrowser ready, OwnBrowser off)
+    {
+        var first = new BrowserFacts(ready, Access: true, ByDefault: true, Engine: Agent.Codex);
+        BrowserDecision For(string words, BrowserFacts facts, string? goal = null) => BrowserChoice.Decide(TaskNeeds.Analyze(words, goal, false), TaskNeeds.Asked(words, goal), facts);
+        bool Mine(BrowserDecision d) => d.Needs.Target == ToolTarget.PersonalBrowser && d.Refusal is null;
+        bool BuiltIn(BrowserDecision d) => d.Needs.Target == ToolTarget.Embedded && d.Refusal is null;
+        string[] tasks = ["open facebook.com", "pull up YouTube", "log in to my zillow account and check my saved homes", "book a table for two tonight", "go to amazon and add a usb-c cable to my cart", "can you go to reddit and open the top post"];
+        foreach (var ask in tasks)
+        {
+            Require(Mine(For(ask, first)) && For(ask, first).ByDefault && BuiltIn(For(ask, first with { ByDefault = false })) && BuiltIn(For(ask, first with { Engine = null })),
+                "With the default on, a page task goes to the person's browser, only once the engine is known: " + ask);
+        }
+        foreach (var ask in new[] { "what's the weather tomorrow", "pizza near me", "find the cheapest airpods", "Find current real estate YouTube videos", "how do I log in to facebook", "fix the login page so it opens in Chrome", "open localhost:3000 and debug the css", "Translate hello into Spanish", "write a function that opens a browser tab" })
+            Require(!Mine(For(ask, first)) && For(ask, first).Note is null, "A lookup, a question or coding talk does not open the person's browser: " + ask);
+        foreach (var ask in new[] { "open facebook.com in the AgentDeck browser", "can you open up Facebook in your browser", "open youtube.com in the in-app browser", "use our agentdeck browser to put on a justin bieber song", "open facebook.com but not in my browser", "don't use my Brave, open reddit.com", "open facebook.com in your browser, not in Brave" })
+            Require(BuiltIn(For(ask, first)) && For(ask, first).Note is null, "Naming AgentDeck's browser, or ruling out their own, always wins: " + ask);
+        foreach (var ask in new[] { "open facebook.com in Brave", "use my browser to check my orders on amazon", "go to reddit.com in my Brave", "in my brave browser, find a plumber" })
+            Require(Mine(For(ask, first with { ByDefault = false })) && Mine(For(ask, first with { ByDefault = false, Engine = null })) && !For(ask, first).ByDefault, "Asking for their own browser gets it with the default off: " + ask);
+        Require(BuiltIn(For("open an article about a brave new world on wikipedia.org", first with { ByDefault = false })), "The word brave alone is not a browser");
+        Require(Mine(For("try again", first with { ByDefault = false }, "open facebook.com in Brave")) && BuiltIn(For("try again", first, "open facebook.com in the AgentDeck browser")), "A follow-up keeps the browser the task asked for");
+
+        var wrong = For("open facebook.com in Chrome", first);
+        Require(wrong.Refusal is { } said && said.Contains("Chrome") && said.Contains("Brave") && said.Contains("Settings, Computer and browser, My own browser"), "Naming a browser that is not the selected one says so and names the setting");
+        Require(For("open facebook.com in Brave", first with { Own = off }).Refusal is { } how && how.Contains("brave://inspect/#remote-debugging") && For("open facebook.com in Brave", first with { Own = off, ReadOnly = true }) is { Refusal: null, Note: not null },
+            "Asked for by name with remote debugging off, nothing is sent and the fix is shown; a read-only agent gets the built-in browser and a note");
+        var closed = For("open facebook.com in Brave", first with { Access = false });
+        var stopped = false;
+        try { CapabilityRouter.CheckAccess(closed.Needs, new WorkspaceAccess(Browser: true)); } catch (InvalidOperationException) { stopped = true; }
+        Require(Mine(closed) && stopped, "Asked for by name with access off, the run stops with the setting to turn on");
+
+        foreach (var (facts, why) in new[] { (first with { ReadOnly = true }, "a read-only agent"), (first with { BuiltInOnly = true }, "a routine, team or local-only chat"), (first with { Dark = true }, "Going Dark") })
+            Require(tasks.All(ask => BuiltIn(For(ask, facts)) && For(ask, facts).Note is null), "The default never applies to " + why);
+        foreach (var (facts, word) in new[] { (first with { Access = false }, "off in Settings"), (first with { Own = off }, "brave://inspect"), (first with { Engine = Agent.Gemini, HasTools = false }, "Gemini CLI") })
+            Require(BuiltIn(For(tasks[0], facts)) && For(tasks[0], facts).Note is { } note && note.Contains(word) && !note.Contains('\n'), "When the default cannot be used, the built-in browser runs with one line saying why: " + word);
+        foreach (var engine in new[] { Agent.Codex, Agent.Claude, Agent.Ollama, Agent.Hermes, Agent.Ultron, Agent.Grok })
+            Require(Mine(For(tasks[0], first with { Engine = engine })), $"The default reaches {engine}");
+        var allowed = BrowserChoice.OwnBrowserDefaultForClaude;
+        try
+        {
+            BrowserChoice.OwnBrowserDefaultForClaude = false;
+            Require(BuiltIn(For(tasks[0], first with { Engine = Agent.Claude })) && For(tasks[0], first with { Engine = Agent.Claude }).Note is not null && Mine(For("open facebook.com in Brave", first with { Engine = Agent.Claude })) && Mine(For(tasks[0], first)),
+                "With the Claude switch off, only the default is held back from Claude, not the person's own words");
+            BrowserChoice.OwnBrowserDefaultForClaude = true;
+            Require(Mine(For(tasks[0], first with { Engine = Agent.Claude })), "With the Claude switch on, the default reaches Claude");
+        }
+        finally { BrowserChoice.OwnBrowserDefaultForClaude = allowed; }
+
+        var song = "put on a justin bieber song";
+        Require(Mine(For(song, first with { ByDefault = false, Own = off })) && For(song, first with { ByDefault = false, Own = off, Engine = Agent.Ollama }) is { Needs.Target: ToolTarget.Embedded, Note: not null },
+            "Music goes to the person's browser as before, and a local model falls back to the built-in one when remote debugging is off");
+
+        var tooled = new LocalModel("tools:8b", ["completion", "tools"], ContextTokens: 65536);
+        Require(BrowserChoice.HasTools(Agent.Ollama, tooled, new(), TaskNeeds.Analyze(tasks[0], null, false)) && !BrowserChoice.HasTools(Agent.Ollama, tooled with { Capabilities = ["completion"] }, new(), TaskNeeds.Analyze(tasks[0], null, false))
+            && !BrowserChoice.HasTools(Agent.Gemini, null, new(), TaskNeeds.Analyze(tasks[0], null, false)), "A model without tools, and Gemini CLI, cannot be given the browser");
+        var personal = TaskNeeds.Analyze("open facebook.com in my browser", null, false);
+        Require(HermesClient.Supports(personal) && CapabilityRouter.Exclusion(tooled, new(), personal) is null && CapabilityRouter.Exclusion(tooled with { Capabilities = ["completion"] }, new(), personal) is not null,
+            "Routing lets Hermes and a local model with tools take a task in the person's own browser, and no model without tools");
+        Require(BrowserChoice.Context(personal, Agent.Ollama).Contains("browser_") && BrowserChoice.Context(personal, Agent.Codex).Contains(BrowserTool.Server) && BrowserChoice.Context(personal with { Target = ToolTarget.Embedded }, Agent.Ollama) == "", "Each engine is told which tools reach that browser");
     }
 }

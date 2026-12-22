@@ -288,7 +288,7 @@ public partial class MainWindow
         return json ?? "Error: the page did not answer. It may still be loading; try again.";
     }
 
-    private const string PageTextScript = """
+    internal const string PageTextScript = """
         ((from, max) => {
           const seen = new Set(), links = [];
           const t = document.body ? document.body.innerText : '';

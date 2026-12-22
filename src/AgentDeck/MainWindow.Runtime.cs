@@ -568,7 +568,8 @@ public partial class MainWindow
         ComposerStatus.Text = QuickReplies.Ack(prompt);
         Attachment[] sent = !screen && answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
-        var needs = TaskNeeds.Analyze(ask, routineRunning || freshContext ? null : Goal?.EndGoal ?? TaskNeeds.PreviousTask(entries.Where(OwnEntry)), images.Length > 0);
+        var priorGoal = routineRunning || freshContext ? null : Goal?.EndGoal ?? TaskNeeds.PreviousTask(entries.Where(OwnEntry));
+        var needs = TaskNeeds.Analyze(ask, priorGoal, images.Length > 0);
         if (needs.BlockedShell is { } shellReason)
         {
             ComposerStatus.Text = shellReason;
@@ -609,6 +610,16 @@ public partial class MainWindow
         if (uncensoredChats.Contains(project.Id) && !MinorStop(prompt, entries))
             needs = needs with { Explicit = true, PreferUncensored = !ModelCatalog.Explicit().IsMatch(prompt) &&
                 !System.Text.RegularExpressions.Regex.IsMatch(prompt, @"\b(?:uncensored|abliterated|unrestricted) (?:model|llm)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
+        var browserWords = TaskNeeds.Asked(ask, priorGoal);
+        var browserFacts = new BrowserFacts(OwnBrowser.Saved(settings.OwnBrowser), settings.BrowserAccess, settings.OwnBrowserFirst,
+            ReadOnly: Approvals.Of(requestedAgent) == Approvals.ReadOnly, Dark: settings.GoingDark, BuiltInOnly: routineRunning || LocalOnly);
+        string? browserNote = null;
+        if (!screen)
+        {
+            var asksFor = BrowserChoice.Decide(needs, browserWords, browserFacts);
+            if (asksFor.Refusal is { } wrongBrowser) { ComposerStatus.Text = wrongBrowser; routeTrace.Skip(wrongBrowser); return; }
+            (needs, browserNote) = (asksFor.Needs, asksFor.Note);
+        }
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!screen && !routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = screen || routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
@@ -685,6 +696,17 @@ public partial class MainWindow
         var ultronOptions = UltronSettings;
         (Agent Agent, LocalModel? Model) route;
         string context;
+        var browserByDefault = false; // the Settings default, not the words, put this task in the person's own browser
+        var browserContext = "";
+        TaskNeeds Routing() => browserByDefault ? needs with { Target = ToolTarget.Embedded } : needs; // the default never decides which model runs
+        string? SettleBrowser()
+        {
+            var settled = BrowserChoice.Decide(Routing(), browserWords, browserFacts with { Engine = route.Agent, HasTools = BrowserChoice.HasTools(route.Agent, route.Model, settings, needs) });
+            if (settled.Refusal is { } refused) throw new InvalidOperationException(refused);
+            (needs, browserByDefault) = (settled.Needs, settled.ByDefault);
+            browserNote = settled.Note ?? browserNote;
+            return settled.Note;
+        }
         WorkspaceAccess access = new();
         Roster? capabilityRoster = null;
         BlogPlan? blog = null;
@@ -934,6 +956,7 @@ public partial class MainWindow
             if (turnSettings.Effort != "Auto")
                 needs = needs with { Tier = turnSettings.Effort switch { "Low" => Tier.Light, "Medium" => Tier.Standard, _ => Tier.Heavy } };
             needs = needs with { ContextTokens = (referenceClip == null ? 0 : 1500) + (context.Length > 30000 ? (context.Length + 2) / 3 : (context.Length + 3) / 4) };
+            browserFacts = browserFacts with { ReadOnly = Approvals.Of(agent) == Approvals.ReadOnly, BuiltInOnly = browserFacts.BuiltInOnly || screen || orchestrate || swarm || planOnly || worktreeRun };
             if (!worktreeRun && !planOnly && !swarm)
             {
                 access = WorkspaceAccessFor(project.Root);
@@ -1155,6 +1178,8 @@ public partial class MainWindow
                         throw new InvalidOperationException($"The alternate device cannot run this task ({mismatch}). Nothing was sent.");
                     route = (Agent.Ollama, placed); routeLine = $"{placed.Label} · too big for this PC, running on {placed.Device}";
                 }
+                if (SettleBrowser() is { } browserLineNote) routeTrace.Skip(browserLineNote);
+                if (browserByDefault) routeLine = routeLine.Replace("Tools: " + ToolTarget.Embedded, "Tools: " + ToolTarget.PersonalBrowser);
                 if (agent?.Thinker.StartsWith("Codex · ") != true && routed.Pick is null && turnSettings.Effort == "Auto" && !directImage)
                     CodexClient.Model.Value = Smart.VisualModel(needs, codexModels, CodexClient.Model.Value ?? Smart.Current.Value?.CodexModel);
                 routeTrace.Ok($"Task: {needs.Work} · {needs.Tier} · {turnSettings.Effort} effort setting");
@@ -1172,7 +1197,7 @@ public partial class MainWindow
                 if ((needs.ImageGeneration || needs.VideoGeneration) && ComfyUi.IsServer(store.Load("image-provider", new ImageProvider())))
                     routeLine += " | ComfyUI configured on this PC";
                 ComposerStatus.Text = routeLine;
-                foreach (var (name, excluded) in CapabilityRouter.Consider(Effective(), inventory, needs, DateTimeOffset.Now))
+                foreach (var (name, excluded) in CapabilityRouter.Consider(Effective(), inventory, Routing(), DateTimeOffset.Now))
                     if (excluded is not null) routeTrace.Skip($"{name} excluded: {excluded}");
                 routeTrace.Ok("Selected: " + routeLine);
                 if (needs.Tools || route.Agent is Agent.Ollama or Agent.Hermes or Agent.Ultron || strict) delegated = false;
@@ -1180,7 +1205,8 @@ public partial class MainWindow
                     context += "\nThis looks like a batch of similar steps: the run_code tool can make the repeated tool calls in one script.";
                 if (route.Agent is Agent.Codex or Agent.Claude && (needs.Tools || ask.Length > 160))
                     context += "\nFor multi-step work use the native plan or todo tool if available. Keep the current step updated, mark only finished steps complete and skip it for simple questions. Do not print the tool data in chat.";
-                context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n" + Intents.Hints(prompt);
+                context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n" + Intents.Hints(prompt, ownBrowser: needs.Target == ToolTarget.PersonalBrowser);
+                context += browserContext = BrowserChoice.Context(needs, route.Agent);
             }
             if (SwitchNotice() is { } notice) Log(notice);
             if ((worktreeRun || planOnly) && project.Root is null)
@@ -1240,6 +1266,8 @@ public partial class MainWindow
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
+        var taskTrace = routeTrace;
+        session.ManagedBrowser = BrowserChoice.Managed(route.Agent);
         // A fallback route gets the kit its own engine can carry: a small local model must not inherit the full list.
         // narrow: a model that takes over after a decline gets only what the request itself needs: no full kit and no added computer use on top.
         void Rekit(bool narrow = false)
@@ -1247,6 +1275,12 @@ public partial class MainWindow
             if (route.Model is { Source: "local" } took) placedModels[project.Id] = took.Name;
             session!.InferenceDevice = PrivateRouting.PairedDevice(route.Model);
             if (screen) return;
+            var wasBrowser = browserNote;
+            if (SettleBrowser() is { } moved && moved != wasBrowser) { taskTrace.Skip(moved); if (Visible()) Note(moved); }
+            session.Needs = needs; session.ManagedBrowser = BrowserChoice.Managed(route.Agent);
+            var tells = BrowserChoice.Context(needs, route.Agent);
+            context = browserContext.Length > 0 ? context.Replace(browserContext, tells) : context + tells;
+            browserContext = tells;
             if (route.Agent == Agent.Ultron) { session.ToolNeeds = UltronClient.Kit(needs); return; }
             var kit = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow || narrow, teamAsk && !narrow); session.ToolNeeds = (narrow ? null : WithComputer(false, agent, settings.ComputerUse, route.Agent, kit)) ?? (kit != needs ? kit : null);
         }
@@ -1261,7 +1295,7 @@ public partial class MainWindow
                 ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, member, settings.ComputerUse, route.Agent, kit) ?? (kit != needs ? kit : null), DownloadsUnreviewed = needs.SkipDownloadReview, RestrictTools = session!.RestrictTools,
                 Approve = (title, detail, wouldAsk) => Dispatcher.InvokeAsync(() => ApproveForAsync(mine!, title, detail, wouldAsk)).Task.Unwrap(), Delegate = session!.Delegate is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(mine!, task, ct)).Task.Unwrap(),
                 CloudApproved = session!.CloudApproved, CompactMail = UseCompactMail(needs, ask, member.Connections), Communications = CommunicationSnapshot(member), Attachments = sent, ReferenceVideo = session!.ReferenceVideo, Goal = ask, Needs = needs, Permission = mode, Stop = stop, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(mine),
-                Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, mine!, ct)).Task.Unwrap() };
+                Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, mine!, ct)).Task.Unwrap(), ManagedBrowser = BrowserChoice.Managed(route.Agent) };
             return mine;
         }
         CodexClient.UserInput.Value = (question, ct) => Dispatcher.InvokeAsync(() => CodexUserInput(session, question, ct)).Task;
@@ -1271,7 +1305,6 @@ public partial class MainWindow
         // Like Grok Bot's skill-change card: what the agent's files and installed skills were before this turn.
         var skillsBefore = SkillSnapshot(agent is null ? [] : SkillFolders(agent), StoreCatalog.SkillRoots());
         // after the setup above, which can throw, so a failed start never leaves Run disabled
-        var taskTrace = routeTrace;
         var chat = BeginRun(project, entries, cancellation, planOnly || worktreeRun || swarm);
         chat.Session = session;
         if (chat.Locked) ProjectsList.IsEnabled = false;
@@ -1318,6 +1351,7 @@ public partial class MainWindow
             UpdateRun(run);
             preview.Remove();
             if (!silentPrompt || answerPrompt is not null) AddEntry(new Entry("You", typed, sent, Answer: answerPrompt is not null));
+            if (browserNote is not null && Visible()) Note(browserNote);
             StartActivity();
             // Only skills that were really sent count as followed (in a swarm the picked agent's profile is not sent, so "followed" is empty).
             foreach (var skill in selectedSkills.Select(s => s.Name).Where(sentName => skillsFailed.All(lost => lost.Name != sentName)).Concat(followed))
@@ -1432,7 +1466,7 @@ public partial class MainWindow
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
                     WorkspaceSession? research = null;
                     research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Attachments = sent, Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(research),
-                        Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, research!, ct)).Task.Unwrap() };
+                        Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, research!, ct)).Task.Unwrap(), ManagedBrowser = BrowserChoice.Managed(route.Agent) };
                     workspaceSession = research; WorkspaceSession.Current.Value = research;
                     var findings = "";
                     try
@@ -1487,7 +1521,7 @@ public partial class MainWindow
                         var declinedBy = route.Model?.Label ?? route.Agent.ToString();
                         var ranHere = route switch { (Agent.Ollama, { } ran) => GoingDark.OnPc(ran), (Agent.Hermes, _) => HermesClient.OnThisPc(hermesOptions), (Agent.Ultron, _) => UltronClient.OnThisPc(ultronOptions), _ => false };
                         if (!screen && !ModelCatalog.Uncensored(route.Model?.Name ?? (route.Agent == Agent.Hermes ? hermesOptions.Model : route.Agent == Agent.Ultron ? ultronOptions.Model : "")) && !MinorStop(prompt, entries))
-                            try { unc = CapabilityRouter.Select(Effective(), StandIns(Effective(), FittingRoster(), ranHere), (needs with { Explicit = true }) with { PreferUncensored = false }, access, usage, DateTimeOffset.Now).Choice; }
+                            try { unc = CapabilityRouter.Select(Effective(), StandIns(Effective(), FittingRoster(), ranHere), (Routing() with { Explicit = true }) with { PreferUncensored = false }, access, usage, DateTimeOffset.Now).Choice; }
                             catch (InvalidOperationException none) { noStandIn = none.Message; }
                         if (unc is { Model: not null } u)
                         {
@@ -1519,7 +1553,7 @@ public partial class MainWindow
                 }
                 // Codex or Claude ran out of plan usage mid-run: the other one (or a local model) finishes from where it stopped.
                 catch (InvalidOperationException ex) when (canReplay && !cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&
-                    LimitHandoff.IsUsageLimit(ex.Message) && LimitBackup(route.Agent, capabilityRoster, needs, access, session.Calls, routed.Pick is not null || delegated || directImage) is { } backup)
+                    LimitHandoff.IsUsageLimit(ex.Message) && LimitBackup(route.Agent, capabilityRoster, Routing(), access, session.Calls, routed.Pick is not null || delegated || directImage) is { } backup)
                 {
                     var open = capabilityRoster!; // LimitBackup returns null without it
                     for (var next = backup; ;)
@@ -1533,7 +1567,7 @@ public partial class MainWindow
                         try { await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                         catch (InvalidOperationException again) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude && LimitHandoff.IsUsageLimit(again.Message))
                         {
-                            if (LimitBackup(route.Agent, open, needs, access, session.Calls, false) is not { } other) throw;
+                            if (LimitBackup(route.Agent, open, Routing(), access, session.Calls, false) is not { } other) throw;
                             next = other;
                         }
                     }
@@ -1542,7 +1576,7 @@ public partial class MainWindow
                 catch (Exception ex) when (canReplay && autoUltron && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && session.Calls == 0)
                 {
                     if (spokenDesktop) session.Needs = needs = needs with { Desktop = true }; // Ultron led without the screen tools every command to Jarvis gets
-                    var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, needs, access, usage, DateTimeOffset.Now);
+                    var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, Routing(), access, usage, DateTimeOffset.Now);
                     taskTrace.Fail("Ultron failed: " + ShortError(ex));
                     Log("Ultron failed: " + ShortError(ex));
                     session.ToolNeeds = null; // the fallback agent gets the tools the task asked for, not Ultron's kit
@@ -1557,7 +1591,7 @@ public partial class MainWindow
                     var failed = route.Agent;
                     capabilityRoster = capabilityRoster with { Gemini = capabilityRoster.Gemini && failed != Agent.Gemini, Grok = capabilityRoster.Grok && failed != Agent.Grok };
                     CapabilityRoute fallback;
-                    try { fallback = CapabilityRouter.Select(Effective(), capabilityRoster, needs, access, usage, DateTimeOffset.Now); }
+                    try { fallback = CapabilityRouter.Select(Effective(), capabilityRoster, Routing(), access, usage, DateTimeOffset.Now); }
                     catch (InvalidOperationException) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ex); throw; } // nothing else is ready: show why this one failed
                     taskTrace.Fail($"{failed} failed: {ShortError(ex)}");
                     route = fallback.Choice; Rekit();
@@ -1601,7 +1635,7 @@ public partial class MainWindow
                         var localDown = kind is FailureKind.OutOfMemory or FailureKind.Network && failed?.Source == "local";
                         if (kind == FailureKind.OutOfMemory) remaining = remaining with { Models = remaining.Models.Where(m => failed is null || m.Source != failed.Source || m.Bytes < failed.Bytes).ToArray() };
                         if (kind == FailureKind.ContextLimit && failed is not null) remaining = remaining with { Models = CapabilityRouter.LargerWindow(remaining.Models, failed) };
-                        var paidOn = CapabilityRouter.PlanReady(Effective(), remaining, needs);
+                        var paidOn = CapabilityRouter.PlanReady(Effective(), remaining, Routing());
                         if (localDown && paidOn) remaining = remaining with { Models = [] };
                         else if (kind is FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled && paidOn)
                         {
@@ -1612,7 +1646,7 @@ public partial class MainWindow
                             if (keep.Length > 0) { localSwitches++; taskTrace.Ok($"Local first: {keep[0].Label} has verified {needs.Primary} runs on this PC, so it tries before a paid route"); }
                         }
                         CapabilityRoute? fallback;
-                        try { fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now); }
+                        try { fallback = CapabilityRouter.Select(Effective(), remaining, Routing(), access, usage, DateTimeOffset.Now); }
                         catch (InvalidOperationException) when (attempt > 0 || remaining.Models.Length == 0) { fallback = null; }
                         if (fallback is null || step == NextStep.Stop)
                         {

@@ -8,7 +8,7 @@ namespace AgentDeck;
 internal sealed record HermesOptions(bool On = false, string Source = "", string Python = "", string Model = "", string BaseUrl = "http://127.0.0.1:11434/v1", string? Secret = null, bool Auto = true);
 internal static class HermesClient
 {
-    internal static bool Supports(TaskNeeds needs) => !needs.Vision && !needs.Connector && !needs.Edits && !needs.Desktop && needs.Target != ToolTarget.PersonalBrowser;
+    internal static bool Supports(TaskNeeds needs) => !needs.Vision && !needs.Connector && !needs.Edits && !needs.Desktop;
     internal static bool Installed(HermesOptions options) => File.Exists(options.Python) && File.Exists(Path.Combine(options.Source, "run_agent.py")) && BaseInterpreter(options.Python);
     /// <summary>
     /// A uv venv's python.exe only launches the Python named by "home" in pyvenv.cfg. When uv moves or removes that Python, every run fails with

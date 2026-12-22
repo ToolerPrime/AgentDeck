@@ -6,10 +6,10 @@ namespace AgentDeck;
 // instead of leaving the agent on Auto (which decides per message and never picks an uncensored model).
 internal static class AgentStack
 {
-    // Only a cloud agent can do these: hosted connectors (Composio apps, AgentMail/Phone, Higgsfield, Postiz), your own signed-in browser, vision and desktop control.
-    private static readonly Regex CloudOnlyRe = new(@"\b(connector|apps?|gmail|slack|notion|hubspot|salesforce|calendar|google drive|crm|higgsfield|postiz|composio|e-?mails?|inbox|sms|texts?|calls?|phone|my (?:browser|chrome|brave|edge(?! (?:functions?|cases?|workers?|runtime|devices?|nodes?|config)))|personal browser|desktop|screenshot|vision)\b", RegexOptions.IgnoreCase);
+    // Only a cloud agent can do these: hosted connectors (Composio apps, AgentMail/Phone, Higgsfield, Postiz), vision and desktop control.
+    private static readonly Regex CloudOnlyRe = new(@"\b(connector|apps?|gmail|slack|notion|hubspot|salesforce|calendar|google drive|crm|higgsfield|postiz|composio|e-?mails?|inbox|sms|texts?|calls?|phone|desktop|screenshot|vision)\b", RegexOptions.IgnoreCase);
     // Hermes runs these on a local model: terminal, git, files, the app's own browser, scraping and SEO.
-    private static readonly Regex EmbeddedToolsRe = new(@"\b(brows\w*|internet|online|web|github|push|commit|pull request|terminal|command|shell|deploy|ship|git|repo|scrap\w*|crawl|files?|search console|harvest)\b", RegexOptions.IgnoreCase);
+    private static readonly Regex EmbeddedToolsRe = new(@"\b(brows\w*|my (?:chrome|brave|edge(?! (?:functions?|cases?|workers?|runtime|devices?|nodes?|config)))|internet|online|web|github|push|commit|pull request|terminal|command|shell|deploy|ship|git|repo|scrap\w*|crawl|files?|search console|harvest)\b", RegexOptions.IgnoreCase);
     private static readonly Regex CodingRe = new(@"\b(cod\w*|program\w*|refactor|debug|repo|git|pull request|bug|typescript|python|react|backend|frontend|sql)\b", RegexOptions.IgnoreCase);
     private static readonly Regex RestrictedRe = new(@"\b(uncensor\w*|abliterat\w*|unrestrict\w*|no refus\w*|restricted|black ?hat|jailbroke\w*|nsfw)\b", RegexOptions.IgnoreCase);
 
@@ -33,13 +33,13 @@ internal static class AgentStack
         if (Regex.IsMatch(role, @"\b(connector|apps?|gmail|slack|notion|hubspot|calendar|drive|crm)\b", RegexOptions.IgnoreCase)) connections.Add("composio");
         var add = connections.Distinct().ToArray();
 
-        // Hosted connectors, your own signed-in browser, vision or desktop: only a cloud agent can do these.
+        // Hosted connectors, vision or desktop: only a cloud agent can do these.
         if (CloudOnlyRe.IsMatch(role))
         {
             var think = restricted && bestUncensored is { } u ? Stored(u) : cloudThinker;
             var why = restricted && bestUncensored is not null
-                ? $"Uncensored thinking on {bestUncensored!.Label}; {cloudWorker} runs the hosted connectors and your own browser (only a cloud agent can)."
-                : $"{think} plans and {cloudWorker} runs the hosted connectors, your own browser and anything vision or desktop.";
+                ? $"Uncensored thinking on {bestUncensored!.Label}; {cloudWorker} runs the hosted connectors (only a cloud agent can)."
+                : $"{think} plans and {cloudWorker} runs the hosted connectors and anything vision or desktop.";
             return (think, cloudWorker, add, why);
         }
         // Terminal, git, files, the app's own browser and SEO run on a local model through Hermes, no cloud needed.
