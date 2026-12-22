@@ -13,6 +13,16 @@ internal static class Glass
     [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref Margins m);
     [StructLayout(LayoutKind.Sequential)] private struct Margins { public int L, R, T, B; }
 
+    private static bool darkTheme = true;
+
+    /// <summary>Matches a system title bar to the theme. Does nothing before the window has a handle.</summary>
+    public static void DarkFrame(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        var dark = darkTheme ? 1 : 0;
+        if (handle != 0) DwmSetWindowAttribute(handle, 20, ref dark, 4);
+    }
+
     public static void Attach(Window window)
     {
         var handle = new WindowInteropHelper(window).EnsureHandle();
@@ -31,6 +41,9 @@ internal static class Glass
         Color Alpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
         var light = (canvas.R * 299 + canvas.G * 587 + canvas.B * 114) / 1000 > 140;
         byte shade = light ? (byte)0xF0 : (byte)0xB4;
+        darkTheme = !light;
+        if (Application.Current.Dispatcher.CheckAccess())
+            foreach (Window open in Application.Current.Windows) if (open is not MainWindow) DarkFrame(open);
         var r = Application.Current.Resources;
         r["GlassCanvas"] = new SolidColorBrush(Alpha(canvas, shade));
         r["GlassPanel"] = new SolidColorBrush(Alpha(panel, light ? (byte)0xE6 : (byte)0x9C));

@@ -11,6 +11,8 @@ public partial class App : Application
     private Mutex? desktopInstance;
     internal string? StartOnExit { get; set; } // the build or installer a restart opens, once this instance has let go of its lock
 
+    private void FrameLoaded(object sender, RoutedEventArgs e) => Glass.DarkFrame((Window)sender);
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);

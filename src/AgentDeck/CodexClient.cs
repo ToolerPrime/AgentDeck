@@ -33,7 +33,7 @@ internal sealed class CodexClient : IDisposable
     {
         if (!useTools)
             return "mcp_servers={ " + string.Join(", ", names.Select(name => $"{JsonSerializer.Serialize(name)} = {{ enabled = false }}")) + " }";
-        var managed = (BrowserTool.IncludeConnectors ? Connectors.CodexIds : []).Append(DeckTools.Server).Concat(BrowserTool.AttachChrome ? [BrowserTool.Server] : Array.Empty<string>()).ToHashSet();
+        var managed = (BrowserTool.CodexConnectors ? Connectors.CodexIds : []).Append(DeckTools.Server).Concat(BrowserTool.AttachChrome ? [BrowserTool.Server] : Array.Empty<string>()).ToHashSet();
         if (BrowserTool.Globe is not null) managed.Add("gods-eye"); // named by BrowserTool.CodexConfig; the person's own entry must not also be switched off
         var extra = connector is { } c && !managed.Contains(c.Id) ? $", {JsonSerializer.Serialize(c.Id)} = {{ url = {JsonSerializer.Serialize(c.Url)}, enabled = true, startup_timeout_sec = 30 }}" : "";
         if (connector is { } candidate) managed.Add(candidate.Id);

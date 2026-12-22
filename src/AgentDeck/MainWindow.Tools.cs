@@ -10,15 +10,21 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private WorkspaceSession? workspaceSession;
+    /// <summary>Which server a Codex tool request may reach at all, before any approval card. Connector and Chrome tools do not pass
+    /// WorkspaceSession.CallAsync, so a read-only agent gets none of them, whatever the approval setting. The kit decides, as it does for the servers loaded.</summary>
+    internal static bool CodexMayReach(WorkspaceSession session, string server, string tool, bool chrome) =>
+        server == DeckTools.Server ? session.Allowed.Contains(tool) :
+        session.IsReadOnly?.Invoke() != true &&
+        (BrowserTool.WantsApps(session) && !session.CompactMail && (session.ConnectionIds is null || session.ConnectionIds.Contains(server)) && Connectors.CodexIds.Contains(server)
+            || session.Needs.Target == ToolTarget.PersonalBrowser && chrome && server == BrowserTool.Server);
+
     private async Task<bool> CodexMcpApproval(WorkspaceSession owner, JsonElement request, CancellationToken ct)
     {
         if (owner is not { Active: true } session || ct.IsCancellationRequested) return false;
         var server = request.Str("serverName") ?? "";
         var metadata = request.Get("_meta");
         var tool = metadata.Str("tool_name") ?? "";
-        var allowed = server == DeckTools.Server ? session.Allowed.Contains(tool) :
-            session.Needs.Connector && (session.ConnectionIds is null || session.ConnectionIds.Contains(server)) && Connectors.CodexIds.Contains(server) || session.Needs.Target == ToolTarget.PersonalBrowser && settings.BrowserAccess && server == BrowserTool.Server;
-        if (!allowed) return false;
+        if (!CodexMayReach(session, server, tool, settings.BrowserAccess)) return false;
         // Native communication tools review the exact outbound transaction themselves; avoid two dialogs.
         // AgentDeck's own tools ask for approval themselves where one is needed; a second card from Codex left runs waiting unseen.
         if (server == DeckTools.Server) return true;
@@ -90,7 +96,9 @@ public partial class MainWindow
             cancel.Click += (_, _) => dialog.Close(); body.Children.Add(cancel);
             using var cancelled = stop.Token.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
             Notify(NotifyEvent.Calling, "Codex needs your decision");
-            dialog.ShowDialog();
+            var resume = HoldRunClock(session.ProjectId); // the question waits on the person, so its time is not the agent's
+            try { dialog.ShowDialog(); }
+            finally { resume(); }
             if (!session.Active || stop.IsCancellationRequested || selected.Length == 0) { answers.Clear(); break; }
             answers[id] = new { answers = new[] { selected } };
         }

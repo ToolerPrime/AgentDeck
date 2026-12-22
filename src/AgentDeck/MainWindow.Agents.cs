@@ -305,7 +305,7 @@ public partial class MainWindow
         repository.SelectedItem = (object?)GitLinks.FirstOrDefault(r => r.Id == draftAgent.Repository) ?? "No default repository";
         System.Windows.Automation.AutomationProperties.SetName(repository, "Agent default GitHub repository");
         Section(more, "GitHub repository", repository, Hint("New chats with this agent use this checkout. Existing chats keep their own repository. Add accounts and repositories from GitHub in the menu."));
-        Section(more, "Soul (SOUL.md)", Hint("Personality, standards and rules. Sent at the start of every chat with this agent."), soul);
+        Section(more, "Soul (SOUL.md)", Hint("Personality, standards and rules. Sent at the start of every chat with this agent. The first 4,000 characters are sent; anything after that is left out, and the agent is told."), soul);
         Section(more, "Memory (MEMORY.md)", Hint("Facts the agent keeps between chats. It can add lines itself; you can edit them here."), memory);
         var skillPath = System.IO.Path.Combine(folder, ".agents", "skills", "agent-workflow", "SKILL.md");
         var workflow = Field(File.Exists(skillPath) ? File.ReadAllText(skillPath).Split("---\n\n", 2).Last().Trim() : "", true);
@@ -334,6 +334,12 @@ public partial class MainWindow
                 paths.Add(AgentDesign.SaveSkill(folder, workflow.Text));
             else if (File.Exists(skillPath) && workflowChanged && workflow.Text.Trim().Length > 0)
                 AgentDesign.SaveSkill(folder, workflow.Text);
+            else if (File.Exists(skillPath) && workflowChanged)
+            {
+                // The box was emptied: the workflow goes, from the folder and from the agent's skills, so it is not sent again.
+                File.Delete(skillPath);
+                paths.RemoveAll(p => p.Equals(skillPath, StringComparison.OrdinalIgnoreCase));
+            }
             var saved = draftAgent with { Zephyr = zephyr, Starter = starter.Text.Trim(), Name = title, Role = role.Text.Trim(), Thinker = (string)thinker.Tag,
                 Onboarding = (existing?.Onboarding ?? true) && (role.Text.Trim().Length == 0 || title.StartsWith("New agent", StringComparison.OrdinalIgnoreCase)),
                 Worker = worker.Tag as string is "None" or null ? null : (string)worker.Tag,
@@ -404,8 +410,8 @@ public partial class MainWindow
     {
         var settings = Effective();
         var roster = EffectiveRoster();
-        if (LocalOnly && IsCloudPick(agent.Thinker))
-            throw new InvalidOperationException($"This chat is set to local models only, so {agent.Name} ({agent.Thinker}) was not used. Type /routing auto to allow cloud models again.");
+        if (LocalOnly && IsCloudPick(agent.Thinker)) throw new InvalidOperationException(LocalOnlyRefusal($"{agent.Name} ({agent.Thinker})"));
+        if (StopBlocker(agent.Thinker) is { } stopped) throw new InvalidOperationException(stopped);
         LocalModel Local(string name) => roster.Models.FirstOrDefault(m => (m.Id == name || m.Name == name || m.Label == name))
             ?? throw new InvalidOperationException(name.StartsWith("Venice · ", StringComparison.Ordinal)
                 ? "This Venice model is unavailable. Check the Venice API key and refresh model discovery."
@@ -506,9 +512,12 @@ public partial class MainWindow
     /// <summary>A specific cloud model picked in the composer's model picker.</summary>
     internal static bool PickedModel(string pick) => pick.StartsWith("Ollama · ", StringComparison.Ordinal) || pick.StartsWith("Venice · ", StringComparison.Ordinal) || pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");
 
-    internal string AgentPrelude(AgentProfile agent, string? owner = null)
+    /// <summary>identityOnly leaves out skills, notes and library files: who the agent is, what it remembers and how to save a fact, for a local worker with little room.</summary>
+    internal string AgentPrelude(AgentProfile agent, string? owner = null, bool identityOnly = false)
     {
-        if ((owner ?? project?.Id) is { } id && TeamScoped(id)) return TeamPersona(agent, id);
+        // A model picked by name is not a saved agent. It has no soul and no memory, so one chat's facts cannot follow it into every other chat and project.
+        if (agent.Id == "model") return "";
+        if ((owner ?? project?.Id) is { } id && TeamScoped(id)) return TeamPersona(identityOnly ? agent with { Skills = null } : agent, id);
         string Read(string file, int max)
         {
             var path = System.IO.Path.Combine(AgentFolder(agent), file);
@@ -521,9 +530,9 @@ public partial class MainWindow
             var cut = memory.IndexOf('\n', memory.Length - 4001);
             memory = "(Older facts are in your MEMORY.md file but not shown here.)\n" + (cut < 0 ? memory[^4000..] : memory[(cut + 1)..]);
         }
-        return $"You are {agent.Name}, an AgentDeck agent.{(agent.Role.Length > 0 ? " Role: " + agent.Role : "")}\n\nYour soul:\n{Read("SOUL.md", 4000)}\n\n" +
+        return $"You are {agent.Name}, an AgentDeck agent.{(agent.Role.Length > 0 ? " Role: " + agent.Role : "")}\n\nYour soul:\n{HeadRead(System.IO.Path.Combine(AgentFolder(agent), "SOUL.md"), SoulChars, SoulCut)}\n\n" +
             $"Your memory (facts saved in earlier chats):\n{memory}\n\n" +
-            AgentKnowledge(agent) + BidContext(agent) +
+            (identityOnly ? "" : AgentKnowledge(agent) + BidContext(agent)) +
             "To remember something for future chats, add one ```memory block with one short line per fact. Save only durable facts the user would want kept.\n\n";
     }
 
@@ -537,7 +546,7 @@ public partial class MainWindow
         var known = (File.Exists(file) ? File.ReadAllLines(file) : []).Select(Fact).ToHashSet(StringComparer.OrdinalIgnoreCase);
         facts = facts.Where(f => known.Add(Fact(f))).ToArray();
         if (facts.Length == 0) return;
-        File.AppendAllLines(file, facts.Select(f => $"- {f} ({DateTime.Now:yyyy-MM-dd})"));
+        AppendLines(file, facts.Select(f => $"- {f} ({DateTime.Now:yyyy-MM-dd})"));
         Log($"{agent.Name} saved {facts.Length} memory {(facts.Length == 1 ? "fact" : "facts")}");
     }
 }

@@ -74,10 +74,13 @@ internal static class Appearance
         catch (FormatException) { return null; }
     }
 
-    public static void Apply(Window window, string theme, string? backgroundImage)
+    /// <param name="detached">Views built earlier that are in no window now (a running chat's row and cards while another chat is open).</param>
+    public static void Apply(Window window, string theme, string? backgroundImage, params DependencyObject[] detached)
     {
         var colors = (Palettes.GetValueOrDefault(theme) ?? Palettes["AgentDeck"]).Select(h => (Color)ColorConverter.ConvertFromString(h)).ToArray();
         var picture = Picture(backgroundImage);
+        string[] swapped = [.. Keys, "GlassCanvas", "GlassPanel", "GlassCard", "GlassRim"];
+        var old = swapped.Select(k => Application.Current.Resources[k] as Brush).ToArray();
         for (var i = 0; i < Keys.Length; i++)
         {
             var color = colors[i];
@@ -86,6 +89,14 @@ internal static class Appearance
             Application.Current.Resources[Keys[i]] = new SolidColorBrush(color);
         }
         Glass.Brushes(colors[0], colors[1], colors[2], colors[6], theme.StartsWith("Glow"));
+        var swap = new Dictionary<Brush, Brush>();
+        for (var i = 0; i < swapped.Length; i++)
+            if (old[i] is { } was) swap[was] = (Brush)Application.Current.Resources[swapped[i]];
+        var seen = new HashSet<DependencyObject>();
+        Repaint(window, swap, seen);
+        foreach (var view in detached) Repaint(view, swap, seen);
+        if (Application.Current.Dispatcher.CheckAccess())
+            foreach (Window open in Application.Current.Windows) Repaint(open, swap, seen);
         if (picture is null) { window.SetResourceReference(Window.BackgroundProperty, "GlassCanvas"); return; }
         var size = new Rect(0, 0, picture.PixelWidth, picture.PixelHeight);
         var shaded = new DrawingGroup();
@@ -96,6 +107,23 @@ internal static class Appearance
         var brush = new DrawingBrush(shaded) { Stretch = Stretch.UniformToFill };
         brush.Freeze();
         window.Background = brush;
+    }
+
+    // Code-built views keep the brush they looked up, and app brushes are frozen, so put the new one wherever an old one is still set.
+    private static void Repaint(DependencyObject node, Dictionary<Brush, Brush> swap, HashSet<DependencyObject> seen)
+    {
+        if (!seen.Add(node)) return;
+        var stale = new List<(DependencyProperty Property, Brush Next)>();
+        for (var values = node.GetLocalValueEnumerator(); values.MoveNext();)
+            if (values.Current.Value is Brush held && !values.Current.Property.ReadOnly && swap.TryGetValue(held, out var next))
+                stale.Add((values.Current.Property, next));
+        foreach (var (property, next) in stale) node.SetValue(property, next);
+        if (node is FrameworkElement element)
+            foreach (var key in element.Resources.Keys.Cast<object>().ToArray())
+                if (element.Resources[key] is Brush held && swap.TryGetValue(held, out var next)) element.Resources[key] = next;
+        foreach (var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>()) Repaint(child, swap, seen);
+        if (node is Visual or System.Windows.Media.Media3D.Visual3D)
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) Repaint(VisualTreeHelper.GetChild(node, i), swap, seen);
     }
 
     private static BitmapImage? Picture(string? path)

@@ -204,6 +204,10 @@ internal static class WorkspaceUiChecks
         Require(NoTools(Open(Local("worker"), null)), "The final write-up of a download objective gets no tools, so it cannot download again");
         Require(NoTools(Open(Local("worker"), Step("Summarize", "List the three main points in a short paragraph"))), "A text task stays text even when the objective mentions a download");
         ObjectiveStep As(ObjectiveRole role, string title, string objective) => Step(title, objective) with { Role = role };
+        var codeTask = As(ObjectiveRole.Implementation, "Add a settings page", "Add a settings page to the app and wire it to the menu");
+        Require(window.ReadOnlyBlocker(true, Local("reader"), codeTask) is { } whyNot && whyNot.Contains("Read only") && window.ReadOnlyBlocker(true, Local("worker"), codeTask) is null
+            && window.ReadOnlyBlocker(false, Local("reader"), codeTask) is null && window.ReadOnlyBlocker(true, Local("reader"), download) is null,
+            "A read-only agent is never given a team code task, which writes files and runs the validation command; its other tasks are unchanged");
         Require(NoTools(Open(Local("worker"), download, schema: "{}")) && NoTools(Open(new(Agent.Ollama, "chat", new LocalModel("chat", ["completion"])), download)) && NoTools(Open(new(Agent.Gemini, "Gemini CLI"), download)),
             "Structured replies, models without tools and read-only CLIs get no tool session");
         // An agent switched to use the mouse and keyboard gets the screen tools on its tool tasks; routing and checks still go by the task.
@@ -979,9 +983,9 @@ internal static class WorkspaceUiChecks
         }
         var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var build = typeof(MainWindow).GetMethod("BuildContext", flags)!;
-        var withHistory = (string)build.Invoke(window, ["Next step", new List<Attachment>()])!;
+        var withHistory = (string)build.Invoke(window, ["Next step", new List<Attachment>(), 26000])!;
         typeof(MainWindow).GetField("freshContext", flags)!.SetValue(window, true);
-        var fresh = (string)build.Invoke(window, ["Next step", new List<Attachment>()])!;
+        var fresh = (string)build.Invoke(window, ["Next step", new List<Attachment>(), 26000])!;
         Require(withHistory.Contains("Two ways to do this") && !fresh.Contains("Two ways to do this") && fresh.Contains("```question"),
             "Fresh context drops chat history; every agent is told how to ask");
         var steps = (StackPanel)((Border)((StackPanel)((StackPanel)rows[4]).Children[1]).Children[0]).Child;
@@ -1033,6 +1037,18 @@ internal static class WorkspaceUiChecks
             "Participant mentions cannot insert agent commands or extra lines");
         var theme = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"];
         var before = theme.Color;
+        var held = new TextBlock { Foreground = (System.Windows.Media.Brush)Application.Current.Resources["Text"] }; // the way code-built views take a theme brush
+        var holder = (StackPanel)window.FindName("SettingsBody");
+        holder.Children.Add(held);
+        Appearance.Apply(window, "Light", null);
+        Require(held.Foreground == Application.Current.Resources["Text"], "A theme change repaints brushes that code already set");
+        holder.Children.Remove(held);
+        Appearance.Apply(window, "Claude", null, held);
+        Require(held.Foreground == Application.Current.Resources["Text"], "A theme change also repaints a running chat's cards while another chat is open");
+        Appearance.Apply(window, "Light", null);
+        Require(new[] { typeof(TabControl), typeof(TabItem), typeof(DataGrid), typeof(DataGridColumnHeader), typeof(ToolTip), typeof(Expander), typeof(Slider) }
+            .All(type => Application.Current.TryFindResource(type) is Style), "Tabs, grids, tooltips, expanders and sliders take the theme");
+        Require(MainWindow.VisualPage(new("svg", "<svg/>")).Contains("fill:currentColor"), "An SVG with no colors of its own draws in the text color");
         Appearance.Apply(window, "Claude", null);
         Require(((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"]).Color != before && ((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Mint"]).Color.ToString() == "#FFD97757", "Claude theme repaints the window colors live");
         Appearance.Apply(window, "AgentDeck", null);

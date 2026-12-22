@@ -130,10 +130,11 @@ internal static partial class Vault
         return [.. output];
     }
 
-    /// <summary>Every saved secret in plain text (passwords, 2FA keys, API keys), for scrubbing text a model will read.</summary>
+    /// <summary>Every saved secret in plain text (passwords, 2FA keys, API keys, connector keys), for scrubbing text a model will read.</summary>
     public static List<string> Secrets(DeckStore store)
     {
         var found = new List<string>(KeyValues());
+        found.AddRange(Connectors.Secrets());
         foreach (var entry in Load(store))
             try
             {

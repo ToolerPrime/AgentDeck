@@ -153,7 +153,10 @@ public partial class MainWindow
         ConversationScroll.ScrollToEnd();
     }
 
-    internal void ApplyAppearance() => Appearance.Apply(this, settings.GoingDark ? GoingDark.Theme : settings.Theme, project?.Background); // Going Dark shows dark; the chosen theme comes back when it is off
+    // A running chat's row and cards sit outside the window while another chat is open, and come back as they are.
+    private DependencyObject[] LiveViews() => live.Values.SelectMany(c => c.PendingCards.Append(c.Row)).OfType<DependencyObject>().ToArray();
+
+    internal void ApplyAppearance() => Appearance.Apply(this, settings.GoingDark ? GoingDark.Theme : settings.Theme, project?.Background, LiveViews()); // Going Dark shows dark; the chosen theme comes back when it is off
 
     private void ShowProjectSettings(object sender, RoutedEventArgs e)
     {

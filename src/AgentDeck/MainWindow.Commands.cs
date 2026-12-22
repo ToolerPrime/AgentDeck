@@ -61,7 +61,7 @@ public partial class MainWindow
                 ? Connectors.All.Where(c => c.Name.StartsWith(token[1..], StringComparison.OrdinalIgnoreCase))
                     .Select(c => (Key: "@" + c.Name, Title: c.Name, Detail: Connectors.Active.Any(a => a.Id == c.Id) ? "Connected" : "Not connected yet", Glyph: c.Name[..1], On: Connectors.Active.Any(a => a.Id == c.Id)))
                     .Concat(projects.Where(p => p.Id != project?.Id && !p.Archived && !p.Hidden && p.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(10)
-                        .Select(p => (Key: "@" + p.Name, Title: p.Name, Detail: (p.Parent is null ? "Project" : "Session") + " · its latest messages go with yours", Glyph: "#", On: true))).ToList()
+                        .Select(p => (Key: "@" + p.Name, Title: p.Name, Detail: MentionDetail(p), Glyph: "#", On: MentionSkipped(p) is null))).ToList()
                 : [];
         if (items.Count == 0) { CloseSuggest(); return; }
         var list = new StackPanel();

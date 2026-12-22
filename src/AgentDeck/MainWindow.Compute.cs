@@ -76,7 +76,10 @@ public partial class MainWindow
         var dialog = new Window { Owner = LiveOwner(this), Title = title, Content = body, Width = 600, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         allow.Click += (_, _) => dialog.DialogResult = true; deny.Click += (_, _) => dialog.DialogResult = false;
         using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
-        return !ct.IsCancellationRequested && dialog.ShowDialog() == true;
+        if (ct.IsCancellationRequested) return false;
+        var resume = HoldRunClock(WorkspaceSession.Current.Value?.ProjectId); // the review waits on the person, so its time is not the agent's
+        try { return dialog.ShowDialog() == true; }
+        finally { resume(); }
     }
 
     private static Button GrantReadsButton(Action grant, Action accept)
@@ -136,9 +139,11 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(card, title);
         var detach = AttachPendingCard(card, WorkspaceSession.Current.Value?.ProjectId ?? project?.Id);
         Notify(NotifyEvent.Question, title);
+        var resume = HoldRunClock(WorkspaceSession.Current.Value?.ProjectId); // the review waits on the person, so its time is not the agent's
         bool ok;
         using (ct.Register(() => Dispatcher.BeginInvoke(() => Decide(false))))
             ok = await done.Task;
+        resume();
         detach();
         Conversation.Children.Remove(card);
         if (!ok || ct.IsCancellationRequested) return false;

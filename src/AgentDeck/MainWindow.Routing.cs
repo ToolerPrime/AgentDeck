@@ -22,6 +22,7 @@ public partial class MainWindow
         var (active, history) = (RouteStats.Current.Policy, RouteStats.Current.Items.ToArray());
         _ = Task.Run(() => PolicyGate.Evaluate(active, history, DateTimeOffset.Now))
             .ContinueWith(t => { if (t.IsCompletedSuccessfully) Dispatcher.InvokeAsync(() => Judge(active, t.Result)); }, TaskScheduler.Default);
+        foreach (var chat in store.Load(LocalOnlyKey, Array.Empty<string>())) localOnlyChats.Add(chat); // chats kept on local models stay so after a restart
         LocalInference.ExtraFolders = store.Load("model-folders", Array.Empty<string>());
         LocalServers.Urls = settings.LocalServers ?? [];
         ComposerStatus.Cursor = Cursors.Hand;

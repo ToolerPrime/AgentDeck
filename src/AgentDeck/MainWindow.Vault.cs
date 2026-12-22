@@ -27,7 +27,10 @@ public partial class MainWindow
         if (kind == "login" && saved is not null && args["saved_login_failed"]?.GetValue<bool>() != true)
             return $"A login for {host} is already saved as '{saved.Label}'. " + (web is null ? $"Type {{{{vault:{saved.Label}.password}}}} in Chrome." : "Call browser_sign_in with that label.") +
                 " If the site rejected it, call browser_ask_login again with saved_login_failed.";
-        var form = ShowLoginForm(kind, host, TextSafety.Clean(args["reason"]?.GetValue<string>() ?? ""), saved?.Username ?? "", ct);
+        var resume = HoldRunClock(session.ProjectId); // the form waits on the person, so its time is not the agent's
+        LoginForm? form;
+        try { form = ShowLoginForm(kind, host, TextSafety.Clean(args["reason"]?.GetValue<string>() ?? ""), saved?.Username ?? "", ct); }
+        finally { resume(); }
         if (form is null) return "Error: the person closed the sign-in form. Ask them how to continue; do not open the form again right away.";
         var proxied = BrowserTool.VaultEntries > 0; // Chrome goes through the vault proxy only when the task started with saved logins
         var told = await CompleteLoginAsync(web, host, kind, form, store, a => { try { store.Append("vault-audit", a); } catch (Exception) { } });

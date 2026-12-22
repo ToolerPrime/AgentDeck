@@ -400,7 +400,7 @@ public partial class MainWindow
         {
             if (screenControl.CanBeCanceled) { ComposerStatus.Text = "Finish the current Ultron task before starting screen control."; return; }
             var waiting = TextSafety.Clean(command);
-            if (!preparing && liveObjectives.ContainsKey(project.Id)) // steering a running project applies now, as a typed message does
+            if (liveObjectives.ContainsKey(project.Id)) // steering a running project applies now, as a typed message does
             {
                 var steer = ApplyOrchestrationIntent(waiting);
                 if (steer.Stop) { await SayAsync("Applied to the running project."); return; }

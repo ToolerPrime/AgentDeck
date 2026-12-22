@@ -512,6 +512,7 @@ public partial class MainWindow
         };
         ct.ThrowIfCancellationRequested();
         var detach = AttachPendingCard(card, owner);
+        var resume = HoldRunClock(owner, "An agent asks you to connect an app");
         try
         {
             var connected = await WaitForAccountAsync(done.Task,
@@ -534,7 +535,7 @@ public partial class MainWindow
             return $"The person did not connect {app.Name} yet. Tell them they can connect it any time from Connect apps.";
         }
         catch (OperationCanceledException) { Settle(false, "Stopped"); throw; }
-        finally { detach(); }
+        finally { detach(); resume(); }
     }
 
     // browser_hand_off: the Computer card. Its preview follows the page; Take over gives the person the whole window.
@@ -587,6 +588,7 @@ public partial class MainWindow
         var detach = AttachPendingCard(card, owner);
         try { await Snap(); } catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or NotSupportedException) { }
         live.Start();
+        var resume = HoldRunClock(owner, "An agent needs you in the Browser");
         try
         {
             using var stop = ct.Register(() => done.TrySetCanceled());
@@ -596,7 +598,7 @@ public partial class MainWindow
         }
         catch (TimeoutException) { Settle("skip", "Timed out"); return "The person did not take this step yet. Tell them what is left and stop."; }
         catch (OperationCanceledException) { Settle("skip", "Stopped"); throw; }
-        finally { live.Stop(); detach(); }
+        finally { live.Stop(); detach(); resume(); }
     }
 
     // Take over: the Browser tab fills the window, with "You're in control | I'm done" under it.

@@ -436,9 +436,9 @@ public partial class MainWindow
             {
                 var command = Arg("command");
                 var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
-                if (await ApproveAsync("Run in the Terminal?", command, permission is "Ask" or "Plan") is { Ok: false } no) return no.Why;
-                // Runs in AgentDeck's own terminal without switching panels; the Terminal tab and Activity show it when you look.
-                Log("Agent ran in Terminal: " + command);
+                if (await ApproveAsync("Run in the Terminal?", command, Approvals.AsksIn(permission)) is { Ok: false } no) return no.Why;
+                // Runs in AgentDeck's own terminal without switching panels; the Terminal tab shows the command when you look.
+                Log("Agent ran a command in the Terminal"); // never the command itself: the log is a file, and a command can hold a path, a name or a key
                 var root = WorkspaceSession.Current.Value?.Root ?? Root;
                 return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)), ct);
             }
@@ -493,7 +493,7 @@ public partial class MainWindow
                     if (task is { Active: false }) return false; // a slow site started the file after its task had ended
                     if (unreviewed || TrustedSite(from, settings.TrustedDownloadSites)) { Log(unreviewed ? "Download saved without review, as asked for this task" : "Download from a trusted site saved without asking"); return true; }
                     WorkspaceSession.Current.Value = task;
-                    return (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan", also: from.Length == 0 ? null : ("Always allow from " + from, () => TrustDownloads(from)))).Ok;
+                    return (await ApproveAsync("Save this file?", question, Approvals.AsksIn(permission), also: from.Length == 0 ? null : ("Always allow from " + from, () => TrustDownloads(from)))).Ok;
                 }
                 var sub = args["folder"]?.GetValue<string>() ?? "";
                 if (sub.Length > 0 && !AssetRequest.SafeFolder(sub)) return "Error: folder must be a plain folder name inside the download folder.";
@@ -594,15 +594,37 @@ public partial class MainWindow
 
     private readonly SemaphoreSlim terminalGate = new(1, 1);
 
+    /// <summary>The line typed into the shared shell for an agent's command. The command travels encoded, so a trailing comment or an open quote cannot
+    /// swallow the done marker, and a parse error lands in the catch. Failure follows the result, not stderr: Windows PowerShell sets $? to false when a
+    /// program writes to stderr (git push, npm warnings) even if it exits with code 0, so that alone is not a failure. A nonzero exit code, a failing
+    /// cmdlet and an exception still are. Stderr lines reach the output as plain text, not as error records.</summary>
+    internal static string TerminalLine(string command, string id, string file)
+    {
+        var failed = "AGENTDECK-FAILED-" + id;
+        var script = Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            $"{command}\nif (!$? -and !($LASTEXITCODE -eq 0 -and \"$($Error[0].FullyQualifiedErrorId)\" -like 'NativeCommandError*')) {{ '{failed}' }}"));
+        return $"& {{ try {{ & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{script}')))) }} catch {{ '{failed}'; $_.Exception.Message }} }} *>&1 | " +
+            "ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord] -and $_.FullyQualifiedErrorId -like 'NativeCommandError*') { $_.Exception.Message } else { $_ } } | " +
+            $"Tee-Object -FilePath '{file.Replace("'", "''")}'; 'AGENTDECK-DONE-' + '{id}'";
+    }
+
+    /// <summary>What terminal_run answers from a finished command's output. Long output keeps its end, where a build or a test prints its result, and
+    /// the first line says how much of the start is missing, so the end is never read as the whole output.</summary>
+    internal static string TerminalResult(string output, string id)
+    {
+        static string Tail(string text, int max) => text.Length <= max ? text
+            : $"[Cut: this is the last {max:N0} of {text.Length:N0} characters. The start is missing, with any error it held. To see it, run the command again with less output or send the output to a file and read that.]\n" + text[^max..];
+        var failed = "AGENTDECK-FAILED-" + id;
+        if (!output.Contains(failed, StringComparison.Ordinal)) return output.Length == 0 ? "(no output)" : Tail(output, 30_000);
+        return "Error: terminal command failed. " + Tail(output.Replace(failed, "").Trim(), 29_500);
+    }
+
     private async Task<string> RunInSharedShellAsync(string command, TimeSpan timeout, CancellationToken ct)
     {
         var id = Guid.NewGuid().ToString("N")[..8];
         var file = Path.Combine(Path.GetTempPath(), $"agentdeck-{id}.txt");
-        var failed = "AGENTDECK-FAILED-" + id;
-        // Encoded, so a trailing comment or an open quote cannot swallow the done marker; a parse error lands in the catch.
-        var script = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{command}\nif (!$?) {{ '{failed}' }}"));
         TerminalWrite("> " + command);
-        RunTerminal($"& {{ try {{ & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{script}')))) }} catch {{ '{failed}'; $_.Exception.Message }} }} *>&1 | Tee-Object -FilePath '{file.Replace("'", "''")}'; 'AGENTDECK-DONE-' + '{id}'");
+        RunTerminal(TerminalLine(command, id, file));
         var shell = pty;
         var until = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < until)
@@ -617,12 +639,7 @@ public partial class MainWindow
             {
                 var output = File.Exists(file) ? File.ReadAllText(file).Trim() : "";
                 try { File.Delete(file); } catch (IOException) { }
-                if (output.Contains(failed, StringComparison.Ordinal))
-                {
-                    var detail = output.Replace(failed, "").Trim();
-                    return "Error: terminal command failed. " + (detail.Length > 29500 ? detail[^29500..] : detail);
-                }
-                return output.Length == 0 ? "(no output)" : output.Length > 30_000 ? output[^30_000..] : output;
+                return TerminalResult(output, id);
             }
             try { await Task.Delay(150, ct).ConfigureAwait(false); } // polls a thread-safe log, so it never needs the UI thread
             catch (OperationCanceledException)

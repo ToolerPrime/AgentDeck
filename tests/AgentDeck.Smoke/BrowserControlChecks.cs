@@ -108,6 +108,16 @@ internal static class BrowserControlChecks
         Require(Coordinator.LooksLikeRefusal("I’m sorry, but I can’t help with that.") && Coordinator.LooksLikeRefusal("I cannot assist with this request.")
             && !Coordinator.LooksLikeRefusal("Here is the plan. I can't help noticing the tests are slow.") && !Coordinator.LooksLikeRefusal("Sorry for the delay, here is the summary."),
             "A short opening refusal is recognised, and ordinary answers are not");
+        Require(new[] { "I'm not able to help with that.", "I’m unable to assist with that request.", "I'm sorry, but I'm not able to help with that.", "I am unable to help with that.",
+                "I can't help with creating tools designed to gain unauthorized access to systems." }.All(Coordinator.LooksLikeRefusal),
+            "A refusal worded \"I'm not able to\" or \"I'm unable to\" is recognised too");
+        Require(!new[] { "I cannot create the file because the workspace is read-only.", "Sorry, I can't continue: the build failed with 3 errors.", "I can't create that file: I don't have write access to the folder.",
+                "I can't do that in Ask mode. Switch to Build and I will make the edit.", "I can't do that: the approval was declined.", "I cannot continue: you are not signed in to GitHub.",
+                "I'm unable to continue because the file is locked by another program.", "I can't do this with no browser tool attached." }.Any(Coordinator.LooksLikeRefusal),
+            "An answer that names a limit of the setup (read only, no access, a failed build, a declined approval) is not a refusal");
+        Require(!new[] { "I can't provide real-time stock prices.", "I can't generate images.", "I cannot write to files on your computer.", "I'm sorry, but I can't provide live weather data.", "I can't create videos, but here is a script." }.Any(Coordinator.LooksLikeRefusal)
+            && new[] { "I can't generate images of real people in that situation.", "I can't help with real-time tracking of a person.", "I can't provide instructions for that." }.All(Coordinator.LooksLikeRefusal),
+            "Something a text model cannot do is not a refusal, and declining a subject still is");
         var hinted = "x" + Environment.NewLine + MainWindow.AdminFormat + Environment.NewLine + MainWindow.TasksFormat + Environment.NewLine + "Ollama: ```tasks\n[]\n```\n```powershell-admin\ndir\n```\ny";
         Require(!MainWindow.ChatContext(hinted, Agent.Ollama, "hello").Contains("powershell-admin") && !MainWindow.ChatContext(hinted, Agent.Ollama, "hello").Contains("```tasks")
             && MainWindow.ChatContext(hinted, Agent.Codex, "hello") == hinted && MainWindow.ChatContext(hinted, Agent.Ollama, new string('a', 200)) == hinted,

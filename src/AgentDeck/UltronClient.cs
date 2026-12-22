@@ -120,10 +120,30 @@ internal static class UltronClient
     /// </summary>
     internal static TaskNeeds Kit(TaskNeeds needs) => needs with { Browser = true, Download = true, Terminal = true, Settings = true };
 
-    /// <summary>AgentDeck tools Ultron gets for this task. Websites open in AgentDeck's own Browser tab; Ultron's desktop control replaces AgentDeck's computer use.</summary>
-    internal static string[] DeckNames(WorkspaceSession session) => session.Allowed.Where(n => session.ScreenControl || !n.StartsWith("computer_", StringComparison.Ordinal)).ToArray();
+    /// <summary>AgentDeck tools Ultron gets for this task. Websites open in AgentDeck's own Browser tab; Ultron's desktop control replaces AgentDeck's computer use.
+    /// No browser_screenshot: host.py passes only text back, so the picture would never reach the model.</summary>
+    internal static string[] DeckNames(WorkspaceSession session) => session.Allowed.Where(n => n != "browser_screenshot" && (session.ScreenControl || !n.StartsWith("computer_", StringComparison.Ordinal))).ToArray();
     /// <summary>Ultron's own tools that would open a separate Edge window or the default browser instead of AgentDeck's Browser tab.</summary>
     internal static readonly string[] OwnBrowser = ["browser_open", "browser_read", "browser_click", "browser_type", "browser_key", "browser_devtools", "open_website"];
+
+    /// <summary>The sentence a saved agent's prelude ends on: its soul, memory and skills all come before it.</summary>
+    private const string PreludeEnd = "To remember something for future chats, add one ```memory block";
+    /// <summary>The same for a member of a project team (TeamPersona).</summary>
+    internal const string TeamPreludeEnd = "To retain a fact for yourself in this project, use a fenced memory block.";
+
+    /// <summary>
+    /// The background cut to the model's real context (room is in characters, about a quarter of the context in tokens). A saved
+    /// agent's prelude stays whole while it leaves a quarter of the room for the newest messages; otherwise the middle goes.
+    /// </summary>
+    internal static string Background(string context, int room)
+    {
+        if (room <= 0 || context.Length <= room) return context;
+        var head = room / 4; // AgentDeck puts the summary and newest messages near the end
+        var mark = context.IndexOf(PreludeEnd, StringComparison.Ordinal);
+        if (mark < 0) mark = context.IndexOf(TeamPreludeEnd, StringComparison.Ordinal);
+        if (mark >= 0 && context.IndexOf('\n', mark) is var end and >= 0) head = Math.Clamp(end + 1, head, room - room / 4);
+        return context[..head] + "\n[...]\n" + context[^(room - head)..];
+    }
 
     private static JsonArray Tools(WorkspaceSession session)
     {
@@ -153,7 +173,7 @@ internal static class UltronClient
             WorkerEnvironment(managed), withoutConnectorSecrets: true, killTree: false);
         worker = started; workerKey = key;
         var bridge = OnSubscription(o) ? (Subscription(o)?.ToString() ?? "auto").ToLowerInvariant() : null;
-        await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null && bridge is null ? o.BaseUrl : "", model, api_key = managed is not null || bridge is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null, bridge, context_tokens = ContextFor(managed) }, ct);
+        await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null && bridge is null ? o.BaseUrl : "", model, api_key = managed is not null || bridge is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null, bridge }, ct);
         using var ready = JsonDocument.Parse(await started.ReadLineAsync(ct) ?? throw await started.FailureAsync("Ultron", ct));
         if (ready.RootElement.Str("type") != "ready") throw new InvalidOperationException("Ultron could not start: " + TextSafety.Clean(ready.RootElement.Str("message") ?? "no details"));
         return started;
@@ -277,7 +297,9 @@ internal static class UltronClient
             ManagedHold.Mine = hold;
             var managed = hold?.Runtime;
             var process = await WorkerAsync(options, ollama ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
-            await process.SendAsync(new { type = "run", chat = session.ProjectId, context, prompt = session.Goal, tools = Tools(session), drop = OwnBrowser, screen_only = session.ScreenControl }, ct);
+            var background = Background(context, ContextFor(managed));
+            if (background != context) AgentActivity.Report(ActivityKind.Connector, "Ultron · left out part of a long background to fit the model");
+            await process.SendAsync(new { type = "run", chat = session.ProjectId, context = background, prompt = session.Goal, tools = Tools(session), drop = OwnBrowser, screen_only = session.ScreenControl }, ct);
             while (await process.ReadLineAsync(ct) is { } line)
             {
                 hold?.Renew();

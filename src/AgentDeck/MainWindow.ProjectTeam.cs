@@ -49,7 +49,17 @@ public partial class MainWindow
     private ProjectTeam? TeamFor(string? id) => FamilyOf(id) is { } family
         ? store.Load<ProjectTeam?>("project-team:" + family, null) : null;
     internal bool TeamScoped(string? projectId) => TeamFor(projectId) != null;
-    internal string[] ProjectRoster(Project owner) => TeamFor(owner.Id)?.Members ?? (OwnerGone(owner) ? [] : owner.Agents ?? []);
+    internal string[] ProjectRoster(Project owner)
+    {
+        if (TeamFor(owner.Id)?.Members is { } members) return members;
+        var from = RosterOwner(owner);
+        return OwnerGone(from) ? [] : from.Agents ?? [];
+    }
+
+    // A session with no agents of its own works with the ones assigned to its project's main chat, so every conversation in a
+    // project has the same team. A session whose agents were all removed keeps an empty list of its own (SetProjectAgents).
+    private Project RosterOwner(Project owner) =>
+        owner.Agents is null && FamilyOf(owner.Id) is { } root && root != owner.Id && projects.FirstOrDefault(p => p.Id == root) is { } main ? main : owner;
 
     // A direct chat whose agent was deleted or archived is an ordinary chat again, not a project with a broken team.
     private bool OwnerGone(Project owner) => owner.Agents is [var id] && string.IsNullOrEmpty(owner.Team) &&
@@ -60,12 +70,20 @@ public partial class MainWindow
     internal bool StartsProjectPlan(Project owner, string execution, string ask)
     {
         if (TeamScoped(owner.Id)) return true;
-        if (ProjectRoster(owner).Length == 0) return Orchestration.Starts(execution, ask);
-        if (owner.Agents is [var id] && string.IsNullOrEmpty(owner.Team) && !store.Load("assigned-workers:" + owner.Id, false) &&
-            agentProfiles.Any(a => a.Id == id && !a.Archived && (a.Thinker == AgentKit.Auto || store.Load("agent-chat:" + id, "") == owner.Id)))
-            return Orchestration.Starts(execution, ask);
-        return true;
+        if (ProjectRoster(owner).Length == 0 || LegacyDirect(owner)) return Orchestration.Starts(execution, ask);
+        // Mission Control's Single agent keeps assigned agents (not a saved team) off the planner: one of them answers alone (SoloAssigned).
+        return execution != "Single agent";
     }
+
+    private bool LegacyDirect(Project owner) => RosterOwner(owner) is var from &&
+        from.Agents is [var id] && string.IsNullOrEmpty(from.Team) && !store.Load("assigned-workers:" + from.Id, false) &&
+        agentProfiles.Any(a => a.Id == id && !a.Archived && (a.Thinker == AgentKit.Auto || store.Load("agent-chat:" + id, "") == from.Id));
+
+    /// <summary>With Execution set to Single agent, the first assigned agent of a project that has assigned agents and no saved team:
+    /// it takes a Smart-routed message alone, so nobody outside the assigned agents answers. Null everywhere else.</summary>
+    internal AgentProfile? SoloAssigned(Project owner) =>
+        !TeamScoped(owner.Id) && RunSettingsFor(owner.Id).Execution == "Single agent" && !LegacyDirect(owner)
+            ? ProjectRoster(owner).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id && !a.Archived)).OfType<AgentProfile>().FirstOrDefault() : null;
 
     internal void SaveProjectTeam(string owner, ProjectTeam? next)
     {

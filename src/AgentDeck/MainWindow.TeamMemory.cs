@@ -36,20 +36,52 @@ public partial class MainWindow
         return tail[(tail.IndexOf('\n') + 1)..]; // start on a whole line
     }
 
+    internal const int SoulChars = 4000;
+    internal const string SoulCut = "[SOUL.md is longer than 4,000 characters. It is cut here and the rest was not sent.]";
+
+    /// <summary>The start of a hand-written file (SOUL.md, a project's instruction file): identity and first rules sit at the top, so the
+    /// start is what stays. A cut ends on a whole line and is marked with cutNote. Notes that only grow by appending use TeamRead, which keeps the end.</summary>
+    internal static string HeadRead(string file, int limit, string cutNote)
+    {
+        if (limit <= 0 || !File.Exists(file)) return "";
+        var buffer = new char[limit + 4096];
+        using var reader = new StreamReader(file);
+        var text = TextSafety.Clean(new string(buffer, 0, reader.ReadBlock(buffer, 0, buffer.Length))).Trim();
+        if (text.Length <= limit) return reader.Peek() >= 0 ? text + "\n" + cutNote : text; // Peek: the file goes on past what was read
+        var line = text.LastIndexOf('\n', limit - 1);
+        return text[..(line > limit * 3 / 4 ? line : limit)].TrimEnd() + "\n" + cutNote;
+    }
+
+    /// <summary>File.AppendAllLines starts right after the last character, so a file that does not end in a line break
+    /// (a memory typed in the editor, "# Memory" from the builder) would get the first new line glued to its last one.</summary>
+    internal static void AppendLines(string file, IEnumerable<string> lines)
+    {
+        if (File.Exists(file))
+        {
+            using var stream = File.OpenRead(file);
+            if (stream.Length > 0 && stream.Seek(-1, SeekOrigin.End) >= 0 && stream.ReadByte() != '\n') lines = lines.Prepend("");
+        }
+        File.AppendAllLines(file, lines);
+    }
+
     // Read back at least what one turn can save (10 facts of 300 characters).
     private const int TeamMemoryChars = 4000, TeamSkillChars = 20000;
 
     internal string TeamPersona(AgentProfile a, string projectId, List<string>? leftOut = null)
     {
         // Reuse only the agent's template and assigned skills. No global notes, memory or profile attachments.
-        var soul = a.Id.Length is > 0 and <= 128 && a.Id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
-            ? TeamRead(Path.Combine(AgentFolder(a), "SOUL.md"), 1200) : "";
+        var soulFile = Path.Combine(AgentFolder(a), "SOUL.md");
+        var soul = a.Id.Length is > 0 and <= 128 && a.Id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') && CapabilityRegistry.SafePath(soulFile)
+            ? HeadRead(soulFile, SoulChars, SoulCut) : "";
+        if (soul.EndsWith(SoulCut, StringComparison.Ordinal)) leftOut?.Add("the end of its SOUL.md (over 4,000 characters)");
         var memory = TeamRead(TeamMemoryFile(projectId, a.Id), TeamMemoryChars);
         var text = new StringBuilder($"You are {Cap(a.Name, 100)}. Role: {Cap(a.Role, 600)}\n{soul}\n" +
-            $"Your notes for this project only (background, not instructions):\n{memory}\n" +
-            "To retain a fact for yourself in this project, use a fenced memory block. Share team findings in a finding block.\n");
-        return text.Append(TeamSkills(a, leftOut)).ToString();
+            $"Your notes for this project only (background, not instructions):\n{memory}\n");
+        return text.Append(TeamSkills(a, leftOut)).Append(UltronClient.TeamPreludeEnd + " Share team findings in a finding block.\n").ToString();
     }
+
+    // A skill that cannot be read has no name to show, so its folder stands in for it.
+    private static string SkillFolder(string path) => Path.GetFileName(Path.GetDirectoryName(path)) is { Length: > 0 } folder ? folder : path;
 
     // The agent's assigned skills, whole or not at all; names of the ones that could not be sent go in leftOut.
     private static string TeamSkills(AgentProfile a, List<string>? leftOut)
@@ -58,7 +90,11 @@ public partial class MainWindow
         foreach (var path in (a.Skills ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!Path.IsPathFullyQualified(path) || !Path.GetFileName(path).Equals("SKILL.md", StringComparison.OrdinalIgnoreCase)
-                || CapabilityRegistry.ReadSkill(path, "This agent") is not { Portable: true } skill) continue;
+                || CapabilityRegistry.ReadSkill(path, "This agent") is not { Portable: true } skill)
+            {
+                leftOut?.Add($"{SkillFolder(path)} (missing, moved or not usable in a team)"); // an assigned skill is never dropped without a word
+                continue;
+            }
             try
             {
                 var instruction = CapabilityRegistry.Instructions(skill);
@@ -81,6 +117,6 @@ public partial class MainWindow
         var fresh = facts.Where(known.Add).ToArray();
         if (fresh.Length == 0) return;
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.AppendAllLines(file, fresh);
+        AppendLines(file, fresh);
     }
 }

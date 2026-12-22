@@ -8,12 +8,13 @@ internal static class TeamRoutingChecks
 {
     private static void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS: " + message); }
 
-    private sealed record Sent(Agent Agent, string? Model, string Kind, string Prompt, string? Endpoint);
+    private sealed record Sent(Agent Agent, string? Model, string Kind, string Prompt, string? Endpoint, string? AgentId = null);
     private static readonly LocalModel Qwen = new("qwen3.5:9b", ["completion", "tools"]), Gemma = new("gemma:12b", ["completion", "tools"]), Nas = new("nas-model", ["completion", "tools"], Device: "NAS") { Source = "nas" };
 
     public static void Run()
     {
         Labels();
+        LocalCodePrompts();
         TestWindow.IdlePc();
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-team", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -24,7 +25,7 @@ internal static class TeamRoutingChecks
             var kind = prompt.Contains("Decompose", StringComparison.Ordinal) ? "plan" : prompt.Contains("Independently", StringComparison.Ordinal) ? "review" : prompt.Contains("senior advisor", StringComparison.Ordinal) ? "advice"
                 : prompt.Contains("A task in your project failed", StringComparison.Ordinal) ? "pivot" : prompt.Contains("\nTask: ", StringComparison.Ordinal) ? "task" : "other";
             lock (sent) sent.Add(new(agent, agent switch { Agent.Claude => ClaudeClient.Model.Value, Agent.Codex => CodexClient.Model.Value, Agent.Ollama => model?.Name, Agent.Hermes => WorkspaceSession.Current.Value?.Hermes?.Model, _ => null }, kind, prompt,
-                WorkspaceSession.Current.Value?.Hermes?.BaseUrl));
+                WorkspaceSession.Current.Value?.Hermes?.BaseUrl, WorkspaceSession.Current.Value?.AgentId));
             return Task.FromResult(new AgentResult(kind switch
             {
                 "plan" => """{"tasks":[{"id":"a","title":"First","objective":"List three points about the settings page","acceptance":"Three points","dependsOn":[],"role":"routine","worker":""},{"id":"b","title":"Second","objective":"List three points about the sidebar","acceptance":"Three points","dependsOn":[],"role":"routine","worker":""}]}""",
@@ -38,12 +39,37 @@ internal static class TeamRoutingChecks
                 await AssignedTeamsAsync(window, store, folder, sent);
                 Resolver(window, store);
                 await RefusalsAsync(window, store, folder, sent);
+                await SwarmAsync(window, store, sent);
                 await CodePersonaAsync(window, folder, sent);
                 Drops(window);
                 LocalText(window);
+                Lessons(window, store);
             }, new Settings(CodexPaused: false, ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true, UpdateNotify: false, AutoSkills: false)); // skills installed on this PC must not change what the checks measure
         }
         finally { Coordinator.Transport = null; }
+    }
+
+    // A real Swarm run with scripted models: who is called, as whom, in which session, and what each one has read.
+    private static async Task SwarmAsync(MainWindow window, DeckStore store, List<Sent> sent)
+    {
+        Use(window, new(true, true, [Qwen, Gemma]), Profile("q", "Quill", "Ollama · qwen3.5:9b", "Writes short texts"), Profile("x", "Lost", "Ollama · gone:1b", "Is not installed"), Profile("g", "Gem", "Ollama · gemma:12b", "Checks the numbers"));
+        var mode = (ComboBox)window.FindName("RunMode");
+        var before = mode.SelectedItem;
+        var project = new Project("swarm-run", "Swarm run", null, "", Agents: ["q", "x", "g"]);
+        window.SetProjectsForTests(project);
+        mode.SelectedItem = "Swarm";
+        try
+        {
+            var (status, _) = await Send(window, store, project, "Compare the settings page with the sidebar", sent);
+            Sent[] calls; lock (sent) calls = sent.ToArray();
+            Check(calls.Length == 2 && calls[0] is { Model: "qwen3.5:9b", AgentId: "q" } && calls[1] is { Model: "gemma:12b", AgentId: "g" },
+                "SCRIPTED: each swarm member answers once, on its own model and in its own session (" + string.Join(", ", calls.Select(c => c.AgentId + "/" + c.Model)) + ") " + status);
+            Check(calls[0].Prompt.Contains("Writes short texts") && !calls[0].Prompt.Contains("Checks the numbers") && calls[1].Prompt.Contains("Checks the numbers") && !calls[1].Prompt.Contains("Writes short texts"),
+                "SCRIPTED: a swarm member is sent its own profile and no other member's");
+            Check(!calls[0].Prompt.Contains("Text result") && calls[1].Prompt.Contains("Text result") && window.SwarmThread(project.Id).Any(m => m.Text.Contains("Lost could not answer")),
+                "SCRIPTED: a later member reads what an earlier one answered, and one whose model is missing is named and skipped");
+        }
+        finally { mode.SelectedItem = before; }
     }
 
     // The real code step, in its own worktree of a throwaway repository, up to the point where the model would be called.
@@ -62,21 +88,28 @@ internal static class TeamRoutingChecks
         }
         var old = Coordinator.Transport;
         object? shape = null;
+        WorkspaceSession? inside = null;
         Coordinator.Transport = (agent, model, prompt, schema, ct) =>
         {
             shape = schema;
+            inside = WorkspaceSession.Current.Value;
             lock (sent) sent.Add(new(agent, null, "code", prompt, null));
-            return Task.FromResult(new AgentResult("""{"summary":"Changed it","files":[{"path":"readme.txt","content":"two"}]}""", 1, 1));
+            return Task.FromResult(new AgentResult("""{"summary":"Changed it\n```memory\n- The readme holds one word\n```","files":[{"path":"readme.txt","content":"two"}]}""", 1, 1));
         };
         var steps = new Dictionary<string, MainWindow.CodeStep>();
         try
         {
             lock (sent) sent.Clear();
+            window.Field<System.Collections.IList>("agentProfiles").Add(Profile("quill", "Quill", "Codex"));
             var step = new ObjectiveStep(new WorkTask("a", "Change the readme", "Write two in readme.txt", "It says two", []), ObjectiveRole.Implementation);
-            var result = await (Task<AgentResult>)window.Invoke("RunObjectiveStepAsync", new Project("code", "code", root, ""), "run", true, false, new ObjectiveProvider(Agent.Codex, "Quill", Persona: "Writes careful C#"), step,
-                "Write two in readme.txt", null, steps, new System.Collections.Concurrent.ConcurrentDictionary<string, MainWindow.StepState>(), CancellationToken.None)!;
+            var result = await (Task<AgentResult>)window.Invoke("RunObjectiveStepAsync", new Project("code", "code", root, ""), "run", true, false, new ObjectiveProvider(Agent.Codex, "Quill", Persona: "Writes careful C#", AgentId: "quill"), step,
+                "Write two in readme.txt", null, new[] { step }, steps, new System.Collections.Concurrent.ConcurrentDictionary<string, MainWindow.StepState>(), CancellationToken.None)!;
             Check(sent is [var one] && one.Prompt.StartsWith("You are Quill, a specialist agent") && one.Prompt.Contains("Writes careful C#") && one.Prompt.Contains("complete new content") && shape is not null && result.Text.Contains("Changed files: readme.txt"),
                 "SCRIPTED: a coding task carries the agent's role and still asks for, and applies, the fixed edit format: " + result.Text.ReplaceLineEndings(" "));
+            Check(inside is { Offers: false, Needs.Connector: false } && inside.Allowed.Length == 0, "SCRIPTED: a coding task's model runs in a session with no tools and no connectors");
+            var memory = Path.Combine(folder, "agents", "quill", "MEMORY.md");
+            Check(!result.Text.Contains("```memory") && !result.Text.Contains("holds one word") && File.Exists(memory) && File.ReadAllText(memory).Contains("The readme holds one word"),
+                "SCRIPTED: a coding task's memory block is saved to the agent's own memory and kept out of the shared result");
             Check(File.ReadAllText(Path.Combine(root, "readme.txt")) == "one" && File.ReadAllText(Path.Combine(steps["a"].Worktree, "readme.txt")) == "two", "The edit is in the task's own worktree; the project's files are untouched");
         }
         finally
@@ -90,12 +123,55 @@ internal static class TeamRoutingChecks
     {
         using var text = window.ObjectiveToolSession(new Project("p", "P", null, ""), false, new ObjectiveProvider(Agent.Ollama, "q", Qwen), null, null, "x", default);
         Check(text is { Needs.Tools: false } && text.Allowed.Length == 0, "Planning, review and summary calls to a local model have no tools, so they cannot click or download");
+        var chrome = BrowserTool.Enabled;
+        BrowserTool.Enabled = true; // the switch for the person's own Chrome is on, and a text call must still not get it
+        try
+        {
+            foreach (var agent in new[] { Agent.Claude, Agent.Codex })
+            {
+                using var cloud = window.ObjectiveToolSession(new Project("p", "P", null, ""), false, new ObjectiveProvider(agent, "c"), null, null, "x", default);
+                WorkspaceSession.Current.Value = cloud;
+                Check(cloud is { Needs.Tools: false } && cloud.Allowed.Length == 0 && !BrowserTool.IncludeConnectors && !BrowserTool.AttachChrome && DeckTools.CodexServer.Contains("AGENTDECK_TOOL_CAPS = \"[]\""),
+                    $"Planning, review and summary calls to {agent} start with no connectors, no Chrome and none of AgentDeck's tools");
+            }
+        }
+        finally { WorkspaceSession.Current.Value = null; BrowserTool.Enabled = chrome; }
         window.SetProjectsForTests(new Project("strict", "strict", null, ""));
         window.Field<HashSet<string>>("localOnlyChats").Add("strict");
         var delegated = false; var why = "";
         try { window.AgentRoute(Profile("h", "Her", "Hermes"), false, ref delegated); } catch (InvalidOperationException ex) { why = ex.Message; }
         Check(why.Length > 0, "A local-only chat does not route to a Hermes that is not known to stay on this PC: " + why);
         window.Field<HashSet<string>>("localOnlyChats").Clear();
+    }
+
+    // What a local model is sent for a code task: the agent's identity and the task text are shortened apart.
+    private static void LocalCodePrompts()
+    {
+        var intro = "You are Quill, a specialist agent on this project. SOUL-START\n" + string.Concat(Enumerable.Repeat("a line of the profile\n", 400)) + "PROFILE-END\n\n";
+        var (text, leftOut) = MainWindow.LocalCodePrompt(intro, "TASK-START " + new string('t', 9000) + " TASK-END");
+        Check(text.StartsWith("You are Quill") && text.Contains("SOUL-START") && !text.Contains("PROFILE-END") && text.Contains("was left out") && text.Contains("TASK-START") && text.EndsWith("TASK-END") && text.Length < 12200 && leftOut is not null,
+            "A local code task keeps the start of a long agent profile and both ends of a long task, and names what was left out: " + leftOut);
+        var (kept, cut) = MainWindow.LocalCodePrompt("You are Quill. Writes careful C#\n\n", new string('t', 9000));
+        Check(kept.StartsWith("You are Quill. Writes careful C#\n\n") && cut == "the middle of the task text", "A long task no longer cuts into the agent's identity");
+        Check(MainWindow.LocalCodePrompt("You are Quill.\n\n", "Do it") is ("You are Quill.\n\nDo it", null), "A short code task is sent whole");
+    }
+
+    // A finished run's lesson and decision blocks are saved once, also when the answer repeats one or the run is finished again.
+    private static void Lessons(MainWindow window, DeckStore store)
+    {
+        const string lesson = "```field-guide\n- Check the sidebar width first\n```";
+        WorkTask Task(string id, string result, string status = "Done") => new(id, id, "Do " + id, "Done", [], status, result);
+        var run = new ObjectiveRun("lessons-run", "Compare", [new(Task("a", "Three points.\n" + lesson), ObjectiveRole.Routine), new(Task("b", "```decision\n- Keep the sidebar\n```\nDone."), ObjectiveRole.Routine),
+            new(Task("c", "```finding\n- From a task that failed\n```", "Failed"), ObjectiveRole.Routine)], [], "Completed", Answer: "Summary.\n" + lesson);
+        var blocks = MainWindow.RunLessons(run);
+        Check(blocks.Length == 2 && blocks.Count(b => b.Contains("sidebar width")) == 1 && blocks.Any(b => b.StartsWith("```decision")), "A run's lesson blocks come from its finished tasks and its answer, each once");
+        window.SetProjectsForTests(new Project("learn", "Learn", null, ""));
+        window.Invoke("LearnFromRun", run, "learn", true);
+        window.Invoke("LearnFromRun", run, "learn", true);
+        var guide = File.ReadAllText(Path.Combine(window.Library, "FIELD_GUIDE.md"));
+        Check(guide.Split("Check the sidebar width first").Length == 2 && ProjectMemory.All(store, "learn").Count(m => m.Kind == "decision" && m.Text.Contains("Keep the sidebar")) == 1,
+            "An Orchestrate run saves its lessons to the field guide and its decisions to project memory, once");
+        Check(ProjectMemory.All(store, "learn").Where(m => m.Text.Contains("Keep the sidebar")).All(m => m.Local), "What a local-only run decided is kept out of cloud prompts, also when only that run was local");
     }
 
     // The sidebar's own drop handler, with a drag as Windows would deliver it.
@@ -162,6 +238,13 @@ internal static class TeamRoutingChecks
         Check(status.StartsWith("Completed") && sent.Count(s => s.Kind == "task") == 2 && sent.Where(s => s.Kind == "task").All(s => s.Agent == Agent.Ollama), "SCRIPTED: only the assigned agents take tasks (" + Who() + ") " + status);
         Check(sent.Count(s => s.Kind == "plan") == 1 && sent.Single(s => s.Kind == "plan").Agent == Agent.Codex && notes.Contains("plans first"), "SCRIPTED: with no lead named, Codex plans once and the person is told: " + notes);
         Check(sent.Where(s => s.Kind == "task" && s.Model == "qwen3.5:9b").All(s => s.Prompt.Contains("You are Quill") && s.Prompt.Contains("Writes short texts")), "SCRIPTED: an agent's role reaches its tasks");
+        // A chat with agents on it and no saved team: each works as itself, as in its own chats.
+        Directory.CreateDirectory(Path.Combine(folder, "agents", "q"));
+        File.WriteAllText(Path.Combine(folder, "agents", "q", "SOUL.md"), "Quill speaks plainly.");
+        File.WriteAllText(Path.Combine(folder, "agents", "q", "MEMORY.md"), "- The owner prefers short words (2026-01-01)");
+        var self = window.PlanTeam(["q", "g"], new(), window.Effective(), false, "t1").Providers.Single(p => p.AgentId == "q").Persona ?? "";
+        Check(self.Contains("Writes short texts") && self.Contains("Quill speaks plainly.") && self.Contains("The owner prefers short words") && self.Contains("```memory block"),
+            "An agent working on a chat without a saved team carries its role, SOUL.md and MEMORY.md, and is told how to save a fact");
 
         // A named lead and reviewer keep their seats; nobody stands in for them.
         window.Invoke("SaveLeadership", "t2", new ProjectLeadership(LeadershipMode.LeadDirected, Lead: "Claude Opus 5.5", Reviewer: "Codex"));
@@ -238,7 +321,7 @@ internal static class TeamRoutingChecks
         var project = new Project("s4", "S4", null, "", Agents: ["q"]);
         window.SetProjectsForTests(project);
         store.Save("entries:s4", new List<Entry>());
-        int Length(string text) => ((string)window.Invoke("BuildContext", text, new List<Attachment>())!).Length;
+        int Length(string text) => ((string)window.Invoke("BuildContext", text, new List<Attachment>(), 26000)!).Length;
         const string start = "Compare the settings page with the sidebar and summarize both. ";
         foreach (var total in new[] { 19_999, 20_000, 20_001 })
         {

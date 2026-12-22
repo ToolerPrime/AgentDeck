@@ -230,6 +230,9 @@ internal static class AdaptiveRoutingChecks
             "Every prompt and error uses AgentDeck's own dialog, never the grey Windows MessageBox");
         Check(Approvals.Verdict("{\"allow\": true, \"reason\": \"build output only\"}") == (true, "build output only") && !Approvals.Verdict("sure, go ahead").Allow && !Approvals.Verdict("{\"allow\": \"yes\"}").Allow,
             "Auto review allows only an explicit JSON allow: true; anything unclear goes to you");
+        Check(new[] { "Ask", "Plan", "Build", "Orchestrate", "Swarm" }.All(Approvals.AsksIn) && !Approvals.AsksIn("Full")
+            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Split("Approvals.AsksIn(permission)").Length == 3,
+            "Terminal commands and browser downloads show the Ask card in every run mode but Full, Swarm and Orchestrate included");
         Check(Approvals.AlwaysKey("Run in the Terminal?", "dotnet build") != Approvals.AlwaysKey("Run in the Terminal?", "Remove-Item C:\\ -Recurse")
             && Approvals.AlwaysKey("Control pages on github.com?", "goal one") == Approvals.AlwaysKey("Control pages on github.com?", "goal two")
             && Approvals.AlwaysKey("Control pages on github.com?", "g") != Approvals.AlwaysKey("Control pages on bank.com?", "g")

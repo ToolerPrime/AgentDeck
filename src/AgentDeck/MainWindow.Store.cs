@@ -301,7 +301,7 @@ public partial class MainWindow
         if (connectors.Any(c => c.Id == id)) return id;
         connectors = connectors.Append(new ConnectorState(id, true, null, uri.ToString(), null, false, item.Name)).ToList();
         store.Save("connectors", connectors);
-        Connectors.Apply(connectors);
+        Connectors.Apply(Connectors.ForAgents(connectors));
         RefreshOverview();
         return id;
     }

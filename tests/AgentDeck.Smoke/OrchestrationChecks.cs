@@ -28,8 +28,21 @@ internal static class OrchestrationChecks
         Check(MainWindow.NotIntegrated(claimed, "Validation exited 1.") is { Status: "Needs correction", Feedback: "Validation exited 1. Good" } &&
             MainWindow.NotIntegrated(claimed with { Status = "Partial" }, "x").Status == "Partial", "Code that does not combine or validate is not reported as Completed");
 
+        // A run that stopped on its budget is shown for review and can be resumed, so its tasks' commits outlive their worktrees.
+        ObjectiveStep[] stopped = [Done("first", 1), new(new WorkTask("next", "next", "next", "next", ["first"]), ObjectiveRole.Implementation)];
+        var made = new Dictionary<string, MainWindow.CodeStep> { ["first"] = new("", "commit-first", ["a.txt"], Integrated: true) };
+        Check(MainWindow.EarlierCommits(stopped, stopped[1], MainWindow.KeptCodeSteps(new ObjectiveRun("r", "x", stopped, [], "Partial"), made)).Select(c => c.Commit).SequenceEqual(["commit-first"]) &&
+            MainWindow.KeptCodeSteps(new ObjectiveRun("r", "x", chain, [], "Completed"), made).Count == 0,
+            "A code run that stopped on its budget keeps its tasks' commits, so a resumed task builds on the code it depends on; a finished run keeps none");
+        Check(MainWindow.TeamMode("Ask", "Full", "C:/project") == "Ask" && MainWindow.TeamMode("Build", "Full", "C:/project") == "Build" && MainWindow.TeamMode("Full", "Full", "C:/project") == "Full" &&
+            MainWindow.TeamMode("Full", "Ask", "C:/project") == "Ask" && MainWindow.TeamMode("Full", "Full", null) == "Ask" && MainWindow.TeamMode(null, "Full", null) == "Ask",
+            "A team task acts in the mode its run started in: a later Full does not stop it asking, and turning the mode down counts at once");
+
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-orchestration", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
+        var gitProject = Directory.CreateDirectory(Path.Combine(folder, "git-project", ".git")).Parent!.FullName;
+        Check(MainWindow.TeamEdits("Build", gitProject) && MainWindow.TeamEdits(null, gitProject) && !MainWindow.TeamEdits("Ask", gitProject) &&
+            !MainWindow.TeamEdits("Build", folder) && !MainWindow.TeamEdits("Build", null), "Ask answers only: its team edits no copy of the project, in a Git folder too");
         using (var store = new DeckStore(Path.Combine(folder, "memory.db")))
         {
             ProjectMemory.Add(store, "alpha", "decision", "Use SQLite for the task table", "agent");
@@ -99,6 +112,14 @@ internal static class OrchestrationChecks
         await GitWorkspace.UnstageCommitsAsync(integration, storage, head, ct);
         var staged = Git(integration, "status", "--porcelain");
         Check(staged.Contains("M  a.txt") && staged.Contains("M  b.txt"), "The combined result waits as staged changes for the review card");
+        // A resumed run applies a finished task's commit again, on a base that may already hold it.
+        var resumed = await GitWorkspace.CreateAtHeadAsync(repo, head, storage, ct);
+        await GitWorkspace.CherryPickAsync(resumed, storage, first, ct);
+        var again = true;
+        try { await GitWorkspace.CherryPickAsync(resumed, storage, first, ct); }
+        catch (InvalidOperationException) { again = false; }
+        Check(again && Read(resumed, "a.txt") == "a from task one\n" && Git(resumed, "status", "--porcelain").Trim().Length == 0,
+            "A task commit whose change is already in the copy applies again without a conflict");
     }
 
     /// <summary>Mission Control on a real window: it shows the saved run and memory, and its controls change the checkpoint.</summary>
@@ -129,11 +150,22 @@ internal static class OrchestrationChecks
                 "Mission Control shows the saved run, its tasks, who did them, usage, hardware and project memory");
             bool HasButton(string text) => Walk(window).OfType<Button>().Any(b => b.Content as string == text);
             Check(HasButton("Retry") && !HasButton("Resume"), "A failed task offers Retry; with nothing left to run the run offers no Resume");
+            var row = (WrapPanel)Walk(window).OfType<CheckBox>().Single(c => c.Content as string == "Keep for future runs").Parent;
+            var (box, add) = (row.Children.OfType<TextBox>().Single(), row.Children.OfType<Button>().Single());
+            box.Text = "Use Postgres";
+            add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(!window.TakesInstruction("side") && !window.TakesInstruction("other") && box.Text == "Use Postgres" && Texts().Contains("Not added") &&
+                store.Load<ObjectiveRun?>("objective:side", null)!.Notes is null, "An instruction added when no run can read it stays in the box with the reason, and is not put on a finished run");
 
             window.ControlObjective("side", new ObjectiveControl("retry", "write"));
             var saved = store.Load<ObjectiveRun?>("objective:side", null)!;
             Check(saved.Steps.Single(s => s.Task.Id == "write").Task.Status == "Pending" && saved.Steps.Single(s => s.Task.Id == "check").Task.Status == "Pending" &&
                 Texts().Contains("Pending") && HasButton("Resume"), "Retry from Mission Control reopens the task and its dependent, and the view offers Resume");
+            add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(window.TakesInstruction("side") && box.Text.Length == 0 && !Texts().Contains("Not added") && store.Load<ObjectiveRun?>("objective:side", null)!.Notes is ["Use Postgres"],
+                "An instruction added to a run that can resume is saved with it for the tasks still to run");
+            using (var session = window.ObjectiveToolSession(new Project("p", "P", null, ""), false, new ObjectiveProvider(Agent.Ollama, "q", new LocalModel("fixture", ["completion", "tools"])), null, null, "x", default, "Build"))
+                Check(session is { Permission: "Build" }, "A team task's tool session takes the mode its run started in, not the mode chip of the moment");
             window.ControlObjective("side", new ObjectiveControl("reassign", "write", "Claude Code"));
             Check(store.Load<ObjectiveRun?>("objective:side", null)!.Steps.Single(s => s.Task.Id == "write").Pinned == "Claude Code", "Reassigning a task saves the user's choice");
 

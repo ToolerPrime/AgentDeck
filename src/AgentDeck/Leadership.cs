@@ -176,6 +176,11 @@ internal static partial class Leadership
         var advisor = Pick(d.Advisor, LeadRole.Advisor);
         if (advisor is not null)
         {
+            if (next.Reviewer == advisor.Choice)
+            {
+                blockers.Add($"{advisor.Label} was the reviewer; it advises now, so AgentDeck picks an independent reviewer unless you name one.");
+                next = next with { Reviewer = null };
+            }
             // An advisor is never consulted about its own work: if it led, the cheaper executor now leads (chosen automatically).
             next = next with { Advisor = advisor.Choice, Mode = LeadershipMode.Advisor, Lead = next.Lead == advisor.Choice ? null : next.Lead };
             if (lead?.Choice == advisor.Choice) blockers.Add($"{advisor.Label} cannot advise on its own plan, so it advises and AgentDeck picks a cheaper executor.");
@@ -190,7 +195,15 @@ internal static partial class Leadership
         var reviewer = Pick(d.Reviewer, LeadRole.Verifier);
         if (reviewer is not null && reviewer.Choice == next.Lead)
             blockers.Add($"{reviewer.Label} leads this project, so it cannot also review its own answer. Name another reviewer, or change the lead first.");
-        else if (reviewer is not null) next = next with { Reviewer = reviewer.Choice };
+        else if (reviewer is not null)
+        {
+            if (next.Advisor == reviewer.Choice)
+            {
+                blockers.Add($"{reviewer.Label} was the advisor; it reviews now, so it no longer advises.");
+                next = next with { Advisor = null, Mode = next.Lead is null ? LeadershipMode.Automatic : LeadershipMode.LeadDirected };
+            }
+            next = next with { Reviewer = reviewer.Choice };
+        }
         if (lead is not null && next.Reviewer == lead.Choice)
         {
             blockers.Add($"{lead.Label} was the reviewer; it leads now, so AgentDeck picks an independent reviewer unless you name one.");

@@ -463,6 +463,8 @@ internal static class CapabilityRouter
         {
             var routine = needs.Tier != Tier.Heavy && settings.Mode != "Quality-first";
             var pool = local.Length > 0 ? local : able;
+            // Same rule as below: a paid API is available, not preferred over a free model that can do the task. A paid one always counts as quick, so without this it took routine turns from a local model that was not loaded.
+            if (settings.Mode != "Quality-first" && pool.Any(m => !UsagePreference.PaidApi(m))) pool = pool.Where(m => !UsagePreference.PaidApi(m)).ToArray();
             var quick = pool.Where(Quick).ToArray();
             var best = routine && quick.Length > 0
                 ? Best(quick, m => TaskFit.Score(m, needs, stats, now, false))

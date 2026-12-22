@@ -99,7 +99,13 @@ internal sealed partial class ObjectiveWorkflow(
                     Leading = run.Leading == LeadershipMode.Advisor && run.Advisor != value ? LeadershipMode.Advisor : LeadershipMode.LeadDirected,
                 };
             case "advisor" when !string.IsNullOrEmpty(value):
-                return run with { Advisor = value, Lead = run.Lead == value ? null : run.Lead, Leading = LeadershipMode.Advisor };
+                return run with { Advisor = value, Lead = run.Lead == value ? null : run.Lead, Reviewer = run.Reviewer == value ? null : run.Reviewer, Leading = LeadershipMode.Advisor };
+            case "reviewer" when !string.IsNullOrEmpty(value) && value == run.Advisor && value != run.Lead:
+                return run with
+                {
+                    Reviewer = value, Advisor = null,
+                    Leading = run.Leading != LeadershipMode.Advisor ? run.Leading : run.Lead is null ? LeadershipMode.Automatic : LeadershipMode.LeadDirected,
+                };
             case "reviewer" when string.IsNullOrEmpty(value) || value != run.Lead:
                 return run with { Reviewer = string.IsNullOrEmpty(value) ? null : value };
             case "reviewer":

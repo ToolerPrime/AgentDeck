@@ -6,6 +6,12 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private readonly HashSet<string> localOnlyChats = [];
+    private const string LocalOnlyKey = "local-only-chats";
+    // Saved on every change and read back at startup (InitializeRouting): "use only local models" holds across a restart and in a fork.
+    private void KeepLocal(string chatId, bool on)
+    {
+        if (on ? localOnlyChats.Add(chatId) : localOnlyChats.Remove(chatId)) store.Save(LocalOnlyKey, localOnlyChats.ToArray());
+    }
     // Chats already asked the Jev privacy question this session: one answer per chat, Allow or Deny.
     private readonly HashSet<string> privacyAnswered = [];
 
@@ -24,15 +30,22 @@ public partial class MainWindow
     internal string? RoutingBlocker(string pick)
     {
         var thinker = agentProfiles.FirstOrDefault(a => a.Name == pick)?.Thinker ?? pick;
-        if (LocalOnly && IsCloudPick(thinker)) return $"This chat is set to local models only, so {pick} was not used. Type /routing auto to allow cloud models again.";
+        if (LocalOnly && IsCloudPick(thinker)) return LocalOnlyRefusal(pick);
         return ThinkerBlocker(thinker, LocalOnly);
     }
+
+    // The project's own "local only" rule outlives /routing auto, so the way back is named for the rule that applies.
+    private bool ProjectStrict => RoutingRules(TurnChat)?.Local == LocalPolicy.Strict;
+    private string LocalOnlyRefusal(string who) => ProjectStrict
+        ? $"This project is set to local models only, so {who} was not used. Say \"prefer local\" to allow cloud models again."
+        : $"This chat is set to local models only, so {who} was not used. Type /routing auto to allow cloud models again.";
 
     /// <summary>Why a model label cannot take work right now, or null. The one eligibility check for solo chats, project teams and /delegate.</summary>
     internal string? ThinkerBlocker(string thinker, bool localOnly)
     {
         if (Thinker.Parse(thinker) is not { } t) return $"\"{thinker}\" is not a model AgentDeck knows, so nothing was sent to it. Edit the agent and pick a model.";
         if (localOnly && t.Cloud) return $"{thinker} runs in the cloud and this project is local only.";
+        if (StopBlocker(thinker) is { } stopped) return stopped;
         var s = Effective();
         string? Missing(string command, string label) => ToolPath.Find(command) is null ? $"{label} is not installed on this PC. Set it up from Help, Tour, Engines." : null;
         return thinker switch
@@ -113,12 +126,13 @@ public partial class MainWindow
                 return Done($"Saved: {intent.Target} for \"{intent.Task}\". It applies on Smart routing whenever {intent.Target} can do the task; a model you pick or name still wins.{now} /routing forget {intent.Task} removes it.");
             }
             case RoutingIntent.Auto:
-                localOnlyChats.Remove(chat.Id);
+                KeepLocal(chat.Id, false);
                 AgentPick.SelectedItem = SmartRouting;
                 RememberChatChoice(SmartRouting);
-                return Done("Smart routing is on: AgentDeck picks the model for each task, cloud models included.");
+                return Done(ProjectStrict ? "Smart routing is on, but this project is still set to local models only. Say \"prefer local\" to allow cloud models again."
+                    : "Smart routing is on: AgentDeck picks the model for each task, cloud models included.");
             case RoutingIntent.LocalOnly:
-                localOnlyChats.Add(chat.Id);
+                KeepLocal(chat.Id, true);
                 if (AgentPick.SelectedItem is string current && IsCloudPick(ProfileFor(current).Thinker)) AgentPick.SelectedItem = SmartRouting;
                 Note("Local models only in this chat: Codex, Claude, Gemini, Grok, other computers and rented GPUs are not used here until you type /routing auto.");
                 return intent.Task.Length > 0 ? (false, intent.Task, null, false) : (true, "", null, false);

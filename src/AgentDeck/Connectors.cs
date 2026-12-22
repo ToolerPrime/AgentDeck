@@ -107,6 +107,11 @@ internal static class Connectors
         Active = active;
     }
 
+    /// <summary>The header values of the servers in use (API keys), whole and without a scheme word such as "Bearer", for scrubbing text a model will read.
+    /// Under eight characters is a version or flag header, not a key, and scrubbing it would blank ordinary words.</summary>
+    public static IEnumerable<string> Secrets() => Active.SelectMany(a => a.Headers).Select(h => Environment.GetEnvironmentVariable(h.Env)).OfType<string>()
+        .SelectMany(v => new[] { v, v[(v.IndexOf(' ') + 1)..] }).Where(v => v.Length >= 8).Distinct();
+
     /// <summary>True once qmd answers on 127.0.0.1:8181. Set by second brain setup, or by the probe at startup.</summary>
     internal static bool BrainUp { get; set; }
 

@@ -159,6 +159,48 @@ internal static class GeneralWorkspaceChecks
         Check(!DeckTools.IsReadOnly(new System.Text.Json.Nodes.JsonObject { ["name"] = "fixture" }) && !DeckTools.IsReadOnly("not_a_tool") && DeckTools.IsReadOnly("file_read") && !DeckTools.IsReadOnly("terminal_run"), "A tool with no annotation, or an unknown name, is treated as not read-only");
         Check(DeckTools.AllowedWhenReadOnly("browser_open") && !DeckTools.AllowedWhenReadOnly("browser_run_js") && !DeckTools.AllowedWhenReadOnly("download_file"), "Read-only mode still lets an agent open pages but not run scripts or download");
 
+        // terminal_run: failure follows the exit code and real errors, not stderr. Each case runs the real shell line in Windows PowerShell, with no terminal window.
+        static string Shell(string command)
+        {
+            var file = Path.Combine(Path.GetTempPath(), $"agentdeck-check-{Guid.NewGuid():N}.txt");
+            try
+            {
+                var start = new System.Diagnostics.ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-Command", MainWindow.TerminalLine(command, "check", file) }) start.ArgumentList.Add(arg);
+                using var shell = System.Diagnostics.Process.Start(start)!;
+                var errors = shell.StandardError.ReadToEndAsync();
+                var printed = shell.StandardOutput.ReadToEnd();
+                shell.WaitForExit();
+                if (!printed.Contains("AGENTDECK-DONE-check")) throw new InvalidOperationException("The shell line did not finish: " + errors.Result);
+                return MainWindow.TerminalResult(File.Exists(file) ? File.ReadAllText(file).Trim() : "", "check");
+            }
+            finally { try { File.Delete(file); } catch (IOException) { } }
+        }
+        var warned = Shell("cmd /c 'echo warn 1>&2 & exit 0'");
+        Check(!warned.StartsWith("Error:", StringComparison.Ordinal) && warned.Contains("warn") && !warned.Contains("NativeCommandError"),
+            "A terminal command that writes to stderr and exits with code 0 succeeds, and its stderr text is plain output");
+        Check(Shell("cmd /c 'echo bad 1>&2 & exit 3'").StartsWith("Error: terminal command failed. bad", StringComparison.Ordinal)
+            && Shell("cmd /c 'echo warn 1>&2 & exit 0'; Get-Item C:\\agentdeck-no-such-path").StartsWith("Error: terminal command failed.", StringComparison.Ordinal),
+            "A nonzero exit code or a failing cmdlet is still a failed terminal command");
+        var longOutput = "HEAD-MARK" + new string('x', 40_000);
+        var cut = MainWindow.TerminalResult(longOutput, "check");
+        var cutError = MainWindow.TerminalResult(longOutput + "\nAGENTDECK-FAILED-check", "check");
+        Check(cut.StartsWith("[Cut: this is the last " + 30_000.ToString("N0") + " of " + longOutput.Length.ToString("N0") + " characters.", StringComparison.Ordinal) && !cut.Contains("HEAD-MARK") && cut.EndsWith(new string('x', 30_000), StringComparison.Ordinal)
+            && cutError.StartsWith("Error: terminal command failed. [Cut: this is the last " + 29_500.ToString("N0"), StringComparison.Ordinal) && !cutError.Contains("AGENTDECK-FAILED")
+            && BrowserDriver.Fit(cut, 8000).StartsWith("[Cut: this is the last ", StringComparison.Ordinal)
+            && MainWindow.TerminalResult("ok", "check") == "ok" && MainWindow.TerminalResult("", "check") == "(no output)",
+            "Long terminal output keeps its end and says first how much of the start is missing, also after a smaller cut for a local model");
+        var workspaceSource = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs"));
+        Check(workspaceSource.Contains("Log(\"Agent ran a command in the Terminal\");") && !workspaceSource.Contains("Log(\"Agent ran in Terminal: \" + command)"),
+            "The activity log records that an agent ran a command, never the command itself");
+        // Source text only: the clock itself needs a live run. Every card or form that waits on the person holds the run clock, and the three with no alert of their own give one.
+        static string Wait(string file) => File.ReadAllText(RoutingIntentChecks.SourceFile(file));
+        Check(Wait("MainWindow.KeyCards.cs").Contains("HoldRunClock(owner, \"An agent needs a key from you\")") && Wait("MainWindow.Apps.cs").Contains("HoldRunClock(owner, \"An agent asks you to connect an app\")")
+            && Wait("MainWindow.Apps.cs").Contains("HoldRunClock(owner, \"An agent needs you in the Browser\")") && Wait("MainWindow.Vault.cs").Contains("HoldRunClock(session.ProjectId)")
+            && Wait("MainWindow.Tools.cs").Contains("HoldRunClock(session.ProjectId)") && Wait("MainWindow.Compute.cs").Split("HoldRunClock(").Length == 3
+            && Wait("MainWindow.Runtime.cs").Contains("Notify(NotifyEvent.Calling, alert);") && Wait("MainWindow.Runtime.cs").Contains("waiting = $\"Waiting for you in "),
+            "Key, connect, hand-off, sign-in, Codex question and review waits pause the run limit, and key, connect and hand-off cards alert the person and name a chat that is not on screen");
+
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-generated-fixture", Guid.NewGuid().ToString("N"));
         using var handler = new ImageFixture();
         var image = await ImageGeneration.GenerateAsync(new ImageProvider(true, "http://127.0.0.1:51234/v1/", "fixture"), "A diagram", folder, CancellationToken.None, handler);

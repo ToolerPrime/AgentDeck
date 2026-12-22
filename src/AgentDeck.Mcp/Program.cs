@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
@@ -88,6 +89,14 @@ var tools = new JsonArray
     }
 };
 
+// Tool calls run beside the read loop so notifications/cancelled can reach them. Delegations still take turns: each one
+// writes the child's chain into this process's environment, so the chain we were started with is read once, here.
+var chain = DelegationChain.Current;
+var oneDelegation = new SemaphoreSlim(1, 1);
+var running = new ConcurrentDictionary<string, CancellationTokenSource>();
+var calls = new List<Task>();
+var sending = new object();
+
 while (Console.ReadLine() is string line)
 {
     if (string.IsNullOrWhiteSpace(line)) continue;
@@ -102,7 +111,12 @@ while (Console.ReadLine() is string line)
         continue;
     }
     if (!envelope.TryGetPropertyValue("id", out var requestId))
-        continue; // Notifications such as notifications/initialized need no reply.
+    {
+        // Notifications need no reply; a cancellation stops its call and the agent that call started.
+        if (method == "notifications/cancelled" && envelope["params"] is JsonObject cancelled && cancelled["requestId"] is { } target &&
+            running.TryGetValue(target.ToJsonString(), out var stop)) stop.Cancel();
+        continue;
+    }
     if (requestId is not JsonValue value ||
         (!value.TryGetValue<string>(out _) && !value.TryGetValue<long>(out _)))
     {
@@ -130,7 +144,9 @@ while (Console.ReadLine() is string line)
                 Send(Result(id, new JsonObject { ["tools"] = tools.DeepClone() }));
                 break;
             case "tools/call":
-                Send(Result(id, await CallAsync(request?["params"])));
+                var call = envelope["params"];
+                var cancel = running[id.ToJsonString()] = new CancellationTokenSource();
+                calls.Add(Task.Run(() => RespondAsync(id, call, cancel.Token)));
                 break;
             default:
                 Send(Error(id, -32601, $"Method not found: {method}"));
@@ -142,14 +158,33 @@ while (Console.ReadLine() is string line)
         Send(Error(id, -32603, TextSafety.Clean(ex.Message)));
     }
 }
+await Task.WhenAll(calls);
 LocalInference.Shutdown(force: true); // the warm llama-server is not tied to this process, so stop it when the client disconnects
 return 0;
 
-async Task<JsonObject> CallAsync(JsonNode? call)
+// A cancelled request gets no reply.
+async Task RespondAsync(JsonNode id, JsonNode? call, CancellationToken client)
+{
+    try
+    {
+        var result = await CallAsync(call, client);
+        if (!client.IsCancellationRequested) Send(Result(id, result));
+    }
+    catch (Exception ex)
+    {
+        if (!client.IsCancellationRequested) Send(Error(id, -32603, TextSafety.Clean(ex.Message)));
+    }
+    finally { running.TryRemove(id.ToJsonString(), out _); }
+}
+
+async Task<JsonObject> CallAsync(JsonNode? call, CancellationToken client)
 {
     var name = call?["name"]?.GetValue<string>();
     var args = call?["arguments"] as JsonObject ?? new JsonObject();
-    using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
+    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(client);
+    timeout.CancelAfter(TimeSpan.FromMinutes(6));
+    var turn = false;
+    string? worker = null;
     try
     {
         if (name == "list_local_models")
@@ -162,7 +197,6 @@ async Task<JsonObject> CallAsync(JsonNode? call)
             LocalModel[] local;
             try { local = await LocalInference.DiscoverAsync(timeout.Token); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { local = []; }
             var settings = Settings();
-            var chain = DelegationChain.Current;
             var lines = McpAgents.Describe(settings, local, chain);
             return Text(string.Join("\n", lines) + $"\n\nDelegation depth {chain.Depth} of {DelegationChain.MaxDepth}" +
                 (chain.Visited.Length > 0 ? $"; already on this job: {string.Join(" > ", chain.Visited)}" : "") + (chain.LocalOnly ? "; local models only" : "") + ".");
@@ -205,7 +239,11 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         if (prompt.Length > 40000) throw new InvalidOperationException("Task plus files exceed 40,000 characters. Split the job.");
 
         // Both tools resolve under the user's settings: paused, switched-off and default local models, and chain limits.
-        var delegation = DelegationChain.Current;
+        timeout.CancelAfter(Timeout.InfiniteTimeSpan); // the clock is off while this job waits its turn, or it would start already timed out
+        await oneDelegation.WaitAsync(client);
+        turn = true;
+        timeout.CancelAfter(TimeSpan.FromMinutes(6)); // the wait for a turn does not count against this job
+        var delegation = chain;
         if (name == "delegate_task" && args["caller"]?.GetValue<string>() is { } caller && DelegationChain.CliAgents.Contains(caller.Trim().ToLowerInvariant()))
             delegation = delegation with { Visited = delegation.Visited.Append(caller.Trim().ToLowerInvariant()).Distinct().ToArray() };
         // local_only covers this job too, not only what it delegates: a cloud agent named with it is refused.
@@ -215,6 +253,7 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         var pick = McpAgents.Resolve(target, Settings(), found, delegation, ToolPath.Find);
         if (name == "delegate_local" && pick.Id != "local") return Text("delegate_local only runs local models. Use delegate_task for other agents.", true);
         if (pick.Refusal is { } refusal) return Text(refusal, true);
+        worker = pick.Model is null ? pick.Label : "The local model";
         if (pick.Model is not { } model)
         {
             var root = args["project_root"]?.GetValue<string>();
@@ -239,8 +278,9 @@ async Task<JsonObject> CallAsync(JsonNode? call)
     }
     catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException or HttpRequestException or OperationCanceledException)
     {
-        return Text(TextSafety.Clean(ex is OperationCanceledException ? "The local model timed out." : ex.Message), true);
+        return Text(TextSafety.Clean(ex is OperationCanceledException ? $"{worker ?? "The call"} timed out." : ex.Message), true);
     }
+    finally { if (turn) oneDelegation.Release(); }
 }
 
 // The user's saved settings, read-only: delegation obeys paused providers and the Claude credits gate exactly as the desktop does.
@@ -286,6 +326,9 @@ static JsonObject Error(JsonNode? id, int code, string message) =>
 
 void Send(JsonObject message)
 {
-    stdout.WriteLine(message.ToJsonString());
-    stdout.Flush();
+    lock (sending)
+    {
+        stdout.WriteLine(message.ToJsonString());
+        stdout.Flush();
+    }
 }

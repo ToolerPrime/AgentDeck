@@ -50,6 +50,11 @@ internal static class LocalSkillChecks
         Require(LocalSkills.Select("Return exactly OK", root).Length == 0, "Unrelated exact-output task gets no skill context");
         Require(LocalSkills.Select("Explain this\n\nFile notes.txt:\nreview python design", root).Length == 0,
             "Attached source does not choose unrelated skills");
+        var built = "Use the supplied context.\r\n```question\r\n{}\r\n```\r\n" + new string('x', 3000) + "\r\nCurrent user request:\nReview this Python function\r\n\nAttached document notes.md:\ndesign\r\n";
+        Require(LocalSkills.Select(built, root).Select(x => x.Name).ToHashSet().SetEquals(["qwen-review", "qwen-python"]),
+            "Skills match the request inside a built chat context, not AgentDeck's own text or attachments");
+        Require(LocalSkills.Select("You are Quill. Role: design\n\nObjective:\nReview this Python function\n\nAcceptance criteria:\nDone", root).Select(x => x.Name).ToHashSet().SetEquals(["qwen-review", "qwen-python"]),
+            "A delegated worker's skills follow its task, not the agent's profile in front of it");
         var augmented = LocalSkills.Augment("Review this Python function; output only JSON", root);
         Require(augmented.Contains("output only JSON") && augmented.Contains("exact source quote") && augmented.Contains("requested output format"),
             "Selected guidance preserves task and output constraints");

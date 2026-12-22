@@ -75,7 +75,7 @@ internal sealed record SkillDistill(LocalModel Student, string Prompt, string Re
         try
         {
             if (!Directory.Exists(folder) || Linked(home) || Linked(folder)) return null;
-            var query = prompt[..Math.Min(2000, prompt.Length)].Split(["\n\nFile ", "\n\nAttachment", "\n\nAttached", "\n\x60\x60\x60"], StringSplitOptions.None)[0];
+            var query = LocalSkills.Request(prompt);
             foreach (var directory in new DirectoryInfo(folder).EnumerateDirectories().Where(d => d.Name.Length == 64)
                 .OrderByDescending(d => d.LastWriteTimeUtc).Take(64))
             {

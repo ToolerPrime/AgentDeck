@@ -39,7 +39,7 @@ public partial class MainWindow
     // shortcut: mermaid and KaTeX come from the CDN, so diagrams and math need internet; bundle them if offline use matters.
     internal static string VisualPage(Visual v)
     {
-        const string style = "<style>html,body{margin:0;padding:12px;background:#14181a;color:#e7efec;font:14px 'Segoe UI',sans-serif;overflow-x:auto}</style>";
+        const string style = "<style>html,body{margin:0;padding:12px;background:#14181a;color:#e7efec;fill:currentColor;font:14px 'Segoe UI',sans-serif;overflow-x:auto}</style>";
         var text = WebUtility.HtmlEncode(v.Source);
         return v.Kind switch
         {
@@ -58,7 +58,8 @@ public partial class MainWindow
     private FrameworkElement VisualPanel(Visual v)
     {
         var label = v.Kind switch { "mermaid" => "Diagram", "math" => "Math", "svg" => "Drawing", _ => "Live page" };
-        var web = new WebView2 { Height = v.Kind == "html" ? 360 : 120, DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x14, 0x18, 0x1a) };
+        var web = new WebView2 { Height = v.Kind == "html" ? 360 : 120, // A page is authored for white; the other kinds bring the dark style.
+            DefaultBackgroundColor = v.Kind == "html" ? System.Drawing.Color.White : System.Drawing.Color.FromArgb(0x14, 0x18, 0x1a) };
         var full = new Button { Content = "Open full size", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(8, 0, 0, 0) };
         var copy = new Button { Content = "Copy source", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(8, 0, 0, 0) };
         copy.Click += (_, _) => Clipboard.SetText(v.Source);

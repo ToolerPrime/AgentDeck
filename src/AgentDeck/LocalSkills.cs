@@ -29,12 +29,7 @@ internal static class LocalSkills
             var catalog = JsonSerializer.Deserialize<Catalog>(File.ReadAllText(catalogFile), JsonOptions);
             if (catalog is not { Version: 1, Skills.Length: > 0 and <= 64 }) return [];
             // Files and fenced source are evidence, not instructions for skill selection.
-            var query = objective[..Math.Min(objective.Length, 2000)];
-            foreach (var separator in new[] { "\n\nFile ", "\n\nAttachment", "\n\nAttached", "\n```" })
-            {
-                var index = query.IndexOf(separator, StringComparison.OrdinalIgnoreCase);
-                if (index >= 0) query = query[..index];
-            }
+            var query = Request(objective);
             var ranked = catalog.Skills
                 .Where(x => x is not null && x.Name is not null && Regex.IsMatch(x.Name, "^qwen-[a-z0-9-]{1,58}$") &&
                     x.Keywords is { Length: > 0 and <= 16 })
@@ -70,6 +65,24 @@ internal static class LocalSkills
         {
             return [];
         }
+    }
+
+    /// <summary>The part of a prompt that may choose a skill. A built chat context puts AgentDeck's own instructions and the
+    /// history first, so only the text after its last request marker counts; files and fenced source never do.</summary>
+    internal static string Request(string prompt)
+    {
+        var marker = "Current user request:\n";
+        var at = prompt.LastIndexOf(marker, StringComparison.Ordinal);
+        // A delegated worker's prompt opens with the agent's own profile (Coordinator.RunAsync), which must not choose the skill either.
+        if (at < 0 && prompt.StartsWith("You are ", StringComparison.Ordinal)) at = prompt.LastIndexOf(marker = "Objective:\n", StringComparison.Ordinal);
+        var query = at < 0 ? prompt : prompt[(at + marker.Length)..];
+        query = query[..Math.Min(query.Length, 2000)];
+        foreach (var separator in new[] { "\n\nFile ", "\n\nAttachment", "\n\nAttached", "\n```" })
+        {
+            var index = query.IndexOf(separator, StringComparison.OrdinalIgnoreCase);
+            if (index >= 0) query = query[..index];
+        }
+        return query;
     }
 
     /// <summary>The download workflows of installed skills: WORKFLOW.json beside SKILL.md, only when its bytes match the hash in the catalog.</summary>

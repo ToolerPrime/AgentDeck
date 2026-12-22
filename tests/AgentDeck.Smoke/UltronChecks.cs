@@ -96,6 +96,15 @@ internal static class UltronChecks
         Check(new[] { "browser_open", "browser_read", "browser_run_js", "browser_download", "download_file", "terminal_run" }.All(UltronClient.DeckNames(kit).Contains) && !Needs("hello there").Tools && kit.Needs is { Browser: true, Download: false },
             "Ultron gets the browser, downloads and the terminal on every task, while what the words asked for still decides routing and the did-it-act check");
 
+        var shots = new WorkspaceSession { Needs = Needs("Open Nexus Mods.com"), ToolNeeds = UltronClient.Kit(Needs("Open Nexus Mods.com")), Goal = "x", Invoke = (_, _, _) => Task.FromResult("ok") };
+        Check(shots.Allowed.Contains("browser_screenshot") && !UltronClient.DeckNames(shots).Contains("browser_screenshot"), "Ultron is not offered a screenshot it cannot be shown");
+        var prelude = "You are Felix.\n" + new string('s', 12000) + "\nASSIGNED-SKILL\nTo remember something for future chats, add one ```memory block with one short line per fact.\n\n";
+        var cut = UltronClient.Background(prelude + new string('h', 40000) + "NEWEST", 32768);
+        Check(cut.StartsWith(prelude, StringComparison.Ordinal) && cut.EndsWith("NEWEST", StringComparison.Ordinal) && cut.Contains("[...]") && cut.Length < 32800
+            && UltronClient.Background(prelude, 32768) == prelude, "A long Ultron background loses old history, never a saved agent's skills");
+        var member = "You are Felix.\n" + new string('s', 12000) + "\nTEAM-SKILL\n" + UltronClient.TeamPreludeEnd + "\n";
+        Check(UltronClient.Background(member + new string('h', 40000), 32768).StartsWith(member, StringComparison.Ordinal), "A project team member's skills stay whole in a long Ultron background too");
+
         using var store = new DeckStore(Path.Combine(folder, "deck.db"));
         store.Save("settings", new Settings(SetupComplete: true, AutoSkills: false)); store.Save("ultron-runtime", o);
         var window = new MainWindow(store, folder);

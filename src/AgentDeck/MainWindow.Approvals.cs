@@ -18,6 +18,10 @@ internal static class Approvals
         (ReadOnly, "Read only", "Never runs commands, downloads or page scripts. It can still open and read pages."),
     ];
     public static string Of(AgentProfile? agent) => Modes.Any(m => m.Key == agent?.Approvals) ? agent!.Approvals : Ask;
+    /// <summary>Every run mode shows the card for a command or download except Full, which the person chose for an isolated worktree run.</summary>
+    public static bool AsksIn(string runMode) => runMode != "Full";
+    /// <summary>Why this agent cannot take a task that writes project files (a worktree run or a team code task), or null. Those writes do not pass the tool session, so the mode is checked before the task is given.</summary>
+    public static string? CodeTaskBlock(AgentProfile? agent) => Of(agent) == ReadOnly ? "is set to Read only, so it cannot change the project's files" : null;
 
     /// <summary>What "Always allow" remembers, as one line: the exact command or file, but a whole site for browser control (its detail is the chat goal, which changes every message).</summary>
     public static string AlwaysKey(string title, string detail) =>
@@ -73,6 +77,15 @@ public partial class MainWindow
     {
         bool Read() => Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId)) == Approvals.ReadOnly;
         return Dispatcher.CheckAccess() ? Read() : Dispatcher.Invoke<bool>(Read);
+    }
+
+    /// <summary>Why a team member must not be given this task, or null. A team code task writes files in a worktree and runs the validation
+    /// command outside the tool session, so the read-only floor in WorkspaceSession.CallAsync never sees it: a Read only agent does not get one.</summary>
+    internal string? ReadOnlyBlocker(bool code, ObjectiveProvider provider, ObjectiveStep step)
+    {
+        if (provider.AgentId is null || !code || step.Role != ObjectiveRole.Implementation || StepNeeds(code, step) is not null) return null;
+        string? Read() => Approvals.CodeTaskBlock(agentProfiles.FirstOrDefault(a => a.Id == provider.AgentId));
+        return Dispatcher.CheckAccess() ? Read() : Dispatcher.Invoke<string?>(Read);
     }
 
     /// <summary>The one gate for agent actions. wouldAsk is whether the chat's run mode asks for this action at all.</summary>

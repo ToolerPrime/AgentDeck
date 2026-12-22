@@ -168,7 +168,8 @@ internal static partial class GitWorkspace
         return reviewedCommit;
     }
 
-    /// <summary>Applies one swarm task's commit on top of the integration worktree. A conflict is undone and reported, never left half-applied.</summary>
+    /// <summary>Applies one swarm task's commit on top of the integration worktree. A conflict is undone and reported, never left half-applied.
+    /// A commit whose change is already there (a resumed run, after the person merged its first review) is not a conflict: it applies as an empty commit.</summary>
     internal static async Task CherryPickAsync(string worktree, string storage, string commit, CancellationToken ct)
     {
         var hooks = await Managed(worktree, storage, ct);
@@ -176,7 +177,7 @@ internal static partial class GitWorkspace
         try
         {
             await RunAsync(worktree, ["-c", "core.hooksPath=" + hooks, "-c", "user.name=AgentDeck", "-c", "user.email=agentdeck@localhost",
-                "cherry-pick", "--no-gpg-sign", commit], ct);
+                "cherry-pick", "--no-gpg-sign", "--keep-redundant-commits", commit], ct);
         }
         catch (InvalidOperationException)
         {

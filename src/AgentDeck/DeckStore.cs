@@ -43,6 +43,8 @@ internal sealed class DeckStore : IDisposable
     public bool Unreadable(string key) => unreadable.ContainsKey(key);
 
     public static string SealLine(string line) => SealMark + Vault.Protect(line);
+    /// <summary>A line as it was before SealLine. A plain line comes back as it is. Throws when this Windows account cannot open a sealed one.</summary>
+    public static string OpenLine(string line) => line.StartsWith(SealMark, StringComparison.Ordinal) ? Vault.Unprotect(line[SealMark.Length..]) : line;
 
     /// <summary>Rewrites a chat's archive file with every line sealed or plain. A line that cannot be opened throws and leaves the file as it was.</summary>
     public static void SealLines(string file, bool seal)

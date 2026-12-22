@@ -94,6 +94,15 @@ internal static class LeadershipChecks
         Check(c7.Next.Mode == LeadershipMode.Advisor && c7.Next.Advisor == Opus.Choice && c7.Next.Lead is null && c7.Next.AdvisorCalls == Leadership.DefaultAdvisorCalls,
             "Conversation 7: advisor mode, Opus advises and no longer leads (it never judges its own plan)");
 
+        var reviews = Leadership.Apply(c7.Next, new OrchestrationDirective(false, Reviewer: "Opus"), Catalog, DateTimeOffset.UnixEpoch);
+        var advises = Leadership.Apply(reviews.Next, new OrchestrationDirective(false, Advisor: "Opus", Mode: LeadershipMode.Advisor), Catalog, DateTimeOffset.UnixEpoch);
+        Check(reviews.Next.Reviewer == Opus.Choice && reviews.Next.Advisor is null && reviews.Next.Mode == LeadershipMode.Automatic && reviews.Blockers.Any(b => b.Contains("was the advisor")) &&
+            advises.Next.Advisor == Opus.Choice && advises.Next.Reviewer is null && advises.Blockers.Any(b => b.Contains("was the reviewer")),
+            "One model never holds advisor and reviewer: the newer role wins and the user is told");
+        Check(MainWindow.SameFamily(["sibling", "other", "typed"], "typed", id => id == "other" ? "b" : "a", true).SequenceEqual(["typed", "sibling"]) &&
+            MainWindow.SameFamily(["sibling", "typed"], "typed", _ => "a", false).SequenceEqual(["typed"]),
+            "A project leadership change reaches live runs in sibling chats; a one-request change stays in its chat");
+
         var question = OrchestrationIntent.Parse("What model would be best for this?", Catalog);
         Check(question is { Question: true }, "Conversation 8: a question is recognised as a question");
         var advice = Leadership.Recommend(Catalog, new ProjectLeadership(), complex: true);

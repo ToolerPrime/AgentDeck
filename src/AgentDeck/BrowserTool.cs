@@ -40,8 +40,14 @@ internal static class BrowserTool
     internal static bool AttachChrome => WorkspaceSession.Current.Value is { } session
         ? Enabled && session.Needs.Target == ToolTarget.PersonalBrowser && session.IsReadOnly?.Invoke() != true
         : Enabled;
-    internal static bool IncludeConnectors => WorkspaceSession.Current.Value?.Needs.Connector != false &&
-        WorkspaceSession.Current.Value?.CompactMail != true;
+    // Connector tools do not pass WorkspaceSession.CallAsync either, so a read-only agent gets none of their servers.
+    private static bool Connectable(Func<WorkspaceSession, bool> asks) => WorkspaceSession.Current.Value is not { } session ||
+        asks(session) && !session.CompactMail && session.IsReadOnly?.Invoke() != true;
+    internal static bool IncludeConnectors => Connectable(session => session.Needs.Connector);
+    // Codex asks AgentDeck before every connector call (CodexMcpApproval), so it also gets the servers when the open kit offers app_connect.
+    // Claude Code has no such card yet, so it keeps them for requests that ask for a connected app.
+    internal static bool CodexConnectors => Connectable(WantsApps);
+    internal static bool WantsApps(WorkspaceSession session) => session.Needs.Connector || session.ToolNeeds?.Connector == true;
     private const string Arg = "--autoConnect";
 
     private static string ClaudeChrome => !AttachChrome ? ""
@@ -68,5 +74,5 @@ internal static class BrowserTool
 
     public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (AttachChrome ? ",mcp__" + Server : "") + (Globe is null ? "" : ",mcp__gods-eye") + (IncludeConnectors ? Connectors.ClaudeAllowed : "");
 
-    public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + CodexChrome + CodexGlobe + (IncludeConnectors ? Connectors.CodexServers : "") + " }";
+    public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + CodexChrome + CodexGlobe + (CodexConnectors ? Connectors.CodexServers : "") + " }";
 }

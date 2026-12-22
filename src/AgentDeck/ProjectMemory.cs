@@ -2,7 +2,8 @@ using System.Text.RegularExpressions;
 
 namespace AgentDeck;
 
-internal sealed record MemoryItem(string Id, string Kind, string Text, string Source, DateTimeOffset At, string? TaskId = null);
+// Local: recorded from a chat kept on local models, so it is left out of a prompt that may go to a cloud model.
+internal sealed record MemoryItem(string Id, string Kind, string Text, string Source, DateTimeOffset At, string? TaskId = null, bool Local = false);
 
 /// <summary>What a project has learned: the user's standing instructions, decisions, findings, open issues and artifacts.
 /// Stored per project family (the main chat and its sessions) under project-memory:{id}, so no other project ever sees it
@@ -17,7 +18,7 @@ internal static partial class ProjectMemory
 
     public static List<MemoryItem> All(DeckStore store, string projectId) => store.Load<List<MemoryItem>>(Key(projectId), []);
 
-    public static MemoryItem? Add(DeckStore store, string projectId, string kind, string text, string source, string? taskId = null)
+    public static MemoryItem? Add(DeckStore store, string projectId, string kind, string text, string source, string? taskId = null, bool local = false)
     {
         text = TextSafety.Clean(text).Trim();
         if (text.Length == 0) return null;
@@ -28,7 +29,7 @@ internal static partial class ProjectMemory
             var items = All(store, projectId);
             var same = Normalize(text);
             if (items.FirstOrDefault(i => i.Kind == kind && Normalize(i.Text) == same) is { } existing) return existing;
-            var item = new MemoryItem(Guid.NewGuid().ToString("N")[..12], kind, text, source, DateTimeOffset.Now, taskId);
+            var item = new MemoryItem(Guid.NewGuid().ToString("N")[..12], kind, text, source, DateTimeOffset.Now, taskId, local);
             items.Add(item);
             // Instructions and decisions stay; the oldest findings, notes and artifacts fall off first.
             while (items.Count > MaxItems)
@@ -71,9 +72,10 @@ internal static partial class ProjectMemory
     }
 
     /// <summary>The prompt block: every standing instruction and recent decision, then the items most relevant to the request.</summary>
-    public static string Context(DeckStore store, string projectId, string query, int maxChars = 3500)
+    public static string Context(DeckStore store, string projectId, string query, int maxChars = 3500, bool cloud = false)
     {
         var items = All(store, projectId);
+        if (cloud) items.RemoveAll(i => i.Local);
         if (items.Count == 0) return "";
         var pinned = items.Where(i => i.Kind == "instruction").TakeLast(10)
             .Concat(items.Where(i => i.Kind == "decision").TakeLast(10)).ToList();

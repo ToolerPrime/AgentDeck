@@ -100,6 +100,7 @@ public partial class MainWindow
         ct.ThrowIfCancellationRequested();
         var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
         var detach = AttachPendingCard(card, owner);
+        var resume = HoldRunClock(owner, "An agent needs a key from you");
         if (owner == project?.Id) key.Focus();
         try
         {
@@ -108,7 +109,7 @@ public partial class MainWindow
         }
         catch (TimeoutException) { Settle(false, "Timed out"); return false; }
         catch (OperationCanceledException) { Settle(false, "Stopped"); throw; }
-        finally { key.Clear(); detach(); }
+        finally { key.Clear(); detach(); resume(); }
     }
 
     // AgentMail or AgentPhone asked for in chat; a phone account with no number offers to get one right there.

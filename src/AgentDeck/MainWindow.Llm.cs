@@ -29,8 +29,30 @@ public partial class MainWindow
         var codexOver = LimitHandoff.AtLimit(CodexUsedPercent, limit);
         var claudeOver = LimitHandoff.AtLimit(ClaudeUsedPercent, limit);
         // "Use only local models" in this chat counts the cloud providers as paused, so every routing path honors it.
-        return UsagePreference.Apply(settings with { CodexPaused = settings.CodexPaused || codexOver || LocalOnly, ClaudePaused = settings.ClaudePaused || claudeOver || LocalOnly }, LocalOnly, DarkRental);
+        // So does a provider the project stopped ("stop using Claude"): chat, sessions, Swarm, /delegate and /review all route from here.
+        var local = LocalOnly;
+        var rules = RoutingRules(TurnChat);
+        return UsagePreference.Apply(settings with { CodexPaused = settings.CodexPaused || codexOver || local || rules?.Stops("codex") == true,
+            ClaudePaused = settings.ClaudePaused || claudeOver || local || rules?.Stops("claude") == true }, local, DarkRental);
     }
+
+    // The project's own rules ("stop using Claude", "strictly local") bind every route. The project scheduler and the list of models a
+    // person can name read the plain view instead: they apply the same rules themselves, and a stopped model must stay nameable there.
+    [ThreadStatic] private static bool plainRules;
+    internal static T WithoutProjectRules<T>(Func<T> read)
+    {
+        var before = plainRules;
+        plainRules = true;
+        try { return read(); }
+        finally { plainRules = before; }
+    }
+    private string TurnChat => GoingDark.Turn.Owner ?? project?.Id ?? "";
+    /// <summary>The leadership rules that bind this chat's routing, or null inside WithoutProjectRules.</summary>
+    internal ProjectLeadership? RoutingRules(string chatId) => plainRules || chatId.Length == 0 ? null : LeadershipFor(chatId);
+    /// <summary>Why a model label is ruled out by "stop using ..." in this project, or null. A Grok model on xAI's API counts as grok, as in a project run.</summary>
+    internal string? StopBlocker(string? thinker) =>
+        Thinker.Parse(thinker) is { Auto: false } t && (t.XaiApi ? "grok" : Leadership.FamilyOf(t.Agent)) is var family && RoutingRules(TurnChat)?.Stops(family) == true
+            ? $"{thinker} was not used: you stopped {family} for this project. Open Mission Control and choose Allow {family} again to use it." : null;
 
     // A pinned device cannot remove the local roster or authorize sending a request.
     // Cloud consent covers hosted APIs, not unrelated borrowed computers.
@@ -48,8 +70,10 @@ public partial class MainWindow
             return PrivateRouting.OnDevice(roster with { Models = models }, approved, computeNodes);
         if (rental is not null) models = models.Where(m => m.Source == rental).ToArray();
         else if (!local && !dark) models = models.Where(OnPreferredDevice).ToArray();
-        return roster with { Models = models, Codex = roster.Codex && !local, Claude = roster.Claude && !local,
-            Gemini = roster.Gemini && !local, Grok = roster.Grok && !local };
+        var rules = RoutingRules(TurnChat);
+        bool On(bool signedIn, string family) => signedIn && !local && rules?.Stops(family) != true;
+        return roster with { Models = models, Codex = On(roster.Codex, "codex"), Claude = On(roster.Claude, "claude"),
+            Gemini = On(roster.Gemini, "gemini"), Grok = On(roster.Grok, "grok") };
     }
 
     private ComputeNode? ChatGpu => GoingDark.Turn.Owner is { } chat && !LocalOnly && LeadershipFor(chat).Local != LocalPolicy.Strict && !routineRunning &&

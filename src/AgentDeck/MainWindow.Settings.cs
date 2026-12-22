@@ -106,7 +106,7 @@ public partial class MainWindow
                 // The drawer keeps its current look while the rest of the window previews, so its text stays readable.
                 if (SettingsPanel.Background is not null && SettingsPanel.ReadLocalValue(Border.BackgroundProperty) is not Brush)
                 { SettingsPanel.Background = (Brush)FindResource("Panel"); System.Windows.Documents.TextElement.SetForeground(SettingsPanel, (Brush)FindResource("Text")); SettingsClose.Foreground = (Brush)FindResource("Text"); }
-                chosenTheme = name; PaintThemes(); Appearance.Apply(this, name, project?.Background);
+                chosenTheme = name; PaintThemes(); Appearance.Apply(this, name, project?.Background, LiveViews());
             }; // live preview; Save keeps it, Close restores the saved theme
             themeGrid.Children.Add(swatch);
         }

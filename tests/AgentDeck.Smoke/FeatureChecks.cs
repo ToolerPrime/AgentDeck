@@ -182,17 +182,17 @@ internal static class FeatureChecks
         page.AddText("Quarterly revenue was 42 million dollars across all regions.", 12, new UglyToad.PdfPig.Core.PdfPoint(25, 700), builder.AddStandard14Font(UglyToad.PdfPig.Fonts.Standard14Fonts.Standard14Font.Helvetica));
         File.WriteAllBytes(pdf, builder.Build());
         var build = typeof(MainWindow).GetMethod("BuildContext", Flags)!;
-        var context = (string)build.Invoke(window, ["@Launch notes what is in this PDF?", new List<Attachment> { new("brief.pdf", pdf, new FileInfo(pdf).Length, 0, 0) }])!;
+        var context = (string)build.Invoke(window, ["@Launch notes what is in this PDF?", new List<Attachment> { new("brief.pdf", pdf, new FileInfo(pdf).Length, 0, 0) }, 26000])!;
         Check(context.Contains("Quarterly revenue was 42 million"), "A dropped PDF is read into the message, so any model can answer about it");
         Check(context.Contains("Mentioned chat @Launch notes") && context.Contains("Launch date is March 3"), "@ a chat brings its latest messages along");
         window.HideProject("notes", true);
-        Check(!((string)build.Invoke(window, ["@Launch notes when is it?", new List<Attachment>()])!).Contains("March 3"), "@ never brings a hidden chat's messages into another chat");
+        Check(!((string)build.Invoke(window, ["@Launch notes when is it?", new List<Attachment>(), 26000])!).Contains("March 3"), "@ never brings a hidden chat's messages into another chat");
         var guide = Path.Combine(window.Library, "FIELD_GUIDE.md");
         var savedGuide = File.Exists(guide) ? File.ReadAllText(guide) : null;
         File.WriteAllLines(guide, Enumerable.Range(1, 60).Select(i => $"- lesson {i} " + new string('g', 280)).Prepend("# Field guide"));
         store.Save("summary:main", string.Join("\n", Enumerable.Repeat("- You: " + new string('s', 200), 28)));
         typeof(MainWindow).GetField("entries", Flags)!.SetValue(window, Enumerable.Range(1, 40).Select(i => new Entry("You", $"note {i}. " + new string('x', 1500), [])).ToList());
-        var crowded = (string)build.Invoke(window, ["What is next?", new List<Attachment>()])!;
+        var crowded = (string)build.Invoke(window, ["What is next?", new List<Attachment>(), 26000])!;
         Check(crowded.Length <= 26000 && crowded.Contains("What is next?") && crowded.Contains("note 40."), $"A long chat with a full field guide still sends: background is trimmed to fit ({crowded.Length:N0} characters)");
         if (savedGuide is null) File.Delete(guide); else File.WriteAllText(guide, savedGuide);
         window.Close();
@@ -305,7 +305,7 @@ internal static class FeatureChecks
                 "Local Whisper inserts spoken words in the popup for review with no Jarvis session");
         }
         await window.TranscribeAttachments([new Attachment("note.wav", wav, new FileInfo(wav).Length, 0, 0)], CancellationToken.None);
-        var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["what does it say?", new List<Attachment> { new("note.wav", wav, new FileInfo(wav).Length, 0, 0) }])!;
+        var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["what does it say?", new List<Attachment> { new("note.wav", wav, new FileInfo(wav).Length, 0, 0) }, 26000])!;
         Check(context.Contains("Attached audio note.wav") && (!File.Exists(MainWindow.VoiceModel) || context.Contains("voice", StringComparison.OrdinalIgnoreCase)),
             "Dropped audio is transcribed on this PC and sent as text (when the speech model is installed)");
         window.Close();
@@ -656,7 +656,7 @@ internal static class FeatureChecks
             var video = Media.Import(clip, folder); var frame = await Media.ThumbnailAsync(video);
             Check(video.IsVideo && !video.IsImage && frame is not null && video.Detail.Contains("transcribed"), "Video attachment shows a decoded real frame and says its speech is transcribed");
             drafts.Add(video);
-            var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["What is attached?", new List<Attachment> { video }])!;
+            var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["What is attached?", new List<Attachment> { video }, 26000])!;
             Check(context.Contains("Attached video") && !context.Contains("ftyp"), "Videos go to the model as a transcript, never as binary data, and do not block chat");
             if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_VIDEO") is not null)
             {

@@ -125,6 +125,7 @@ public partial class MainWindow
         if (done.Length == 0) return "No change: that setting already has that value.";
         settings = next!;
         store.Save("settings", settings);
+        if (done.StartsWith(nameof(Settings.PermissionMode), StringComparison.Ordinal)) RunMode.SelectedItem = settings.PermissionMode; // the composer's chip is what normal chats read
         LocalServers.Urls = settings.LocalServers ?? [];
         ApplyJarvis();
         FollowBrainSwitch();
