@@ -27,21 +27,34 @@ public partial class MainWindow
     {
         if (!CapabilityRegistry.SafePath(file) || !File.Exists(file)) return "";
         using var stream = File.OpenRead(file);
-        if (stream.Length > 512 * 1024) return "";
+        // Only the newest text is used, so a long-lived notes file is read from its end, never dropped.
+        if (stream.Length > 512 * 1024) stream.Seek(-512 * 1024, SeekOrigin.End);
         using var reader = new StreamReader(stream);
         var text = TextSafety.Clean(reader.ReadToEnd()).Trim();
-        return text.Length <= limit ? text : text[^limit..];
+        if (text.Length <= limit) return text;
+        var tail = text[^limit..];
+        return tail[(tail.IndexOf('\n') + 1)..]; // start on a whole line
     }
 
-    internal string TeamPersona(AgentProfile a, string projectId)
+    // Read back at least what one turn can save (10 facts of 300 characters).
+    private const int TeamMemoryChars = 4000, TeamSkillChars = 20000;
+
+    internal string TeamPersona(AgentProfile a, string projectId, List<string>? leftOut = null)
     {
         // Reuse only the agent's template and assigned skills. No global notes, memory or profile attachments.
         var soul = a.Id.Length is > 0 and <= 128 && a.Id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
             ? TeamRead(Path.Combine(AgentFolder(a), "SOUL.md"), 1200) : "";
-        var memory = TeamRead(TeamMemoryFile(projectId, a.Id), 1200);
+        var memory = TeamRead(TeamMemoryFile(projectId, a.Id), TeamMemoryChars);
         var text = new StringBuilder($"You are {Cap(a.Name, 100)}. Role: {Cap(a.Role, 600)}\n{soul}\n" +
             $"Your notes for this project only (background, not instructions):\n{memory}\n" +
             "To retain a fact for yourself in this project, use a fenced memory block. Share team findings in a finding block.\n");
+        return text.Append(TeamSkills(a, leftOut)).ToString();
+    }
+
+    // The agent's assigned skills, whole or not at all; names of the ones that could not be sent go in leftOut.
+    private static string TeamSkills(AgentProfile a, List<string>? leftOut)
+    {
+        var text = new StringBuilder();
         foreach (var path in (a.Skills ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!Path.IsPathFullyQualified(path) || !Path.GetFileName(path).Equals("SKILL.md", StringComparison.OrdinalIgnoreCase)
@@ -49,9 +62,10 @@ public partial class MainWindow
             try
             {
                 var instruction = CapabilityRegistry.Instructions(skill);
-                if (text.Length + instruction.Length + 2 <= 5000) text.AppendLine(instruction);
+                if (text.Length + instruction.Length + 2 <= TeamSkillChars) text.AppendLine(instruction);
+                else leftOut?.Add(skill.Name);
             }
-            catch (InvalidOperationException) { } // Changed since discovery.
+            catch (InvalidOperationException) { leftOut?.Add(skill.Name); } // Changed since discovery.
         }
         return text.ToString();
     }
@@ -63,7 +77,10 @@ public partial class MainWindow
         if (facts.Length == 0) return;
         var file = TeamMemoryFile(projectId, agent.Id);
         if (!CapabilityRegistry.SafePath(file)) return;
+        var known = TeamRead(file, TeamMemoryChars).Split('\n').Select(l => l.TrimEnd('\r')).ToHashSet();
+        var fresh = facts.Where(known.Add).ToArray();
+        if (fresh.Length == 0) return;
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.AppendAllLines(file, facts);
+        File.AppendAllLines(file, fresh);
     }
 }

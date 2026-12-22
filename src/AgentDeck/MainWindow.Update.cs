@@ -129,7 +129,7 @@ public partial class MainWindow
     {
         if (live.Count > 0 && DeckBox.Show(this, "A run is in progress. Restart anyway? It will be cancelled.", "Restart AgentDeck", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         if (!File.Exists(exe)) { DeckBox.Show(this, "The build to open is no longer there: " + exe, "Restart AgentDeck"); return; }
-        foreach (var chat in live.Values.ToArray()) chat.Stop.Cancel(); // the close below is refused while a run is live
+        foreach (var id in live.Keys.ToArray()) StopRun(id); // the close below is refused while a run is live
         for (var i = 0; i < 100 && live.Count > 0; i++) await Task.Delay(100);
         // App.OnExit starts it: a second AgentDeck that finds this one still open only shows this window and leaves.
         if (Application.Current is App app) app.StartOnExit = exe;

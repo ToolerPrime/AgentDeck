@@ -32,6 +32,8 @@ public partial class MainWindow
         public WorkChecklist Checklist { get; } = new();
         public List<ToolProgress> Steps { get; } = [];
         public List<UIElement> PendingCards { get; } = [];
+        public DateTime Started { get; } = DateTime.Now;
+        public Action<bool>? Waiting { get; set; } // true when an approval card starts waiting on the person, false when it is answered
     }
     private readonly Dictionary<string, LiveChat> live = [];
     private static readonly AsyncLocal<string?> RunChat = new();
@@ -42,10 +44,11 @@ public partial class MainWindow
     {
         var chat = live[owner.Id] = new LiveChat(stop, chatEntries, locked);
         RunChat.Value = owner.Id;
+        stoppedByHand.Remove(owner.Id); // a late Stop click from the last run
         if (GoingDark.Turn.Dark(settings.GoingDark)) darkRuns[owner.Id] = 0;
         DelegationChain.LocalOnlyRun.Value = IsLocalOnly(owner.Id); // child agents and their MCP calls stay local
         DelegationChain.RentalsAllowed.Value = DarkRental; // only after approval for this request and device
-        SetBusy(true);
+        if (project?.Id == owner.Id) SetBusy(true); else MarkRunning();
         return chat;
     }
 
@@ -69,9 +72,11 @@ public partial class MainWindow
         live.Remove(id);
         darkRuns.TryRemove(id, out _);
         if (project?.Id == id) SetBusy(false);
-        else SetBusy(activeRun is not null);
+        else MarkRunning(); // the chat on screen keeps its own progress
     }
     private bool preparing;
+    private CancellationTokenSource? setupStop; // Stop for a message that has no run yet
+    private bool hermesRepairFailed; // tried once per app run, so a broken install does not hold up every send
     internal (string Id, string Label)[] codexModels = [];
     readonly HashSet<string> uncensoredChats = []; // chats a cloud model declined in; later turns go straight to the uncensored local model (until restart)
     private bool largePdf;
@@ -115,7 +120,7 @@ public partial class MainWindow
             quitting = false;
             if (Application.Current is App app) app.StartOnExit = null;
             unloadedOnExit = false;
-            foreach (var chat in live.Values) chat.Stop.Cancel();
+            foreach (var id in live.Keys.ToArray()) StopRun(id);
             ExecutionStatus.Text = "Cancelling. To exit, choose Quit again after the run stops.";
             return;
         }
@@ -263,7 +268,7 @@ public partial class MainWindow
     {
         while (queuedMessages.Count > 0)
         {
-            var next = preparing || handingBack || activeRun is not null ? -1 : queuedMessages.FindIndex(q => q.Chat == project?.Id);
+            var next = preparing || handingBack.Contains(project?.Id ?? "") || activeRun is not null ? -1 : queuedMessages.FindIndex(q => q.Chat == project?.Id);
             if (next < 0) await Task.Delay(300);
             else SendQueued(next);
         }
@@ -288,11 +293,12 @@ public partial class MainWindow
 
     private async Task SubmitWithModeAsync(CancellationToken screenControl, Action? onReleased = null)
     {
-        if ((preparing || activeRun is not null) && !silentPrompt && Prompt.Text.Trim() is { Length: > 0 } waiting && !waiting.StartsWith('/'))
+        if ((preparing || activeRun is not null) && !silentPrompt && Prompt.Text.Trim() is { Length: > 0 } waiting &&
+            (!waiting.StartsWith('/') || waiting.StartsWith("/delegate ", StringComparison.OrdinalIgnoreCase)))
         {
             // Steering a running project ("don't spend any more Claude usage") applies at the run's next step instead of waiting
             // for the run to end; a task the message also carried waits in the queue as usual.
-            if (!preparing && liveObjectives.ContainsKey(project!.Id))
+            if (!preparing && liveObjectives.ContainsKey(project!.Id) && !waiting.StartsWith('/'))
             {
                 var clean = TextSafety.Clean(waiting);
                 var steer = ApplyOrchestrationIntent(clean);
@@ -306,15 +312,29 @@ public partial class MainWindow
             if (queuedMessages.Count == 1) DrainQueuedMessages();
             return;
         }
-        if (preparing || activeRun is not null) return;
+        if (preparing || activeRun is not null)
+        {
+            // A command that only opens a panel runs at once; any other says why it is still in the composer.
+            var command = Prompt.Text.Trim().ToLowerInvariant();
+            if (silentPrompt || !command.StartsWith('/')) return;
+            if (command is "/settings" or "/connectors" or "/workers" or "/routing") RunCommand(command);
+            else ComposerStatus.Text = "That command can run when the current task finishes.";
+            return;
+        }
         preparing = true;
         RunButton.IsEnabled = ProjectsList.IsEnabled = false;
+        // Stop works while the message is still being set up, before there is a run to cancel.
+        using var setup = new CancellationTokenSource();
+        setupStop = setup;
+        CancelButton.IsEnabled = true;
         var released = false;
         void ReleaseComposer()
         {
             if (released) return;
             released = true;
             preparing = false;
+            setupStop = null;
+            CancelButton.IsEnabled = activeRun is not null;
             RunButton.IsEnabled = activeRun is null;
             ProjectsList.IsEnabled = !ChatListLocked;
             onReleased?.Invoke();
@@ -332,7 +352,8 @@ public partial class MainWindow
             || route is (Agent.Ollama, { } m) && m.Capabilities.Contains("tools") && (m.Source != "local" || m.Parameters >= 20);
         if (restricted || !carries || needs.Explicit || needs.NoExecutor is not null || needs.Target != ToolTarget.Embedded) return needs;
         return needs with { Browser = true, Files = true, Terminal = true, CodeRun = true, ImageGeneration = needs.ImageGeneration || access.ImageGeneration,
-            VideoGeneration = needs.VideoGeneration || video, Connector = needs.Connector || access.Connectors };
+            VideoGeneration = needs.VideoGeneration || video,
+            Connector = needs.Connector || access.Connectors && route.Agent is Agent.Codex or Agent.Claude }; // only these load the connector servers app_connect leads to
     }
 
     private const int SendLimit = 26000;
@@ -413,6 +434,7 @@ public partial class MainWindow
     {
         screenControl.ThrowIfCancellationRequested();
         var screen = screenControl.CanBeCanceled;
+        var setupToken = setupStop?.Token ?? default;
         // Locals on purpose: the run keeps its own chat and message list even after you switch to another chat.
         var project = this.project;
         var entries = this.entries;
@@ -565,17 +587,7 @@ public partial class MainWindow
         var spokenDesktop = jarvisWorking && speaker != "Ultron" && settings.ComputerUse != "never" && !needs.Desktop && !needs.ImageGeneration;
         if (spokenDesktop || screen) needs = needs with { Desktop = true };
         var hermesOptions = HermesSettings;
-        // uv moved or removed the Python Hermes's environment was built on: rebuild it once (the pinned source and settings stay) instead of failing every run.
-        if (hermesOptions.On && File.Exists(hermesOptions.Python) && !HermesClient.BaseInterpreter(hermesOptions.Python))
-        {
-            ComposerStatus.Text = "Repairing Hermes's Python…";
-            using var repair = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-            try { hermesOptions = await SetUpHermesAsync(line => ComposerStatus.Text = line, hermesOptions.Model.Length > 0 ? hermesOptions.Model : null, repair.Token); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { routeTrace.Fail("Hermes repair failed: " + ex.Message); }
-        }
         var ultronOptions = UltronSettings;
-        // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
-        if (Thinker.Parse(agent?.Thinker) is { XaiApi: true } xai) hermesOptions = HermesFor(xai.Model);
         (Agent Agent, LocalModel? Model) route;
         string context;
         WorkspaceAccess access = new();
@@ -588,6 +600,19 @@ public partial class MainWindow
         var autoCli = false; // Smart routing chose Gemini CLI or Grok Build as a category leader, so a failure may move the task on
         try
         {
+            // uv moved or removed the Python Hermes's environment was built on: rebuild it (the pinned source and settings stay) for a message
+            // that can use Hermes. Any other message goes on without it, and routing treats a broken Hermes as not installed.
+            if (!hermesRepairFailed && hermesOptions.On && File.Exists(hermesOptions.Python) && !HermesClient.BaseInterpreter(hermesOptions.Python) &&
+                (orchestrate || swarm || Thinker.Parse(agent?.Thinker) is { Agent: Agent.Hermes }))
+            {
+                ComposerStatus.Text = "Repairing Hermes's Python…";
+                using var repair = CancellationTokenSource.CreateLinkedTokenSource(setupToken);
+                repair.CancelAfter(TimeSpan.FromMinutes(10));
+                try { hermesOptions = await SetUpHermesAsync(line => ComposerStatus.Text = line, hermesOptions.Model.Length > 0 ? hermesOptions.Model : null, repair.Token); }
+                catch (Exception ex) when (!setupToken.IsCancellationRequested) { hermesRepairFailed = true; routeTrace.Fail("Hermes repair failed: " + ex.Message); }
+            }
+            // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
+            if (Thinker.Parse(agent?.Thinker) is { XaiApi: true } xai) hermesOptions = HermesFor(xai.Model);
             if (images.Length > 6 || images.Sum(x => x.Bytes) > 24 * 1024 * 1024)
                 throw new InvalidOperationException("A run can use up to six images totaling 24 MB.");
             if (images.Any(x => Path.GetExtension(x.Path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg")))
@@ -599,7 +624,7 @@ public partial class MainWindow
                 .Where(s => agent?.Skills?.Contains(s.Path, StringComparer.OrdinalIgnoreCase) != true).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             var speechRequested = System.Text.RegularExpressions.Regex.IsMatch(ask, @"\b(transcri\w*|speech|audio|dialogue|captions?|said|script|voiceover)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            await TranscribeAttachments(sent.Where(x => x != referenceClip || speechRequested), CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
+            await TranscribeAttachments(sent.Where(x => x != referenceClip || speechRequested), setupToken).WaitAsync(setupToken); // the speech model itself cannot be interrupted, so Stop stops waiting for it
             context = (UseCompactMail(needs, ask, agent?.Connections) ? CompactGmail.Hint : "") + ConnectorReplyHint(needs) + BuildContext(prompt, [.. sent]);
             Capability[]? blogCatalog = null;
             if (!screen && !routineRunning && !jarvisWorking && !silentPrompt && answerPrompt is null &&
@@ -630,7 +655,7 @@ public partial class MainWindow
             {
                 if (speaker != "Ultron")
                 {
-                    if (JarvisFeeds.Last is null) await JarvisFeeds.SampleAsync();
+                    if (DateTimeOffset.Now - JarvisFeeds.LastAt > TimeSpan.FromMinutes(5)) await JarvisFeeds.SampleAsync(); // the HUD refreshes them only while full screen
                 }
                 context += "\n\n" + (speaker == "Ultron" ? UltronBrief : JarvisBrief(JarvisFeeds.Last, needs.Globe && GodsEyeStdio is not null));
             }
@@ -700,6 +725,7 @@ public partial class MainWindow
             {
                 if (images.Length > 0 || context.Length > 20000)
                     throw new InvalidOperationException("Orchestrate uses text only and supports up to 20,000 context characters.");
+                setupToken.ThrowIfCancellationRequested();
                 await RunObjectiveAsync(project, context);
                 return;
             }
@@ -721,7 +747,7 @@ public partial class MainWindow
                 context = prelude + context;
             }
             else if (worktreeRun || planOnly)
-                route = Coordinator.RouteWorktree(Effective(), EffectiveRoster(), usage, images.Length > 0, DateTimeOffset.Now);
+                route = Coordinator.RouteWorktree(Effective(), EffectiveRoster(), usage, images.Length > 0, DateTimeOffset.Now, FittingRoster());
             else
             {
                 // Smart modes: judge the task first (Jev if enabled, local rules otherwise), then route and size the model to it.
@@ -775,17 +801,21 @@ public partial class MainWindow
                 CapabilityRouter.CheckAccess(needs, access);
                 var automatic = pinnedModel is null && routed.Pick is null && agent?.Id != "model" && settings.Mode != "Manual assignment";
                 var inventory = automatic ? UsagePreference.ForAuto(Effective(), EffectiveRoster()) : EffectiveRoster();
+                // A message for a picked Codex or Claude that can take it does not wait on local model and GPU checks.
+                var cloudPick = !LocalOnly && !planExhausted && !GoingDark.Turn.Dark(settings.GoingDark) && Thinker.Parse(agent?.Thinker) is { Agent: Agent.Codex or Agent.Claude } cloud &&
+                    CapabilityRouter.PlanReady(Effective(), inventory with { Codex = inventory.Codex && cloud.Agent == Agent.Codex, Claude = inventory.Claude && cloud.Agent == Agent.Claude }, needs);
                 // Models can load and expire between turns and across agents. The
                 // discovery snapshot alone double-counts a warm model's own VRAM.
-                if (inventory.Models.Any(m => m.Source == "local" && m.ViaOllama))
+                if (!cloudPick && inventory.Models.Any(m => m.Source == "local" && m.ViaOllama))
                     inventory = CapabilityRouter.RefreshOllama(inventory, await OllamaClient.LoadedModelsAsync(CancellationToken.None));
+                inventory = CapabilityRouter.RefreshGguf(inventory, LocalInference.WarmModel);
                 var beforeFit = inventory;
                 Hardware? currentHardware = null;
                 // Other apps can hold the GPU: a model that cannot fit in the memory free right now is skipped up front instead of failing to load.
-                if (inventory.Models.Any(m => CapabilityRouter.UsesThisGpu(m) && !m.Loaded && m.Bytes > 0))
+                if (!cloudPick && inventory.Models.Any(m => CapabilityRouter.UsesThisGpu(m) && !m.Loaded && m.Bytes > 0))
                 {
                     currentHardware = await Task.Run(DetectHardware);
-                    inventory = CapabilityRouter.FitsGpu(inventory, currentHardware.UsableVram, inventory.Codex && !Effective().CodexPaused || inventory.Claude && !Effective().ClaudePaused);
+                    inventory = CapabilityRouter.FitsGpu(inventory, currentHardware.UsableVram, CapabilityRouter.PlanReady(Effective(), inventory, needs));
                     if (currentHardware.AvailableVram >= 0)
                         routeTrace.Ok($"GPU: {currentHardware.AvailableVram:0.0} GiB free on this PC · {beforeFit.Models.Length - inventory.Models.Length} cold models excluded");
                 }
@@ -983,21 +1013,23 @@ public partial class MainWindow
             }
         }
         catch (OperationCanceledException) when (screenControl.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (setupToken.IsCancellationRequested) { ComposerStatus.Text = "Stopped. Nothing was sent."; return; }
         catch (AppNotConnectedException missing) when (!screen)
         {
             ComposerStatus.Text = $"{missing.App} is not connected yet. Connect it in the chat; your message sends once it is connected.";
             preview.Dispose();
             try
             {
-                if (await ConnectThenResendAsync(missing.App, Prompt.Text))
+                if (await ConnectThenResendAsync(missing.App, Prompt.Text, setupToken))
                     await SubmitCoreAsync(releaseComposer);
             }
-            catch (Exception ex) { if (this.project?.Id == project.Id) ComposerStatus.Text = ShortError(ex); }
+            catch (Exception ex) { if (this.project?.Id == project.Id) ComposerStatus.Text = setupToken.IsCancellationRequested ? "Stopped. Nothing was sent." : ShortError(ex); }
             return;
         }
         catch (Exception ex) { ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex); return; }
 
         screenControl.ThrowIfCancellationRequested();
+        if (setupToken.IsCancellationRequested) { ComposerStatus.Text = "Stopped. Nothing was sent."; return; }
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(screenControl);
         var kitAccess = WorkspaceAccessFor(project.Root); var kitVideo = VideoGeneration.LocalReady() || Higgsfield.Ready; var kitNarrow = screen || rentalLog || needs.NativeMail || LocalOnly || planOnly;
@@ -1035,6 +1067,20 @@ public partial class MainWindow
         var failure = FailureKind.None;
         var runClock = System.Diagnostics.Stopwatch.StartNew();
         var runStart = DateTimeOffset.Now;
+        var cardsOpen = 0;
+        chat.Waiting = asking =>
+        {
+            if (live.GetValueOrDefault(project.Id) != chat) return; // answered after the run ended
+            if (asking)
+            {
+                if (cardsOpen++ == 0) { runClock.Stop(); cancellation.CancelAfter(Timeout.InfiniteTimeSpan); }
+            }
+            else if (--cardsOpen == 0)
+            {
+                runClock.Start();
+                cancellation.CancelAfter(limit > runClock.Elapsed ? limit - runClock.Elapsed : TimeSpan.Zero);
+            }
+        };
         chat.Checklist.Start(needs);
         if (Visible()) DrawChecklist(chat);
         WorkChecklist.ConnectorFinished.Value = (brand, ok) => Dispatcher.InvokeAsync(() =>
@@ -1106,17 +1152,32 @@ public partial class MainWindow
             else if (swarm)
             {
                 SwarmPost(project.Id, "You", "task", prompt);
+                var answered = 0;
                 foreach (var member in swarmRoster)
                 {
                     agent = member;
-                    var memberDelegated = false;
-                    route = AgentRoute(member, false, ref memberDelegated);
-                    ClaudeClient.Model.Value = ClaudeModel(member);
                     var said = "";
-                    await Coordinator.RunAsync(Workspace, route, AgentPrelude(member, project.Id) + context + SwarmContext(project.Id, member.Name), [], false,
-                        e => { if (e.Final && e.Output is not null) said = e.Output; ShowEvent(e); }, RecordAssignment, cancellation.Token);
+                    try
+                    {
+                        var memberDelegated = false;
+                        route = AgentRoute(member, false, ref memberDelegated);
+                        ClaudeClient.Model.Value = ClaudeModel(member);
+                        CodexClient.Model.Value = member.Thinker.StartsWith("Codex · ") ? member.Thinker[8..] : null;
+                        await Coordinator.RunAsync(Workspace, route, AgentPrelude(member, project.Id) + context + SwarmContext(project.Id, member.Name), [], false,
+                            e => { if (e.Final && e.Output is not null) said = e.Output; ShowEvent(e); }, RecordAssignment, cancellation.Token);
+                    }
+                    catch (Exception ex) when (!cancellation.IsCancellationRequested)
+                    {
+                        var why = $"{member.Name} could not answer: {ShortError(ex)}";
+                        if (streaming is not null) { FinishAnswer(streaming, why); streaming = null; }
+                        else AddEntry(new Entry("AgentDeck", why, []));
+                        SwarmPost(project.Id, member.Name, "error", why);
+                        continue;
+                    }
                     SwarmPost(project.Id, member.Name, "result", TeamScoped(project.Id) ? MemoryBlocks().Replace(said, "") : said);
+                    answered++;
                 }
+                if (answered == 0) throw new InvalidOperationException("No swarm member could answer.");
             }
             else if (worktreeRun)
             {
@@ -1207,11 +1268,22 @@ public partial class MainWindow
                 catch (InvalidOperationException ex) when (canReplay && !cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&
                     LimitHandoff.IsUsageLimit(ex.Message) && LimitBackup(route.Agent, capabilityRoster, needs, access, session.Calls, routed.Pick is not null || delegated || directImage) is { } backup)
                 {
-                    routeLine = $"{route.Agent} hit its usage limit · handed off to {backup.Model?.Label ?? backup.Agent.ToString()}";
-                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
-                    taskTrace.Ok(routeLine);
-                    route = backup; Rekit();
-                    await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token);
+                    var open = capabilityRoster!; // LimitBackup returns null without it
+                    for (var next = backup; ;)
+                    {
+                        // Every plan that already hit its limit stays out of the next pick.
+                        open = open with { Codex = open.Codex && route.Agent != Agent.Codex, Claude = open.Claude && route.Agent != Agent.Claude };
+                        routeLine = $"{route.Agent} hit its usage limit · handed off to {next.Model?.Label ?? next.Agent.ToString()}";
+                        ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
+                        taskTrace.Ok(routeLine);
+                        route = next; Rekit();
+                        try { await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
+                        catch (InvalidOperationException again) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude && LimitHandoff.IsUsageLimit(again.Message))
+                        {
+                            if (LimitBackup(route.Agent, open, needs, access, session.Calls, false) is not { } other) throw;
+                            next = other;
+                        }
+                    }
                 }
                 // Ultron leads by default, so when its model fails the usual route takes the task. Only while nothing has run: a retry must not repeat an action.
                 catch (Exception ex) when (canReplay && autoUltron && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && session.Calls == 0)
@@ -1253,6 +1325,7 @@ public partial class MainWindow
                     var retried = 0;
                     var tries = 1; // the first try already failed
                     var localSwitches = 0; // LocalFirstRecovery: one other verified local model at most
+                    var handoff = context; // a retry repeats what the failed attempt was sent, handoff notes included
                     bool Retryable(Exception again) => session.Calls == 0 && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop;
                     for (var attempt = 0; ; attempt++)
                     {
@@ -1265,7 +1338,7 @@ public partial class MainWindow
                             retried++; tries++;
                             taskTrace.Ok("Retrying the same route after a short wait");
                             await Task.Delay(1500, cancellation.Token);
-                            try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
+                            try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                             catch (Exception again) when (Retryable(again) || again is StalledException) { error = again; attempt--; continue; }
                         }
                         RecordOutcome(RouteStats.Key(route.Agent, failed), needs.Primary, false, false, kind, runClock.Elapsed.TotalSeconds, null, needs.Work);
@@ -1273,7 +1346,8 @@ public partial class MainWindow
                         // A full GPU or a dead local service fails every model on it: go straight to Codex or Claude instead of spending the tries.
                         var localDown = kind is FailureKind.OutOfMemory or FailureKind.Network && failed?.Source == "local";
                         if (kind == FailureKind.OutOfMemory) remaining = remaining with { Models = remaining.Models.Where(m => failed is null || m.Source != failed.Source || m.Bytes < failed.Bytes).ToArray() };
-                        var paidOn = remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused;
+                        if (kind == FailureKind.ContextLimit && failed is not null) remaining = remaining with { Models = CapabilityRouter.LargerWindow(remaining.Models, failed) };
+                        var paidOn = CapabilityRouter.PlanReady(Effective(), remaining, needs);
                         if (localDown && paidOn) remaining = remaining with { Models = [] };
                         else if (kind is FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled && paidOn)
                         {
@@ -1293,6 +1367,8 @@ public partial class MainWindow
                                 ? "This PC's GPU memory is full, so no local model could load. Close a GPU-heavy app, or turn on Codex or Claude Code in Settings."
                                 : kind == FailureKind.Network
                                 ? "The local model service could not be reached and no other route is available. Check that Ollama is running, or turn on Codex or Claude Code in Settings."
+                                : kind == FailureKind.ContextLimit
+                                ? "This task was too long for every model that could take it. Shorten or split it, or turn on Codex or Claude Code in Settings."
                                 : "None of your local models could do this with real tools (they answered without acting). " +
                                 "Turn on Codex or Claude Code in Settings, or use a larger local model that supports tools.");
                         }
@@ -1303,7 +1379,7 @@ public partial class MainWindow
                         if (streaming is not null) { FinishAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
                         tries++;
                         // The next model hears what went wrong, so it does not repeat the same miss (prior attempts travel with the task).
-                        var handoff = context + session.Checkpoint($"{RouteFailure.Label(kind)} ({failed?.Label ?? "local model"})", limit - runClock.Elapsed, settings.MaxTotalAttempts - tries) + "\nDo the task with real actions and say what you checked.";
+                        handoff = context + session.Checkpoint($"{RouteFailure.Label(kind)} ({failed?.Label ?? "local model"})", limit - runClock.Elapsed, settings.MaxTotalAttempts - tries) + "\nDo the task with real actions and say what you checked.";
                         try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                         catch (Exception again) when (route.Model is not null && Retryable(again)) { error = again; retried = 0; }
                     }
@@ -1312,7 +1388,7 @@ public partial class MainWindow
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) // an inner HTTP timeout is a failure with its own message, not a stop
         {
-            var byHand = stoppedByHand.Remove(project.Id);
+            var byHand = stoppedByHand.Remove(project.Id) || screenControl.IsCancellationRequested; // only the person stops screen control
             status = byHand ? "Stopped" : "Timed out";
             KeepPartial();
             AddEntry(new Entry("AgentDeck", byHand ? "You stopped this run." : "The run reached its time limit and was stopped.", []));
@@ -1340,7 +1416,12 @@ public partial class MainWindow
                 {
                     typing.Remove(streaming);
                     StopIdleTyping();
-                    if (streaming.Text.Length == 0) FinishAnswer(streaming, status);
+                    if (streaming.Text.Length == 0)
+                    {
+                        var empty = status == "Completed" && !worktreeRun;
+                        if (empty) status = "Needs review: no answer";
+                        FinishAnswer(streaming, empty ? "No answer was returned." : status);
+                    }
                 }
                 if (capabilityRoster is not null && status is not ("Stopped" or "Timed out"))
                 {
@@ -1481,6 +1562,7 @@ public partial class MainWindow
             if (lessonOnly) item = item with { Output = LessonBlocks().Replace(item.Output, m => m.Groups[2].Value.Trim()) };
             // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
             StoreReply(streaming, $"{label} · {item.Stage}", item.Output, RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary);
+            SaveEntries(run.Project); // before the side notes, so a locked memory file cannot lose the answer
             if (Visible())
             {
                 ProgressSteps.Children.Clear();
@@ -1489,13 +1571,20 @@ public partial class MainWindow
                 ThinkingDots.Visibility = Visibility.Visible;
                 ThinkingLabel.Text = "Thinking";
             }
-            if (!translation && !standalone && agent is not null)
+            try
             {
-                if (TeamScoped(run.Project)) RememberTeam(agent, item.Output, run.Project);
-                else Remember(agent, item.Output);
+                if (!translation && !standalone && agent is not null)
+                {
+                    if (TeamScoped(run.Project)) RememberTeam(agent, item.Output, run.Project);
+                    else Remember(agent, item.Output);
+                }
+                if (!translation && !standalone && !lessonOnly) Learn(item.Output, run.Project);
             }
-            if (!translation && !standalone && !lessonOnly) Learn(item.Output, run.Project);
-            SaveEntries(run.Project);
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log($"{run.Id[..8]} · Memory not saved: {ShortError(ex)}");
+                AddEntry(new Entry("AgentDeck", "The answer is saved, but a memory or notes file could not be written: " + ShortError(ex), []));
+            }
             streaming = null;
             if (liveRow == chat.Row) liveRow = null;
             chat.Row = null;
@@ -1963,10 +2052,15 @@ public partial class MainWindow
         return context.ToString();
     }
 
-    private void SetBusy(bool busy)
+    private void MarkRunning()
     {
         SidebarState.Running.Clear(); SidebarState.Running.UnionWith(live.Keys);
         if (ProjectsList.ItemsSource is { } items) System.Windows.Data.CollectionViewSource.GetDefaultView(items).Refresh();
+    }
+
+    private void SetBusy(bool busy)
+    {
+        MarkRunning();
         RunButton.IsEnabled = !busy;
         CancelButton.IsEnabled = busy;
         ResumeButton.IsEnabled = !busy;
@@ -1985,8 +2079,11 @@ public partial class MainWindow
         var start = DateTime.Now;
         ThinkingLabel.Text = "Thinking";
         if (project is { } owner && live.TryGetValue(owner.Id, out var current))
+        {
+            start = current.Started;
             foreach (var step in current.Steps) DrawProgress(step);
-        ThinkingTime.Text = "0s";
+        }
+        ThinkingTime.Text = $"{(int)(DateTime.Now - start).TotalSeconds}s";
         thinkingClock = new System.Windows.Threading.DispatcherTimer(TimeSpan.FromSeconds(1), System.Windows.Threading.DispatcherPriority.Background,
             (_, _) => ThinkingTime.Text = $"{(int)(DateTime.Now - start).TotalSeconds}s", Dispatcher);
     }
@@ -1994,7 +2091,14 @@ public partial class MainWindow
     private System.Windows.Threading.DispatcherTimer? thinkingClock;
 
     private readonly HashSet<string> stoppedByHand = []; // chats whose run the person stopped, so the result says so and not "time limit"
-    private void CancelTask(object sender, RoutedEventArgs e) { if (project is { } p && activeRun is { } run) { stoppedByHand.Add(p.Id); run.Cancel(); } }
+    private void CancelTask(object sender, RoutedEventArgs e) { setupStop?.Cancel(); StopRun(project?.Id); }
+    private bool StopRun(string? id)
+    {
+        if (id is null || !live.TryGetValue(id, out var chat)) return false;
+        stoppedByHand.Add(id);
+        chat.Stop.Cancel();
+        return true;
+    }
 
     private void UpdateRun(RunRecord run)
     {

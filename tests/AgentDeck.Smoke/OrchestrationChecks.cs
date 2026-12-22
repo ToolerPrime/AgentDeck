@@ -46,6 +46,12 @@ internal static class OrchestrationChecks
             Check(!beta.Contains("CsvWriter") && !beta.Contains("billing"), "Another project's memory stays out of this one");
             var ranked = ProjectMemory.Recall(ProjectMemory.All(store, "alpha"), "zip unicode names", 2, DateTimeOffset.Now);
             Check(ranked.FirstOrDefault()?.Kind == "issue", "Recall ranks the item that matches the request first");
+            for (var i = 0; i < 3; i++) ProjectMemory.Add(store, "gamma", "instruction", $"rule {i} " + new string('y', 1400), "You");
+            for (var i = 0; i < 10; i++) ProjectMemory.Add(store, "gamma", "decision", $"choice {i} " + new string('x', 300), "agent");
+            ProjectMemory.Add(store, "gamma", "finding", "The zip exporter streams rows", "agent");
+            var full = ProjectMemory.Context(store, "gamma", "zip exporter");
+            Check(full.Length <= 3500 && full.Contains("rule 2 ") && full.Contains("choice 9 ") && full.Contains("zip exporter streams"),
+                "A crowded project memory still sends the newest instruction, decision and the relevant finding");
             for (var i = 0; i < 420; i++) ProjectMemory.Add(store, "alpha", "note", $"note {i}", "agent");
             Check(ProjectMemory.All(store, "alpha").Count == 400 && ProjectMemory.All(store, "alpha").Any(m => m.Kind == "instruction"),
                 "Memory is capped and keeps standing instructions when old notes fall off");

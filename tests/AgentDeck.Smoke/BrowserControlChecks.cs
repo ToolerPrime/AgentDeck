@@ -68,6 +68,18 @@ internal static class BrowserControlChecks
         var page = 0;
         var paged = LocalBrowser.RunAsync(model, "page", _ => { }, Path.GetTempPath(), CancellationToken.None, Chat, (name, _, _) => Task.FromResult(name == "read_page" ? "page " + page++ : "Clicked")).GetAwaiter().GetResult();
         Require(page == 3 && !paged.Text.Contains("repeated"), "Browser loop keeps going when the same click leads to new pages");
+        // Calls past the third are not run, but each still gets a result so later results stay paired with their call ids.
+        var turns = 0; var toolReplies = 0;
+        Task<(JsonElement, int?, int?)> ManyChat(LocalModel m, IEnumerable<object> msgs, object[] t, CancellationToken ct)
+        {
+            toolReplies = msgs.Count(x => JsonSerializer.SerializeToElement(x).GetProperty("role").GetString() == "tool");
+            var call = "{\"function\":{\"name\":\"read_page\",\"arguments\":{}}}";
+            var json = turns++ == 0 ? "{\"content\":\"\",\"tool_calls\":[" + string.Join(",", Enumerable.Repeat(call, 5)) + "]}" : "{\"content\":\"ok\"}";
+            return Task.FromResult((JsonDocument.Parse(json).RootElement.Clone(), (int?)1, (int?)1));
+        }
+        var ran = 0;
+        LocalBrowser.RunAsync(model, "many", _ => { }, Path.GetTempPath(), CancellationToken.None, ManyChat, (_, _, _) => Task.FromResult("page " + ran++)).GetAwaiter().GetResult();
+        Require(ran == 3 && toolReplies == 5, "Browser loop runs three calls a step and answers every call the model made");
         BrowserDriver.Control = false; BrowserDriver.Open = null;
 
         // Team projects: two PCs each write their own file in the shared folder and merge the other's by time, without duplicates.
@@ -89,6 +101,9 @@ internal static class BrowserControlChecks
         Require(TeamChat.ReadOthers(shared, "pcA").All(e => e.Id != "x1"), "A message in another PC's file that claims to be ours is ignored");
         Require(BrowserProxy.FillTool("fill") && BrowserProxy.FillTool("fill_form") && BrowserProxy.FillTool("type_text") && !BrowserProxy.FillTool("evaluate_script") && !BrowserProxy.FillTool("navigate_page"),
             "Saved logins are only handed to typing tools, never to scripts or navigation");
+        Require(!BrowserProxy.Withhold(System.Text.Json.Nodes.JsonNode.Parse("""{"id":1,"result":{"content":[{"type":"text","text":"page-secret"}]}}""")!).ToJsonString().Contains("page-secret")
+            && BrowserProxy.Withhold(System.Text.Json.Nodes.JsonNode.Parse("""{"id":2,"result":{"tools":[]}}""")!)["result"]!["tools"] is not null,
+            "With no readable vault a page reply is withheld, and other replies pass");
         Require(Vault.Scrub("pin 4821 ok", ["4821"]) == "pin [vault secret] ok", "Short saved passwords are scrubbed from replies too");
         Require(Coordinator.LooksLikeRefusal("I’m sorry, but I can’t help with that.") && Coordinator.LooksLikeRefusal("I cannot assist with this request.")
             && !Coordinator.LooksLikeRefusal("Here is the plan. I can't help noticing the tests are slow.") && !Coordinator.LooksLikeRefusal("Sorry for the delay, here is the summary."),
@@ -101,8 +116,9 @@ internal static class BrowserControlChecks
             "Short messages to a local model keep the question card format, so it can still ask with clickable choices");
         var answered = MainWindow.ChatContext("x" + Environment.NewLine + MainWindow.QuestionFormat + Environment.NewLine + "Ollama: ```question\n{\"question\": \"Color?\", \"options\": [\"Red\"]}\n```\ny", Agent.Ollama,
             MainWindow.AnswerText("What's your favorite color? " + new string('x', 150), "Red"));
-        var looped = "Caveman mode on.\n\n" + string.Concat(Enumerable.Repeat("What now?\nYou say: nothing.\n\nSo I do.\n\n", 6));
-        Require(OllamaClient.LoopStart(looped) is var cut and > 0 && looped[..cut].Split("So I do.").Length - 1 == 1 && OllamaClient.LoopStart("One. Two. Three. Done here, nothing repeats.\n") < 0,
+        var looped = "Caveman mode on.\n\n" + string.Concat(Enumerable.Repeat("What now?\nYou say: nothing.\n\nSo I do.\n\n", 12));
+        Require(OllamaClient.LoopStart(looped) is var cut and > 0 && looped[..cut].Split("So I do.").Length - 1 == 1 && OllamaClient.LoopStart("One. Two. Three. Done here, nothing repeats.\n") < 0
+            && OllamaClient.LoopStart(string.Concat(Enumerable.Repeat("| n/a | n/a | n/a |\n", 4))) < 0,
             "A local reply that repeats the same block 4 times is cut back to one copy; normal replies are left alone");
         Require(!answered.Contains("```question") && MainWindow.AnswerOf(MainWindow.AnswerText("Color?", "Red, then blue")) == "Red, then blue"
             && MainWindow.AnswerOf("Answer to your question \"Color?\": Red") == "Red",

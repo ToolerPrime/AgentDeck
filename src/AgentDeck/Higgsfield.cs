@@ -33,7 +33,11 @@ internal static class Higgsfield
         for (var started = DateTime.UtcNow; DateTime.UtcNow - started < TimeSpan.FromMinutes(30);)
         {
             await Task.Delay(poll ?? TimeSpan.FromSeconds(5), ct);
-            using var json = JsonDocument.Parse(await api.GetStringAsync(status, ct));
+            string reply; // the clip is already paid for, so a passing error waits for the next poll
+            try { reply = await api.GetStringAsync(status, ct); }
+            catch (Exception ex) when (Passing(ex, ct)) { continue; }
+            catch (HttpRequestException ex) { throw new InvalidOperationException($"Higgsfield answered {(int?)ex.StatusCode} to a status check. The paid request is at {status}"); }
+            using var json = JsonDocument.Parse(reply);
             var state = json.RootElement.Str("status");
             say($"Higgsfield: {state?.Replace('_', ' ')}…");
             switch (state)
@@ -44,8 +48,17 @@ internal static class Higgsfield
                     // The CDN link carries no key: a separate client, so the Authorization header never leaves api.higgsfield.ai.
                     using (var cdn = new HttpClient(handler ?? new SocketsHttpHandler(), handler is null) { Timeout = TimeSpan.FromMinutes(5) })
                     {
-                        var mp4 = await cdn.GetByteArrayAsync(url, ct);
-                        if (mp4.Length < 12 || !mp4.AsSpan(4, 4).SequenceEqual("ftyp"u8)) throw new InvalidOperationException("Higgsfield did not return an mp4 video.");
+                        byte[] mp4;
+                        for (var attempt = 1; ; attempt++)
+                        {
+                            try { mp4 = await cdn.GetByteArrayAsync(url, ct); break; }
+                            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+                            {
+                                if (attempt == 3) throw new InvalidOperationException($"Higgsfield made the video but the download failed. It is at {url.AbsoluteUri}");
+                                await Task.Delay(poll ?? TimeSpan.FromSeconds(5), ct);
+                            }
+                        }
+                        if (mp4.Length < 12 || !mp4.AsSpan(4, 4).SequenceEqual("ftyp"u8)) throw new InvalidOperationException($"Higgsfield did not return an mp4 video. The link is {url.AbsoluteUri}");
                         Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".mp4");
                         await File.WriteAllBytesAsync(path, mp4, ct); return path;
                     }
@@ -53,8 +66,12 @@ internal static class Higgsfield
                 case "failed" or "canceled": throw new InvalidOperationException($"Higgsfield {state} the request.");
             }
         }
-        throw new TimeoutException("Higgsfield did not finish within 30 minutes.");
+        throw new TimeoutException($"Higgsfield did not finish within 30 minutes. The paid request is at {status}");
     }
+
+    // A dropped connection, timeout, 429 or 5xx; never the user's Stop.
+    private static bool Passing(Exception ex, CancellationToken ct) => !ct.IsCancellationRequested
+        && ex is TaskCanceledException or HttpRequestException { StatusCode: null or System.Net.HttpStatusCode.TooManyRequests or >= System.Net.HttpStatusCode.InternalServerError };
 
     // The key only ever goes to api.higgsfield.ai: a status link to any other host is refused.
     internal static Uri Own(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" && u.Host == Base.Host

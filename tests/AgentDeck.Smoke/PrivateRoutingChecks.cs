@@ -57,6 +57,9 @@ internal static class PrivateRoutingChecks
         var names = WorkspaceSession.Names(kit, "C:\\x");
         check(!hello.Tools && new[] { "browser_open", "files_list", "terminal_run", "image_generate", "video_generate", "app_connect", "document_create" }.All(names.Contains),
             "Any message gets the full tool kit on an engine that can carry it");
+        check(!MainWindow.OpenKit(hello, (Agent.Hermes, null), all, true, false).Connector
+            && !MainWindow.OpenKit(hello, (Agent.Ollama, remote), all, true, false).Connector,
+            "Hermes and local models are not offered app_connect, since they cannot use the app afterwards");
         var fix = MainWindow.OpenKit(Route("fix the script in this repo"), (Agent.Codex, null), all, true, false);
         bool Shell(string mode) => new WorkspaceSession { Needs = fix, Permission = mode, Invoke = (_, _, _) => Task.FromResult("") }.Allowed.Contains("terminal_run");
         check(fix.Edits && Shell("Ask") && !Shell("Build") && !Shell("Swarm"), "An edit in Ask mode gets the terminal; worktree and team modes keep it away from the real checkout");

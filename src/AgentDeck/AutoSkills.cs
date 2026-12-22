@@ -23,7 +23,7 @@ internal static partial class AutoSkills
         return found;
     }
 
-    static HashSet<string> Tokens(string text) => [.. Words().Matches(text.ToLowerInvariant()).Select(m => m.Value.TrimEnd('s')).Where(w => w.Length >= 3 && !Stop.Contains(w))];
+    static HashSet<string> Tokens(string text) => [.. Words().Matches(text.ToLowerInvariant()).Where(m => !Stop.Contains(m.Value)).Select(m => m.Value.TrimEnd('s')).Where(w => w.Length >= 3 && !Stop.Contains(w))];
 
     /// <summary>Best matches first. Needs two shared words and a rarity-weighted score, so a stray common word never pulls a skill in.</summary>
     public static List<Capability> Pick(string prompt, IEnumerable<Capability> all, IEnumerable<Capability> exclude, int max, double threshold = 5.0)

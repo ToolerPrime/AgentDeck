@@ -416,9 +416,9 @@ public partial class MainWindow
         {
             delegated = false;
             roster = UsagePreference.ForAuto(settings, roster);
-            return worktree ? Coordinator.RouteWorktree(settings, roster, usage, false, DateTimeOffset.Now) : Coordinator.Route(settings, roster, usage, false, false, false, DateTimeOffset.Now);
+            return worktree ? Coordinator.RouteWorktree(settings, roster, usage, false, DateTimeOffset.Now, FittingRoster()) : Coordinator.Route(settings, roster, usage, false, false, false, DateTimeOffset.Now);
         }
-        var worker = agent.Worker == AgentKit.Auto ? roster.Models.Where(LocalWorker.Supports).OrderBy(m => m.Bytes == 0 ? long.MaxValue : m.Bytes).FirstOrDefault() : agent.Worker is null ? null : Local(agent.Worker);
+        var worker = agent.Worker == AgentKit.Auto ? Coordinator.CodingWorker(settings, roster.Models.Where(LocalWorker.Supports), FittingRoster().Models) : agent.Worker is null ? null : Local(agent.Worker);
         if (agent.Thinker.StartsWith("Ollama · ") || agent.Thinker.StartsWith("GGUF · "))
         {
             if (settings.LocalPaused) throw new InvalidOperationException("Local models are paused in Settings.");
@@ -487,7 +487,7 @@ public partial class MainWindow
     internal static string? ModelLabel(Agent engine, LocalModel? local, AgentProfile? profile, SmartPlan? plan, string? engineModel = null) => engine switch
     {
         Agent.Ollama => local?.Label,
-        Agent.Claude => ClaudeClient.Model.Value ?? (profile is not null ? ClaudeModel(profile) : null) ?? plan?.ClaudeModel ?? DefaultModel(System.IO.Path.Combine(".claude", "settings.json"), "\"model\"\\s*:\\s*\"([^\"]+)\""),
+        Agent.Claude => ClaudeModelWithRoom(ClaudeClient.Model.Value ?? (profile is not null ? ClaudeModel(profile) : null) ?? plan?.ClaudeModel ?? DefaultModel(System.IO.Path.Combine(".claude", "settings.json"), "\"model\"\\s*:\\s*\"([^\"]+)\"")),
         Agent.Codex => (CodexClient.Model.Value ?? (profile?.Thinker.StartsWith("Codex · ") == true ? profile.Thinker[8..] : null) ?? plan?.CodexModel ?? DefaultModel(System.IO.Path.Combine(".codex", "config.toml"), "^model\\s*=\\s*\"([^\"]+)\""))
             is { } codex ? codex + ((CodexClient.Effort.Value ?? plan?.CodexEffort) is { } level ? " · " + level : "") : plan?.CodexEffort is { } effort ? effort + " effort" : null,
         Agent.Hermes or Agent.Ultron => engineModel is { Length: > 0 } ? engineModel : null,
@@ -515,8 +515,14 @@ public partial class MainWindow
             var text = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
             return text.Length > max ? text[^max..] : text;
         }
+        var memory = Read("MEMORY.md", int.MaxValue);
+        if (memory.Length > 4000) // newest whole lines only, and say so
+        {
+            var cut = memory.IndexOf('\n', memory.Length - 4001);
+            memory = "(Older facts are in your MEMORY.md file but not shown here.)\n" + (cut < 0 ? memory[^4000..] : memory[(cut + 1)..]);
+        }
         return $"You are {agent.Name}, an AgentDeck agent.{(agent.Role.Length > 0 ? " Role: " + agent.Role : "")}\n\nYour soul:\n{Read("SOUL.md", 4000)}\n\n" +
-            $"Your memory (facts saved in earlier chats):\n{Read("MEMORY.md", 4000)}\n\n" +
+            $"Your memory (facts saved in earlier chats):\n{memory}\n\n" +
             AgentKnowledge(agent) + BidContext(agent) +
             "To remember something for future chats, add one ```memory block with one short line per fact. Save only durable facts the user would want kept.\n\n";
     }
@@ -526,7 +532,12 @@ public partial class MainWindow
         var facts = MemoryBlocks().Matches(output).SelectMany(m => m.Groups[1].Value.Split('\n')).Select(x => x.Trim().TrimStart('-', ' ')).Where(x => x.Length > 0).ToArray();
         if (facts.Length == 0) return;
         Directory.CreateDirectory(AgentFolder(agent));
-        File.AppendAllLines(System.IO.Path.Combine(AgentFolder(agent), "MEMORY.md"), facts.Select(f => $"- {f} ({DateTime.Now:yyyy-MM-dd})"));
+        var file = System.IO.Path.Combine(AgentFolder(agent), "MEMORY.md");
+        static string Fact(string line) => System.Text.RegularExpressions.Regex.Replace(line.Trim().TrimStart('-', ' '), @"\s*\(\d{4}-\d{2}-\d{2}\)$", "");
+        var known = (File.Exists(file) ? File.ReadAllLines(file) : []).Select(Fact).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        facts = facts.Where(f => known.Add(Fact(f))).ToArray();
+        if (facts.Length == 0) return;
+        File.AppendAllLines(file, facts.Select(f => $"- {f} ({DateTime.Now:yyyy-MM-dd})"));
         Log($"{agent.Name} saved {facts.Length} memory {(facts.Length == 1 ? "fact" : "facts")}");
     }
 }

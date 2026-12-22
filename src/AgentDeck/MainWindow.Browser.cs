@@ -402,22 +402,31 @@ public partial class MainWindow
     // Sent silently (no chat bubble); if the agent is still finishing its step, it goes as soon as that step ends.
     private async void HandBrowserBack()
     {
-        if (handingBack) return;
-        handingBack = true;
+        // The chat whose agent used this tab, which is not always the one on screen. The message waits until that chat is open.
+        var chat = projects.FirstOrDefault(p => p.Id == selectedBrowserTab?.Chat) ?? project;
+        if (chat is null || !handingBack.Add(chat.Id)) return;
         try
         {
-            ComposerStatus.Text = "Handing control back to the agent…";
-            while (activeRun is not null || preparing) await Task.Delay(250);
             var page = BrowserWeb?.Source?.AbsoluteUri;
+            ComposerStatus.Text = project?.Id == chat.Id ? "Handing control back to the agent…" : $"Open \u201c{chat.SidebarTitle}\u201d to hand the browser back to its agent.";
+            while (project?.Id != chat.Id || activeRun is not null || preparing)
+            {
+                if (!projects.Any(p => p.Id == chat.Id)) return;
+                await Task.Delay(250);
+            }
             var typed = Prompt.Text;
             Prompt.Text = page is null ? "I'm done in the browser. Take back over and continue." : $"I'm done in the browser (now on {page}). Take back over and continue.";
             if (browserWindow is { } window) window.WindowState = WindowState.Minimized;
             silentPrompt = true;
-            await SubmitAsync();
-            silentPrompt = false;
-            Prompt.Text = typed; // keep whatever the person had typed in the composer
+            try { await SubmitAsync(); }
+            finally
+            {
+                silentPrompt = false;
+                Prompt.Text = typed; // keep whatever the person had typed in the composer
+            }
         }
-        finally { handingBack = false; }
+        finally { handingBack.Remove(chat.Id); }
     }
-    private bool handingBack, silentPrompt;
+    private readonly HashSet<string> handingBack = [];
+    private bool silentPrompt;
 }

@@ -275,7 +275,7 @@ public partial class MainWindow
                 try
                 {
                     await OllamaClient.PullAsync(tag, line => Dispatcher.InvokeAsync(() => progress.Text = line), timeout.Token);
-                    var models = await OllamaClient.DiscoverAsync(timeout.Token);
+                    var models = await LocalInference.DiscoverAsync(timeout.Token); // the whole list: it replaces the roster's
                     var installed = models.FirstOrDefault(m => m.Name.Equals(tag, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("Download completed but Ollama has not exposed this model. Refresh health and select it once it appears.");
                     if (!installed.Completion) throw new InvalidOperationException("The model downloaded but is not available for chat in this Ollama version.");
                     settings = settings with { LocalModel = installed.Id, LocalPaused = false }; store.Save("settings", settings);

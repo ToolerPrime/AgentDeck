@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.RegularExpressions;
 
 namespace AgentDeck;
@@ -383,6 +384,14 @@ internal static class CapabilityRouter
             : m).ToArray()
     };
 
+    // The warm llama-server's weights are already in VRAM, so its model must not be counted as a cold load.
+    internal static Roster RefreshGguf(Roster roster, string? warm) => roster with
+    {
+        Models = roster.Models.Select(m => m.GgufPath is { } path
+            ? m with { Loaded = string.Equals(Path.GetFullPath(path), warm, StringComparison.OrdinalIgnoreCase) }
+            : m).ToArray()
+    };
+
     // A short text turn does not need the saved tool bridge's full-size weights.
     // Filter only automatic choices. Keep explicit models, tools and advanced tasks on the usual route.
     internal static LocalModel? SmallText(Settings settings, Roster roster, TaskNeeds needs, double freeGb)
@@ -403,6 +412,17 @@ internal static class CapabilityRouter
         return cloud || fits.Any(m => m.Completion) ? roster with { Models = fits } : roster;
     }
 
+    /// <summary>Codex or Claude can really take this task, by the same limits the router applies.</summary>
+    internal static bool PlanReady(Settings s, Roster r, TaskNeeds n) => !n.Explicit &&
+        (r.Codex && !s.CodexPaused || r.Claude && !s.ClaudePaused && s.ClaudeCreditsOff && !n.Vision && !n.Pdf);
+
+    /// <summary>After a context overflow only a bigger window is worth a try. Ollama on this PC never gets more than 32K.</summary>
+    internal static LocalModel[] LargerWindow(IEnumerable<LocalModel> models, LocalModel failed)
+    {
+        static int Window(LocalModel m) => m.ContextTokens == 0 ? 8192 : m.Source == "local" ? Math.Min(m.ContextTokens, 32768) : m.ContextTokens;
+        return models.Where(m => Window(m) > Window(failed)).ToArray();
+    }
+
     private static CapabilityRoute SelectEligible(Settings settings, Roster roster, TaskNeeds needs, IReadOnlyList<Assignment> history, DateTimeOffset now)
     {
         // Hard limits first: anything that cannot do the task is out before cost or speed is looked at.
@@ -418,7 +438,7 @@ internal static class CapabilityRouter
         // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
         // Multi-step browsing (search, pick the link, click, verify) is still unreliable below about 9B.
         // With Codex or Claude on, tool work skips small local models altogether: they are slow at it and tend to ask instead of act.
-        var cloud = (roster.Codex && !settings.CodexPaused || roster.Claude && !settings.ClaudePaused) && settings.Mode is not ("Local-first" or "Subscription-saving" or "Manual assignment");
+        var cloud = PlanReady(settings, roster, needs) && settings.Mode is not ("Local-first" or "Subscription-saving" or "Manual assignment");
         // Below ~7B models tend to describe an action instead of doing it, and browsing is unreliable below ~9B, so auto-routing prefers
         // larger ones. It is a preference, not a capability wall (4B models do call tools, verified by probe): in Local-first or a manual
         // pick, honor the user's model with no floor so a small local model actually runs. Cloud still wins by quality ranking elsewhere.
@@ -453,6 +473,9 @@ internal static class CapabilityRouter
             if (!cloud && quick.Length == 0) quick = local.Where(Quick).ToArray();
             if (cloud || quick.Length > 0) capable = quick;
         }
+        // Allowing paid APIs makes them available, not preferred over a free local model or a signed-in plan.
+        if (settings.Mode != "Quality-first" && capable.Any(m => !UsagePreference.PaidApi(m)))
+            capable = capable.Where(m => !UsagePreference.PaidApi(m)).ToArray();
         var candidate = capable.OrderByDescending(m => TaskFit.Score(m, needs, stats, now, settings.Mode == "Quality-first")).FirstOrDefault();
         var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
         if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)
@@ -471,7 +494,8 @@ internal static class CapabilityRouter
         // Using this PC's apps means a screenshot every step: a local model's context fills in a few turns and it stops halfway, so with Codex
         // or Claude on, screen work goes to them. Local-first and Subscription-saving keep local models.
         var screenToCloud = needs.Desktop && cloud;
-        if (!strict && settings.Mode != "Quality-first" && candidate is not null && !screenToCloud && (needs.Tier != Tier.Heavy || !roster.Codex && !roster.Claude || settings.Mode is "Local-first" or "Subscription-saving"))
+        if (!strict && settings.Mode != "Quality-first" && candidate is not null && !screenToCloud
+            && !(UsagePreference.PaidApi(candidate) && PlanReady(settings, roster, needs)) && (needs.Tier != Tier.Heavy || !roster.Codex && !roster.Claude || settings.Mode is "Local-first" or "Subscription-saving"))
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; {needs.Work} fit, reliability and load cost");
         try
         {

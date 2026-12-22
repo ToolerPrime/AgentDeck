@@ -80,6 +80,7 @@ internal static class HermesClient
     internal static JsonObject Config(bool localOllama = false)
     {
         var config = new JsonObject { ["mcp_servers"] = JsonNode.Parse("{" + DeckTools.ClaudeServers + "}"), ["agent"] = new JsonObject { ["max_turns"] = 24 }, ["memory"] = new JsonObject { ["memory_enabled"] = true }, ["tools"] = new JsonObject { ["tool_search"] = new JsonObject { ["enabled"] = "off" } } };
+        config["mcp_servers"]![DeckTools.Server]!["timeout"] = 3600; // Hermes gives up after 300 s; video, downloads and cards waiting on a person take longer
         if (localOllama) config["model"] = new JsonObject { ["context_length"] = 64000, ["ollama_num_ctx"] = 64000 };
         return config;
     }

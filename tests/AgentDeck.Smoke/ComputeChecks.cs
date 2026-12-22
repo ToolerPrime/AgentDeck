@@ -113,14 +113,19 @@ internal static class ComputeChecks
             Check((await client.GetAsync("agentdeck/node", ct)).StatusCode == HttpStatusCode.Forbidden, "Production host also requires the Tailscale identity header");
         }
         ComputeDevices.Configure([]);
-        try { ComputeDevices.Endpoint("http://192.168.1.2:11434"); Check(false, "plain LAN"); }
-        catch (InvalidOperationException) { Check(true, "Pairing refuses an unencrypted LAN endpoint"); }
+        var lanRefused = false;
+        try { ComputeDevices.Endpoint("http://192.168.1.2:11434"); }
+        catch (InvalidOperationException) { lanRefused = true; }
+        Check(lanRefused, "Pairing refuses an unencrypted LAN endpoint");
         await RentedVastChecks(Check, ct);
     }
 
     // A rented Vast.ai machine answers over HTTPS with a self-signed certificate behind a token-checking proxy.
     internal static async Task RentedVastChecks(Action<bool, string> Check, CancellationToken ct)
     {
+        static InvalidOperationException Refused(HttpStatusCode code) => new("refused", new HttpRequestException(null, null, code));
+        Check(GpuRental.Transient(Refused(HttpStatusCode.TooManyRequests), ct) && GpuRental.Transient(Refused(HttpStatusCode.BadGateway), ct) && GpuRental.Transient(new HttpRequestException(), ct)
+            && !GpuRental.Transient(Refused(HttpStatusCode.Unauthorized), ct) && !GpuRental.Transient(new InvalidOperationException("stopped"), ct), "A busy provider does not end a booting rental");
         var env = GpuRental.VastEnv("tok");
         Check(env.Keys.Count(k => k.StartsWith("-p ", StringComparison.Ordinal)) == 1 && env.ContainsKey("-p 11434:11434") && env["ENABLE_AUTH"] == "true" && env["ENABLE_HTTPS"] == "true"
             && env["OPEN_BUTTON_TOKEN"] == "tok" && env["WEB_PASSWORD"] == "tok" && !env.ContainsKey("AUTH_EXCLUDE"), "Vast rentals publish only the token-guarded Ollama port over HTTPS");

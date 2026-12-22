@@ -588,18 +588,21 @@ public partial class MainWindow
     {
         // Chats take turns: the time limit starts when the shell is this command's, so its Ctrl+C cannot hit another chat's command.
         await terminalGate.WaitAsync(ct);
-        try { return await RunInSharedShellAsync(command, timeout); }
+        try { return await RunInSharedShellAsync(command, timeout, ct); }
         finally { terminalGate.Release(); }
     }
 
     private readonly SemaphoreSlim terminalGate = new(1, 1);
 
-    private async Task<string> RunInSharedShellAsync(string command, TimeSpan timeout)
+    private async Task<string> RunInSharedShellAsync(string command, TimeSpan timeout, CancellationToken ct)
     {
         var id = Guid.NewGuid().ToString("N")[..8];
         var file = Path.Combine(Path.GetTempPath(), $"agentdeck-{id}.txt");
         var failed = "AGENTDECK-FAILED-" + id;
-        RunTerminal($"& {{ try {{ {command}; if (!$?) {{ '{failed}' }} }} catch {{ '{failed}'; $_.Exception.Message }} }} *>&1 | Tee-Object -FilePath '{file.Replace("'", "''")}'; 'AGENTDECK-DONE-' + '{id}'");
+        // Encoded, so a trailing comment or an open quote cannot swallow the done marker; a parse error lands in the catch.
+        var script = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{command}\nif (!$?) {{ '{failed}' }}"));
+        TerminalWrite("> " + command);
+        RunTerminal($"& {{ try {{ & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{script}')))) }} catch {{ '{failed}'; $_.Exception.Message }} }} *>&1 | Tee-Object -FilePath '{file.Replace("'", "''")}'; 'AGENTDECK-DONE-' + '{id}'");
         var shell = pty;
         var until = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < until)
@@ -621,7 +624,13 @@ public partial class MainWindow
                 }
                 return output.Length == 0 ? "(no output)" : output.Length > 30_000 ? output[^30_000..] : output;
             }
-            await Task.Delay(150).ConfigureAwait(false); // polls a thread-safe log, so it never needs the UI thread
+            try { await Task.Delay(150, ct).ConfigureAwait(false); } // polls a thread-safe log, so it never needs the UI thread
+            catch (OperationCanceledException)
+            {
+                shell?.Write("\x03"); // Stop ends the command too, and frees the shell for other chats
+                try { File.Delete(file); } catch (IOException) { }
+                throw;
+            }
         }
         // One shell serves every chat: a command left running would swallow whatever the next one types. Stop it and free the shell.
         shell?.Write("\x03");
@@ -732,7 +741,7 @@ public partial class MainWindow
                 terminalLog.Append(Escapes().Replace(text, ""));
                 if (terminalLog.Length > 200_000) terminalLog.Remove(0, 50_000);
             }
-            Dispatcher.InvokeAsync(() => { if (terminalReady) PostToTerminal(bytes); else terminalPending.Add(bytes); });
+            Dispatcher.InvokeAsync(() => ShowInTerminal(bytes));
         };
         started.Exited += () => Dispatcher.InvokeAsync(() =>
         {
@@ -757,7 +766,15 @@ public partial class MainWindow
     {
         lock (terminalLog) terminalLog.AppendLine(line);
         var bytes = Encoding.UTF8.GetBytes("\r\n\u001b[2m" + line + "\u001b[0m\r\n");
-        Dispatcher.InvokeAsync(() => { if (terminalReady) PostToTerminal(bytes); else terminalPending.Add(bytes); });
+        Dispatcher.InvokeAsync(() => ShowInTerminal(bytes));
+    }
+
+    // Until the page is up output waits here, newest kept: a shell with no terminal view open would otherwise pile up without limit.
+    private void ShowInTerminal(byte[] bytes)
+    {
+        if (terminalReady) { PostToTerminal(bytes); return; }
+        terminalPending.Add(bytes);
+        while (terminalPending.Count > 1 && terminalPending.Sum(c => c.Length) > 200_000) terminalPending.RemoveAt(0);
     }
 
     // Coalesce token bursts. Catching up with the network is not the same as receiving

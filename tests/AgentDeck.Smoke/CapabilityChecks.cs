@@ -129,6 +129,13 @@ internal static class CapabilityChecks
         var warm = CapabilityRouter.RefreshOllama(new Roster(false, false, [localVl, localVl with { Source = "rental", Device = "rented" }]), [localVl.Name]);
         Check(warm.Models[0].Loaded && !warm.Models[1].Loaded && CapabilityRouter.FitsGpu(warm, .6, true).Models.Contains(warm.Models[0])
             && !CapabilityRouter.RefreshOllama(warm, []).Models[0].Loaded, "Switching agents reuses the resident Ollama model without counting VRAM twice and respects later unloads");
+        var file = localVl with { Name = "GGUF · a", GgufPath = @"C:\models\a.gguf" };
+        var held = CapabilityRouter.RefreshGguf(new Roster(false, false, [file, file with { GgufPath = @"C:\models\b.gguf" }]), @"C:\MODELS\A.GGUF");
+        Check(held.Models[0].Loaded && !held.Models[1].Loaded, "The warm GGUF server's model counts as loaded");
+        var coder = localVl with { Name = "coder:14b", Parameters = 14, Bytes = 9_000_000_000 };
+        var tiny = localVl with { Name = "tiny:1b", Parameters = 1, Bytes = 900_000_000 };
+        Check(Coordinator.CodingWorker(new Settings(), [tiny, coder]) == coder && Coordinator.CodingWorker(new Settings(), [tiny, coder], [tiny]) == tiny
+            && Coordinator.CodingWorker(new Settings(LocalModel: "tiny:1b"), [tiny, coder]) == tiny, "Coding work takes the saved model, else the most capable one that fits");
         var pageNeeds = TaskNeeds.Analyze("Open youtube.com", null, false);
         Check(HermesClient.PreferNative(localVl, TaskNeeds.Analyze("Translate hello", null, false), 48)
             && HermesClient.PreferNative(localVl, pageNeeds, 10) && !HermesClient.PreferNative(localVl, pageNeeds, 48)
@@ -222,23 +229,29 @@ internal static class CapabilityChecks
             && removed.Next!.TrustedDownloadSites!.SequenceEqual(["nexusmods.com", "mediafire.com"]) && computer.Next!.ComputerUse == "always" && computer.Warning!.Contains("any app")
             && MainWindow.ChangeSetting(start, "ComputerUse", "sometimes", null).Error!.Contains("ask, always, never") && MainWindow.ChangeSetting(start, "Jarvis", "on", null).Next!.Jarvis
             && MainWindow.ChangeSetting(start, "ManualAgent", "claude", null).Next!.ManualAgent == Agent.Claude && MainWindow.ChangeSetting(start, "MaxTotalAttempts", "-3", null).Error is not null
-            && MainWindow.ChangeSetting(start, "UpdateFolder", @"C:\evil", null).Error is not null && MainWindow.ChangeSetting(start with { ClaudeCreditsOff = true }, "ClaudeCreditsOff", "off", null).Warning!.Contains("paid")
+            && MainWindow.ChangeSetting(start, "UpdateFolder", @"C:\evil", null).Error is not null && MainWindow.ChangeSetting(start, "BypassPermissions", "true", null).Error is not null && MainWindow.ChangeSetting(start with { ClaudeCreditsOff = true }, "ClaudeCreditsOff", "off", null).Warning!.Contains("paid")
             && MainWindow.ChangeSetting(start, "TrustedDownloadSites", "github.com", "add").Change == "" && !MainWindow.SettingsList(start).Contains("UpdateFolder")
             && MainWindow.SettingsList(start).Contains("TrustedDownloadSites = github.com"),
             "Settings change by name with checked values, warnings for money and safety, and no reach into update or program folders");
-        try { CapabilityRouter.Select(settings, roster, needs, available with { Browser = false }, [], DateTimeOffset.Now); Check(false, "browser permission"); }
-        catch (InvalidOperationException ex) { Check(ex.Message.Contains("browser", StringComparison.OrdinalIgnoreCase), "Missing browser permission produces an actionable routing error"); }
+        string? noBrowser = null;
+        try { CapabilityRouter.Select(settings, roster, needs, available with { Browser = false }, [], DateTimeOffset.Now); }
+        catch (InvalidOperationException ex) { noBrowser = ex.Message; }
+        Check(noBrowser?.Contains("browser", StringComparison.OrdinalIgnoreCase) == true, "Missing browser permission produces an actionable routing error");
         var vision = new LocalModel("vision", ["completion", "vision"], Bytes: 6_000_000_000, Parameters: 8);
         Check(CapabilityRouter.Select(settings, roster with { Models = [text, vision] }, TaskNeeds.Analyze("Describe this", null, true), available, [], DateTimeOffset.Now).Model == vision, "Image input routes only to a vision-capable model");
         var image = TaskNeeds.Analyze("Generate an image of a house", null, false);
         Check(image.ImageGeneration && !TaskNeeds.Analyze("Write code for an image generation API", null, false).ImageGeneration, "Generation and coding about generation are different requirements");
-        try { CapabilityRouter.Select(settings, roster, image, available, [], DateTimeOffset.Now); Check(false, "image setup"); }
-        catch (InvalidOperationException ex) { Check(ex.Message.Contains("image", StringComparison.OrdinalIgnoreCase), "Image generation never falls through to text without a generator"); }
+        string? noImage = null;
+        try { CapabilityRouter.Select(settings, roster, image, available, [], DateTimeOffset.Now); }
+        catch (InvalidOperationException ex) { noImage = ex.Message; }
+        Check(noImage?.Contains("image", StringComparison.OrdinalIgnoreCase) == true, "Image generation never falls through to text without a generator");
         var home = tool with { Name = "large", Source = "home", Device = "Home PC", Bytes = 15_000_000_000, Parameters = 27, ContextTokens = 32768 };
         Check(CapabilityRouter.Select(settings, roster with { Models = [text, home] }, TaskNeeds.Analyze("Investigate and debug a race condition across the codebase", null, false), available, [], DateTimeOffset.Now).Model == home, "An eligible stronger remote model can perform a heavy task");
         var pinned = new Settings(Mode: "GPT only", CodexPaused: true);
-        try { CapabilityRouter.Select(pinned, roster, needs, available, [], DateTimeOffset.Now); Check(false, "provider policy"); }
-        catch (InvalidOperationException) { Check(true, "Capability switching respects explicit provider restrictions and paused providers"); }
+        var pinnedRefused = false;
+        try { CapabilityRouter.Select(pinned, roster, needs, available, [], DateTimeOffset.Now); }
+        catch (InvalidOperationException) { pinnedRefused = true; }
+        Check(pinnedRefused, "Capability switching respects explicit provider restrictions and paused providers");
         var email = TaskNeeds.Analyze("Search Gmail for the weekly inventory email", null, false);
         var cloud = new Settings(CodexPaused: false, ClaudePaused: true);
         try

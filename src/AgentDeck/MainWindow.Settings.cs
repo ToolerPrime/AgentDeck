@@ -291,7 +291,7 @@ public partial class MainWindow
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
                 AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
-                LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null,
+                LibraryPath = library.Text.Trim() is not { Length: > 0 } path ? null : Directory.Exists(path) ? path : previousLibrary,
                 CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true,
                 Jarvis = jarvisOn.IsChecked == true, JarvisVoice = JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)],
                 JarvisEngine = engineOf[(string)jarvisEngine.SelectedItem], JarvisServer = jarvisServer.Text.Trim(), JarvisShare = jarvisShare.IsChecked == true, JarvisClip = cloneClip.Text.Trim(), JarvisClipText = cloneText.Text.Trim(),
@@ -316,6 +316,8 @@ public partial class MainWindow
             CheckForUpdate(false);
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
+            if (library.Text.Trim() is { Length: > 0 } typed && !Directory.Exists(typed))
+                ComposerStatus.Text = "Second brain folder not found, so the previous setting was kept.";
         }
         settingsSave = Save;
         SettingsSave.Content = "Save"; SettingsSave.Visibility = Visibility.Visible; settingsSaveTitle = SettingsTitle.Text;

@@ -10,6 +10,8 @@ internal static class SmartChecks
         Require(Smart.Heuristic("summarize this changelog").Item1 == Tier.Light, "Simple verb is a Light task");
         Require(Smart.Heuristic("Refactor the auth flow and debug the race condition across the services, then explain the root cause in detail so the team can follow it up.").Item1 == Tier.Heavy, "Design and debugging words make a Heavy task");
         Require(Smart.Heuristic(new string('x', 4500)).Item1 == Tier.Heavy, "A very long prompt is Heavy");
+        Require(Smart.Heuristic("When can I claim social security and how do I immigrate?").Item1 == Tier.Light, "Everyday words that only contain a heavy word stay Light");
+        Require(ModelCatalog.CodexScore("gpt-6-luna") < ModelCatalog.CodexScore("gpt-6.3-astra") && ModelCatalog.GoodAt("gpt-6-luna") == "Quick, cheap tasks", "The small Codex model is shown as the cheap, quick one");
 
         var light = Smart.Decide(smart, Tier.Light, "rules", false, false);
         Require(light.ClaudeModel == "haiku" && light.CodexEffort == "low" && light.Style == "Terse", "Light task downgrades the model, effort and answer length");
@@ -46,6 +48,7 @@ internal static class SmartChecks
         Require(AutoSkills.Pick("Write a poem about autumn leaves.", catalog, [], 2).Count == 0, "Auto-pick adds nothing when no skill fits");
         Require(AutoSkills.Pick("Run a technical SEO audit of my website.", catalog, [catalog[0]], 2).Count == 0, "Auto-pick never repeats a skill the user already chose");
         Require(AutoSkills.Pick("Run a technical SEO audit", catalog, [], 0).Count == 0, "Zero room picks nothing");
+        Require(AutoSkills.Pick("Check this website", [Skill("site-notes", "Use this for a website.")], [], 2, threshold: 0).Count == 0, "A stop word never counts as a shared word");
         Require(Smart.WithStyle("q", "Terse").StartsWith("q\n\n") && Smart.WithStyle("q", "Normal") == "q", "Output style only appends to the prompt");
     }
 

@@ -905,6 +905,8 @@ internal static class WorkspaceUiChecks
             "The chat says which connectors and commands an agent used");
         window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
         Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
+        window.Remember(felix, "```memory\nTrevor deploys with wrangler\n```");
+        Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Split("Trevor deploys with wrangler").Length == 2, "A fact already saved is not saved again");
         var picker = (ComboBox)window.FindName("AgentPick");
         typeof(MainWindow).GetField("settings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .SetValue(window, new Settings(ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true, SwitchAtPercent: 80));
@@ -1066,6 +1068,8 @@ internal static class WorkspaceUiChecks
         {
             var agentRun = window.RunTerminalForAgent("Write-Output (6 * 7)", TimeSpan.FromSeconds(20));
             Require(agentRun.Wait(25_000) && agentRun.Result.Trim() == "42", "Agents run terminal commands and get only that command's output: " + (agentRun.IsCompleted ? agentRun.Result : "timeout"));
+            var commented = window.RunTerminalForAgent("Write-Output (6 * 7) # note", TimeSpan.FromSeconds(20));
+            Require(commented.Wait(25_000) && commented.Result.Trim() == "42", "A command ending in a comment still finishes");
         }
         Require(BrowserTool.CodexConfig.Contains("agentdeck = { command") && BrowserTool.CodexConfig.Contains("--mcp") && BrowserTool.ClaudeConfig.Contains("\"agentdeck\"")
             && BrowserTool.ClaudeAllowed.StartsWith("mcp__agentdeck"), "Codex and Claude get AgentDeck's terminal and browser tools");

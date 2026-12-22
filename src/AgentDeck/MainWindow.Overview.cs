@@ -44,7 +44,7 @@ public partial class MainWindow
     internal async void RunDueRoutine()
     {
         if (routineRunning || teamWorkersOpen || teamWorkerBusy || preparing || activeRun is not null || project is null) return;
-        var routine = routines.FirstOrDefault(r => r.Due(DateTimeOffset.Now) && (r.AgentId.Length == 0 || r.AgentId == "smart" || agentProfiles.Any(a => a.Id == r.AgentId)));
+        var routine = routines.FirstOrDefault(r => r.Due(DateTimeOffset.Now));
         if (routine is not null) await RunRoutineAsync(routine);
     }
 
@@ -67,12 +67,18 @@ public partial class MainWindow
         return typed.Length == 0 ? before : before.Length == 0 ? typed : before + Environment.NewLine + typed;
     }
 
+    private readonly Dictionary<string, int> routineRetries = [];
+
     /// <summary>promptOverride runs the routine once with a different prompt (a webhook body) without saving it.</summary>
     private async Task RunRoutineAsync(Routine routine, string? promptOverride = null)
     {
         if (routineRunning || preparing || activeRun is not null) return;
         var owner = projects.FirstOrDefault(p => p.Id == routine.ProjectId);
         if (owner is null) { SaveRoutine(routine with { On = false, LastStatus = "Project unavailable" }); RefreshOverview(); return; }
+        if (routine.AgentId is not ("" or "smart") && !agentProfiles.Any(a => a.Id == routine.AgentId && !a.Archived))
+        {
+            SaveRoutine(routine with { On = false, RunOnce = false, LastStatus = "Agent unavailable: choose another" }); RefreshOverview(); return;
+        }
         routineRunning = preparing = true;
         var previous = project; var prompt = Prompt.Text; var attachments = draft.ToArray();
         var agentName = AgentPick.SelectedItem; var skills = selectedSkills; var runMode = RunMode.SelectedItem;
@@ -98,7 +104,17 @@ public partial class MainWindow
             var result = runs.FirstOrDefault(r => !before.Contains(r.Id));
             var status = result?.Status ?? "Not started: " + ComposerStatus.Text;
             var output = result is null ? ComposerStatus.Text : entries.LastOrDefault(e => e.Author != "You")?.Text ?? status;
-            SaveRoutine(routines.First(r => r.Id == routine.Id) with { LastStatus = status, LastResult = output[..Math.Min(2000, output.Length)] });
+            var finished = routines.First(r => r.Id == routine.Id) with { LastStatus = status, LastResult = output[..Math.Min(2000, output.Length)] };
+            // A due run that never started (its prompt is still in the composer) did not use up its slot: try again soon, three times at most.
+            var tries = routineRetries.GetValueOrDefault(routine.Id);
+            if (result is null && promptOverride is null && routine.Due(now) && Prompt.Text.StartsWith(loaded, StringComparison.Ordinal) && tries < 3)
+            {
+                routineRetries[routine.Id] = tries + 1;
+                var soon = now.AddMinutes(10);
+                finished = finished with { LastRun = routine.LastRun, RunOnce = routine.RunOnce, NextRun = finished.NextRun < soon ? finished.NextRun : soon };
+            }
+            else routineRetries.Remove(routine.Id);
+            SaveRoutine(finished);
             store.Save("routine-history:" + routine.Id, store.Load<List<string>>("routine-history:" + routine.Id, []).Append($"{now:O} · {status} · {output[..Math.Min(1000, output.Length)]}").TakeLast(30).ToList());
         }
         catch (Exception ex) { SaveRoutine(routines.First(r => r.Id == routine.Id) with { LastStatus = "Failed", LastResult = ShortError(ex) }); }

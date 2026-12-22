@@ -28,8 +28,10 @@ public partial class MainWindow
     private void SaveAgent(AgentProfile agent)
     {
         var index = agentProfiles.FindIndex(a => a.Id == agent.Id);
+        // Saving is not choosing who answers: the picker only follows its own agent through a rename.
+        var picked = index >= 0 && AgentPick.SelectedItem as string == agentProfiles[index].Name;
         if (index < 0) agentProfiles.Add(agent); else agentProfiles[index] = agent;
-        store.Save("agents", agentProfiles); RefreshAgents(agent.Name); RefreshOverview();
+        store.Save("agents", agentProfiles); RefreshAgents(picked ? agent.Name : null); RefreshOverview();
     }
     private void BeginAgentChat(AgentProfile agent)
     {

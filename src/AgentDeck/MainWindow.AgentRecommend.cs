@@ -16,8 +16,8 @@ internal static class AgentStack
     // Returns the stored editor strings for Thinker and Worker, connector ids to add, and a one-line reason.
     internal static (string Thinker, string? Worker, string[] Connections, string Why) Recommend(string role, IReadOnlyList<LocalModel> models, bool hasCodex, bool hasClaude)
     {
-        static string Stored(LocalModel m) => m.Label.StartsWith("GGUF · ", StringComparison.Ordinal) ? m.Label : "Ollama · " + m.Label;
-        LocalModel? Best(Func<LocalModel, bool> ok) => models.Where(m => m.Completion && ok(m)).OrderByDescending(ModelCatalog.Score).FirstOrDefault();
+        static string Stored(LocalModel m) => m.ViaOllama ? "Ollama · " + m.Label : m.Label;
+        LocalModel? Best(Func<LocalModel, bool> ok) => models.Where(m => m.Completion && !UsagePreference.PaidApi(m) && ok(m)).OrderByDescending(ModelCatalog.Score).FirstOrDefault();
         var bestUncensored = Best(m => ModelCatalog.Uncensored(m.Name));
         var bestCoder = Best(m => m.Name.Contains("coder", StringComparison.OrdinalIgnoreCase));
         // Hermes drives tools only through an Ollama model that advertises tool use.
@@ -70,6 +70,9 @@ internal static class AgentStack
 
 public partial class MainWindow
 {
-    internal (string Thinker, string? Worker, string[] Connections, string Why) RecommendAgentStack(string role) =>
-        AgentStack.Recommend(role, EffectiveRoster().Models, ToolPath.Find("codex") is not null, ToolPath.Find("claude") is not null);
+    internal (string Thinker, string? Worker, string[] Connections, string Why) RecommendAgentStack(string role)
+    {
+        var live = EffectiveRoster(); // signed in and allowed, not merely installed
+        return AgentStack.Recommend(role, live.Models, live.Codex, live.Claude);
+    }
 }

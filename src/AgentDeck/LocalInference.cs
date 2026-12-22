@@ -180,6 +180,9 @@ internal static class LocalInference
     private static readonly SemaphoreSlim StartGate = new(1, 1);
     private static ManagedServer? current;
 
+    /// <summary>The model file the warm server holds, or null when none is running.</summary>
+    internal static string? WarmModel => current is { Alive: true } running ? running.Key.Model : null;
+
     internal static int ToolWindow(LocalModel model)
     {
         if (model.Source == "local" && model.ViaOllama) return OllamaClient.PlannedContext(model);
@@ -373,7 +376,7 @@ internal static class LocalInference
                 stream = true,
                 stream_options = new { include_usage = true },
                 temperature = 0.2,
-                max_tokens = 1536,
+                max_tokens = 4096,
                 response_format = schema is null ? null : new { type = "json_object", schema }
             }, options: new JsonSerializerOptions
             {
@@ -387,7 +390,7 @@ internal static class LocalInference
             var error = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
             throw new InvalidOperationException($"llama.cpp: {TextSafety.Clean(error.Get("error").Str("message") ?? response.StatusCode.ToString())}");
         }
-        return await ReadCompletionAsync(response, delta, ct);
+        return await ReadCompletionAsync(response, delta, ct, structured: schema is not null);
     }
 
     /// <summary>One tool-calling step against the managed server, in the shape LocalWorkspace reads. llama-server runs with --jinja, so
@@ -452,11 +455,12 @@ internal static class LocalInference
         throw new ServerExitedException($"llama.cpp exited before loading the model (exit code {server.ExitCode}).");
     }
 
-    internal static async Task<AgentResult> ReadCompletionAsync(HttpResponseMessage response, Action<string> delta, CancellationToken ct, string source = "llama.cpp")
+    internal static async Task<AgentResult> ReadCompletionAsync(HttpResponseMessage response, Action<string> delta, CancellationToken ct, string source = "llama.cpp", bool structured = false)
     {
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         var text = new StringBuilder();
         int? input = null, output = null;
+        string? finish = null;
         while (await reader.ReadLineAsync(ct) is string line)
         {
             if (!line.StartsWith("data:", StringComparison.Ordinal))
@@ -466,6 +470,13 @@ internal static class LocalInference
             {
                 if (string.IsNullOrWhiteSpace(text.ToString()))
                     throw new InvalidOperationException($"{source} returned no answer.");
+                if (finish == "length")
+                {
+                    if (structured) throw new InvalidOperationException("The model reached its output limit before finishing its structured reply. Try a smaller request or a different model.");
+                    const string cut = "\n\n[The model reached its length limit, so this answer stops early. Ask it to continue.]";
+                    text.Append(cut);
+                    delta(cut);
+                }
                 return new AgentResult(TextSafety.Clean(text.ToString()), input, output);
             }
             using var document = JsonDocument.Parse(data);
@@ -477,6 +488,7 @@ internal static class LocalInference
                 text.Append(content);
                 delta(content);
             }
+            finish = chunk.Get("choices").Items().FirstOrDefault().Str("finish_reason") ?? finish;
             input = chunk.Get("usage").Int("prompt_tokens") ?? input;
             output = chunk.Get("usage").Int("completion_tokens") ?? output;
         }

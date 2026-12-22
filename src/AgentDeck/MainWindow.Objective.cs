@@ -467,7 +467,13 @@ public partial class MainWindow
             if (localOnly && LocalBlocker(p!) is { } leaves) notes.Add($"{a.Name} sits out this run: {leaves.TrimEnd('.')}.");
             else if (policy.Stops(p!.Family)) notes.Add($"{a.Name} sits out this run: you stopped {p.Family} for this project.");
             else if (!ModeAllows(snapshot, p.Agent)) notes.Add($"{a.Name} sits out this run: the {snapshot.Mode} setting leaves it out.");
-            else workers.Add(projectId != null && TeamScoped(projectId) ? p with { Persona = TeamPersona(a, projectId) } : p);
+            else
+            {
+                var leftOut = new List<string>();
+                if (projectId != null && TeamScoped(projectId)) workers.Add(p with { Persona = TeamPersona(a, projectId, leftOut) });
+                else workers.Add(TeamSkills(a, leftOut) is { Length: > 0 } skills ? p with { Persona = $"{p.Persona}\n{skills}".Trim() } : p);
+                if (leftOut.Count > 0) notes.Add($"{a.Name} works without these skills (too long together, or changed): {string.Join(", ", leftOut)}.");
+            }
         }
         if (workers.Count == 0) return Refuse("Not sent: none of this project's agents can run right now. Check Settings, or assign agents whose models are available.", notes);
 

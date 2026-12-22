@@ -17,7 +17,7 @@ public partial class MainWindow
         var provider = new ComboBox { ItemsSource = choices, SelectedIndex = Math.Max(0, Array.IndexOf(choices, saved)) };
         var folder = new TextBox { Text = current.Root ?? "" };
         var hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 12) };
-        var team = new CheckBox { Content = "Use this folder for team chat and mesh jobs too", Margin = new Thickness(0, 12, 0, 0) };
+        var team = new CheckBox { Content = "Use this folder for team chat and mesh jobs too", Margin = new Thickness(0, 12, 0, 0), IsEnabled = !IsCloud(current.Team) }; // never replaces online sharing
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
         var choose = new Button { Content = "Choose folder", Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
         var save = new Button { Content = "Use this folder", Margin = new Thickness(0, 12, 8, 0) };

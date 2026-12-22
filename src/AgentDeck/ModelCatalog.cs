@@ -64,7 +64,7 @@ internal static partial class ModelCatalog
         return Measured.TryGetValue(m.Name, out var run) ? (int)Math.Round((size + 100.0 * run.Passed / run.Of) / 2) : size;
     }
 
-    internal static int CodexScore(string model) => Regex.IsMatch(model, "mini|nano", RegexOptions.IgnoreCase) ? 72 : model.Contains("codex", StringComparison.OrdinalIgnoreCase) ? 90 : 92;
+    internal static int CodexScore(string model) => Regex.IsMatch(model, "luna|mini|nano", RegexOptions.IgnoreCase) ? 72 : model.Contains("codex", StringComparison.OrdinalIgnoreCase) ? 90 : 92;
 
     internal static string[] LocalTags(LocalModel m) => new[]
     {
@@ -84,7 +84,7 @@ internal static partial class ModelCatalog
         if (Has("opus")) return "Hard coding, design and careful writing";
         if (Has("sonnet")) return "Fast everyday coding and writing";
         if (Has("haiku")) return "Quick, cheap answers and small edits";
-        if (m is null && Has(@"\bgpt|codex|astra|\bo\d")) return Has("mini|nano") ? "Quick, cheap tasks" : Has("codex") ? "Coding in your project" : "Math, coding and images";
+        if (m is null && Has(@"\bgpt|codex|astra|\bo\d")) return Has("luna|mini|nano") ? "Quick, cheap tasks" : Has("codex") ? "Coding in your project" : "Math, coding and images";
         if (m is null && Has("grok")) return "Live X and news, current events";
         if (m is null && Has("gemini")) return "Facts, research and long documents";
         var good = new List<string>();

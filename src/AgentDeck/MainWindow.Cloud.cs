@@ -1,5 +1,7 @@
 using System.IO;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -21,9 +23,9 @@ public partial class MainWindow
     private bool cloudPolling;
     private readonly HashSet<string> pushing = [], pushAgain = [];
     private int cloudTicks;
-    private string lastCloudError = "";
+    private string lastCloudError = "", lastPushError = "";
     private readonly Dictionary<string, string> cloudSeen = [];
-    private readonly Dictionary<string, int> cloudSent = [];
+    private readonly Dictionary<string, Dictionary<string, string>> cloudSent = []; // per space: entry id to the hash of the text already sent
     private readonly HashSet<string> askedBorrow = [];
     private bool askingBorrow;
     private Dictionary<string, string> devicePrefs = [];
@@ -31,6 +33,9 @@ public partial class MainWindow
     private static string Shorten(string text, int max) => text.Length > max ? text[..max] : text;
     private static bool IsCloud(string? team) => team?.StartsWith("cloud:", StringComparison.Ordinal) == true;
     private static string SpaceId(string team) => team[(team.LastIndexOf(':') + 1)..];
+    // Kept across restarts, so a fresh start does not send the whole history again. string.GetHashCode differs in every process.
+    private Dictionary<string, string> SentIn(string space) => cloudSent.TryGetValue(space, out var sent) ? sent : cloudSent[space] = store.Load($"cloud-sent:{space}", new Dictionary<string, string>());
+    private static string SentHash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
     private List<BorrowGrant> BorrowGrants() => store.Load<List<BorrowGrant>>("borrow-grants", []);
     private List<RentedGpu> Rentals() => store.Load<List<RentedGpu>>("gpu-rentals", []);
     private DateTimeOffset lastActive = DateTimeOffset.Now;
@@ -89,7 +94,7 @@ public partial class MainWindow
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            if (GitAccounts.Count == 0) foreach (var imported in await GitHubSync.Import(timeout.Token)) SaveGitAccount(imported);
+            if (GitAccounts.Count == 0) foreach (var imported in await GitHubSync.Import(timeout.Token)) if (!GitDisconnected.Contains(imported.Login, StringComparer.OrdinalIgnoreCase)) SaveGitAccount(imported);
             var account = GitAccounts.FirstOrDefault() ?? throw new InvalidOperationException("Connect GitHub first: Settings > GitHub, or run gh auth login.");
             var session = await Cloud.SignInAsync(Connectors.Unprotect(account.Secret), timeout.Token);
             ComposerStatus.Text = "Signed in to AgentDeck as " + session.Login + ".";
@@ -121,7 +126,7 @@ public partial class MainWindow
             if (project is { Hidden: false, Team: { } team } current && IsCloud(team) && RoomAccountMatches(team) && activeRun is null)
             {
                 await PullSpaceAsync(current, timeout.Token);
-                if (IsRoom(team) && project?.Id == current.Id && !project.Hidden) PushSpace(team, entries);
+                if (project?.Id == current.Id && !project.Hidden) PushSpace(team, entries); // also retries what failed to send
             }
             if (cloudTicks++ % 4 == 0) await PollBorrowsAsync(timeout.Token);
             if (cloudTicks % 15 == 1) await PublishDeviceAsync(timeout.Token);
@@ -134,12 +139,22 @@ public partial class MainWindow
         finally { cloudPolling = false; }
     }
 
+    // Pages by (time, id): one upload stamps all its rows with the same time, so time alone would skip the rest of a batch cut by the page limit.
+    internal static string PullFilter(string cursor)
+    {
+        var cut = cursor.IndexOf('|');
+        if (cut < 0) return "at=gt." + Cloud.Id(cursor);
+        static string Quote(string value) => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        var at = Quote(cursor[..cut]);
+        return "or=" + Cloud.Id($"(at.gt.{at},and(at.eq.{at},id.gt.{Quote(cursor[(cut + 1)..])}))");
+    }
+
     // Shared chats: each message is one row; edits (a streamed reply growing) re-send the row and the server moves its time forward.
     private async Task PullSpaceAsync(Project shared, CancellationToken ct)
     {
         var space = SpaceId(shared.Team!);
         var since = cloudSeen.GetValueOrDefault(space) ?? store.Load($"cloud-seen:{space}", "1970-01-01T00:00:00Z"); // kept across restarts: a fresh start must not pull the whole room back over a compacted chat
-        var rows = await Cloud.GetAsync($"rest/v1/messages?space_id=eq.{Cloud.Id(space)}&at=gt.{Cloud.Id(since)}&order=at.asc&limit=500&select=id,author,entry,at,profiles!messages_author_fkey(github_login)", ct) as JsonArray ?? new JsonArray();
+        var rows = await Cloud.GetAsync($"rest/v1/messages?space_id=eq.{Cloud.Id(space)}&{PullFilter(since)}&order=at.asc,id.asc&limit=500&select=id,author,entry,at,profiles!messages_author_fkey(github_login)", ct) as JsonArray ?? new JsonArray();
         if (rows.Count == 0) return;
         if (project?.Id != shared.Id || project.Hidden || activeRun is not null) return;
         var incoming = new List<Entry>();
@@ -152,7 +167,7 @@ public partial class MainWindow
                 row["author"]?.ToString() is not { } author) continue;
             if (entry.Origin == machine && author == Cloud.Session?.UserId)
             {
-                cloudSent.TryAdd(id, entry.Text.GetHashCode());
+                SentIn(space).TryAdd(id, SentHash(entry.Text));
                 continue;
             }
             var login = row["profiles"]?["github_login"]?.ToString() ?? "member";
@@ -163,7 +178,7 @@ public partial class MainWindow
             incoming.Add(new Entry(person ? "You" : entry.Author, entry.Text, [], entry.At, Id: id,
                 Origin: "cloud:" + author, Sender: person ? login : null));
         }
-        cloudSeen[space] = rows[^1]!["at"]!.ToString();
+        cloudSeen[space] = $"{rows[^1]!["at"]}|{rows[^1]!["id"]}";
         store.Save($"cloud-seen:{space}", cloudSeen[space]);
         if (incoming.Count == 0) return;
         var changed = false;
@@ -183,22 +198,27 @@ public partial class MainWindow
         if (!pushing.Add(space)) { pushAgain.Add(space); return; }
         try
         {
+            var sent = SentIn(space);
             do
             {
                 pushAgain.Remove(space);
                 var fresh = list.Where(e => e.Origin == machine && (!guest || e.Author == "You") &&
-                    e.Id is not null && (!cloudSent.TryGetValue(e.Id, out var hash) || hash != e.Text.GetHashCode())).ToArray();
+                    e.Id is not null && (!sent.TryGetValue(e.Id, out var hash) || hash != SentHash(e.Text))).ToArray();
                 if (fresh.Length == 0) break;
                 // Attachments stay on this PC: their paths mean nothing elsewhere.
                 await Cloud.SendAsync(HttpMethod.Post, "rest/v1/messages?on_conflict=id", fresh.Select(e => new { id = e.Id, space_id = space, entry = e with { Attachments = [], Steps = null } }).ToArray(),
                     CancellationToken.None, "resolution=merge-duplicates,return=minimal");
-                foreach (var e in fresh) cloudSent[e.Id!] = e.Text.GetHashCode();
+                foreach (var e in fresh) sent[e.Id!] = SentHash(e.Text);
+                store.Save($"cloud-sent:{space}", sent);
+                lastPushError = "";
             } while (!settings.GoingDark && pushAgain.Contains(space) && Cloud.Session?.UserId == account.UserId);
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException)
         {
-            Log("Shared chat did not send: " + ShortError(ex));
-            if (project?.Team == team) ComposerStatus.Text = "Room message saved locally. Sync failed. " + ShortError(ex);
+            var error = ShortError(ex);
+            if (error == lastPushError) return; // every poll retries: say it once
+            Log("Shared chat did not send: " + (lastPushError = error));
+            if (project?.Team == team) ComposerStatus.Text = "Room message saved locally. Sync failed. " + error;
         }
         finally { pushing.Remove(space); }
     }
@@ -717,13 +737,14 @@ public partial class MainWindow
         try
         {
             (string Url, string Pin)? address = null;
-            for (int tries = 0, refused = 0; address is null; tries++)
+            for (int tries = 0, refused = 0, failed = 0; address is null; tries++)
             {
                 if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes.");
                 status($"Waiting for the machine to boot ({tries * 10}s)…");
                 await Task.Delay(TimeSpan.FromSeconds(10), timeout.Token);
-                try { address = await GpuRental.AddressAsync(rental, apiKey, token, timeout.Token); refused = 0; }
+                try { address = await GpuRental.AddressAsync(rental, apiKey, token, timeout.Token); refused = failed = 0; }
                 catch (UnauthorizedAccessException) when (++refused < 6) { } // the proxy can answer before it has its token; a minute of refusals is a real failure, not booting
+                catch (Exception ex) when (GpuRental.Transient(ex, timeout.Token) && ++failed < 6) { } // one busy or dropped status call is not a dead machine
             }
             var (url, pin) = address.Value;
             var node = new ComputeNode(rental.NodeId, $"{offer.Gpu} (rented, {offer.Provider})", url, Connectors.Protect(token), true, "ollama", offer.VramGb, pin);

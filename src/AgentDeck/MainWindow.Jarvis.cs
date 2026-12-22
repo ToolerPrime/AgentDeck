@@ -49,7 +49,28 @@ public partial class MainWindow
         wakeNames = names;
         if (names.Length == 0) { StopVoice(); jarvisUi?.Close(); return; }
         _ = LoadVoiceAsync(null);
-        if (wake is not null || jarvisAsleep) return;
+        ListenForName();
+    }
+
+    // The recognizer ends by itself when its microphone goes away; without this he looks like he is listening and is not.
+    private async void WakeLost(SpeechRecognitionEngine lost)
+    {
+        if (wake != lost) return; // cancelled on purpose
+        lost.Dispose();
+        wake = null;
+        ComposerStatus.Text = "Lost the microphone, so he can't hear his name. Trying again\u2026";
+        while (wake is null && !jarvisAsleep && wakeNames.Length > 0)
+        {
+            await Task.Delay(10000);
+            ListenForName(quiet: true);
+        }
+        if (wake is not null) ComposerStatus.Text = "Listening for his name again.";
+    }
+
+    private void ListenForName(bool quiet = false)
+    {
+        var names = wakeNames;
+        if (wake is not null || jarvisAsleep || names.Length == 0) return;
         try
         {
             var english = SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault(r => r.Culture.TwoLetterISOLanguageName == "en")
@@ -59,16 +80,17 @@ public partial class MainWindow
             engine.SpeechRecognized += (_, e) =>
             {
                 if (!IsWake(e.Result)) return;
-                var said = WakeAudio(e.Result.Audio);
+                var said = WakeAudio(e.Result.Audio, screenControlStop is null ? 1.4 : 0); // "Ultron, stop" is short
                 var who = Called(e.Result.Text);
                 Dispatcher.BeginInvoke(() => { if (wake == engine && !jarvisAsleep) Wake(said, who); });
             };
+            engine.RecognizeCompleted += (_, _) => Dispatcher.BeginInvoke(() => WakeLost(engine));
             engine.RecognizeAsync(RecognizeMode.Multiple);
             wake = engine;
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or PlatformNotSupportedException or InvalidCastException)
         {
-            ComposerStatus.Text = "Can't listen for a name: " + ex.Message + ". The button still works.";
+            if (!quiet) ComposerStatus.Text = "Can't listen for a name: " + ex.Message + ". The button still works.";
         }
     }
 
@@ -92,9 +114,9 @@ public partial class MainWindow
     internal static bool IsRequest(string command) => Regex.Matches(command, @"[\p{L}\p{N}']+").Count(m => !Filler().IsMatch(m.Value)) >= 2;
 
     // The words after "Jarvis" in the same breath, as 16 kHz mono PCM for Whisper. Null when only the name was said.
-    internal static byte[]? WakeAudio(RecognizedAudio? audio)
+    internal static byte[]? WakeAudio(RecognizedAudio? audio, double minSeconds = 1.4)
     {
-        if (audio is null || audio.Duration < TimeSpan.FromSeconds(1.4)) return null;
+        if (audio is null || audio.Duration < TimeSpan.FromSeconds(minSeconds)) return null;
         try
         {
             using var wav = new MemoryStream();
@@ -107,6 +129,7 @@ public partial class MainWindow
             int read;
             while ((read = mono.Read(buffer, 0, buffer.Length)) > 0)
                 for (var i = 0; i < read; i++) pcm.Write(BitConverter.GetBytes((short)Math.Clamp(buffer[i] * 32767, short.MinValue, short.MaxValue)));
+            if (pcm.Length < 40000) pcm.SetLength(40000); // Whisper hears nothing in under a second, so pad with silence
             return pcm.ToArray();
         }
         catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException or IOException) { return null; }
@@ -211,7 +234,7 @@ public partial class MainWindow
             stop.Token.ThrowIfCancellationRequested();
             if (!IsRequest(command))
             {
-                ComposerStatus.Text = "No screen request heard.";
+                ComposerStatus.Text = voiceError ?? "No screen request heard.";
                 return;
             }
             ui.Heard(command);
@@ -262,7 +285,7 @@ public partial class MainWindow
         if (jarvisAsleep) { ComposerStatus.Text = $"{who} is muted, so the microphone stays off. Right-click his button to unmute."; return; }
         if (screenControlStop is { } currentControl)
         {
-            if (who == "Ultron" && said is not null)
+            if (said is not null) // a stop said to either name
             {
                 var interrupt = SpokenCommand(await TranscribeAsync(said));
                 if (ReferenceEquals(screenControlStop, currentControl))
@@ -299,7 +322,7 @@ public partial class MainWindow
         finally { jarvisListening = false; }
         if (jarvisAsleep) return; // mute can race with recognition or transcription
         if (ComposerStatus.Text == "Transcribing…") ComposerStatus.Text = "";
-        if (command.Length == 0) { await SayAsync("Sorry, I didn't catch that."); return; }
+        if (command.Length == 0) { await SayAsync(voiceError is null ? "Sorry, I didn't catch that." : "Speech recognition failed. The reason is in the status line."); return; }
         ui.Heard(command);
         if (IsScreenControlTrigger(who, command)) { await StartScreenControlAsync(); return; }
         if (JarvisSleepWords().IsMatch(command))
@@ -310,7 +333,7 @@ public partial class MainWindow
         }
         if (JarvisStopWords().IsMatch(command))
         {
-            if (StopVoiceControl() | activeRun is not null) { activeRun?.Cancel(); await SayAsync("Stopped."); }
+            if (StopRun(project?.Id) | StopVoiceControl()) await SayAsync("Stopped.");
             else { ui.State("Standing by"); ui.HideSoon(); }
             return;
         }
@@ -348,16 +371,43 @@ public partial class MainWindow
         ProjectsList.SelectedItem = chat;
     }
 
-    private async Task RunJarvisCommandAsync(string command, JarvisPanel ui, CancellationToken screenControl = default)
+    // Spoken commands waiting on a running task. Not the typed queue: these still get the voice brief and a spoken answer.
+    private readonly List<(string Chat, string Command, string Speaker)> spokenQueue = [];
+    private async void DrainSpokenCommands()
     {
-        OpenJarvisChat(screenControl.CanBeCanceled ? "" : command);
+        while (spokenQueue.Count > 0)
+        {
+            var next = preparing || handingBack.Contains(project?.Id ?? "") || activeRun is not null || jarvisWorking || jarvisListening || screenControlStop is not null
+                ? -1 : spokenQueue.FindIndex(q => q.Chat == project?.Id);
+            if (next < 0) { await Task.Delay(300); continue; }
+            var item = spokenQueue[next];
+            speaker = item.Speaker;
+            try { await RunJarvisCommandAsync(item.Command, ShowJarvis(), queued: true); }
+            catch (Exception ex)
+            {
+                jarvisWorking = false;
+                ComposerStatus.Text = speaker + " hit a problem: " + ShortError(ex);
+            }
+            spokenQueue.Remove(item); // only now, so a command queued meanwhile does not start a second drain
+        }
+    }
+
+    private async Task RunJarvisCommandAsync(string command, JarvisPanel ui, CancellationToken screenControl = default, bool queued = false)
+    {
+        if (!queued) OpenJarvisChat(screenControl.CanBeCanceled ? "" : command);
         if (project is null) { await SayAsync("Open a chat first, and I'll take it from there."); return; }
         if (preparing || activeRun is not null)
         {
             if (screenControl.CanBeCanceled) { ComposerStatus.Text = "Finish the current Ultron task before starting screen control."; return; }
-            var waiting = Prompt.Text; var files = draft.ToArray(); Prompt.Text = command; draft.Clear(); // the person's attachments are not the spoken command's
-            await SubmitAsync(); // queues behind the running task
-            Prompt.Text = waiting; draft.AddRange(files); RefreshDraft();
+            var waiting = TextSafety.Clean(command);
+            if (!preparing && liveObjectives.ContainsKey(project.Id)) // steering a running project applies now, as a typed message does
+            {
+                var steer = ApplyOrchestrationIntent(waiting);
+                if (steer.Stop) { await SayAsync("Applied to the running project."); return; }
+                waiting = steer.Prompt;
+            }
+            spokenQueue.Add((project.Id, waiting, speaker));
+            if (spokenQueue.Count == 1) DrainSpokenCommands();
             await SayAsync("Queued. I'll get to it after the current task.");
             return;
         }
@@ -372,7 +422,10 @@ public partial class MainWindow
         var before = log.Count;
         var typed = Prompt.Text;
         var pick = AgentPick.SelectedItem;
-        if (!screenControl.CanBeCanceled && VoiceChoice(speaker, ActiveAgent) is { } choice) AgentPick.SelectedItem = choice;
+        var choice = screenControl.CanBeCanceled ? null : VoiceChoice(speaker, ActiveAgent);
+        if (choice is not null) AgentPick.SelectedItem = choice;
+        Attachment[] files = queued ? [.. draft] : []; // attachments added while it waited are not the spoken command's
+        if (queued) draft.Clear();
         jarvisWorking = true;
         ui.State("Thinking", "Working on it…");
         _ = SayAsync(Acknowledge(command)); // speak right away; the real answer follows when the run finishes
@@ -382,7 +435,15 @@ public partial class MainWindow
             if (screenControl.CanBeCanceled) await SubmitWithModeAsync(screenControl);
             else await SubmitAsync();
         }
-        finally { Prompt.Text = typed; AgentPick.SelectedItem = pick; jarvisWorking = false; }
+        finally
+        {
+            var now = Prompt.Text; // whatever was typed while it ran stays, after the draft from before
+            Prompt.Text = now.Length == 0 || now == command ? typed : typed.Length == 0 ? now : typed + Environment.NewLine + now;
+            Prompt.CaretIndex = Prompt.Text.Length;
+            if (choice is not null && AgentPick.SelectedItem as string == choice) AgentPick.SelectedItem = pick; // not over a pick made meanwhile
+            if (files.Length > 0) { draft.AddRange(files); RefreshDraft(); }
+            jarvisWorking = false;
+        }
         screenControl.ThrowIfCancellationRequested();
         var reply = log.Skip(before).LastOrDefault(e => e.Author != "You")?.Text;
         if (reply?.StartsWith("Generated image", StringComparison.Ordinal) == true) reply = "Your picture is ready. It's in the chat."; // not its prompts and seed
@@ -429,8 +490,9 @@ public partial class MainWindow
         var done = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var heard = new MemoryStream();
         var input = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50 };
-        double noise = 0, total = 0, quiet = 0;
+        double bar = SpeechFloor, total = 0, quiet = 0;
         var speech = false;
+        var opening = new List<double>();
         input.DataAvailable += (_, a) =>
         {
             heard.Write(a.Buffer, 0, a.BytesRecorded);
@@ -438,8 +500,8 @@ public partial class MainWindow
             var ms = a.BytesRecorded / 32.0;
             total += ms;
             ui.Dispatcher.BeginInvoke(() => ui.Level(level));
-            if (total < 300) { noise = Math.Max(noise, level); return; } // room noise first, so a fan or AC doesn't count as talking
-            if (level > Math.Max(SpeechFloor, noise * 2.5)) { speech = true; quiet = 0; } else quiet += ms;
+            if (total < 300) { opening.Add(level); bar = SpeechThreshold(opening); return; } // room noise first, so a fan or AC doesn't count as talking
+            if (level > bar) { speech = true; quiet = 0; } else quiet += ms;
             if (speech && quiet > 1100 || !speech && total > 6000 || total > 30000) input.StopRecording();
         };
         int discarded = 0;
@@ -465,10 +527,17 @@ public partial class MainWindow
             try { input.StartRecording(); }
             catch (NAudio.MmException) { input.Dispose(); ui.State("Standing by", "No microphone found."); return []; }
             using var registration = stop.Register(Discard);
-            return await done.Task;
+            var audio = await done.Task;
+            if (!speech && discarded == 0) ui.State("Standing by", "I didn't hear anything.");
+            return audio;
         }
         finally { stopListening = null; }
     }
+
+    // The level that counts as talking. A low opening frame and a cap, so the chime or someone talking at once can't set it above speech.
+    // ponytail: 0.06 is not measured on a microphone; raise it if a loud room keeps him recording.
+    internal static double SpeechThreshold(IReadOnlyCollection<double> opening) =>
+        Math.Clamp(opening.Order().ElementAtOrDefault(opening.Count / 3) * 2.5, SpeechFloor, 0.06);
 
     internal static double Rms(byte[] pcm, int count)
     {

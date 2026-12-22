@@ -53,6 +53,10 @@ internal static class DraftCardChecks
         timer.Start();
         var consent = (bool)reviewCard.Invoke(window, ["Read Gmail", "Read for this task?", new JsonObject(), "{}", CancellationToken.None, (Action)(() => grant = true)])!;
         Require(consent && grant, "Gmail read access for this task has a separate explicit approval button");
+        var gate = typeof(MainWindow).GetMethod("ReviewToolAction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var huge = new JsonObject { ["text"] = new string('a', 33000) };
+        Require(!(bool)gate.Invoke(window, ["Big action", "Review", huge, CancellationToken.None, null, false])!
+            && ((TextBlock)window.FindName("ComposerStatus")).Text.Contains("too large to review"), "An action too large to review is refused and the owner is told");
         window.Close();
     }
 

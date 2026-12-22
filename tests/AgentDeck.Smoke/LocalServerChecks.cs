@@ -24,8 +24,10 @@ internal static class LocalServerChecks
             "Cold studio starts small and reuses a smaller compatible window");
         Check(OllamaClient.NextWindow(7000, 8192, 32768) == 8192 && OllamaClient.NextWindow(7500, 8192, 32768) == 16384
             && OllamaClient.NextWindow(10, 16384, 32768) == 16384, "Follow-ups only resize when the answer reserve runs out");
-        try { LocalServers.StudioWindow(12000, 0, 8192); Check(false, "Overflow"); }
-        catch (InvalidOperationException) { Check(true, "Reject an oversized request before loading"); }
+        var oversizedRefused = false;
+        try { LocalServers.StudioWindow(12000, 0, 8192); }
+        catch (InvalidOperationException) { oversizedRefused = true; }
+        Check(oversizedRefused, "Reject an oversized request before loading");
         Check(QuickReplies.StandaloneFact("Which month follows April? Answer in one word.") &&
             QuickReplies.StandaloneFact("What is the capital of France? Reply with a single word.") &&
             !QuickReplies.StandaloneFact("What was my previous choice? Answer in one word.") &&

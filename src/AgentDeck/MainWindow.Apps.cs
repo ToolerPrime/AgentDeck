@@ -414,12 +414,12 @@ public partial class MainWindow
     }
 
     // A message that needs an app nothing covers: the Connect card goes in the chat, and the message sends once the app is connected.
-    private async Task<bool> ConnectThenResendAsync(string app, string text)
+    private async Task<bool> ConnectThenResendAsync(string app, string text, CancellationToken ct)
     {
         var owner = project?.Id;
         var agent = ActiveAgent?.Id;
         bool SameChat() => project?.Id == owner && ActiveAgent?.Id == agent;
-        var result = await AppConnectToolAsync(new JsonObject { ["app"] = app, ["reason"] = "Needed for the message you just sent" }, CancellationToken.None);
+        var result = await AppConnectToolAsync(new JsonObject { ["app"] = app, ["reason"] = "Needed for the message you just sent" }, ct);
         if (!SameChat()) return false;
         if (result.StartsWith("Error: no Composio key", StringComparison.Ordinal)) { await OpenAppsAsync(app); return false; }
         if (result.StartsWith("Error", StringComparison.Ordinal)) { ComposerStatus.Text = result[7..]; return false; }

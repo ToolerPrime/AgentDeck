@@ -10,13 +10,22 @@ public partial class MainWindow
 {
     // A window whose reset time has passed no longer counts: a saved 95% from last week kept Claude out of every route until it was called again.
     internal double? CodexUsedPercent => codexUsage?.Windows.Where(Current).Max(x => x.UsedPercent);
-    internal double? ClaudeUsedPercent => ClaudeClient.Limits.Values.Where(Current).Max(x => x.UsedPercent);
+    // Opus and Sonnet have their own weekly windows: a spent one steps down a model, it does not take all of Claude out.
+    internal double? ClaudeUsedPercent => ClaudeClient.Limits.Where(x => x.Key is not ("seven_day_opus" or "seven_day_sonnet") && Current(x.Value)).Max(x => x.Value.UsedPercent);
+    private static int claudeSwitchAt = 90;
+    internal static string? ClaudeModelWithRoom(string? model)
+    {
+        bool Spent(string key) => ClaudeClient.Limits.TryGetValue(key, out var w) && Current(w) && LimitHandoff.AtLimit(w.UsedPercent, claudeSwitchAt);
+        // No model named means the CLI's own default, which can be Opus.
+        if (model is null or "opus" && Spent("seven_day_opus")) model = "sonnet";
+        return model == "sonnet" && Spent("seven_day_sonnet") ? "haiku" : model;
+    }
     private static bool Current(LimitWindow w) => w.ResetsAt is not { } at || at > DateTimeOffset.Now;
 
     // Settings as routing should see them: switched-off and over-threshold providers count as paused.
     internal Settings Effective()
     {
-        var limit = settings.SwitchAtPercent;
+        var limit = claudeSwitchAt = settings.SwitchAtPercent;
         var codexOver = LimitHandoff.AtLimit(CodexUsedPercent, limit);
         var claudeOver = LimitHandoff.AtLimit(ClaudeUsedPercent, limit);
         // "Use only local models" in this chat counts the cloud providers as paused, so every routing path honors it.

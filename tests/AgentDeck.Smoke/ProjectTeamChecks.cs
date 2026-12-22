@@ -16,6 +16,9 @@ internal static class ProjectTeamChecks
         Check(TeamCoverage.Find("make shields", team, [agent,smith])?.ExistingId == smith.Id, "Suggest existing specialist first");
         Check(TeamCoverage.Find("make shields", team with { Members = ["smith"] }, [smith]) == null &&
             TeamCoverage.Find("make shields", team with { Declined = ["Shield design"] }, [agent]) == null, "Respect covered and declined roles");
+        Check(MainWindow.PullFilter("2026-01-01T00:00:00Z") == "at=gt.2026-01-01T00%3A00%3A00Z" &&
+            Uri.UnescapeDataString(MainWindow.PullFilter("T|a\"b")) == "or=(at.gt.\"T\",and(at.eq.\"T\",id.gt.\"a\\\"b\"))",
+            "Shared chat pages by time and id, so rows with the same time are not skipped");
         TestWindow.IdlePc();
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-projects", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -66,6 +69,8 @@ internal static class ProjectTeamChecks
             var needs = TaskNeeds.Analyze(ask, null, false);
             Check(MainWindow.ChatMode("Full", folder, needs.Edits) == "Ask" && MainWindow.ImageOnly(needs) &&
                 !MainWindow.ImageOnly(needs with { Research = true }), "Full mode accepts direct image generation only for the standalone prompt");
+            Check(!w.StartsProjectPlan(chat with { Id = "dead", Agents = ["gone"] }, "Automatic", ask) && w.ProjectRoster(chat with { Id = "dead", Agents = ["gone"] }).Length == 0,
+                "A direct chat whose agent was deleted is an ordinary chat again");
             w.SetProjectAgents(chat.Id, ["z"]);
             Check(w.StartsProjectPlan(chat,"Automatic",ask), "A deliberate solo Auto assignment keeps the planner");
             w.SaveProjectTeam(chat.Id,team);
@@ -74,6 +79,15 @@ internal static class ProjectTeamChecks
             w.SaveProjectTeam(other.Id,team);
             w.RememberTeam(agent,"```memory\nprivate fact here\n```",child.Id);
             Check(w.TeamPersona(agent,chat.Id).Contains("private fact here") && !w.TeamPersona(agent,other.Id).Contains("private fact here") && !w.TeamPersona(smith,child.Id).Contains("private fact here"), "Private memory scoped by family and member");
+            w.RememberTeam(agent,"```memory\nprivate fact here\n```",child.Id);
+            var notes = Directory.EnumerateFiles(w.TeamMemoryFolder(chat.Id), "MEMORY.md", SearchOption.AllDirectories).Single();
+            Check(File.ReadAllLines(notes).Length == 1, "A repeated team fact is saved once");
+            File.AppendAllLines(notes, Enumerable.Repeat("- " + new string('o', 300), 2000).Append("- newest team fact"));
+            Check(w.TeamPersona(agent,chat.Id).Contains("newest team fact"), "Team notes past 512 KB still load their newest lines");
+            var skill = Path.Combine(folder, "long-skill", "SKILL.md");
+            Directory.CreateDirectory(Path.GetDirectoryName(skill)!);
+            File.WriteAllText(skill, "---\nname: long-skill\ndescription: fixture\n---\n" + string.Concat(Enumerable.Repeat("Follow this step.\n", 500)) + "Last step of the long skill.\n");
+            Check(w.TeamPersona(agent with { Skills = [skill] },chat.Id).Contains("Last step of the long skill."), "A team member gets an ordinary long skill");
             w.SaveProjectTeam(chat.Id,null);
             Check(!w.TeamScoped(child.Id), "Disable team for whole family");
             var venice = new LocalModel("Venice · venice-uncensored", ["completion","tools"], Source: Venice.Source, Device: "Venice API (cloud)")

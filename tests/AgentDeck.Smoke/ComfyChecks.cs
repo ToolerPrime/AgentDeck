@@ -43,7 +43,7 @@ internal static class ComfyChecks
         using (var incomplete = new System.Net.Http.HttpClient(new MissingOutput()) { BaseAddress = ComfyUi.Local })
         {
             try { await ImageGeneration.ComfyRunAsync(incomplete, ComfyUi.Local, new {}, "image", 2, 1, default); Require(false, "No result"); }
-            catch (InvalidOperationException e) { Require(e.Message.Contains("finished without"), "Completed queue without output fails immediately"); }
+            catch (InvalidOperationException e) { Require(e.Message.Contains("finished without"), "A missed history check is polled again; a completed queue without output fails immediately"); }
         }
         Prompts();
         await WriterAsync();
@@ -113,14 +113,18 @@ internal static class ComfyChecks
         Require(fresh == new ImagePrompts("A red fox in snow", "people, blurry", "landscape"), "The written prompts are read even with chatter or a list around them");
         var changed = await ComfyUi.WriteAsync("make it night", "flux2-klein", new("A red fox", "people", "square", 42), Says("{\"positive\":\"A red fox at night\",\"negative\":\"people\",\"shape\":\"square\"}"), default);
         Require(changed.Seed == 42 && JsonSerializer.Serialize(sent).Contains("A red fox") && JsonSerializer.Serialize(sent).Contains("make it night"), "A change starts from the last picture's prompts and keeps its seed, so the scene stays");
-        try { await ComfyUi.WriteAsync("a fox", "sdxl", null, Says("I can't do that."), default); Require(false, "A reply without prompts is reported"); }
-        catch (InvalidOperationException) { Console.WriteLine("PASS A reply without prompts is reported"); }
+        var badReply = false;
+        try { await ComfyUi.WriteAsync("a fox", "sdxl", null, Says("I can't do that."), default); }
+        catch (InvalidOperationException) { badReply = true; }
+        Require(badReply, "A reply without prompts is reported");
     }
 
     private sealed class MissingOutput : System.Net.Http.HttpMessageHandler
     {
+        private bool missed;
         protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct)
         {
+            if (!missed && request.RequestUri!.AbsolutePath == "/history/sample") { missed = true; throw new TaskCanceledException("fixture timeout"); }
             var body = request.RequestUri!.AbsolutePath switch
             {
                 "/history/sample" => """{"sample":{"status":{"completed":true},"outputs":{}}}""",

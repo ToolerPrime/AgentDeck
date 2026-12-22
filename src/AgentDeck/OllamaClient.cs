@@ -259,7 +259,8 @@ internal static class OllamaClient
     // A mild penalty breaks most loops; LoopStart below stops the rest.
     private const double RepeatPenalty = 1.15;
 
-    /// <summary>Where a reply started looping: the same block (8 to 400 characters) at the end, 4 times in a row. -1 when it isn't.</summary>
+    /// <summary>Where a reply started looping: the same block (8 to 400 characters) at the end, 4 times in a row and 400 characters
+    /// or more in all, so a few identical table rows or code lines are not a loop. -1 when it isn't.</summary>
     internal static int LoopStart(string text)
     {
         for (var size = 8; size <= 400 && size * 4 <= text.Length; size++)
@@ -267,7 +268,7 @@ internal static class OllamaClient
             var block = text.AsSpan(text.Length - size);
             var copies = 1;
             while ((copies + 1) * size <= text.Length && text.AsSpan(text.Length - (copies + 1) * size, size).SequenceEqual(block)) copies++;
-            if (copies >= 4) return text.Length - (copies - 1) * size; // keep one copy
+            if (copies >= 4 && copies * size >= 400) return text.Length - (copies - 1) * size; // keep one copy
         }
         return -1;
     }
@@ -426,7 +427,8 @@ internal static class OllamaClient
                 prompt = augmented;
         }
         var estimated = (prompt.Length + 3) / 4 + images.Length * 2048 + 16;
-        var window = model.Source == "local" ? PlannedContext(model, estimated) : ContextSize(estimated, model.ContextTokens);
+        // A remote machine keeps the tool loop's window (ChatAsync) unless the prompt needs more: a new num_ctx reloads the model.
+        var window = model.Source == "local" ? PlannedContext(model, estimated) : Math.Max(PlannedContext(model), ContextSize(estimated, model.ContextTokens));
         if (model.Source == "local" && estimated > window - 1024)
             throw new InvalidOperationException("This task reached the selected model's context budget. Shorten the request or select a larger-context model.");
         var encoded = new List<string>();

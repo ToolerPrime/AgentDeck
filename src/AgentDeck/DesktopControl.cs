@@ -510,7 +510,9 @@ internal static class DesktopControl
 
     private static void Send(params INPUT[] inputs) => SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     private static INPUT Mouse(uint flags, uint data = 0) => new() { type = 0, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags, mouseData = data } } };
-    private static INPUT KeyInput(ushort vk, bool up) => new() { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = up ? 2u : 0u } } };
+    private static INPUT KeyInput(ushort vk, bool up) => new() { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = (up ? 2u : 0u) | (Extended(vk) ? 1u : 0u) } } };
+    // Arrows, Home, End, paging, Insert, Delete and Win are extended keys; without the flag Num Lock makes Shift+arrow drop Shift.
+    internal static bool Extended(ushort vk) => vk is >= 0x21 and <= 0x28 or 0x2D or 0x2E or 0x5B;
     private static INPUT Unicode(char c, bool up) => new() { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = c, dwFlags = 4u | (up ? 2u : 0u) } } };
 
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }

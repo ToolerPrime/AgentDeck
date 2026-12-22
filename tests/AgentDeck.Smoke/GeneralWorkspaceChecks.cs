@@ -60,7 +60,9 @@ internal static class GeneralWorkspaceChecks
         Check(calls.SequenceEqual(["file_read"]) && result.Text.Contains("inspected"), "Tool execution works for general file tasks without a domain-specific workflow");
         try { await session.CallAsync("image_generate", [], CancellationToken.None); Check(false, "scope"); } catch (UnauthorizedAccessException) { Check(true, "A task cannot silently acquire unrelated generation capabilities"); }
         session.Dispose();
-        try { await session.CallAsync("file_read", [], CancellationToken.None); Check(false, "stale"); } catch (InvalidOperationException) { Check(true, "Expired model sessions cannot execute later tool calls"); }
+        var staleRefused = false;
+        try { await session.CallAsync("file_read", [], CancellationToken.None); } catch (InvalidOperationException) { staleRefused = true; }
+        Check(staleRefused, "Expired model sessions cannot execute later tool calls");
 
         // The local tool loop offers and runs nexus_download for a download task. That a team task gets such a session at all is
         // checked on a real MainWindow in WorkspaceUiChecks.CheckObjectiveTools.
@@ -120,6 +122,20 @@ internal static class GeneralWorkspaceChecks
             Check(compactAnswer.Text == "Done" && compact.SuccessfulCalls == 1, "Structured selection goes through the broker exactly once");
         }
 
+        using (var many = new WorkspaceSession { Root = "C:/fixture", Needs = needs with { Files = true }, RestrictTools = ["file_read"], Invoke = (_, _, _) => Task.FromResult("contents") })
+        {
+            WorkspaceSession.Current.Value = many;
+            var manyStep = 0;
+            await LocalWorkspace.RunAsync(Fixture, "Read five files", [], _ => { }, CancellationToken.None, (_, messages, _, _) =>
+            {
+                if (manyStep++ == 0)
+                    return Task.FromResult((JsonSerializer.SerializeToElement(new { content = "", tool_calls = Enumerable.Range(0, 5).Select(i => new { id = "call" + i, function = new { name = "file_read", arguments = new { path = i + ".txt" } } }) }), (int?)1, (int?)1));
+                var history = LocalServers.OpenAiHistory(messages);
+                Check(many.Calls == 4 && history.Count(m => m!["role"]?.ToString() == "tool") == 5 && history.Last()!["content"]!.ToString().StartsWith("Error: only 4", StringComparison.Ordinal), "A fifth tool call in one step is answered with an error, not a lost task");
+                return Task.FromResult((JsonSerializer.SerializeToElement(new { content = "Done" }), (int?)1, (int?)1));
+            });
+        }
+
         // The broker policy: read-only is enforced at CallAsync for every path, unannotated tools fail closed, and each call leaves an audit count.
         var reached = new List<string>();
         var readOnlyMode = true;
@@ -157,6 +173,9 @@ internal static class GeneralWorkspaceChecks
             Check(ClaudeClient.ApplyPlanUsage(live.RootElement) && ClaudeClient.Limits.Count == 1
                 && ClaudeClient.Limits["seven_day"] is { UsedPercent: 32, ResetsAt: { } r } && r.Year == 2026,
                 "Live Claude usage replaces a stale stored reading, drops windows that are not running and reads percent as percent");
+        ClaudeClient.Limits["seven_day_opus"] = new LimitWindow("Weekly · Opus", 100, null);
+        Check(MainWindow.ClaudeModelWithRoom("opus") == "sonnet" && MainWindow.ClaudeModelWithRoom(null) == "sonnet" && MainWindow.ClaudeModelWithRoom("haiku") == "haiku",
+            "A spent Opus window steps down to Sonnet");
         ClaudeClient.Limits.Clear();
 
         var searchOk = false;
@@ -183,7 +202,9 @@ internal static class GeneralWorkspaceChecks
         sta.Join();
         Check(searchOk, "Settings search finds a folded setting by any of its words, opens the fold to focus it, and matches page names and choices");
         Check(CodexClient.PlanHasRoom([Used(40), Used(89)]) && !CodexClient.PlanHasRoom([Used(5), Used(90)]) && !CodexClient.PlanHasRoom([]), "Codex images stop before the plan runs out, so purchased credits are not spent");
-        try { await ImageGeneration.SaveAsync("not a picture"u8.ToArray(), folder, CancellationToken.None); Check(false, "bad image"); } catch (InvalidOperationException) { Check(true, "Anything that is not a PNG is refused"); }
+        var notPngRefused = false;
+        try { await ImageGeneration.SaveAsync("not a picture"u8.ToArray(), folder, CancellationToken.None); } catch (InvalidOperationException) { notPngRefused = true; }
+        Check(notPngRefused, "Anything that is not a PNG is refused");
         foreach (var ask in new[] { "make an image of a red boat", "use codex's image gen skill to make a mascot", "draw me a cat", "design a poster for my yard sale" })
             Check(TaskNeeds.Analyze(ask, null, false).ImageGeneration, $"An image request gets the image tool: {ask}");
         Check(!TaskNeeds.Analyze("add a wallpaper picker file to the app code", null, false).ImageGeneration && !TaskNeeds.Analyze("draw a conclusion from this", null, false).ImageGeneration, "Coding and ordinary wording do not trigger image generation");
@@ -259,6 +280,11 @@ internal static class GeneralWorkspaceChecks
             await (Task)typeof(MainWindow).GetMethod("RunRoutineAsync", Flags)!.Invoke(window, [window.routines[0], null])!;
             Check(prompt.Text == "KEEP MY DRAFT" && window.routines[0].LastStatus!.StartsWith("Not started"), "A routine's routing failure preserves the user's draft and records an honest failure");
             Check(store.Load<List<string>>("routine-history:" + id, []).Count == 1, "Routine run history persists even when no model is available");
+            window.SaveRoutine(window.routines[0] with { Id = "due", LastRun = null, NextRun = DateTimeOffset.Now.AddMinutes(-1) });
+            await (Task)typeof(MainWindow).GetMethod("RunRoutineAsync", Flags)!.Invoke(window, [window.routines.First(r => r.Id == "due"), null])!;
+            var again = window.routines.First(r => r.Id == "due");
+            Check(again.LastRun is null && again.NextRun < DateTimeOffset.Now.AddMinutes(11), "A due routine that could not start is retried soon");
+            window.routines.RemoveAll(r => r.Id == "due");
             Check(MainWindow.DraftAfterRoutine("draft", "task", "task") == "draft" && MainWindow.DraftAfterRoutine("draft", "task", "") == "draft"
                 && MainWindow.DraftAfterRoutine("", "task", "new words") == "new words" && MainWindow.DraftAfterRoutine("draft", "task", "new words") == "draft" + Environment.NewLine + "new words",
                 "Text typed while a routine runs is added to the draft it restores");

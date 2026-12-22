@@ -127,6 +127,7 @@ internal static class AdaptiveRoutingChecks
         Check(DeckTools.Definitions(["computer_action"]).Count == 1 && DeckTools.Definitions(["computer_screenshot"])[0]!["annotations"]!["readOnlyHint"]!.GetValue<bool>(), "Computer tools are declared, screenshots read-only");
         Check(DesktopControl.ParseKeys("ctrl+shift+s").SequenceEqual(new ushort[] { 0x11, 0x10, 0x53 }) && DesktopControl.ParseKeys("F5")[0] == 0x74 && DesktopControl.ParseKeys("enter")[0] == 0x0D, "Key combinations parse to virtual keys");
         try { DesktopControl.ParseKeys("ctrl+banana"); Check(false, "bad key"); } catch (ArgumentException) { Check(true, "An unknown key name is refused, not guessed"); }
+        Check(DesktopControl.ParseKeys("shift+left+home+delete").Select(DesktopControl.Extended).SequenceEqual(new[] { false, true, true, true }), "Navigation keys are sent as extended keys");
         var frame = new DesktopControl.Frame(-1920, 0, 0.5, 0);
         Check(DesktopControl.ToScreen(frame, 100, 50) == (-1720, 100) && DesktopControl.ToShot(frame, -1720, 100) == (100, 50), "Screenshot pixels map to the real screen across monitors and scaling");
         Check(Approvals.AlwaysKey("Use the app Notepad on this PC?", "goal one") == Approvals.AlwaysKey("Use the app Notepad on this PC?", "goal two"), "Always allow for an app holds across tasks");
@@ -200,6 +201,8 @@ internal static class AdaptiveRoutingChecks
         Check(coding.Thinker == "Claude" && coding.Worker is { } w && w.Contains("coder"), "A coding agent plans on the cloud and writes with the local coder");
         var comms = AgentStack.Recommend("assistant that emails and texts leads", models, hasCodex: true, hasClaude: true);
         Check(comms.Connections.Contains("agentmail") && comms.Connections.Contains("agentphone"), "Email and text roles add the AgentMail and AgentPhone connectors");
+        var metered = AgentStack.Recommend("copywriter", [new LocalModel("OpenRouter · vendor/big", ["completion"], Source: OpenRouter.Source)], hasCodex: false, hasClaude: false);
+        Check(metered.Thinker == AgentKit.Auto, "Set it up for me never recommends a metered API model");
     }
 
     private static void ModelAdvice()
@@ -353,8 +356,10 @@ internal static class AdaptiveRoutingChecks
             "Going Dark picks an uncensored model that can do the task, and falls back to another local model only when none can");
         try { CapabilityRouter.Select(settings, new Roster(false, false, [blindFree, eyes]), screen with { Explicit = true }, desk, [], now); Check(false, "explicit never falls back"); }
         catch (InvalidOperationException ex) { Check(ex.Message.Contains("cannot read images"), "An explicit request never falls back to a filtered model, and the error names the real reason"); }
-        try { CapabilityRouter.Select(settings, new Roster(false, false, [qwen]), needs, access, [], now); Check(false, "no eligible route"); }
-        catch (InvalidOperationException) { Check(true, "With no capable route the blocker is reported instead of sending the task to an incapable model"); }
+        var noRoute = false;
+        try { CapabilityRouter.Select(settings, new Roster(false, false, [qwen]), needs, access, [], now); }
+        catch (InvalidOperationException) { noRoute = true; }
+        Check(noRoute, "With no capable route the blocker is reported instead of sending the task to an incapable model");
         Check(WorkspaceSession.Names(needs, null).Contains("download_file"), "Download tasks are given the verified download tool");
 
         Check(NativeTools.DirectDownload("download https://example.com/a/file.zip")?.AbsolutePath == "/a/file.zip" && NativeTools.DirectDownload("Please download https://example.com/x.pdf for me.") is not null, "A bare download request with one link uses the built-in route");

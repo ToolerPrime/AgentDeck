@@ -141,6 +141,9 @@ internal static class LocalServers
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{server.Profile} returned {(int)response.StatusCode}: {TextSafety.Clean(body.Length > 300 ? body[..300] : body)}");
         using var json = JsonDocument.Parse(body);
+        // As in LocalInference.ToolChatAsync: a cut-off step can carry half a tool call or file.
+        if (json.RootElement.Get("choices").Items().FirstOrDefault().Str("finish_reason") == "length")
+            throw new InvalidOperationException("The model reached its output limit before finishing this step. Ask for a smaller change, or split the task.");
         var usage = json.RootElement.Get("usage");
         return (json.RootElement.Get("choices").Items().FirstOrDefault().Get("message").Clone(), usage.Int("prompt_tokens"), usage.Int("completion_tokens"));
     }
@@ -286,6 +289,6 @@ internal static class LocalServers
             if (message?.Contains("context", StringComparison.OrdinalIgnoreCase) == true) throw new InvalidOperationException(text + " (context length)");
             throw new HttpRequestException($"{server.Profile}: {TextSafety.Clean(message ?? response.ReasonPhrase ?? response.StatusCode.ToString())}", null, response.StatusCode);
         }
-        return await LocalInference.ReadCompletionAsync(response, delta, ct, server.Profile);
+        return await LocalInference.ReadCompletionAsync(response, delta, ct, server.Profile, schema is not null);
     }
 }

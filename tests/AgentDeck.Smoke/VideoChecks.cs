@@ -92,6 +92,9 @@ internal static class VideoChecks
         Require(File.ReadAllBytes(clip).SequenceEqual(mp4) && hf.Body.Contains("\"duration\":3") && hf.Body.Contains("\"aspect_ratio\":\"9:16\"") && hf.ApiAuth == "Key id:secret" && hf.CdnAuth is null && said.Count > 0,
             "Higgsfield: Kling 4.5 at 3 s minimum, the key sent only to api.higgsfield.ai, the mp4 saved");
         Directory.Delete(folder, true);
+        var shaky = await Higgsfield.GenerateAsync("id", "secret", new("x"), folder, _ => { }, CancellationToken.None, new FakeHiggsfield(mp4) { Misses = 1 }, TimeSpan.Zero);
+        Require(File.ReadAllBytes(shaky).SequenceEqual(mp4), "Higgsfield: a 503 on a status check or the download is retried, so a paid clip is not lost");
+        Directory.Delete(folder, true);
         await Require2(async () => await Task.FromResult(Higgsfield.Own("https://evil.example/requests/1/status")), "A Higgsfield status link on another host is refused, so the key never leaves");
         await Require2(async () => await Higgsfield.GenerateAsync("id", "secret", new("x"), folder, _ => { }, CancellationToken.None, new FakeHiggsfield(mp4) { Final = "nsfw" }, TimeSpan.Zero), "A moderated Higgsfield request is an error, not an empty result");
         Require(DeckTools.IsOpenWorld("video_generate") && GoingDark.LocalOnly(new Settings { GoingDark = true }, false), "Going Dark makes every chat local-only, which refuses the Higgsfield route");
@@ -108,10 +111,12 @@ internal static class VideoChecks
     {
         public string Body = "", ApiAuth = "", Final = "completed";
         public string? CdnAuth = "unset";
-        private int polls;
+        public int Misses;
+        private int polls, statusMisses, cdnMisses;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var url = request.RequestUri!;
+            if (request.Method == HttpMethod.Get && (url.Host == "cdn.higgsfield.ai" ? cdnMisses++ : statusMisses++) < Misses) return new(HttpStatusCode.ServiceUnavailable);
             if (url.Host == "cdn.higgsfield.ai") { CdnAuth = request.Headers.Authorization?.ToString(); return new(HttpStatusCode.OK) { Content = new ByteArrayContent(video) }; }
             ApiAuth = request.Headers.Authorization?.ToString() ?? "";
             if (request.Method == HttpMethod.Post) { Body = await request.Content!.ReadAsStringAsync(ct); return Json("{\"status\":\"queued\",\"request_id\":\"r1\",\"status_url\":\"https://api.higgsfield.ai/requests/r1/status\"}"); }

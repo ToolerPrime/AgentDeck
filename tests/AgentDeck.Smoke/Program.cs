@@ -319,8 +319,10 @@ static async Task<int> RunAsync(string[] args)
         var failed = TaskGraph.Set(graph, "a", "Failed");
         Require(failed.Single(t => t.Id == "c").Status == "Blocked" && TaskGraph.Next(failed)!.Id == "d", "Failure blocks dependents only");
         Require(TaskGraph.Next(TaskGraph.Set(graph, "a", "Done"))!.Id == "b", "Dependency release after completion");
-        try { TaskGraph.Validate([T("a", "b"), T("b", "a")]); Require(false, "Cycle rejected"); }
-        catch (InvalidOperationException) { Require(true, "Cycle rejected"); }
+        var cycleRejected = false;
+        try { TaskGraph.Validate([T("a", "b"), T("b", "a")]); }
+        catch (InvalidOperationException) { cycleRejected = true; }
+        Require(cycleRejected, "Cycle rejected");
         var recovered = TaskGraph.Recover(new WorkPlan("r", "p", worktree, null, TaskGraph.Set(graph, "a", "Running"), DateTimeOffset.Now));
         Require(recovered.Tasks[0].Status == "Interrupted" && recovered.Tasks[1].Status == "Blocked" && TaskGraph.Next(recovered.Tasks) is { Id: "d" },
             "Restart marks running task interrupted and blocks its dependents");

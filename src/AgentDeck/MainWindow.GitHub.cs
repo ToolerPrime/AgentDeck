@@ -11,13 +11,19 @@ public partial class MainWindow
 {
     private List<GitHubAccount> GitAccounts => store.Load<List<GitHubAccount>>("github-accounts", []);
     private List<GitHubLink> GitLinks => store.Load<List<GitHubLink>>("github-repositories", []);
-    private void SaveGitAccount(GitHubAccount account) => store.Save("github-accounts", GitAccounts.Where(a => !a.Login.Equals(account.Login, StringComparison.OrdinalIgnoreCase)).Append(account).ToList());
+    // Logins the person disconnected here: automatic imports leave them out until Import, Sign in or a token connects them again.
+    private List<string> GitDisconnected => store.Load<List<string>>("github-disconnected", []);
+    private void SaveGitAccount(GitHubAccount account)
+    {
+        store.Save("github-accounts", GitAccounts.Where(a => !a.Login.Equals(account.Login, StringComparison.OrdinalIgnoreCase)).Append(account).ToList());
+        store.Save("github-disconnected", GitDisconnected.Where(l => !l.Equals(account.Login, StringComparison.OrdinalIgnoreCase)).ToList());
+    }
     private GitHubLink? ChatRepository => GitLinks.FirstOrDefault(r => r.Id == project?.Repository);
 
     private async Task ImportGitLoginsAsync(CancellationToken ct)
     {
         if (GitAccounts.Count > 0 || ToolPath.Find("gh") is null) return;
-        try { foreach (var saved in await GitHubSync.Import(ct)) SaveGitAccount(saved); } catch (InvalidOperationException) { }
+        try { foreach (var saved in await GitHubSync.Import(ct)) if (!GitDisconnected.Contains(saved.Login, StringComparer.OrdinalIgnoreCase)) SaveGitAccount(saved); } catch (InvalidOperationException) { }
     }
 
     /// <summary>One step from a chat to GitHub, no panel: reuse the gh login on this PC, read the folder's origin remote and link it.
@@ -111,8 +117,9 @@ public partial class MainWindow
         var import = Action("Use saved GitHub logins", async ct =>
         {
             status.Text = "Checking saved GitHub CLI accounts…";
-            var found = await GitHubSync.Import(ct); foreach (var saved in found) SaveGitAccount(saved);
+            var failed = new List<string>(); var found = await GitHubSync.Import(ct, failed); foreach (var saved in found) SaveGitAccount(saved);
             Accounts(); status.Text = found.Length == 0 ? "No saved GitHub.com accounts found. Sign in or add a token." : $"Connected {found.Length} account(s). Select one to browse repositories.";
+            if (failed.Count > 0) status.Text += $" Could not use {string.Join(", ", failed)}; sign in to it again.";
         });
         Func<CancellationToken, Task> afterSignIn = _ => Task.CompletedTask; // set to AutoLink once the repository controls exist
         var signIn = Action("Sign in with browser", async ct =>
@@ -186,6 +193,7 @@ public partial class MainWindow
         {
             var owner = account.SelectedItem as GitHubAccount ?? throw new InvalidOperationException("Choose an account first.");
             store.Save("github-accounts", GitAccounts.Where(a => a.Login != owner.Login).ToList()); Accounts();
+            store.Save("github-disconnected", GitDisconnected.Append(owner.Login).ToList());
             status.Text = "Disconnected from AgentDeck. Repository links and local files are preserved. GitHub CLI's own login is unchanged."; return Task.CompletedTask;
         });
         paintButtons = () =>

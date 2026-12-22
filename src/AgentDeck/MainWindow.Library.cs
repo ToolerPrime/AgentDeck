@@ -46,7 +46,8 @@ public partial class MainWindow
         if (File.Exists(guide) && File.ReadAllLines(guide).Skip(1).Where(l => l.Trim().Length > 0).TakeLast(GuideLines).ToArray() is { Length: > 0 } lessons)
             context += FitLines("Field guide (lessons agents learned; follow them):\n" + string.Join("\n", lessons) + "\n", guideChars, newest: true);
         if (projects.FirstOrDefault(p => p.Id == projectId)?.Root is { } root && File.Exists(Path.Combine(root, "DECISIONS.md")))
-            context += "Project DECISIONS.md (owned by the planner; follow it, do not rewrite it):\n" + Cap(File.ReadAllText(Path.Combine(root, "DECISIONS.md")).Trim(), 4000) + "\n";
+            // New decisions are appended, so an overlong file keeps its end.
+            context += FitLines("Project DECISIONS.md (owned by the planner; follow it, do not rewrite it):\n" + File.ReadAllText(Path.Combine(root, "DECISIONS.md")).Trim() + "\n", 4000, newest: true);
         if (Directory.Exists(Path.Combine(Library, "wiki")))
             context += $"Second brain (the user's Obsidian vault): {Library}. Follow the vault's CLAUDE.md. For relevant background, search wiki/ and projects/ with brain (qmd) when available, then open only the best matching sections. Otherwise use targeted file search within allowed folders. Never load the full wiki/index.md. Local notes and search require no Obsidian API key. Save durable notes only as permitted.\n";
         return context + "To record a lasting lesson for all agents, add a ```field-guide block (one short line per lesson). " +

@@ -49,14 +49,18 @@ public partial class MainWindow
     private ProjectTeam? TeamFor(string? id) => FamilyOf(id) is { } family
         ? store.Load<ProjectTeam?>("project-team:" + family, null) : null;
     internal bool TeamScoped(string? projectId) => TeamFor(projectId) != null;
-    internal string[] ProjectRoster(Project owner) => TeamFor(owner.Id)?.Members ?? owner.Agents ?? [];
+    internal string[] ProjectRoster(Project owner) => TeamFor(owner.Id)?.Members ?? (OwnerGone(owner) ? [] : owner.Agents ?? []);
+
+    // A direct chat whose agent was deleted or archived is an ordinary chat again, not a project with a broken team.
+    private bool OwnerGone(Project owner) => owner.Agents is [var id] && string.IsNullOrEmpty(owner.Team) &&
+        !agentProfiles.Any(a => a.Id == id && !a.Archived) && !store.Load("assigned-workers:" + owner.Id, false);
 
     // Legacy direct chats also store their owner in Agents. A single Auto profile
     // is not a request to launch a planner when the composer says Smart routing.
     internal bool StartsProjectPlan(Project owner, string execution, string ask)
     {
         if (TeamScoped(owner.Id)) return true;
-        if (owner.Agents is not { Length: > 0 }) return Orchestration.Starts(execution, ask);
+        if (ProjectRoster(owner).Length == 0) return Orchestration.Starts(execution, ask);
         if (owner.Agents is [var id] && string.IsNullOrEmpty(owner.Team) && !store.Load("assigned-workers:" + owner.Id, false) &&
             agentProfiles.Any(a => a.Id == id && !a.Archived && (a.Thinker == AgentKit.Auto || store.Load("agent-chat:" + id, "") == owner.Id)))
             return Orchestration.Starts(execution, ask);

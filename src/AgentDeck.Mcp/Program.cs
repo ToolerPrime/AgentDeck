@@ -188,8 +188,7 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         var task = args["task"]?.GetValue<string>() ?? "";
         if (string.IsNullOrWhiteSpace(task) || task.Length > 12000)
             return Text("task is required and must be under 12,000 characters.", true);
-        var target = name == "delegate_local" ? "local" : (args["target"]?.GetValue<string>() ?? "local").Trim();
-        var wanted = name == "delegate_local" ? args["model"]?.GetValue<string>() : null;
+        var target = (args[name == "delegate_local" ? "model" : "target"]?.GetValue<string>() ?? "local").Trim();
         var prompt = new StringBuilder(task);
         var files = args["files"] as JsonArray ?? [];
         if (files.Count > 0)
@@ -205,35 +204,29 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         }
         if (prompt.Length > 40000) throw new InvalidOperationException("Task plus files exceed 40,000 characters. Split the job.");
 
-        if (name == "delegate_task")
+        // Both tools resolve under the user's settings: paused, switched-off and default local models, and chain limits.
+        var delegation = DelegationChain.Current;
+        if (name == "delegate_task" && args["caller"]?.GetValue<string>() is { } caller && DelegationChain.CliAgents.Contains(caller.Trim().ToLowerInvariant()))
+            delegation = delegation with { Visited = delegation.Visited.Append(caller.Trim().ToLowerInvariant()).Distinct().ToArray() };
+        LocalModel[] found;
+        try { found = await LocalInference.DiscoverAsync(timeout.Token); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { found = []; }
+        var pick = McpAgents.Resolve(target, Settings(), found, delegation, ToolPath.Find);
+        if (name == "delegate_local" && pick.Id != "local") return Text("delegate_local only runs local models. Use delegate_task for other agents.", true);
+        if (pick.Refusal is { } refusal) return Text(refusal, true);
+        if (pick.Model is not { } model)
         {
-            var chain = DelegationChain.Current;
-            if (args["caller"]?.GetValue<string>() is { } caller && DelegationChain.CliAgents.Contains(caller.Trim().ToLowerInvariant()))
-                chain = chain with { Visited = chain.Visited.Append(caller.Trim().ToLowerInvariant()).Distinct().ToArray() };
-            LocalModel[] local;
-            try { local = await LocalInference.DiscoverAsync(timeout.Token); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { local = []; }
-            var pick = McpAgents.Resolve(target, Settings(), local, chain, ToolPath.Find);
-            if (pick.Refusal is { } refusal) return Text(refusal, true);
-            if (pick.Model is { } chosen) wanted = chosen.Name; // local models take the same text-only path as delegate_local: no tools
-            else
+            var root = args["project_root"]?.GetValue<string>();
+            var workspace = root is not null && Directory.Exists(root) ? Path.GetFullPath(root) : Path.GetTempPath();
+            // The child sees a deeper chain: its own delegate_task calls are checked against it, and it cannot undo local-only.
+            using (delegation.Child(pick.Id, args["local_only"]?.GetValue<bool>() == true).Apply())
             {
-                var root = args["project_root"]?.GetValue<string>();
-                var workspace = root is not null && Directory.Exists(root) ? Path.GetFullPath(root) : Path.GetTempPath();
-                // The child sees a deeper chain: its own delegate_task calls are checked against it, and it cannot undo local-only.
-                using (chain.Child(pick.Id, args["local_only"]?.GetValue<bool>() == true).Apply())
-                {
-                    var delegated = await Coordinator.ExecuteAsync(pick.Agent, null, "MCP delegation", TextSafety.Clean(prompt.ToString()), [], null, workspace,
-                        _ => { }, Journal, timeout.Token);
-                    return Text($"{delegated.Text}\n\n[{pick.Label} via AgentDeck, read-only · {delegated.InputTokens}/{delegated.OutputTokens} tokens · depth {chain.Depth + 1} of {DelegationChain.MaxDepth} · unverified, review before use]");
-                }
+                var delegated = await Coordinator.ExecuteAsync(pick.Agent, null, "MCP delegation", TextSafety.Clean(prompt.ToString()), [], null, workspace,
+                    _ => { }, Journal, timeout.Token);
+                return Text($"{delegated.Text}\n\n[{pick.Label} via AgentDeck, read-only · {delegated.InputTokens}/{delegated.OutputTokens} tokens · depth {delegation.Depth + 1} of {DelegationChain.MaxDepth} · unverified, review before use]");
             }
         }
 
-        var models = await LocalInference.DiscoverAsync(timeout.Token);
-        var model = (wanted is null
-            ? models.FirstOrDefault(m => m.Name == "qwen3.5:9b" && m.Completion) ?? models.FirstOrDefault(m => m.Completion)
-            : models.FirstOrDefault(m => m.Name == wanted && m.Completion))
-            ?? throw new InvalidOperationException($"Local model '{wanted ?? "Automatic"}' is not installed or cannot complete text. Call list_local_models.");
+        // Local models are text only: no tools.
         var result = await LocalInference.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);
         Journal(new Assignment(DateTimeOffset.Now, Agent.Ollama, 1, true, result.InputTokens, result.OutputTokens));
         var skillNames = prompt.Length <= 20000 ? string.Join(", ", LocalSkills.Select(task).Select(x => x.Name)) : "";

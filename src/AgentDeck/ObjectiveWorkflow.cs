@@ -18,7 +18,8 @@ internal sealed record ObjectiveRun(string Id, string Context, ObjectiveStep[] S
     // Leadership for this run: who leads, advises and verifies, which provider families the user stopped, and bounded counters.
     LeadershipMode Leading = LeadershipMode.Automatic, string? Lead = null, string? Advisor = null, string? Reviewer = null,
     string[]? Stopped = null, int PlanVersion = 0, int AdvisorCalls = 0, int Pivots = 0,
-    string[]? LeadNotes = null); // "taskId: text" from a lead or advisor pivot; shown to that task's worker as model guidance, never as the user's words
+    string[]? LeadNotes = null, // "taskId: text" from a lead or advisor pivot; shown to that task's worker as model guidance, never as the user's words
+    string? Draft = null); // the answer the reviewer rejected, for the correction pass
 // CloudModel: the exact model a cloud harness is asked for ("claude-opus-5-5"), or null for the harness default.
 // AgentId: the saved agent this worker is, so its own approval mode and rules apply to the tools it uses.
 internal sealed record ObjectiveProvider(Agent Agent, string Name, LocalModel? Model = null, string? CloudModel = null, string? Persona = null, string? AgentId = null)
@@ -483,7 +484,9 @@ internal sealed partial class ObjectiveWorkflow(
             {
                 var lead = LeadPin is { } pin ? $"You lead this project. Check each worker's result against its acceptance criteria before relying on it. " : "";
                 var answer = await QueryAsync(ObjectiveRole.Synthesis, revision == 0 ? "Synthesis" : "Correction",
-                    $"{lead}Produce the final text deliverable. Base claims about work done on the supplied evidence.\n{prompt}\n\nReview feedback: {(revision == 0 ? "" : run.Feedback)}",
+                    $"{lead}Produce the final text deliverable. Base claims about work done on the supplied evidence.\n{prompt}\n\n" +
+                    (revision == 1 && run.Draft is { } draft ? $"Rejected draft (keep what is right and fix what the feedback names):\n{draft}\n\n" : "") +
+                    $"Review feedback: {(revision == 0 ? "" : run.Feedback)}",
                     null, text => string.IsNullOrWhiteSpace(text) ? throw new JsonException("Empty answer.") : Bound(text, ResultLength), ct, pinned: LeadPin, exclude: NotAdvisorOrReviewer);
                 Checkpoint(run with { Answer = answer.Value, Author = answer.Provider.Agent, AuthorName = answer.Provider.Name });
             }
@@ -532,7 +535,7 @@ internal sealed partial class ObjectiveWorkflow(
                 Checkpoint(run with { Status = "Needs correction", Feedback = Bound(verdict.Feedback, 1000) });
                 return;
             }
-            Checkpoint(run with { Answer = null, CorrectionRequested = true, Feedback = Bound(verdict.Feedback, 1000) });
+            Checkpoint(run with { Answer = null, Draft = run.Answer, CorrectionRequested = true, Feedback =Bound(verdict.Feedback, 1000) });
         }
     }
 
@@ -572,11 +575,16 @@ internal sealed partial class ObjectiveWorkflow(
         object? schema, Func<string, T> parse, CancellationToken ct, Func<ObjectiveProvider, string?>? exclude = null, string? pinned = null, bool advisor = false)
     {
         var decision = Decide(role, [], prompt.Length, pinned, exclude: exclude);
+        var ranked = decision.Ranked.Select(v => providers.First(p => p.Name == v.Id)).ToArray();
         string? last = null;
-        foreach (var provider in decision.Ranked.Select(v => providers.First(p => p.Name == v.Id)).Take(MaxAttempts))
+        var ask = prompt;
+        // Other providers first, then the same ones again (a single model, a named lead). The advisor is never re-asked: its call budget is small.
+        for (var i = 0; ranked.Length > 0 && i < (advisor ? Math.Min(ranked.Length, MaxAttempts) : MaxAttempts); i++)
         {
+            var provider = ranked[i % ranked.Length];
+            if (unavailable.Contains(provider.Name) || i >= ranked.Length && provider.Cloud && run.CloudCalls >= opts.MaxCloudCalls) continue;
             Reserve(provider, stage, role, ct, decision, advisor);
-            var outcome = await InvokeAsync(provider, null, prompt, schema, ct);
+            var outcome = await InvokeAsync(provider, null, ask, schema, ct);
             if (outcome.Result is { } result)
             {
                 try
@@ -589,6 +597,7 @@ internal sealed partial class ObjectiveWorkflow(
                 {
                     Observe(stage, provider, outcome with { Error = Bound(ex.Message, 500) });
                     last = Bound(ex.Message, 200);
+                    ask = $"{prompt}\n\nYour previous reply could not be used: {last}\nReply again in the required format.";
                     continue;
                 }
             }
@@ -624,7 +633,10 @@ internal sealed partial class ObjectiveWorkflow(
             opts.MaxCloudCalls == 0 ? "local only" : "cloud call budget spent", local, escalated,
             task ? opts.Leadership?.Workers : null, task ? proposed : null,
             task && role == ObjectiveRole.Routine && run.Leading == LeadershipMode.LeadDirected && run.Lead is { } lead ? [lead] : null);
-        return RoutingAuthority.Decide(role.ToString(), providers.Select(p => new RouteOption(p.Name, p.Family, p.Cloud, Score(p, role, contextLength), Order: (int)p.Agent)), rules);
+        var decision = RoutingAuthority.Decide(role.ToString(), providers.Select(p => new RouteOption(p.Name, p.Family, p.Cloud, Score(p, role, contextLength), Order: (int)p.Agent)), rules);
+        // Every eligible provider already failed this task once: retry while attempts remain (a single-provider setup).
+        return decision.Ranked.Length == 0 && pinned is null && tried.Length > 0 && step is { Attempts: < MaxAttempts }
+            ? Decide(role, [], contextLength, pinned, proposed, task, exclude, step) : decision;
     }
 
     private double Score(ObjectiveProvider provider, ObjectiveRole role, int contextLength)

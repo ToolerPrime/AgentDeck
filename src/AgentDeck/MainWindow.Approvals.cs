@@ -150,6 +150,7 @@ public partial class MainWindow
         if (session is null || !live.TryGetValue(session.ProjectId, out var chat))
             return Task.FromResult(DeckBox.Show(this, detail, title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes);
         Notify(NotifyEvent.Question, title);
+        chat.Waiting?.Invoke(true);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
         var card = new Border
@@ -158,10 +159,14 @@ public partial class MainWindow
             Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 16), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left,
         };
         System.Windows.Automation.AutomationProperties.SetName(card, "Approval needed: " + title);
+        // A card in a chat that is not on screen is named in the status line, or nobody knows where to answer it.
+        var waiting = project?.Id == session.ProjectId ? null : $"Waiting for your approval in {projects.FirstOrDefault(p => p.Id == session.ProjectId)?.Name ?? "another chat"}: {title}";
         void Answer(bool allow, string word)
         {
             if (!done.TrySetResult(allow)) return;
+            chat.Waiting?.Invoke(false);
             chat.PendingCards.Remove(card);
+            if (ComposerStatus.Text == waiting) ComposerStatus.Text = "";
             buttons.Children.Clear();
             buttons.Children.Add(new TextBlock { Text = word, Foreground = (Brush)FindResource(allow ? "Mint" : "Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 });
             card.BorderBrush = (Brush)FindResource("Line");
@@ -208,6 +213,7 @@ public partial class MainWindow
             ConversationScroll.ScrollToEnd();
             allow.Focus();
         }
+        else ComposerStatus.Text = waiting ?? "";
         return done.Task;
     }
 }

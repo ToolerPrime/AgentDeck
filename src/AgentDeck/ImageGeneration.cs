@@ -76,13 +76,20 @@ internal static class ImageGeneration
             var body = await queued.Content.ReadAsStringAsync(ct);
             if (!queued.IsSuccessStatusCode) throw new InvalidOperationException($"ComfyUI refused the {kind} job ({(int)queued.StatusCode}). Check that the model's files are in ComfyUI's models folders: " + TextSafety.Clean(body.Length > 300 ? body[..300] : body));
             var id = JsonDocument.Parse(body).RootElement.Str("prompt_id") ?? throw new InvalidOperationException("ComfyUI did not return a job id.");
-            var finished = false;
+            var finished = false; var silent = 0;
             try
             {
                 for (var wait = 0; wait < maxPolls; wait++) // the first render after a start loads the model from disk
                 {
                     await Task.Delay(pollMs, ct);
-                    using var history = JsonDocument.Parse(await client.GetStringAsync("history/" + id, ct));
+                    string reply; // ComfyUI can miss a check while loading a large model, so one miss must not interrupt the render
+                    try { reply = await client.GetStringAsync("history/" + id, ct); silent = 0; }
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+                    {
+                        if (++silent < 10) continue;
+                        throw new InvalidOperationException($"ComfyUI stopped answering while rendering the {kind}.");
+                    }
+                    using var history = JsonDocument.Parse(reply);
                     if (history.RootElement.Get(id) is not { ValueKind: JsonValueKind.Object } job) continue;
                     finished = true;
                     if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException($"ComfyUI failed to render the {kind}: " + (RenderError(job) ?? "its log (ComfyUI\\user\\comfyui.log) shows why") + ".");

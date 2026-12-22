@@ -45,8 +45,11 @@ public partial class MainWindow
         lock (buffer) return buffer.ToArray();
     }
 
+    private string? voiceError; // why the last transcription failed, so it is not reported as silence
+
     private async Task<string> TranscribeAsync(byte[] audio, bool inline = false)
     {
+        voiceError = null;
         try
         {
             if (!File.Exists(VoiceModel))
@@ -62,9 +65,10 @@ public partial class MainWindow
             if (!inline) ComposerStatus.Text = "Transcribing…";
             return await Task.Run(() => Transcribe(audio));
         }
-        catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or WhisperModelLoadException or WhisperProcessingException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or WhisperModelLoadException or WhisperProcessingException or InvalidOperationException or TaskCanceledException or UnauthorizedAccessException)
         {
-            if (!inline) ComposerStatus.Text = "Voice: " + ShortError(ex);
+            voiceError = "Voice: " + ShortError(ex);
+            if (!inline) ComposerStatus.Text = voiceError;
             return "";
         }
     }
@@ -72,20 +76,37 @@ public partial class MainWindow
     // Where the words go: the composer when AgentDeck is in front, otherwise typed into whatever app has focus.
     private async Task DeliverAsync(string text)
     {
-        if (text.Length == 0) { ComposerStatus.Text = "Didn't catch that."; return; }
+        if (text.Length == 0) { ComposerStatus.Text = voiceError ?? "Didn't catch that."; return; }
         ComposerStatus.Text = "";
         if (IsActive)
         {
-            Prompt.Text = Prompt.Text.Length == 0 ? text : Prompt.Text.TrimEnd() + " " + text;
-            Prompt.CaretIndex = Prompt.Text.Length;
+            AddToComposer();
             Prompt.Focus();
             return;
         }
-        string? before = null;
-        try { before = Clipboard.ContainsText() ? Clipboard.GetText() : null; Clipboard.SetText(text); } catch (System.Runtime.InteropServices.ExternalException) { return; }
+        var before = new DataObject();
+        try
+        {
+            if (Clipboard.ContainsText()) before.SetText(Clipboard.GetText());
+            if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } image) before.SetImage(image);
+            if (Clipboard.ContainsFileDropList()) before.SetFileDropList(Clipboard.GetFileDropList());
+            Clipboard.SetText(text);
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            AddToComposer();
+            ComposerStatus.Text = "The clipboard is busy, so your words are in the composer.";
+            return;
+        }
         GlobalKeys.Paste();
         await Task.Delay(600);
-        try { if (before is not null) Clipboard.SetText(before); } catch (System.Runtime.InteropServices.ExternalException) { }
+        try { if (before.GetFormats().Length > 0) Clipboard.SetDataObject(before, true); } catch (System.Runtime.InteropServices.ExternalException) { }
+
+        void AddToComposer()
+        {
+            Prompt.Text = Prompt.Text.Length == 0 ? text : Prompt.Text.TrimEnd() + " " + text;
+            Prompt.CaretIndex = Prompt.Text.Length;
+        }
     }
 
     // Start or stop dictation from anywhere: the global hotkey, the pill's Stop button, or the mic button.

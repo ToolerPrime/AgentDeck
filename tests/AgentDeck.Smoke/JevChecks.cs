@@ -74,6 +74,9 @@ internal static class JevChecks
         Require(!plain.Allowed.Contains(CodeRunner.Tool) && coded.Allowed.Contains(CodeRunner.Tool), "run_code is offered only when code mode is on");
         var shots = new WorkspaceSession { Needs = new(true, false, false, false, false, false, false, Tier.Light, ToolTarget.Embedded), CodeMode = true, Invoke = (n, a, c) => Fake(n, a, c) };
         Require(shots.Allowed.Contains("browser_screenshot") && (await shots.CallAsync(CodeRunner.Tool, new JsonObject { ["code"] = "typeof tools.browser_screenshot + typeof tools.browser_read" }, default)).EndsWith("undefinedfunction"), "Screenshots stay direct calls, outside run_code");
+        var screen = new WorkspaceSession { Needs = FilesOnly() with { Desktop = true }, CodeMode = true, Invoke = (n, a, c) => Fake(n, a, c) };
+        Require(screen.Allowed.Contains("computer_screenshot") && (await screen.CallAsync(CodeRunner.Tool, new JsonObject { ["code"] = "typeof tools.computer_screenshot + typeof tools.computer_windows" }, default)).EndsWith("undefinedfunction"), "Computer screenshots stay direct calls too");
+        Require(HermesClient.Config()["mcp_servers"]![DeckTools.Server]!["timeout"]!.GetValue<int>() == 3600 && DeckTools.CodexServer.Contains("tool_timeout_sec = 3600"), "Hermes and Codex wait as long as the slowest AgentDeck tool");
         calls.Clear();
         var viaSession = await coded.CallAsync(CodeRunner.Tool, new JsonObject { ["code"] = "tools.file_read({ path: 'x' }).path" }, default);
         Require(viaSession.EndsWith("Result:\nx") && coded.Calls == 1, "run_code goes through the session, so each inner call is counted and scoped");

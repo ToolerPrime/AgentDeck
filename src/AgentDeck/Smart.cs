@@ -34,7 +34,8 @@ internal static class Smart
     /// <summary>How many agents may work at once (objective workers, swarm members) at the chosen effort. Auto keeps the Settings number.</summary>
     public static int Agents(Settings s, int auto) => s.Effort switch { "Low" => 1, "Medium" => 2, "High" => 3, "Max" => 4, _ => auto };
 
-    static readonly string[] HeavyWords = ["refactor", "architect", "debug", "investigate", "migrate", "security", "race condition", "root cause", "system design", "multi-file", "end to end", "performance bottleneck"];
+    // Whole words only, and no bare "security": "social security" and "immigrate" are everyday questions.
+    static readonly Regex HeavyWords = new(@"\b(refactor\w*|architect\w*|debug\w*|investigat(e\w*|ing|ion)|migrat\w*|security (review|audit|flaw|hole)\w*|vulnerabilit\w*|race condition|root cause|system design|multi-file|end to end|performance bottleneck)", RegexOptions.IgnoreCase);
     // Jev is called on TypeSafe's own API (api.typesafe.ai) through Jev.cs. The key comes from Settings > API keys, or the TYPESAFE_API_KEY environment variable.
     public static bool JevReady => Jev.Ready;
 
@@ -109,7 +110,7 @@ internal static class Smart
         if (DraftOnly(lower) && text.Length <= 4000) return (Tier.Standard, "content draft", false);
         if (TaskFit.GameBuild(lower) || Regex.IsMatch(lower, @"\b(build|create|make|implement)\b.{0,50}\b(application|full.stack app)\b"))
             return (Tier.Heavy, "application build", false);
-        var heavy = text.Length > 4000 || HeavyWords.Any(lower.Contains);
+        var heavy = text.Length > 4000 || HeavyWords.IsMatch(lower);
         if (!heavy && TaskFit.Subject(lower) is "writing" or "coding") return (Tier.Standard, "specialist task", false);
         var tier = Coordinator.IsSimple(prompt) ? Tier.Light : heavy ? Tier.Heavy : text.Length < 300 ? Tier.Light : Tier.Standard;
         return (tier, "rules", false);

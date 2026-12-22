@@ -28,6 +28,7 @@ public partial class MainWindow
         try
         {
             worldMonitor = ProcessJob.Start(start);
+            ReportSidecarExit(worldMonitor, () => worldMonitor, "World Monitor", WorldMonitorPort);
             Dispatcher.ShutdownStarted -= OnShutdownStopWorldMonitor;
             Dispatcher.ShutdownStarted += OnShutdownStopWorldMonitor;
         }

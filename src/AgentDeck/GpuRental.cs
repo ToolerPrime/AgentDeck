@@ -31,12 +31,17 @@ internal static class GpuRental
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(40));
         using var response = await Http.SendAsync(request, timeout.Token);
         var text = await response.Content.ReadAsStringAsync(timeout.Token);
-        if (!response.IsSuccessStatusCode) { var clean = TextSafety.Clean(text); throw new InvalidOperationException($"{new Uri(url).Host} refused ({(int)response.StatusCode}): {clean[..Math.Min(200, clean.Length)]}"); }
+        if (!response.IsSuccessStatusCode) { var clean = TextSafety.Clean(text); throw new InvalidOperationException($"{new Uri(url).Host} refused ({(int)response.StatusCode}): {clean[..Math.Min(200, clean.Length)]}", new HttpRequestException(null, null, response.StatusCode)); }
         var json = text.Length == 0 ? null : JsonNode.Parse(text);
         if (json is JsonObject obj && obj["success"]?.ToString() == "false") throw new InvalidOperationException("Provider request failed: " + TextSafety.Clean((obj["msg"] ?? obj["error"])?.ToString() ?? "unknown error"));
         if (json?["errors"] is JsonArray { Count: > 0 } errors) throw new InvalidOperationException("RunPod: " + TextSafety.Clean(errors[0]?["message"]?.ToString() ?? "error"));
         return json;
     }
+
+    /// <summary>True for a failed call that says nothing about the machine: network, timeout, rate limit or a provider server error.</summary>
+    internal static bool Transient(Exception ex, CancellationToken ct) => !ct.IsCancellationRequested &&
+        (ex is HttpRequestException or OperationCanceledException or JsonException ||
+         ex.InnerException is HttpRequestException { StatusCode: { } code } && ((int)code == 429 || (int)code >= 500));
 
     private static Task<JsonNode?> RunPod(string key, string query, CancellationToken ct) => Send(HttpMethod.Post, "https://api.runpod.io/graphql", key, new { query }, ct);
 
@@ -230,7 +235,16 @@ internal static class GpuRental
     /// <summary>Ends the machine and its billing.</summary>
     public static async Task StopAsync(RentedGpu rental, string key, CancellationToken ct)
     {
-        if (rental.Provider == "RunPod") { await RunPod(key, $"mutation {{ podTerminate(input: {{ podId: {JsonSerializer.Serialize(rental.Id)} }}) }}", ct); return; }
+        if (rental.Provider == "RunPod")
+        {
+            try { await RunPod(key, $"mutation {{ podTerminate(input: {{ podId: {JsonSerializer.Serialize(rental.Id)} }}) }}", ct); }
+            // Already terminated on the RunPod website: as for Vast.ai below, only a live list without it clears the record.
+            catch (InvalidOperationException) when (!ct.IsCancellationRequested)
+            {
+                if ((await RunPod(key, "query { myself { pods { id } } }", ct))?["data"]?["myself"]?["pods"] is not JsonArray pods || pods.Any(x => x?["id"]?.ToString() == rental.Id)) throw;
+            }
+            return;
+        }
         try { await Send(HttpMethod.Delete, $"https://console.vast.ai/api/v0/instances/{Uri.EscapeDataString(rental.Id)}/", key, null, ct); }
         // Already destroyed on the Vast website: confirm against the live list, then treat it as stopped so the record can clear.
         catch (InvalidOperationException) when (!ct.IsCancellationRequested) { if ((await InstancesAsync(key, ct)).Any(x => x.Id == rental.Id)) throw; }

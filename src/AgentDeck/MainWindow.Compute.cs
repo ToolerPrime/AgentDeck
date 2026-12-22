@@ -54,7 +54,13 @@ public partial class MainWindow
     private bool ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct, Action? allowReads = null, bool always = false)
     {
         var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        if (detail.Length > 32000) return false;
+        if (detail.Length > 32000)
+        {
+            // Never approve what cannot be shown, but say so: callers only hear "declined".
+            ComposerStatus.Text = $"Not run: {title} is too large to review ({detail.Length:N0} characters).";
+            Log(ComposerStatus.Text);
+            return false;
+        }
         if (settings.BypassPermissions && !always) return true; // Bypass permissions: no approval cards, except a request from another computer and a message or call that costs money
         // In the task's own chat the request is a card in the conversation (an editable draft for an email or text), like Grok's;
         // anywhere else it stays a dialog so it is never missed.

@@ -71,6 +71,7 @@ internal static class RecoveryChecks
                 new WorkspaceAccess(Browser: true, Connectors: true), calls, pinned, [], DateTimeOffset.UtcNow);
         Check(LimitHandoff.AtLimit(100, 100) && !LimitHandoff.AtLimit(99, 100) && LimitHandoff.AtLimit(90, 90)
             && !LimitHandoff.AtLimit(null, 90), "Plan exhaustion applies even when early switching is off");
+        Check(LimitHandoff.WithPartialOutput(new string('c', 40000), "halfway there").EndsWith("halfway there"), "A large context still carries the partial answer to the backup");
         const string paused = "Subscription-only runs paused (limits unavailable, exhausted, or paid credits present).";
         Check(LimitHandoff.IsUsageLimit("100% used (300 min window) · " + paused) && !LimitHandoff.IsUsageLimit(paused)
             && LimitHandoff.IsUsageLimit("usage_limit_reached"), "Live account exhaustion is distinct from missing usage information");
@@ -84,6 +85,12 @@ internal static class RecoveryChecks
             Next(available: local, needs: task with { Pdf = true }) is null &&
             Next(available: local with { Models = [Model with { Parameters = 35 }] }) is null,
             "Quota handoff preserves device, memory, vision and document constraints");
+        var claudeOnly = roster with { Codex = false };
+        Check(CapabilityRouter.PlanReady(settings, claudeOnly, task) && !CapabilityRouter.PlanReady(settings, claudeOnly, task with { Vision = true })
+            && !CapabilityRouter.PlanReady(settings with { ClaudeCreditsOff = false }, claudeOnly, task) && !CapabilityRouter.PlanReady(settings, roster, task with { Explicit = true })
+            && CapabilityRouter.LargerWindow([Model, Model with { ContextTokens = 16384 }], Model with { ContextTokens = 16384 }) is [{ ContextTokens: 65536 }]
+            && CapabilityRouter.LargerWindow([Model], Model with { ContextTokens = 40000 }).Length == 0,
+            "A local model is only skipped for a plan that can take the task, and a context overflow only moves to a bigger window");
     }
 
     internal static void ChecklistChecks()
@@ -162,6 +169,8 @@ internal static class RecoveryChecks
             UsagePreference.ForAuto(plans, apiRoster).Models is [{ Source: "local" }] &&
             UsagePreference.ForAuto(paid, apiRoster) == apiRoster && apiRoster.Models.Length == 3,
             "Subscription preference leaves paid APIs out by default and preserves explicit choices");
+        Check(CapabilityRouter.Select(new Settings(AllowPaidApiAuto: true), new Roster(true, false, [Model with { Source = OpenRouter.Source }]), TaskNeeds.Analyze("Tell a joke", null, false),
+            new WorkspaceAccess(), [], DateTimeOffset.Now).Agent == Agent.Codex, "An allowed paid API does not outrank a signed-in plan");
         Check(UsagePreference.Apply(plans, false) is { PreferSubscriptions: true, ClaudePaused: true, ClaudeCreditsOff: false }
             && UsagePreference.Apply(paid, true) is { PreferSubscriptions: false, AllowPaidApiAuto: false }
             && !UsagePreference.Apply(plans with { Mode = "Local-first" }, false).PreferSubscriptions

@@ -125,6 +125,17 @@ internal static class BrowserProxy
         return node;
     }
 
+    // The last list that loaded: a vault that cannot be read must not send pages out unscrubbed.
+    static string[]? lastSecrets;
+
+    /// <summary>With nothing to scrub with, a tool result's content is replaced; other messages carry no page and pass.</summary>
+    internal static JsonNode Withhold(JsonNode node)
+    {
+        if (node is JsonObject o && o["result"] is JsonObject result && result["content"] is not null)
+            o["result"] = new JsonObject { ["isError"] = true, ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = "AgentDeck could not read the vault, so this page was withheld." } } };
+        return node;
+    }
+
     static JsonNode Scrub(JsonNode node)
     {
         string[] secrets;
@@ -132,9 +143,13 @@ internal static class BrowserProxy
         {
             using var store = OpenStore();
             // One key saved under another Windows user must not switch scrubbing off for every other secret.
-            secrets = [.. Vault.Secrets(store), .. Vault.LoadKeys(store).Select(k => { try { return Vault.Unprotect(k.Secret); } catch (System.Security.Cryptography.CryptographicException) { return ""; } }).Where(k => k.Length > 0)];
+            secrets = lastSecrets = [.. Vault.Secrets(store), .. Vault.LoadKeys(store).Select(k => { try { return Vault.Unprotect(k.Secret); } catch (System.Security.Cryptography.CryptographicException) { return ""; } }).Where(k => k.Length > 0)];
         }
-        catch (Exception) { return node; }
+        catch (Exception)
+        {
+            if (lastSecrets is null) return Withhold(node);
+            secrets = lastSecrets;
+        }
         if (secrets.Length == 0) return node;
         void Go(JsonNode? n)
         {

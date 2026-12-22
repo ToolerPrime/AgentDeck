@@ -59,13 +59,19 @@ internal static class Coordinator
             : "No available agent in the selected mode. Refresh health or change routing in Settings.");
     }
 
+    /// <summary>The model that writes code: the saved one, else the most capable one that fits the GPU, smallest on a tie.</summary>
+    internal static LocalModel? CodingWorker(Settings settings, IEnumerable<LocalModel> models, IEnumerable<LocalModel>? fitting = null) =>
+        models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel) ??
+        models.OrderByDescending(m => fitting?.Any(f => f.Id == m.Id) ?? true).ThenByDescending(ModelCatalog.Score)
+            .ThenBy(m => m.Bytes == 0 ? long.MaxValue : m.Bytes).FirstOrDefault();
+
     public static (Agent Agent, LocalModel? Model) RouteWorktree(Settings settings, Roster roster,
-        IReadOnlyList<Assignment> usage, bool vision, DateTimeOffset now)
+        IReadOnlyList<Assignment> usage, bool vision, DateTimeOffset now, Roster? fitting = null)
     {
         var name = settings.LocalModel ?? "qwen3.5:9b";
         var compatible = roster.Models.Where(m => LocalWorker.Supports(m) && (!vision || m.Vision) && settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).ToArray();
         var worker = compatible.FirstOrDefault(m => m.Id == name || m.Name == name);
-        if (worker is null && settings.Mode != "Manual assignment") worker = compatible.OrderBy(m => m.Bytes == 0 ? long.MaxValue : m.Bytes).FirstOrDefault();
+        if (worker is null && settings.Mode != "Manual assignment") worker = CodingWorker(settings, compatible, fitting?.Models);
         if (settings.LocalPaused || worker is null)
             throw new InvalidOperationException("Select an available Ollama model with the capabilities required by the worktree run.");
         var capable = roster with { Models = [worker] };
@@ -309,7 +315,8 @@ internal static class Coordinator
             prompt = Smart.Compact(prompt, aggressive: smart.Aggressive);
             if (schema is null && stage == "Response") prompt = Smart.WithStyle(prompt, smart.Style);
             // Planning, handoff and review stages never use the smallest model; Response stages follow the task tier.
-            var floor = stage != "Response" && smart.Tier == Tier.Light;
+            // By chosen size, not tier: Token-max gives a Standard task the smallest model too.
+            var floor = stage != "Response" && smart.ClaudeModel == "haiku";
             if (floor) smart = Smart.Floor(smart);
             if (agent == Agent.Claude) ClaudeClient.Effort.Value = smart.CodexEffort;
             if (agent == Agent.Claude && ClaudeClient.Model.Value is null) ClaudeClient.Model.Value = smart.ClaudeModel;

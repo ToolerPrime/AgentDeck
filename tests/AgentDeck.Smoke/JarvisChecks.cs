@@ -69,6 +69,7 @@ internal static class JarvisChecks
         Require(Crossings(tone) * 100 / Crossings(plain) is > 74 and < 90 && MainWindow.Rms(tone, tone.Length) > 0.1 && MainWindow.UltronTone(new byte[4800]).All(b => b == 0), "Ultron's voice is the plain voice about a fifth lower, at full level, and silence stays silent");
         Require(new UltronOptions() is { Talk: false, ReadReplies: false } && System.Text.Json.JsonSerializer.Deserialize<UltronOptions>("{\"On\":true,\"Model\":\"qwen3.5:9b\"}") is { On: true, Talk: false, Voice: "bm_lewis" }, "Ultron stays silent until he is told to talk, also after an update");
 
+        Require(MainWindow.SpeechThreshold([0.09, 0.002, 0.08, 0.002, 0.09]) == 0.015 && MainWindow.SpeechThreshold([0.1, 0.1, 0.1, 0.1, 0.1]) == 0.06, "The chime or early talking can't set the speech level above speech");
         string Source(string file) => File.ReadAllText(RoutingIntentChecks.SourceFile(file));
         var jarvis = Source("MainWindow.Jarvis.cs");
         Require(MainWindow.VoiceChoice("Jarvis", null) == MainWindow.SmartRouting && jarvis.Contains("VoiceChoice(speaker, ActiveAgent)") && jarvis.Contains("await SubmitAsync();"), "Spoken requests go through smart routing like a typed message");

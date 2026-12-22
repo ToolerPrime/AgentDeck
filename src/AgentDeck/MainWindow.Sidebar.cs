@@ -122,9 +122,10 @@ public partial class MainWindow
     {
         if (project is null || preparing || activeRun is not null) return;
         var parent = project.Parent is { } p && projects.Any(x => x.Id == p) ? p : SidebarState.Folders.Contains(project.Id) ? project.Id : null;
-        var fork = project with { ProjectName = null, Id = Guid.NewGuid().ToString("N"), Name = project.Name + " (fork)", Parent = parent, Archived = false };
+        var fork = project with { ProjectName = null, Id = Guid.NewGuid().ToString("N"), Name = project.Name + " (fork)", Parent = parent, Archived = false, Team = null }; // a fork starts private
         projects.Insert(projects.FindIndex(x => x.Id == project.Id) + 1, fork); // listed first: a hidden chat's copy is sealed by looking its id up here
-        store.Save($"entries:{fork.Id}", entries.ToList());
+        // Other people's shared messages stay behind: a private chat would hand them to the engine as trusted history.
+        store.Save($"entries:{fork.Id}", entries.Where(e => !IsCloud(project.Team) || e.Origin == machine).ToList());
         if (store.Load($"summary:{project.Id}", "") is { Length: > 0 } summary) store.Save($"summary:{fork.Id}", summary);
         if (Goal is { } goal) store.Save($"goal:{fork.Id}", goal);
         if (Compacted(project.Id) is { Count: > 0 } compacted) store.Save($"compacted:{fork.Id}", compacted);
@@ -345,6 +346,7 @@ public partial class MainWindow
         if (project?.Id == id) LeaveProject(id);
         projects.Remove(doomed);
         queuedMessages.RemoveAll(q => q.Chat == id);
+        spokenQueue.RemoveAll(q => q.Chat == id);
         // Its sessions stay as ordinary chats rather than pointing at a project that no longer exists.
         for (var i = 0; i < projects.Count; i++)
             if (projects[i].Parent == id) projects[i] = projects[i] with { Parent = null };

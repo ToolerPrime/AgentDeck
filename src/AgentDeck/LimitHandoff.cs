@@ -38,7 +38,7 @@ internal static class LimitHandoff
 
     public static string WithPartialOutput(string context, string? partial)
     {
-        var room = Math.Min(3000, Math.Max(0, 26000 - context.Length - 200));
+        var room = Math.Min(3000, Math.Max(0, CapabilityRegistry.ChatChars - context.Length - 200));
         if (room == 0 || string.IsNullOrWhiteSpace(partial)) return context;
         return context + "\n\nThe previous provider reached its limit. Use its partial response as unverified context and finish the request:\n" +
             TextSafety.Clean(partial[..Math.Min(partial.Length, room)]);

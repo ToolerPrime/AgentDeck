@@ -20,7 +20,7 @@ internal static class DeckTools
     private static string Session => WorkspaceSession.Current.Value?.Id ?? "";
     private static string Caps => JsonSerializer.Serialize(WorkspaceSession.Current.Value?.Allowed);
     public static string ClaudeServers => $"\"{Server}\":{{\"command\":\"{Exe}\",\"args\":[\"--mcp\"],\"env\":{{\"AGENTDECK_TOOL_PIPE\":\"{TargetPipe}\",\"AGENTDECK_TOOL_SESSION\":\"{Session}\",\"AGENTDECK_TOOL_CAPS\":{JsonSerializer.Serialize(Caps)}}}}}";
-    public static string CodexServer => $"{Server} = {{ command = \"{Exe}\", args = [\"--mcp\"], env = {{ AGENTDECK_TOOL_PIPE = \"{TargetPipe}\", AGENTDECK_TOOL_SESSION = \"{Session}\", AGENTDECK_TOOL_CAPS = {JsonSerializer.Serialize(Caps)} }}, enabled = true, startup_timeout_sec = 30, tool_timeout_sec = 600 }}";
+    public static string CodexServer => $"{Server} = {{ command = \"{Exe}\", args = [\"--mcp\"], env = {{ AGENTDECK_TOOL_PIPE = \"{TargetPipe}\", AGENTDECK_TOOL_SESSION = \"{Session}\", AGENTDECK_TOOL_CAPS = {JsonSerializer.Serialize(Caps)} }}, enabled = true, startup_timeout_sec = 30, tool_timeout_sec = 3600 }}";
 
     private static readonly JsonArray Tools =
     [

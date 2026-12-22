@@ -38,8 +38,9 @@ internal static class ClaudeClient
     public static async Task<AgentResult> RunAsync(string workspace, string prompt, Action<string> delta, CancellationToken ct, bool useTools = true)
     {
         await VerifyAsync(workspace, ct);
+        var usable = MainWindow.ClaudeModelWithRoom(Model.Value);
         using var cli = new ProviderProcess("claude", workspace, ["--print", "--verbose", "--output-format", "stream-json",
-            "--include-partial-messages", .. EffortArgs(Model.Value, Effort.Value), .. (Model.Value is { } model ? new[] { "--model", model } : []), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", useTools ? BrowserTool.ClaudeConfig : """{"mcpServers":{}}""",
+            "--include-partial-messages", .. EffortArgs(usable, Effort.Value), .. (usable is { } model ? new[] { "--model", model } : []), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", useTools ? BrowserTool.ClaudeConfig : """{"mcpServers":{}}""",
             .. (useTools ? new[] { "--allowedTools", BrowserTool.ClaudeAllowed } : []), "--tools", "", "--disable-slash-commands", "--no-chrome", "--no-session-persistence", "--permission-mode", "dontAsk"]);
         await cli.WriteAndCloseAsync(prompt, ct);
         AgentResult? result = null;
@@ -59,6 +60,7 @@ internal static class ClaudeClient
             var text = message.Str("result") ?? "Claude Code did not return an answer.";
             if (message.True("is_error") || message.Str("subtype") != "success")
                 throw new InvalidOperationException(TextSafety.Clean(text));
+            if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("Claude Code did not return an answer.");
             var usage = message.Get("usage");
             result = new AgentResult(TextSafety.Clean(text), usage.Int("input_tokens"), usage.Int("output_tokens"));
         }
