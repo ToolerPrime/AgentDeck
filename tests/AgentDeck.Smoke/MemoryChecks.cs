@@ -30,6 +30,9 @@ internal static class MemoryChecks
         Require(summary.Contains("unloaded 1 model, left 1 model other apps loaded in Ollama"), "A click unloads only AgentDeck's own Ollama models and says what it left for other apps: " + summary);
         Require(OllamaClient.Unloadable(["mine", "theirs"], shared: false, ["mine"]).SequenceEqual(["mine"]) && OllamaClient.Unloadable(["mine", "theirs"], shared: true, ["mine"]).Length == 2,
             "Shared Ollama unload touches other apps' models only when asked for explicitly");
+        Require(LocalServers.UnloadArgs(all: true, running: true, own: "agentdeck-1")!.SequenceEqual(["unload", "--all"]) && LocalServers.UnloadArgs(true, true, null) is ["unload", "--all"]
+            && LocalServers.UnloadArgs(true, false, null) is null && LocalServers.UnloadArgs(false, true, "agentdeck-1")!.SequenceEqual(["unload", "agentdeck-1"]) && LocalServers.UnloadArgs(false, true, null) is null,
+            "Quit unloads every LM Studio model, a model switch only AgentDeck's own, and a closed LM Studio is not started to ask it");
 
         var (trim, purge) = MemoryOptimizer.Scope(wholePc: false);
         Require(trim.Method.Name == nameof(MemoryOptimizer.TrimOwnTree) && purge is null && MemoryOptimizer.Tip(8, 32, []).Contains("AgentDeck's own processes"),

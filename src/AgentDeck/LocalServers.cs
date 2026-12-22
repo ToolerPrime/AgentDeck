@@ -242,11 +242,16 @@ internal static class LocalServers
         return false;
     }
 
-    public static async Task UnloadAsync()
+    /// <summary>What to ask LM Studio to drop: every model when all is asked for, else only the one AgentDeck loaded. Null: nothing to ask.
+    /// Only a running LM Studio is asked for all, because lms starts it when it is not.</summary>
+    internal static string[]? UnloadArgs(bool all, bool running, string? own) => all && running ? ["unload", "--all"] : own is null ? null : ["unload", own];
+
+    public static async Task UnloadAsync(bool all = false)
     {
         var id = Interlocked.Exchange(ref managedStudio, null);
-        if (id != null && ToolPath.Find("lms") is { } lms)
-            await LmsAsync(lms, TimeSpan.FromSeconds(15), CancellationToken.None, "unload", id.Id);
+        var running = all && new[] { "LM Studio", "llmster" }.Any(n => System.Diagnostics.Process.GetProcessesByName(n).Length > 0);
+        if (UnloadArgs(all, running, id?.Id) is { } args && ToolPath.Find("lms") is { } lms)
+            await LmsAsync(lms, TimeSpan.FromSeconds(15), CancellationToken.None, args);
     }
 
     /// <summary>The known servers that answer right now, for the Detect button.</summary>

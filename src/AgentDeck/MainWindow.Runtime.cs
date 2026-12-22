@@ -179,8 +179,8 @@ public partial class MainWindow
             ExecutionStatus.Text = "Freeing models and shutting down…";
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
             // Bounded so an unresponsive Ollama can never block the quit; whichever finishes first, the finally closes.
-            // Every model on this PC's Ollama goes, not only the ones AgentDeck remembers loading: that list is lost on a restart. A remote Ollama serves others.
-            try { await Task.WhenAny(Task.WhenAll(OllamaClient.UnloadAllAsync(shared: OllamaClient.Address.IsLoopback), LocalServers.UnloadAsync()), Task.Delay(TimeSpan.FromSeconds(10))); } catch (Exception ex) { Log("Exit unload: " + ShortError(ex)); }
+            // Every model on this PC's Ollama and LM Studio goes, whatever program loaded it, not only the ones AgentDeck remembers loading: that list is lost on a restart. A remote Ollama serves others.
+            try { await Task.WhenAny(Task.WhenAll(OllamaClient.UnloadAllAsync(shared: OllamaClient.Address.IsLoopback), LocalServers.UnloadAsync(all: true)), Task.Delay(TimeSpan.FromSeconds(10))); } catch (Exception ex) { Log("Exit unload: " + ShortError(ex)); }
             try { await LocalInference.StopWhenFreeAsync(true, timeout.Token); } catch (Exception ex) { Log("Exit stop runtime: " + ShortError(ex)); }
         }
         finally { unloadedOnExit = true; Close(); }
