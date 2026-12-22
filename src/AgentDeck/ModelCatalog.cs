@@ -64,13 +64,23 @@ internal static partial class ModelCatalog
         return Measured.TryGetValue(m.Name, out var run) ? (int)Math.Round((size + 100.0 * run.Passed / run.Of) / 2) : size;
     }
 
-    internal static int CodexScore(string model) => Regex.IsMatch(model, "luna|mini|nano", RegexOptions.IgnoreCase) ? 72 : model.Contains("codex", StringComparison.OrdinalIgnoreCase) ? 90 : 92;
+    internal static int CodexScore(string model) => SmallName().IsMatch(model) ? 72 : model.Contains("codex", StringComparison.OrdinalIgnoreCase) ? 90 : 92;
+
+    /// <summary>The heaviest task an API model is cut for, from its family name: Light for small models, Heavy for flagships, Standard for the rest.</summary>
+    // shortcut: name patterns, because API lists give no size or benchmark; add a family here when a new one ships.
+    internal static Tier Ability(LocalModel m) =>
+        SmallName().IsMatch(m.Name) || NamedSize(m.Name) is > 0 and < 20 ? Tier.Light : TopName().IsMatch(m.Name) ? Tier.Heavy : Tier.Standard;
+
+    // Billions of parameters when the name says so ("8b"), else 0.
+    // TryParse: \d also matches digits of other scripts, which Parse refuses, and a model list must not stop routing.
+    private static double NamedSize(string name) => Regex.Match(name, @"(\d+(?:\.\d+)?)b\b", RegexOptions.IgnoreCase) is { Success: true } b
+        && double.TryParse(b.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var size) ? size : 0;
 
     internal static string[] LocalTags(LocalModel m) => new[]
     {
         m.Vision ? "Vision" : null, m.Capabilities.Contains("tools") ? "Tools" : null, m.Capabilities.Contains("tools") ? "Browse" : null,
         m.Capabilities.Contains("thinking") ? "Reasoning" : null, Uncensored(m.Name) ? "Uncensored" : null,
-        m.ContextTokens >= 1000 ? $"{m.ContextTokens / 1000}K" : null,
+        m.ContextTokens >= 1000 ? $"{m.ContextTokens / 1000}K" : null, UsagePreference.Price(m),
     }.OfType<string>().ToArray();
 
     /// <summary>What a model is good at, in a few plain words, from its name, size, abilities and this PC's test run. Shown under each model.</summary>
@@ -84,7 +94,7 @@ internal static partial class ModelCatalog
         if (Has("opus")) return "Hard coding, design and careful writing";
         if (Has("sonnet")) return "Fast everyday coding and writing";
         if (Has("haiku")) return "Quick, cheap answers and small edits";
-        if (m is null && Has(@"\bgpt|codex|astra|\bo\d")) return Has("luna|mini|nano") ? "Quick, cheap tasks" : Has("codex") ? "Coding in your project" : "Math, coding and images";
+        if (m is null && Has(@"\bgpt|codex|astra|\bo\d")) return SmallName().IsMatch(n) ? "Quick, cheap tasks" : Has("codex") ? "Coding in your project" : "Math, coding and images";
         if (m is null && Has("grok")) return "Live X and news, current events";
         if (m is null && Has("gemini")) return "Facts, research and long documents";
         var good = new List<string>();
@@ -100,7 +110,7 @@ internal static partial class ModelCatalog
         if (m is null && Has("deepseek") && good.Count == 0) good.Add("Coding and general chat, low cost");
         if (Uncensored(name)) good.Add("Uncensored model family");
         var size = m?.Parameters ?? 0;
-        if (size == 0 && Regex.Match(n, @"(\d+(?:\.\d+)?)b\b") is { Success: true } b) size = double.Parse(b.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        if (size == 0) size = NamedSize(n);
         if (Measured.TryGetValue(name, out var run) && run.Passed == run.Of) good.Insert(0, $"Best local all-rounder (passed all {run.Of} checks here)");
         else if (good.Count < 2 && size >= 24) good.Add("Strongest local all-rounder" + (Has(@"a\db") ? ", fast for its size" : ""));
         else if (good.Count == 0 && size is > 0 and <= 4) good.Add("Fast short answers and simple tasks");
@@ -113,6 +123,13 @@ internal static partial class ModelCatalog
 
     [GeneratedRegex("uncensored|abliterat|huihui|dolphin|unrestricted|nsfw|lexi|tiger-gemma|wizard-vicuna", RegexOptions.IgnoreCase)]
     private static partial Regex UncensoredName();
+
+    // "mini" is not the end of "gemini" or the start of "minimax".
+    [GeneratedRegex(@"luna|nano|(?<!ge)mini(?!max)|haiku|flash|small|tiny|\blite\b|grok.*fast", RegexOptions.IgnoreCase)]
+    private static partial Regex SmallName();
+
+    [GeneratedRegex(@"fable|opus|gpt-[5-9]|codex|astra|grok-[4-9]|\bpro\b|-max\b|large|ergo|kimi|glm-[5-9]", RegexOptions.IgnoreCase)]
+    private static partial Regex TopName();
 
     // Adult requests go to an uncensored model instead of being refused by a filtered one.
     [GeneratedRegex(@"\b(porn\w*|nsfw|xxx|nude|nudes|naked|hentai|onlyfans|erotic\w*|explicit (?:sex|content|scene|story|image)|sex (?:scene|story|tape|video)|smut|fetish|stripper|camgirl|pornhub|xvideos|xhamster|rule ?34)\b", RegexOptions.IgnoreCase)]

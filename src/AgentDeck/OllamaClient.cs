@@ -19,6 +19,8 @@ internal sealed record LocalModel(string Name, string[] Capabilities, string? Fa
     internal long SampledAt { get; init; }
     /// <summary>Set for a model served by an OpenAI-compatible server on this PC (LocalServers).</summary>
     public OpenAiServer? Server { get; init; }
+    /// <summary>List price of a paid API model in USD per million tokens, blended 3 input to 1 output. Null when unknown.</summary>
+    public double? UsdPerMillion { get; init; }
     /// <summary>False for the plain GGUF runtime and local servers, which have no Ollama tool calling or model management.</summary>
     public bool ViaOllama => GgufPath is null && Server is null;
     public string Label => Source == "local" ? Name : Name + " @ " + Device;

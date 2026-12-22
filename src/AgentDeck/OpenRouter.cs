@@ -50,7 +50,12 @@ internal static class OpenRouter
             .Select(m => new LocalModel($"OpenRouter · {m.Id!.TrimStart('~')}",
                 // Vision is left off, as for Venice: the hosted text route sends no images.
                 m.M.Get("supported_parameters").Items().Any(p => p.GetString() == "tools") ? ["completion", "tools"] : ["completion"],
-                Source: Source, Device: "OpenRouter API (cloud)", ContextTokens: m.M.Int("context_length") ?? 0) { Server = new("OpenRouter", Base, m.Id, key) })];
+                Source: Source, Device: "OpenRouter API (cloud)", ContextTokens: m.M.Int("context_length") ?? 0)
+                { Server = new("OpenRouter", Base, m.Id, key), UsdPerMillion = UsagePreference.Blend(PerMillion(m.M, "prompt"), PerMillion(m.M, "completion")) })];
+
+    // OpenRouter lists prices as text, in USD for one token.
+    private static double? PerMillion(JsonElement model, string part) =>
+        double.TryParse(model.Get("pricing").Str(part), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var usd) ? usd * 1_000_000 : null;
 
     // One click instead of a pasted key: OpenRouter's PKCE sign-in mints a key on the person's own account. A localhost callback on any port is allowed.
     internal static async Task<string> SignInAsync(Action<Uri> openBrowser, CancellationToken ct, HttpMessageHandler? handler = null)

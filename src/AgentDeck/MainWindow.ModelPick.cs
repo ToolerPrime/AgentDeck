@@ -10,13 +10,14 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     // What a stored model string is good at, for the subtitle under each row. Strips the local prefix, then asks the catalog.
-    private static string ModelGoodAt(string item) => item switch
+    // A paid API model's price follows.
+    private string ModelGoodAt(string item)
     {
-        "None" => "No worker; the thinking model does everything",
-        AgentKit.Auto => "AgentDeck picks the model for each task",
-        _ => ModelCatalog.GoodAt(item.StartsWith("Ollama · ", StringComparison.Ordinal) ? item[9..]
-            : item.StartsWith("GGUF · ", StringComparison.Ordinal) ? item[7..] : item)
-    };
+        if (item == "None") return "No worker; the thinking model does everything";
+        if (item == AgentKit.Auto) return "AgentDeck picks the model for each task";
+        var name = item.StartsWith("Ollama · ", StringComparison.Ordinal) ? item[9..] : item.StartsWith("GGUF · ", StringComparison.Ordinal) ? item[7..] : item;
+        return ModelCatalog.GoodAt(name) + (roster.Models.FirstOrDefault(m => m.Label == name) is { } m && UsagePreference.Price(m) is { } price ? " · " + price : "");
+    }
 
     private Button ModelPicker(string[] items, string selected)
     {

@@ -31,7 +31,12 @@ internal static class Venice
             .Select(m => new LocalModel($"Venice · {m.Id}",
                 // Vision is left off: the text route sends no images, so a vision task would fail here instead of finding a model that sees.
                 m.Spec.Get("capabilities").Get("supportsFunctionCalling").ValueKind == JsonValueKind.True ? ["completion", "tools"] : ["completion"],
-                Source: Source, Device: "Venice API (cloud)", ContextTokens: m.Spec.Int("availableContextTokens") ?? 0) { Server = new("Venice", Base, m.Id!, key) })];
+                Source: Source, Device: "Venice API (cloud)", ContextTokens: m.Spec.Int("availableContextTokens") ?? 0)
+                { Server = new("Venice", Base, m.Id!, key), UsdPerMillion = UsagePreference.Blend(Usd(m.Spec, "input"), Usd(m.Spec, "output")) })];
+
+    // Venice lists text prices as numbers, already in USD per million tokens.
+    private static double? Usd(JsonElement spec, string part) =>
+        spec.Get("pricing").Get(part).Get("usd") is { ValueKind: JsonValueKind.Number } usd && usd.TryGetDouble(out var value) ? value : null;
 
     internal static bool Hosted(OpenAiServer server) => server.Key is not null && server.Base.Host == Base.Host;
 

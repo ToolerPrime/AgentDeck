@@ -283,5 +283,45 @@ internal static class CapabilityChecks
         finally { Environment.SetEnvironmentVariable("PATH", path); Directory.Delete(shims, true); }
         var manual = settings with { Mode = "Manual assignment", ManualAgent = Agent.Ollama, LocalModel = "worker" };
         Check(CapabilityRouter.Select(manual, roster, needs, available, [], DateTimeOffset.Now).Model == tool, "A compatible explicit local model remains selectable");
+
+        // Prices: OpenRouter sends text in USD per token, Venice numbers in USD per million.
+        using (var list = System.Text.Json.JsonDocument.Parse("""
+            {"data":[{"id":"amazon/ergo-1.0","pricing":{"prompt":"0.0000002","completion":"0.000001"}},{"id":"z-ai/glm-5.4","pricing":{"prompt":"0.000001"}},
+            {"id":"qwen/qwen4-max","pricing":{"prompt":"-1","completion":"-1"}},{"id":"x-ai/grok-4.7","pricing":{"prompt":"n/a","completion":"0.1"}},{"id":"minimax/minimax-m4"},
+            {"id":"mistralai/mistral-5-nano","pricing":{"prompt":0.1,"completion":"NaN"}}]}
+            """))
+        {
+            var priced = OpenRouter.Models(list.RootElement, "k");
+            var known = priced.Single(m => m.UsdPerMillion is not null);
+            Check(priced.Length == 6 && known.Name == "OpenRouter · amazon/ergo-1.0" && Math.Abs(known.UsdPerMillion!.Value - .4) < 1e-9 && UsagePreference.Price(known) == "$0.40 / 1M"
+                && ModelCatalog.LocalTags(known).Contains("$0.40 / 1M") && UsagePreference.Price(tool with { UsdPerMillion = 1 }) is null,
+                "OpenRouter prices blend 3 input to 1 output; a missing, negative or malformed price is unknown, and only paid API rows show one");
+            Check(System.Text.Json.JsonSerializer.Deserialize<LocalModel>(System.Text.Json.JsonSerializer.Serialize(tool with { UsdPerMillion = .4 }))!.UsdPerMillion == .4, "A price survives a JSON round trip");
+        }
+        using (var list = System.Text.Json.JsonDocument.Parse("""{"data":[{"id":"a","model_spec":{"pricing":{"input":{"usd":0.15},"output":{"usd":0.55}}}},{"id":"b","model_spec":{"pricing":{"input":{"usd":0.15}}}}]}"""))
+            Check(Venice.Models(list.RootElement, "k") is [{ UsdPerMillion: > .2499 and < .2501 }, { UsdPerMillion: null }], "Venice prices are read per million tokens and an incomplete one is unknown");
+
+        LocalModel Api(string id, double? usd) => new("OpenRouter · " + id, ["completion", "tools"], Source: OpenRouter.Source, Device: "OpenRouter API (cloud)", ContextTokens: 128000) { UsdPerMillion = usd };
+        LocalModel nano = Api("mistralai/mistral-5-nano", .1), medium = Api("minimax/minimax-m4", .5), dear = Api("anthropic/claude-opus-5-5", 9), flagship = Api("openai/gpt-6.3-astra", 3), unpriced = Api("qwen/qwen4-max", null);
+        Check(new[] { nano, medium, dear, flagship, unpriced, Api("google/gemini-3-pro", 1), Api("google/gemini-3-flash", 1), Api("meta/llama-3-8b", 1), Api("anyone/unheard-of", 1) }.Select(ModelCatalog.Ability)
+            .SequenceEqual([Tier.Light, Tier.Standard, Tier.Heavy, Tier.Heavy, Tier.Heavy, Tier.Heavy, Tier.Light, Tier.Light, Tier.Standard]), "API models get a small, mid or top tier from their family name; an unknown name is mid");
+        var paidAuto = settings with { AllowPaidApiAuto = true };
+        var joke = TaskNeeds.Analyze("Tell a joke", null, false);
+        CapabilityRoute Auto(LocalModel[] models, Tier tier, string? mode = null, bool pick = false, bool gemini = false) => CapabilityRouter.Select(mode is null ? paidAuto : paidAuto with { Mode = mode },
+            new Roster(false, false, models) { Gemini = gemini }, joke with { Tier = tier }, available, [], clock, pick);
+        LocalModel[] shelf = [unpriced, dear, flagship, medium, nano];
+        Check(Auto(shelf, Tier.Light).Model == nano && Auto(shelf, Tier.Standard).Model == medium && Auto(shelf, Tier.Heavy).Model == flagship, "Auto picks the cheapest paid model at or above the floor for the task");
+        Check(Auto([unpriced, dear], Tier.Heavy).Model == dear && Auto([unpriced], Tier.Heavy).Model == unpriced, "An unknown price sorts after every known one and still runs when it is all there is");
+        Check(Auto([nano, medium], Tier.Heavy).Model == medium && Auto([nano], Tier.Heavy).Model == nano, "With no model at the floor the best tier available takes the task");
+        Check(Auto([nano, tool], Tier.Light).Model == tool && Auto([nano, cold], Tier.Light).Model == cold && Auto([nano], Tier.Light, gemini: true).Agent == Agent.Gemini, "A free local model, even a cold one, or a signed-in agent beats a paid API");
+        Check(Auto([dear, nano], Tier.Light, pick: true).Model == dear && Auto([dear, nano], Tier.Light, "Quality-first").Model == dear, "An explicit pick and Quality-first ignore price");
+        Check(Auto(shelf, Tier.Heavy).Describe().Contains("$3.00 / 1M") && !Auto([tool], Tier.Light).Describe().Contains('$'), "The routing line shows the price of a paid pick only");
+        bool OffRefuses(params LocalModel[] models)
+        {
+            try { CapabilityRouter.Select(settings, new Roster(false, false, models), joke, available, [], clock); return false; }
+            catch (InvalidOperationException) { return true; }
+        }
+        Check(!settings.AllowPaidApiAuto && CapabilityRouter.Select(settings, new Roster(false, false, [nano, tool]), joke, available, [], clock).Model == tool && OffRefuses(nano, flagship),
+            "With paid APIs off, Auto never picks a metered model, even when it is all there is");
     }
 }

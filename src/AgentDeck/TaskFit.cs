@@ -53,4 +53,13 @@ internal static class TaskFit
             - (m.Source != "local" && quality ? 0 : gb * (demanding || m.Loaded ? .15 : standard ? .25 : .9))
             - Math.Clamp(m.LatencyMs / 500, 0, 6) - latency;
     }
+
+    /// <summary>The cheapest paid API model able enough for the task, or the ablest there is when none is. Unknown prices come last; equal prices keep the ranked order.</summary>
+    public static LocalModel? Cheapest(LocalModel[] ranked, Tier tier)
+    {
+        if (ranked.Length == 0) return null;
+        var best = ranked.Max(m => ModelCatalog.Ability(m));
+        var floor = tier < best ? tier : best;
+        return ranked.Where(m => ModelCatalog.Ability(m) >= floor).OrderBy(m => m.UsdPerMillion ?? double.MaxValue).First();
+    }
 }

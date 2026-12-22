@@ -262,7 +262,7 @@ internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false,
 internal sealed record CapabilityRoute(Agent Agent, LocalModel? Model, string Reason)
 {
     public (Agent Agent, LocalModel? Model) Choice => (Agent, Model);
-    public string Describe() => $"{(Model is { } m ? m.Name + " · " + m.Device : Agent switch { Agent.Gemini => "Gemini CLI", Agent.Grok => "Grok Build", _ => Agent + " · subscription" })} · {Reason}";
+    public string Describe() => $"{(Model is { } m ? m.Name + " · " + m.Device + (UsagePreference.Price(m) is { } price ? " · " + price : "") : Agent switch { Agent.Gemini => "Gemini CLI", Agent.Grok => "Grok Build", _ => Agent + " · subscription" })} · {Reason}";
 }
 
 internal static class CapabilityRouter
@@ -302,7 +302,7 @@ internal static class CapabilityRouter
     {
         CheckAccess(needs, access);
         if (!explicitPick && settings.Mode != "Manual assignment") roster = UsagePreference.ForAuto(settings, roster);
-        return SelectEligible(settings, roster, needs, history, now);
+        return SelectEligible(settings, roster, needs, history, now, explicitPick);
     }
     internal static void CheckAccess(TaskNeeds needs, WorkspaceAccess access)
     {
@@ -423,7 +423,7 @@ internal static class CapabilityRouter
         return models.Where(m => Window(m) > Window(failed)).ToArray();
     }
 
-    private static CapabilityRoute SelectEligible(Settings settings, Roster roster, TaskNeeds needs, IReadOnlyList<Assignment> history, DateTimeOffset now)
+    private static CapabilityRoute SelectEligible(Settings settings, Roster roster, TaskNeeds needs, IReadOnlyList<Assignment> history, DateTimeOffset now, bool explicitPick)
     {
         // Hard limits first: anything that cannot do the task is out before cost or speed is looked at.
         var able = roster.Models.Where(m => Exclusion(m, settings, needs) is null).ToArray();
@@ -447,17 +447,29 @@ internal static class CapabilityRouter
         var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters == 0 || m.Parameters >= minimum || TaskFit.ProvenTool(m, needs, stats, now)).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
         if (capable.Length == 0 && !((needs.Tools || needs.Browser) && cloud)) capable = qualified;
         bool Quick(LocalModel m) => !UsesThisGpu(m) || m.Loaded || (m.Parameters > 0 || m.Bytes > 0) && m.Parameters < 20 && m.Bytes < 16L * 1024 * 1024 * 1024;
+        // When Auto chooses, a free model that can do the task always beats a paid API, and paid ones compete on price.
+        var byPrice = !explicitPick && settings.Mode is not ("Quality-first" or "Manual assignment");
+        if (byPrice && capable.Any(m => !UsagePreference.PaidApi(m)))
+        {
+            local = local.Where(m => !UsagePreference.PaidApi(m)).ToArray();
+            capable = capable.Where(m => !UsagePreference.PaidApi(m)).ToArray();
+        }
+        LocalModel? Best(IEnumerable<LocalModel> from, Func<LocalModel, double> score)
+        {
+            var ranked = from.OrderByDescending(score).ToArray();
+            return byPrice ? ranked.FirstOrDefault(m => !UsagePreference.PaidApi(m)) ?? TaskFit.Cheapest(ranked, needs.Tier) : ranked.FirstOrDefault();
+        }
         if (needs.Explicit)
         {
             var routine = needs.Tier != Tier.Heavy && settings.Mode != "Quality-first";
             var pool = local.Length > 0 ? local : able;
             var quick = pool.Where(Quick).ToArray();
             var best = routine && quick.Length > 0
-                ? quick.OrderByDescending(m => TaskFit.Score(m, needs, stats, now, false)).First()
-                : pool.OrderByDescending(QualityFirst).FirstOrDefault();
+                ? Best(quick, m => TaskFit.Score(m, needs, stats, now, false))
+                : Best(pool, QualityFirst);
             return best is { } open ? new(Agent.Ollama, open, needs.Describe() + $"; uncensored model, {needs.Work} fit")
                 // Going Dark prefers uncensored models; when none can do this task (vision, tools, context), another local model takes it rather than nothing.
-                : needs.PreferUncensored ? SelectEligible(settings, roster, needs with { Explicit = false, PreferUncensored = false }, history, now)
+                : needs.PreferUncensored ? SelectEligible(settings, roster, needs with { Explicit = false, PreferUncensored = false }, history, now, explicitPick)
                 : throw new InvalidOperationException("No uncensored model can take this" + (roster.Models.Where(m => ModelCatalog.Uncensored(m.Name)).Select(m => Exclusion(m, settings, needs)).FirstOrDefault(r => r is not null) is { } why
                     ? $" (the uncensored ones here: {why})." : ". Install one in Ollama, for example: ollama pull huihui_ai/qwen3-abliterated:8b (it also handles browser tools)."));
         }
@@ -476,7 +488,7 @@ internal static class CapabilityRouter
         // Allowing paid APIs makes them available, not preferred over a free local model or a signed-in plan.
         if (settings.Mode != "Quality-first" && capable.Any(m => !UsagePreference.PaidApi(m)))
             capable = capable.Where(m => !UsagePreference.PaidApi(m)).ToArray();
-        var candidate = capable.OrderByDescending(m => TaskFit.Score(m, needs, stats, now, settings.Mode == "Quality-first")).FirstOrDefault();
+        var candidate = Best(capable, m => TaskFit.Score(m, needs, stats, now, settings.Mode == "Quality-first"));
         var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
         if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)
         {
@@ -494,6 +506,11 @@ internal static class CapabilityRouter
         // Using this PC's apps means a screenshot every step: a local model's context fills in a few turns and it stops halfway, so with Codex
         // or Claude on, screen work goes to them. Local-first and Subscription-saving keep local models.
         var screenToCloud = needs.Desktop && cloud;
+        // A signed-in Gemini CLI or Grok Build, within the same limits as when it leads a category.
+        Agent? cli = roster.Gemini && ReadOnlyTask(needs) ? Agent.Gemini
+            : roster.Grok && (ReadOnlyTask(needs) || GrokCanTool(settings, needs)) ? Agent.Grok : null;
+        if (byPrice && !strict && cli is { } signedIn && candidate is not null && UsagePreference.PaidApi(candidate) && !PlanReady(settings, roster, needs))
+            return new(signedIn, null, $"{needs.Describe()}; signed-in agent before a paid API");
         if (!strict && settings.Mode != "Quality-first" && candidate is not null && !screenToCloud
             && !(UsagePreference.PaidApi(candidate) && PlanReady(settings, roster, needs)) && (needs.Tier != Tier.Heavy || !roster.Codex && !roster.Claude || settings.Mode is "Local-first" or "Subscription-saving"))
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; {needs.Work} fit, reliability and load cost");
@@ -506,15 +523,14 @@ internal static class CapabilityRouter
         {
             var quickBackup = local.Where(Quick).ToArray();
             if (needs.Tier != Tier.Heavy && settings.Mode != "Quality-first" && quickBackup.Length > 0)
-                candidate ??= quickBackup.OrderByDescending(m => TaskFit.Score(m, needs, stats, now, false)).First();
-            candidate ??= local.OrderByDescending(QualityFirst).First();
+                candidate ??= Best(quickBackup, m => TaskFit.Score(m, needs, stats, now, false));
+            candidate ??= Best(local, QualityFirst);
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; best eligible available model, quality review recommended");
         }
-        // Nothing else can take it: a signed-in Gemini CLI or Grok Build does, within the same limits as when it leads a category.
-        catch (InvalidOperationException) when (!strict && (roster.Gemini && ReadOnlyTask(needs) ? Agent.Gemini
-            : roster.Grok && (ReadOnlyTask(needs) || GrokCanTool(settings, needs)) ? Agent.Grok : (Agent?)null) is { } cli)
+        // Nothing else can take it: a signed-in Gemini CLI or Grok Build does.
+        catch (InvalidOperationException) when (!strict && cli is { } only)
         {
-            return new(cli, null, $"{needs.Describe()}; the only signed-in agent that can take it");
+            return new(only, null, $"{needs.Describe()}; the only signed-in agent that can take it");
         }
     }
 }
