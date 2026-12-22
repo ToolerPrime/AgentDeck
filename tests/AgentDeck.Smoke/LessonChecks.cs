@@ -66,6 +66,8 @@ internal static class LessonChecks
             Check(System.Windows.Automation.AutomationProperties.GetName(keep) == "Keep lesson: plain", "Each lesson button names its lesson for a screen reader");
             keep.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Check(w.Lessons.Length == 0 && list.Children.Count == 0 && Guide(w).Contains("- plain"), "Keep lesson adds a lesson that did not win and clears its row");
+            w.Learn(say.Replace("magic", "private"), local: true);
+            Check(w.Lessons.Length == 0 && !Guide(w).Contains("- private"), "A lesson from a local-only chat is never queued for, or added to, the shared guide");
             w.TestLessonModel = (_, _) => throw new IOException("gone");
             w.Learn(say.Replace("magic", "later"));
             await w.LessonsForTests;
