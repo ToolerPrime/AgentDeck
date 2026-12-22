@@ -16,8 +16,8 @@ internal static class DeckTools
     // Resolve the app, even when this assembly is loaded by a smoke-test host or dotnet.exe.
     private static string Exe => Path.Combine(AppContext.BaseDirectory, "AgentDeck.exe").Replace("\\", "\\\\");
 
-    private static string TargetPipe => WorkspaceSession.Current.Value?.ToolPipe ?? Pipe;
-    private static string Session => WorkspaceSession.Current.Value?.Id ?? "";
+    internal static string TargetPipe => WorkspaceSession.Current.Value?.ToolPipe ?? Pipe;
+    internal static string Session => WorkspaceSession.Current.Value?.Id ?? "";
     private static string Caps => JsonSerializer.Serialize(WorkspaceSession.Current.Value?.Allowed);
     public static string ClaudeServers => $"\"{Server}\":{{\"command\":\"{Exe}\",\"args\":[\"--mcp\"],\"env\":{{\"AGENTDECK_TOOL_PIPE\":\"{TargetPipe}\",\"AGENTDECK_TOOL_SESSION\":\"{Session}\",\"AGENTDECK_TOOL_CAPS\":{JsonSerializer.Serialize(Caps)}}}}}";
     public static string CodexServer => $"{Server} = {{ command = \"{Exe}\", args = [\"--mcp\"], env = {{ AGENTDECK_TOOL_PIPE = \"{TargetPipe}\", AGENTDECK_TOOL_SESSION = \"{Session}\", AGENTDECK_TOOL_CAPS = {JsonSerializer.Serialize(Caps)} }}, enabled = true, startup_timeout_sec = 30, tool_timeout_sec = 3600 }}";
@@ -136,7 +136,7 @@ internal static class DeckTools
     }
 
     // ---- window side ----
-    public static string Host(Func<string, JsonObject, string?, Task<string>> handle, CancellationToken stop)
+    public static string Host(Func<string, JsonObject, string?, Task<string>> handle, CancellationToken stop, Func<JsonObject, string?, CancellationToken, Task<bool>>? approve = null)
     {
         var hostPipe = "AgentDeck.Tools." + Environment.UserName + "." + Guid.NewGuid().ToString("N");
         Pipe = hostPipe;
@@ -165,6 +165,8 @@ internal static class DeckTools
                                     try
                                     {
                                         var call = JsonNode.Parse(line)!.AsObject();
+                                        // Claude Code's approval hook. RunMcp never sends this shape, so no tool name a model makes up can reach it.
+                                        if (approve is not null && call["approve"] is JsonObject ask) { await ClaudeApproval.ServeAsync(ask, call["session"]?.GetValue<string>(), approve, reader, writer, stop); return; }
                                         reply = await handle(call["tool"]!.GetValue<string>(), call["args"] as JsonObject ?? [], call["session"]?.GetValue<string>());
                                     }
                                     catch (Exception ex) { reply = "Error: " + TextSafety.Clean(ex.Message); }

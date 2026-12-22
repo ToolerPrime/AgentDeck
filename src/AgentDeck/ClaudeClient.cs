@@ -35,13 +35,15 @@ internal static class ClaudeClient
     // Set per run by an agent profile ("opus", "sonnet"); null keeps Claude Code's default model.
     public static readonly AsyncLocal<string?> Model = new();
 
+    internal static string[] Args(string? usable, string? effort, bool useTools) => ["--print", "--verbose", "--output-format", "stream-json",
+        "--include-partial-messages", .. EffortArgs(usable, effort), .. (usable is { } model ? new[] { "--model", model } : []), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", useTools ? BrowserTool.ClaudeConfig : """{"mcpServers":{}}""",
+        .. (useTools ? ClaudeApproval.Arguments() : []), "--tools", "", "--disable-slash-commands", "--no-chrome", "--no-session-persistence", "--permission-mode", "dontAsk"];
+
     public static async Task<AgentResult> RunAsync(string workspace, string prompt, Action<string> delta, CancellationToken ct, bool useTools = true)
     {
         await VerifyAsync(workspace, ct);
         var usable = MainWindow.ClaudeModelWithRoom(Model.Value);
-        using var cli = new ProviderProcess("claude", workspace, ["--print", "--verbose", "--output-format", "stream-json",
-            "--include-partial-messages", .. EffortArgs(usable, Effort.Value), .. (usable is { } model ? new[] { "--model", model } : []), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", useTools ? BrowserTool.ClaudeConfig : """{"mcpServers":{}}""",
-            .. (useTools ? new[] { "--allowedTools", BrowserTool.ClaudeAllowed } : []), "--tools", "", "--disable-slash-commands", "--no-chrome", "--no-session-persistence", "--permission-mode", "dontAsk"]);
+        using var cli = new ProviderProcess("claude", workspace, Args(usable, Effort.Value, useTools));
         await cli.WriteAndCloseAsync(prompt, ct);
         AgentResult? result = null;
         while (await cli.ReadLineAsync(ct) is string line)

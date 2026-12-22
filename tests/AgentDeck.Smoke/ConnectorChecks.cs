@@ -91,7 +91,7 @@ internal static class ConnectorChecks
                 {
                     WorkspaceSession.Current.Value = open;
                     Check(CodexHas() && MainWindow.CodexMayReach(open, "custom", "send", false) && !ClaudeHas(),
-                        "When the open kit offers app_connect, Codex loads the connector servers and still asks before each call; Claude Code, which has no approval card, does not");
+                        "When the open kit offers app_connect, Codex loads the connector servers and still asks before each call; Claude Code loads them only for a request that asks for an app");
                 }
             }
             finally { WorkspaceSession.Current.Value = null; }

@@ -17,6 +17,11 @@ public partial class App : Application
     {
         base.OnStartup(e);
         if (IsTestHost) return;
+        if (e.Args is [ClaudeApproval.Switch, var pipe, var session, var owner])
+        {
+            Shutdown(ClaudeApproval.RunHook(pipe, session, owner));
+            return;
+        }
         if (e.Args is ["--mcp"])
         {
             Shutdown(DeckTools.RunMcp());

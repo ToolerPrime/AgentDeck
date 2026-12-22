@@ -45,7 +45,7 @@ internal static class BrowserTool
         asks(session) && !session.CompactMail && session.IsReadOnly?.Invoke() != true;
     internal static bool IncludeConnectors => Connectable(session => session.Needs.Connector);
     // Codex asks AgentDeck before every connector call (CodexMcpApproval), so it also gets the servers when the open kit offers app_connect.
-    // Claude Code has no such card yet, so it keeps them for requests that ask for a connected app.
+    // Claude Code asks before each call too (ClaudeApproval), but keeps them for requests that ask for a connected app.
     internal static bool CodexConnectors => Connectable(WantsApps);
     internal static bool WantsApps(WorkspaceSession session) => session.Needs.Connector || session.ToolNeeds?.Connector == true;
     private const string Arg = "--autoConnect";

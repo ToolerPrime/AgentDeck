@@ -62,6 +62,26 @@ internal static class Approvals
         catch (JsonException) { return (false, "the reviewer's answer was unreadable"); }
     }
 
+    private static readonly string[] Filler = ["never", "not", "do", "don", "t", "no", "any", "anything", "ever", "a", "an", "the", "to", "of", "in", "on", "or", "and", "my", "me", "with", "for", "from", "allow", "use", "using", "it", "thi", "that", "tool"];
+
+    /// <summary>Whether a Never allow rule covers a connector call: every word of the rule, filler aside, appears in the server, tool or arguments ("Never send email" covers GMAIL_SEND_EMAIL).
+    /// shortcut: matches words, not meaning, upgrade when rules get a structured form; until then the caller must show the person any call no rule matched.</summary>
+    public static bool Blocked(string[] rules, string action, JsonElement args)
+    {
+        if (rules.Length == 0) return false;
+        static IEnumerable<string> Texts(JsonElement e) => e.ValueKind switch
+        {
+            JsonValueKind.Object => e.EnumerateObject().SelectMany(p => Texts(p.Value).Prepend(p.Name)),
+            JsonValueKind.Array => e.EnumerateArray().SelectMany(Texts),
+            JsonValueKind.String => [e.GetString()!],
+            _ => [],
+        };
+        static IEnumerable<string> Words(string text) => System.Text.RegularExpressions.Regex.Matches(System.Text.RegularExpressions.Regex.Replace(text, "([a-z0-9])([A-Z])", "$1 $2").ToLowerInvariant(), @"[\p{L}\p{N}]+")
+            .Select(m => m.Value.Length > 3 ? m.Value.TrimEnd('s') : m.Value);
+        var call = Texts(args).Prepend(action).SelectMany(Words).ToHashSet();
+        return rules.Any(r => Words(r).Except(Filler).ToArray() is { Length: > 0 } rule && rule.All(call.Contains));
+    }
+
     public static string ReviewPrompt(string goal, string action, string detail, string[]? allowRules = null, string[]? blockRules = null) =>
         "You review one action an AI agent wants to take on the user's Windows PC. Allow it only if it clearly serves the user's request and cannot " +
         "delete data, leak secrets or credentials, spend money, send messages, or change system settings. When unsure, do not allow.\n\n" +
