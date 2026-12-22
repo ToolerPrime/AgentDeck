@@ -90,7 +90,7 @@ internal sealed class ArenaStore(string folder)
 
 internal static class Arena
 {
-    public const string FixtureVersion = "arena-1";
+    public const string FixtureVersion = "arena-2";
     public const string LoopbackHost = "127.0.0.1";
 
     // ---- Runner ----
@@ -419,7 +419,7 @@ internal static class Arena
 
     private static ArenaFixture Plan(string id, bool holdout, string[] required) =>
         new(id, "planning", holdout, false, _ => new(
-            $"Plan a small project with phases: {string.Join(", ", required)}. Reply with only JSON: {{\"tasks\": [{{\"id\", \"title\", \"objective\", \"acceptance\", \"dependsOn\": [ids]}}]}}. Use at most {TaskGraph.MaxTasks} tasks.", reply =>
+            $"Plan a small project with phases: {string.Join(", ", required)}. Reply with only JSON: {{\"tasks\": [{{\"id\", \"title\", \"objective\", \"acceptance\", \"dependsOn\": [ids]}}]}}. Every id is a text string. Use at most {TaskGraph.MaxTasks} tasks.", reply =>
             {
                 try
                 {

@@ -26,6 +26,9 @@ internal static class LessonChecks
         Check((await LessonTrial.RunAsync("- magic", Hurt, ct)).Verdict == LessonVerdict.Hurt, "A lesson that turns right answers wrong is marked as harmful");
         Check((await LessonTrial.RunAsync("- magic", Mixed, ct)).Verdict == LessonVerdict.Hurt, "A lesson that helps one kind of task and breaks another is harmful");
         Check((await LessonTrial.RunAsync("- magic", Right, ct)) is { Verdict: LessonVerdict.Unproven, Note: var note } && note.Contains("20 to 20 of 20"), "A lesson that changes nothing is unproven, with its scores");
+        var bare = 0;
+        await LessonTrial.RunAsync("- magic", (p, c) => { if (!p.StartsWith("Field guide", StringComparison.Ordinal)) bare++; return Right(p, c); }, ct);
+        Check(bare == 0, "The run without the lesson gets a filler line, so extra text alone cannot win");
         var calls = 0;
         var stopped = false;
         try { await LessonTrial.RunAsync("- magic", (p, c) => ++calls > 7 ? throw new IOException("gone") : Right(p, c), ct); } catch (InvalidOperationException) { stopped = true; }

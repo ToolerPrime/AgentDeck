@@ -12,6 +12,9 @@ internal sealed record Lesson(string Text, string File, DateTimeOffset At, Lesso
 internal static class LessonTrial
 {
     public const string StoreKey = "lesson-trials";
+    // Any extra line changes a small model's answers: "The company colour is green." took planning from 4 to 10 of 20 on a 4B model.
+    // So the run without the lesson carries a line that teaches nothing, and only what the lesson says can make a difference.
+    private static readonly string[] Fillers = ["- The company colour is green.", "- The office is closed on public holidays.", "- The meeting room is on the second floor."];
     private const string Without = "without lesson", With = "with lesson";
 
     // shortcut: only JSON, tool choice and planning are measured, so a lesson about anything else ends Unproven; add fixtures to measure more.
@@ -19,13 +22,13 @@ internal static class LessonTrial
     {
         var prompts = new ConcurrentDictionary<string, string>();
         Exception? broken = null;
-        ArenaContender Entrant(string name, string prefix) => new(name, "text-only", "local", "this PC", async (_, ws, c) =>
+        ArenaContender Entrant(string name, Func<string, string> line) => new(name, "text-only", "local", "this PC", async (_, ws, c) =>
         {
             if (broken is not null) throw broken;
-            try { return new ArenaReply(await ask(prefix + prompts[ws], c)); }
+            try { return new ArenaReply(await ask("Field guide (lessons agents learned; follow them):\n" + line(prompts[ws]) + "\n\n" + prompts[ws], c)); }
             catch (Exception ex) { broken = ex; throw; }
         });
-        var (plain, taught) = (Entrant(Without, ""), Entrant(With, "Field guide (lessons agents learned; follow them):\n" + lesson + "\n\n"));
+        var (plain, taught) = (Entrant(Without, task => Fillers[task.Length % Fillers.Length]), Entrant(With, _ => lesson));
         var results = new List<ArenaTrialResult>();
         foreach (var fixture in Arena.LessonFixtures.Select(f => f with { Begin = ws => { var t = f.Begin(ws); prompts[ws] = t.Prompt; return t; } }))
             foreach (var entrant in new[] { plain, taught })
