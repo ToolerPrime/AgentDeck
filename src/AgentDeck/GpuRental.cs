@@ -135,14 +135,39 @@ internal static class GpuRental
     /// <summary>Starts the machine and returns its id. Billing starts now. Vast.ai machines only answer requests that carry <paramref name="token"/>.</summary>
     public static async Task<string> LaunchAsync(GpuOffer offer, string key, string token, CancellationToken ct)
     {
+        var label = "agentdeck-ollama-" + Guid.NewGuid().ToString("N")[..8];
+        try { return await CreateAsync(offer, key, token, label, ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is OperationCanceledException or JsonException
+            or HttpRequestException { HttpRequestError: not (HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError) })
+        {
+            // The reply was lost, but the machine may be billing: find it by its label and carry on with it.
+            for (var tries = 0; tries < 4; tries++)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                try { if (await FindLaunchedAsync(offer.Provider, key, label, ct) is { } id) return id; }
+                catch (Exception look) when (!ct.IsCancellationRequested && look is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException) { }
+            }
+            throw new InvalidOperationException($"{offer.Provider} did not confirm the rental. A machine named {label} may be running and billing. Check the {offer.Provider} website before renting again.", ex);
+        }
+    }
+
+    private static async Task<string?> FindLaunchedAsync(string provider, string key, string label, CancellationToken ct) => LaunchedId(provider == "RunPod"
+        ? (await RunPod(key, "query { myself { pods { id name } } }", ct))?["data"]?["myself"]?["pods"]
+        : (await Send(HttpMethod.Get, "https://console.vast.ai/api/v1/instances/?owner=me", key, null, ct))?["instances"], label);
+
+    internal static string? LaunchedId(JsonNode? machines, string label) => (machines as JsonArray)?.OfType<JsonObject>()
+        .FirstOrDefault(x => x["name"]?.ToString() == label || x["label"]?.ToString() == label)?["id"]?.ToString();
+
+    private static async Task<string> CreateAsync(GpuOffer offer, string key, string token, string label, CancellationToken ct)
+    {
         if (offer.Provider == "RunPod")
         {
             var data = await RunPod(key, "mutation { podFindAndDeployOnDemand(input: { cloudType: ALL, gpuCount: 1, volumeInGb: 0, containerDiskInGb: 80, minVcpuCount: 2, minMemoryInGb: 15, " +
-                $"gpuTypeId: {JsonSerializer.Serialize(offer.Id)}, name: \"agentdeck-ollama\", imageName: \"{Image}\", ports: \"11434/http\", env: [{{ key: \"OLLAMA_HOST\", value: \"0.0.0.0\" }}] }}) {{ id }} }}", ct);
+                $"gpuTypeId: {JsonSerializer.Serialize(offer.Id)}, name: \"{label}\", imageName: \"{Image}\", ports: \"11434/http\", env: [{{ key: \"OLLAMA_HOST\", value: \"0.0.0.0\" }}] }}) {{ id }} }}", ct);
             return data?["data"]?["podFindAndDeployOnDemand"]?["id"]?.ToString() ?? throw new InvalidOperationException("RunPod has no machine of that type free right now. Pick another.");
         }
         var made = await Send(HttpMethod.Put, $"https://console.vast.ai/api/v0/asks/{Uri.EscapeDataString(offer.Id)}/", key,
-            new { image = VastImage, disk = 80, runtype = "args", env = VastEnv(token) }, ct);
+            new { image = VastImage, disk = 80, label, runtype = "args", env = VastEnv(token) }, ct);
         return made?["new_contract"]?.ToString() ?? throw new InvalidOperationException("Vast.ai did not start the machine. Pick another offer.");
     }
 

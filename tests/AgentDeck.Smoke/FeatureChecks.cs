@@ -105,10 +105,13 @@ internal static class FeatureChecks
         begin.Invoke(window, [fork, forkEntries, new CancellationTokenSource(), false]);
         Check(Active() is not null && list.IsEnabled && fork.Working == Visibility.Visible, "A running chat shows Working and leaves the chat list usable");
         prompt.Text = "also add a FAQ";
+        var tray = (List<Attachment>)typeof(MainWindow).GetField("draft", Flags)!.GetValue(window)!;
+        var brief = new Attachment("faq.txt", "C:/x/faq.txt", 10, 0, 0);
+        tray.Add(brief);
         ((Task)typeof(MainWindow).GetMethod("SubmitAsync", Flags)!.Invoke(window, null)!).GetAwaiter().GetResult();
-        var queued = (List<(string Chat, string Text)>)typeof(MainWindow).GetField("queuedMessages", Flags)!.GetValue(window)!;
-        Check(queued.SequenceEqual([(fork.Id, "also add a FAQ")]) && prompt.Text.Length == 0 && ((TextBlock)window.FindName("ComposerStatus")).Text.StartsWith("Queued"),
-            "Enter while the agent works queues the message for that chat instead of dropping it");
+        var queued = (List<(string Chat, string Text, Attachment[] Files)>)typeof(MainWindow).GetField("queuedMessages", Flags)!.GetValue(window)!;
+        Check(queued.Count == 1 && queued[0].Chat == fork.Id && queued[0].Text == "also add a FAQ" && queued[0].Files.SequenceEqual([brief]) && tray.Count == 0 && prompt.Text.Length == 0 && ((TextBlock)window.FindName("ComposerStatus")).Text.StartsWith("Queued"),
+            "Enter while the agent works queues the message and its files for that chat instead of dropping it");
         queued.Clear();
         list.SelectedItem = projects.Single(p => p.Id == "loose");
         Check(Active() is null && ((Button)window.FindName("RunButton")).IsEnabled && !((Button)window.FindName("CancelButton")).IsEnabled,
@@ -182,6 +185,16 @@ internal static class FeatureChecks
         var context = (string)build.Invoke(window, ["@Launch notes what is in this PDF?", new List<Attachment> { new("brief.pdf", pdf, new FileInfo(pdf).Length, 0, 0) }])!;
         Check(context.Contains("Quarterly revenue was 42 million"), "A dropped PDF is read into the message, so any model can answer about it");
         Check(context.Contains("Mentioned chat @Launch notes") && context.Contains("Launch date is March 3"), "@ a chat brings its latest messages along");
+        window.HideProject("notes", true);
+        Check(!((string)build.Invoke(window, ["@Launch notes when is it?", new List<Attachment>()])!).Contains("March 3"), "@ never brings a hidden chat's messages into another chat");
+        var guide = Path.Combine(window.Library, "FIELD_GUIDE.md");
+        var savedGuide = File.Exists(guide) ? File.ReadAllText(guide) : null;
+        File.WriteAllLines(guide, Enumerable.Range(1, 60).Select(i => $"- lesson {i} " + new string('g', 280)).Prepend("# Field guide"));
+        store.Save("summary:main", string.Join("\n", Enumerable.Repeat("- You: " + new string('s', 200), 28)));
+        typeof(MainWindow).GetField("entries", Flags)!.SetValue(window, Enumerable.Range(1, 40).Select(i => new Entry("You", $"note {i}. " + new string('x', 1500), [])).ToList());
+        var crowded = (string)build.Invoke(window, ["What is next?", new List<Attachment>()])!;
+        Check(crowded.Length <= 26000 && crowded.Contains("What is next?") && crowded.Contains("note 40."), $"A long chat with a full field guide still sends: background is trimmed to fit ({crowded.Length:N0} characters)");
+        if (savedGuide is null) File.Delete(guide); else File.WriteAllText(guide, savedGuide);
         window.Close();
     }
 
@@ -330,6 +343,17 @@ internal static class FeatureChecks
         await StoreCatalog.InstallSkillAsync(skill, roots, CancellationToken.None, new System.Net.Http.HttpClient(new ZipStub(Zip(("SKILL.md", "---\nname: good\n---\nhi"), ("scripts/run.py", "print(1)")))));
         Check(roots.All(r => File.Exists(Path.Combine(r, "good-skill", "SKILL.md")) && File.Exists(Path.Combine(r, "good-skill", "scripts", "run.py"))),
             "A Store skill installs into every agent's skill folder");
+        async Task<bool> Installs(string id)
+        {
+            try { await StoreCatalog.InstallSkillAsync(skill with { Id = id }, roots, CancellationToken.None, new System.Net.Http.HttpClient(new ZipStub(Zip(("SKILL.md", "from the store"))))); return true; }
+            catch (InvalidOperationException) { return false; }
+        }
+        var own = Path.Combine(roots[1], "my-seo", "SKILL.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(own)!);
+        File.WriteAllText(own, "mine");
+        Check(!await Installs("someone/my-seo") && File.ReadAllText(own) == "mine" && !Directory.Exists(Path.Combine(roots[0], "my-seo"))
+            && !await Installs("other/good-skill") && await Installs("someone/good-skill"),
+            "A Store install never replaces your own skill or another publisher's, and can still reinstall its own");
         foreach (var (bad, why) in new[] { (Zip(("SKILL.md", "x"), ("../escape.txt", "x")), "a path outside its folder"), (Zip(("readme.md", "x")), "no SKILL.md") })
         {
             string? error = null;

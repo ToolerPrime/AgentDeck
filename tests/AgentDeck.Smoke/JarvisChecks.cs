@@ -81,6 +81,10 @@ internal static class JarvisChecks
         Require(Source("AgentDeck.csproj").Contains(@"Jarvis\**") && Source(@"Jarvis\hud.html").Contains("postMessage") && Source("JarvisPanel.cs").Contains("agentdeck.jarvis"), "The WebGL HUD ships and is served to the Jarvis panel");
         Require(MainWindow.JarvisSleepWords().IsMatch("Do you just hear me whenever I talk? Stop listening") && MainWindow.JarvisSleepWords().IsMatch("go to sleep")
             && !MainWindow.JarvisSleepWords().IsMatch("what's the listening count on the podcast"), "\"Stop listening\" anywhere in a sentence closes Jarvis's mic; other talk doesn't");
+        Require(new[] { "Stop", "cancel that", "stop talking please", "never mind", "stop the task", "Stop, stop", "stop what you're doing" }.All(s => MainWindow.JarvisStopWords().IsMatch(s))
+            && !new[] { "Cancel my 3 pm meeting", "Stop the dev server", "cancel all my meetings" }.Any(s => MainWindow.JarvisStopWords().IsMatch(s))
+            && MainWindow.JarvisSleepWords().IsMatch("That's enough. You can go to sleep now") && !MainWindow.JarvisSleepWords().IsMatch("remind me to go to sleep at 11"),
+            "Only a bare stop or \"go to sleep\" is taken as one; a request that starts with cancel or stop, or mentions sleep, is run");
         Require(Source("MainWindow.xaml").Contains("MouseRightButtonUp=\"JarvisRightClick\"") && Source(@"Jarvis\hud.html").Contains("send(\"mute\")"), "Right-click on the button or the HUD mic button turns listening off and on");
         var pulse = new SystemPulse(); pulse.Sample(); Thread.Sleep(300); var sample = pulse.Sample();
         Require(sample.Cpu is >= 0 and <= 100 && sample.MemoryTotalGb > 0 && sample.MemoryUsedGb <= sample.MemoryTotalGb && sample.DiskTotalGb > 0 && sample.Processes > 0 && sample.InKbps >= 0

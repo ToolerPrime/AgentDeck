@@ -440,7 +440,7 @@ public partial class MainWindow
                 // Runs in AgentDeck's own terminal without switching panels; the Terminal tab and Activity show it when you look.
                 Log("Agent ran in Terminal: " + command);
                 var root = WorkspaceSession.Current.Value?.Root ?? Root;
-                return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)));
+                return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)), ct);
             }
             case "terminal_read":
                 var all = TerminalText;
@@ -584,7 +584,17 @@ public partial class MainWindow
     }
 
     // Runs in the visible terminal; output is teed to a temp file so the agent gets exactly that command's output.
-    internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout)
+    internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout, CancellationToken ct = default)
+    {
+        // Chats take turns: the time limit starts when the shell is this command's, so its Ctrl+C cannot hit another chat's command.
+        await terminalGate.WaitAsync(ct);
+        try { return await RunInSharedShellAsync(command, timeout); }
+        finally { terminalGate.Release(); }
+    }
+
+    private readonly SemaphoreSlim terminalGate = new(1, 1);
+
+    private async Task<string> RunInSharedShellAsync(string command, TimeSpan timeout)
     {
         var id = Guid.NewGuid().ToString("N")[..8];
         var file = Path.Combine(Path.GetTempPath(), $"agentdeck-{id}.txt");

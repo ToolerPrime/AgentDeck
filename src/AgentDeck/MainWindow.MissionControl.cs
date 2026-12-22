@@ -141,7 +141,7 @@ public partial class MainWindow
             panel.Children.Add(MissionNote($"{run.Calls}/{plan.MaxCalls} calls · {run.CloudCalls}/{plan.MaxCloudCalls} cloud calls · {run.ReportedTokens:N0}/{plan.MaxTokens:N0} reported tokens" +
                 " · subscriptions and local models have no per-call price, so usage is counted in calls and tokens"));
             var resumable = !live && (run.Status is "Interrupted" or "Running" or "Planning" or "Awaiting approval" ||
-                run.Status is "Failed" or "Partial" && run.Steps.Any(s => s.Task.Status == "Pending"));
+                run.Status is "Failed" or "Partial" or "Needs independent review" && ObjectiveWorkflow.Resumable(run));
             var actions = new WrapPanel();
             if (live) actions.Children.Add(Small("Pause", () => PauseObjective(owner.Id)));
             if (run.Status == "Awaiting approval" && !run.Approved) actions.Children.Add(Small("Approve plan", () => { ControlObjective(owner.Id, new("approve")); _ = RunObjectiveAsync(owner, null); }));

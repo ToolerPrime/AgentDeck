@@ -140,6 +140,35 @@ internal static class WorkspaceUiChecks
             store.DeleteFor("deleteme");
             Require(store.Load<List<Entry>>("entries:deleteme", []).Count == 0, "Deleting a chat removes its saved messages");
         }
+        {
+            // A hidden chat: everything Compact writes is sealed, and it leaves the screen with Going Dark.
+            using var dark = new DeckStore(Path.Combine(folder, "hidden-chat.db"));
+            var on = new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, LocalPaused: true, GoingDark: true, GoingDarkTor: false);
+            dark.Save("settings", on);
+            dark.Save("projects", new List<Project> { new("secret", "Secret", null, "General", Hidden: true), new("open", "Open", null, "General") });
+            dark.Save("selected-project", "secret");
+            dark.Save("entries:secret", new List<Entry> { new("You", "hidden words", []) });
+            const System.Reflection.BindingFlags hiddenFlags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            static string? Shown(MainWindow w) => ((Project?)typeof(MainWindow).GetField("project", hiddenFlags)!.GetValue(w))?.Id;
+            var archive = Path.Combine(folder, "archive", "secret.jsonl");
+            var view = new MainWindow(dark, folder);
+            view.ApplyGoingDark();
+            view.Compact(0);
+            Require(Shown(view) == "secret" && dark.Sealed!("summary:secret") && !dark.Sealed!("summary:open") && File.ReadAllLines(archive).All(l => l.StartsWith("dpapi:")), "Compacting a hidden chat seals its summary and archive");
+            view.HideProject("secret", false);
+            var plainArchive = File.ReadAllText(archive).Contains("hidden words");
+            view.HideProject("secret", true);
+            Require(plainArchive && !File.ReadAllText(archive).Contains("hidden words"), "Unhiding a chat opens its archive and hiding it seals the file again");
+            typeof(MainWindow).GetField("settings", hiddenFlags)!.SetValue(view, on with { GoingDark = false });
+            view.ApplyGoingDark();
+            Require(Shown(view) == "open", "Turning Going Dark off leaves the open hidden chat");
+            view.Close();
+            dark.Save("settings", on with { GoingDark = false });
+            dark.Save("selected-project", "secret");
+            var again = new MainWindow(dark, folder);
+            Require(Shown(again) == "open", "A hidden chat is not reopened at startup with Going Dark off");
+            again.Close();
+        }
         CheckChatAndSettings(store, folder);
         CheckAgentsAndModels(store, folder);
         CheckUsagePanel(store, folder);

@@ -97,7 +97,7 @@ public partial class MainWindow
         // "keep the current work going" with a paused or interrupted run: continue it under the new policy.
         if (directive.KeepGoing && !liveObjectives.ContainsKey(chat.Id) && activeRun is null &&
             store.Load<ObjectiveRun?>(ObjectiveKey(chat.Id), null) is { } paused &&
-            (paused.Status is "Interrupted" or "Running" or "Planning" || paused.Status is "Failed" or "Partial" && paused.Steps.Any(s => s.Task.Status == "Pending")))
+            (paused.Status is "Interrupted" or "Running" or "Planning" || paused.Status is "Failed" or "Partial" && ObjectiveWorkflow.Resumable(paused)))
             _ = RunObjectiveAsync(chat, null);
         return (true, "", false);
     }

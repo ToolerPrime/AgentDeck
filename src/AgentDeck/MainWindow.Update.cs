@@ -125,11 +125,15 @@ public partial class MainWindow
     }
     private void DismissUpdate(object sender, RoutedEventArgs e) => UpdateBanner.Visibility = Visibility.Collapsed;
 
-    internal void Relaunch(string exe)
+    internal async void Relaunch(string exe)
     {
         if (live.Count > 0 && DeckBox.Show(this, "A run is in progress. Restart anyway? It will be cancelled.", "Restart AgentDeck", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
-        try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! }); }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException) { DeckBox.Show(this, ex.Message, "Restart AgentDeck"); return; }
+        if (!File.Exists(exe)) { DeckBox.Show(this, "The build to open is no longer there: " + exe, "Restart AgentDeck"); return; }
+        foreach (var chat in live.Values.ToArray()) chat.Stop.Cancel(); // the close below is refused while a run is live
+        for (var i = 0; i < 100 && live.Count > 0; i++) await Task.Delay(100);
+        // App.OnExit starts it: a second AgentDeck that finds this one still open only shows this window and leaves.
+        if (Application.Current is App app) app.StartOnExit = exe;
+        quitting = true; // not a close to the tray
         Close();
     }
 }

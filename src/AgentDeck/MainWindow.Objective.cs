@@ -78,8 +78,7 @@ public partial class MainWindow
             using var lease = new FileStream(Path.Combine(data, $"objective-{owner.Id}.lock"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
             var previous = store.Load<ObjectiveRun?>(key, null);
-            if (context is null && (previous is null || previous.Status is "Completed" or "Needs correction" ||
-                previous.Status is "Failed" or "Partial" && !previous.Steps.Any(s => s.Task.Status == "Pending")))
+            if (context is null && (previous is null || !ObjectiveWorkflow.Resumable(previous)))
             {
                 ComposerStatus.Text = "There is no resumable objective for this project.";
                 return;
@@ -175,7 +174,7 @@ public partial class MainWindow
                 var codeSteps = store.Load<Dictionary<string, CodeStep>>(CodeStepsKey(current.Id), []);
                 var states = new System.Collections.Concurrent.ConcurrentDictionary<string, StepState>();
                 var options = new ObjectiveOptions(
-                    Run: (provider, step, prompt, schema, ct) => RunObjectiveStepAsync(owner, current.Id, code, localOnly, provider, step, prompt, schema, codeSteps, states, ct),
+                    Run: (provider, step, prompt, schema, ct) => RunObjectiveStepAsync(owner, current.Id, code, localOnly, provider, step, prompt, schema, current.Steps, codeSteps, states, ct),
                     Lease: LeaseFor,
                     Limit: (provider, step) => ObjectiveCallLimit(code, provider, step),
                     Bias: (provider, role) =>
@@ -212,7 +211,6 @@ public partial class MainWindow
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
                 finally { liveObjectives.Remove(owner.Id); liveProviderNames.Remove(owner.Id); }
                 Record(current.Id, FlightEvent.Cost(current.Calls, current.ReportedTokens, current.CloudCalls, (long)(DateTimeOffset.Now - started).TotalMilliseconds));
-                Record(current.Id, FlightEvent.Result($"{current.Status} · plan v{current.PlanVersion} · {DescribeRunLeadership(current, policy)}"));
 
                 if (current.Status is "Completed" or "Partial" or "Needs independent review" or "Needs correction")
                 {
@@ -221,11 +219,12 @@ public partial class MainWindow
                     if (current.Answer is { } answer) ProjectMemory.Add(store, family, "artifact", answer[..Math.Min(1500, answer.Length)], current.AuthorName ?? "agent");
                 }
                 if (code && current.Status is not ("Interrupted" or "Running" or "Planning" or "Awaiting approval"))
-                    await IntegrateCodeStepsAsync(owner, current, codeSteps, family);
+                    if (await IntegrateCodeStepsAsync(owner, current, codeSteps, family) is { } problem) Save(NotIntegrated(current, problem));
+                Record(current.Id, FlightEvent.Result($"{current.Status} · plan v{current.PlanVersion} · {DescribeRunLeadership(current, policy)}"));
 
                 var status = $"{current.Status} · {current.Calls} calls ({current.CloudCalls} cloud) · {current.ReportedTokens:N0} reported tokens";
                 var details = string.Join("\n", current.Steps.Select(s =>
-                    $"{s.Task.Id} · {s.Task.Status} · {s.Assigned ?? s.Provider?.ToString()}\n{s.Task.Result}"));
+                    $"{s.Task.Id} · {s.Task.Status} · {s.Assigned ?? s.Provider?.ToString()}\n{(s.Task.Result is { Length: > 3200 } full ? full[..3200] + " [truncated, the full result is in Mission Control]" : s.Task.Result)}"));
                 var summary = string.Join("\n\n", new[] { status, current.Answer, current.Feedback, details }
                     .Where(part => !string.IsNullOrWhiteSpace(part)));
                 AddEntry(new Entry("AgentDeck · Orchestrate", summary, []));
@@ -267,7 +266,7 @@ public partial class MainWindow
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, WorkspaceSession> stepSessions = []; // sessions of team tasks, found by the tool bridge of Codex, Claude and Hermes
 
     private async Task<AgentResult> RunObjectiveStepAsync(Project owner, string runId, bool code, bool localOnly, ObjectiveProvider provider, ObjectiveStep? step,
-        string prompt, object? schema, Dictionary<string, CodeStep> codeSteps, System.Collections.Concurrent.ConcurrentDictionary<string, StepState> states, CancellationToken ct)
+        string prompt, object? schema, ObjectiveStep[] steps, Dictionary<string, CodeStep> codeSteps, System.Collections.Concurrent.ConcurrentDictionary<string, StepState> states, CancellationToken ct)
     {
         // The last look before anything is sent: settings can change while a run waits, and a local address can be a gateway to the cloud.
         if (localOnly && LocalBlocker(provider) is { } leaves) throw new InvalidOperationException(leaves);
@@ -277,7 +276,7 @@ public partial class MainWindow
         else if (provider.Agent == Agent.Codex) CodexClient.Model.Value = provider.CloudModel;
         var ask = provider.Persona is { Length: > 0 } persona ? $"You are {provider.Name}, a specialist agent on this project. {persona}\n\n{prompt}" : prompt;
         if (code && step is { Role: ObjectiveRole.Implementation } && StepNeeds(code, step) is null)
-            return await RunCodeStepAsync(owner, runId, provider, step, ask, codeSteps, ct);
+            return await RunCodeStepAsync(owner, runId, provider, step, ask, steps, codeSteps, ct);
         var stage = step is null ? "Objective" : $"Objective · {step.Task.Id}";
         var state = step is null ? new StepState() : states.GetOrAdd(step.Task.Id, _ => new());
         using var tools = ObjectiveToolSession(owner, code, provider, step, schema, step is null ? "Follow the instructions in the supplied context exactly and return only what they ask for."
@@ -500,16 +499,34 @@ public partial class MainWindow
         "required":["summary","files"],"additionalProperties":false}
         """).RootElement.Clone();
 
-    /// <summary>One implementation task in its own worktree. A local model with tools edits through the sandbox itself; other agents
+    /// <summary>The commits of every finished task this one builds on, directly or through another task, in the order they are integrated.</summary>
+    internal static (string Id, string Commit)[] EarlierCommits(ObjectiveStep[] steps, ObjectiveStep step, IReadOnlyDictionary<string, CodeStep> codeSteps)
+    {
+        var needed = new HashSet<string>();
+        void Need(string id)
+        {
+            if (!needed.Add(id)) return;
+            foreach (var before in steps.Where(s => s.Task.Id == id).SelectMany(s => s.Task.DependsOn)) Need(before);
+        }
+        foreach (var id in step.Task.DependsOn) Need(id);
+        return steps.Where(s => needed.Contains(s.Task.Id) && codeSteps.TryGetValue(s.Task.Id, out var c) && c.Commit is not null)
+            .OrderBy(s => s.Finished).Select(s => (s.Task.Id, codeSteps[s.Task.Id].Commit!)).ToArray();
+    }
+
+    /// <summary>One implementation task in its own worktree, on top of the code of the tasks it depends on. A local model with tools edits through the sandbox itself; other agents
     /// stay read-only and return whole files, which the same sandbox writes (so its path, build-file and size rules still apply).</summary>
     private async Task<AgentResult> RunCodeStepAsync(Project owner, string runId, ObjectiveProvider provider, ObjectiveStep step, string prompt,
-        Dictionary<string, CodeStep> codeSteps, CancellationToken ct)
+        ObjectiveStep[] steps, Dictionary<string, CodeStep> codeSteps, CancellationToken ct)
     {
         var root = owner.Root!;
         if (codeSteps.Remove(step.Task.Id, out var stale)) await GitWorkspace.TryRemoveAsync(root, stale.Worktree, WorktreeStorage); // a retry starts clean
         var worktree = await GitWorkspace.CreateAtHeadAsync(root, await GitWorkspace.HeadCommitAsync(root, ct), WorktreeStorage, ct);
         try
         {
+            foreach (var (id, earlier) in EarlierCommits(steps, step, codeSteps))
+                try { await GitWorkspace.CherryPickAsync(worktree, WorktreeStorage, earlier, ct); }
+                // Integration leaves the same commit out for the same reason, so the task goes on without it and is told.
+                catch (InvalidOperationException) { prompt += $"\nThe code changes of {id} conflicted with another task's and are not in this copy of the project."; }
             var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
             AgentResult result;
             if (provider.Model is { } model && LocalWorker.Supports(model))
@@ -553,15 +570,17 @@ public partial class MainWindow
     }
 
     /// <summary>Applies each finished task's commit one at a time in a fresh worktree, so no task overwrites another; a conflicting
-    /// task is left out and reported. The project's validation command runs on the combined result before the user reviews it.</summary>
-    private async Task IntegrateCodeStepsAsync(Project owner, ObjectiveRun run, Dictionary<string, CodeStep> codeSteps, string family)
+    /// task is left out and reported. The project's validation command runs on the combined result before the user reviews it.
+    /// Returns why the combined change is not good, or null.</summary>
+    private async Task<string?> IntegrateCodeStepsAsync(Project owner, ObjectiveRun run, Dictionary<string, CodeStep> codeSteps, string family)
     {
         var root = owner.Root!;
         var finished = run.Steps.Where(s => s.Task.Status == "Done" && codeSteps.TryGetValue(s.Task.Id, out var c) && c.Commit is not null)
             .OrderBy(s => s.Finished).ToArray();
         try
         {
-            if (finished.Length == 0) return;
+            if (finished.Length == 0) return null;
+            var problems = new List<string>();
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(20));
             var head = await GitWorkspace.HeadCommitAsync(root, timeout.Token);
             var integration = await GitWorkspace.CreateAtHeadAsync(root, head, WorktreeStorage, timeout.Token);
@@ -584,6 +603,7 @@ public partial class MainWindow
                 }
             }
             var report = new System.Text.StringBuilder($"Integrated {applied.Count} of {finished.Length} code tasks: {string.Join(", ", applied)}");
+            if (conflicts.Count > 0) problems.Add($"{conflicts.Count} of {finished.Length} code tasks conflicted and were left out.");
             if (conflicts.Count > 0) report.Append("\nLeft out after a conflict:\n- " + string.Join("\n- ", conflicts));
             if (applied.Count > 0)
             {
@@ -591,6 +611,7 @@ public partial class MainWindow
                 if (box.Validation is not null)
                 {
                     var (exit, output) = await box.ValidateAsync(timeout.Token);
+                    if (exit != 0) problems.Add($"Validation of the combined changes exited {exit}.");
                     report.Append($"\n\nValidation `{box.Validation}` exited {exit}\n{output[^Math.Min(1500, output.Length)..]}");
                 }
                 else report.Append("\n\nNo validation command is set for this project, so the combined changes were not tested. Set one in the project tools.");
@@ -605,8 +626,14 @@ public partial class MainWindow
                 await GitWorkspace.TryRemoveAsync(root, integration, WorktreeStorage);
                 AddEntry(new Entry("AgentDeck · Swarm changes", report.ToString(), []));
             }
+            return problems.Count == 0 ? null : string.Join(" ", problems);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { AddEntry(new Entry("AgentDeck · Swarm changes", "Integration failed: " + ShortError(ex), [])); }
+        catch (Exception ex) // the only cancellation here is this method's own time limit
+        {
+            var failure = "Integration failed: " + ShortError(ex);
+            AddEntry(new Entry("AgentDeck · Swarm changes", failure, []));
+            return failure;
+        }
         finally
         {
             foreach (var item in codeSteps.Values) await GitWorkspace.TryRemoveAsync(root, item.Worktree, WorktreeStorage);
@@ -614,12 +641,18 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>The review inside the run saw only text, so code that did not combine or validate overrides its verdict. A partial or failed run keeps its status, so it can still be resumed.</summary>
+    internal static ObjectiveRun NotIntegrated(ObjectiveRun run, string problem) => run with
+    {
+        Status = run.Status is "Partial" or "Failed" ? run.Status : "Needs correction", Feedback = $"{problem} {run.Feedback}".TrimEnd()
+    };
+
     // Gemini CLI and Grok Build join when installed: read-only, one-shot agents that suit research and drafting steps.
     // Several local models can join: the chosen one first, then the largest others, each a slot of its own.
     internal static (ObjectiveProvider[] Providers, LocalModel? Model) SelectObjectiveProviders(Settings settings, Roster roster, bool gemini = false, bool grok = false, bool ultron = false)
     {
         var chosen = settings.LocalModel ?? "qwen3.5:9b";
-        var locals = settings.LocalPaused ? [] : roster.Models.Where(m => m.Completion && !m.Name.Contains("embed", StringComparison.OrdinalIgnoreCase))
+        var locals = settings.LocalPaused ? [] : UsagePreference.ForAuto(settings, roster).Models.Where(m => m.Completion && !m.Name.Contains("embed", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(m => m.Id == chosen || m.Name == chosen).ThenByDescending(m => m.Parameters).Take(3).ToArray();
         var model = locals.FirstOrDefault(m => m.Id == chosen || m.Name == chosen) ?? locals.FirstOrDefault();
         var providers = new List<ObjectiveProvider>();

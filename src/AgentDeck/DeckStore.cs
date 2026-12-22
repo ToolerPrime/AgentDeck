@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace AgentDeck;
@@ -31,21 +34,48 @@ internal sealed class DeckStore : IDisposable
         }
     }
 
-    /// <summary>Keys whose values are sealed with DPAPI (this Windows user only) when saved: hidden chats' messages.</summary>
+    /// <summary>Keys whose values are sealed with DPAPI (this Windows user only) when saved: hidden chats' messages, summary and goal.</summary>
     public Func<string, bool>? Sealed { get; set; }
     private const string SealMark = "dpapi:";
+    private readonly ConcurrentDictionary<string, byte> unreadable = new();
+
+    /// <summary>True when a sealed value could not be opened by this Windows account. Its row is kept as it is.</summary>
+    public bool Unreadable(string key) => unreadable.ContainsKey(key);
+
+    public static string SealLine(string line) => SealMark + Vault.Protect(line);
+
+    /// <summary>Rewrites a chat's archive file with every line sealed or plain. A line that cannot be opened throws and leaves the file as it was.</summary>
+    public static void SealLines(string file, bool seal)
+    {
+        if (!File.Exists(file)) return;
+        static bool IsSealed(string line) => line.StartsWith(SealMark, StringComparison.Ordinal);
+        var lines = File.ReadAllLines(file);
+        if (lines.All(l => IsSealed(l) == seal)) return;
+        var temp = file + ".tmp";
+        File.WriteAllLines(temp, lines.Select(l => IsSealed(l) == seal ? l : seal ? SealLine(l) : Vault.Unprotect(l[SealMark.Length..])).ToArray());
+        File.Move(temp, file, true);
+    }
 
     public T Load<T>(string key, T fallback)
     {
         var result = Run("SELECT value FROM state WHERE key = ?1", key);
         if (result is null) return fallback;
-        // Sealed values unseal whether or not the key is still sealed; a failure throws rather than read as empty (a save would erase it).
-        if (result.StartsWith("\"" + SealMark, StringComparison.Ordinal)) result = Vault.Unprotect(JsonSerializer.Deserialize<string>(result)![SealMark.Length..]);
+        // Sealed values unseal whether or not the key is still sealed. One that fails reads as the fallback, and Save then leaves its row alone.
+        if (result.StartsWith("\"" + SealMark, StringComparison.Ordinal))
+        {
+            try { result = Vault.Unprotect(JsonSerializer.Deserialize<string>(result)![SealMark.Length..]); }
+            catch (Exception ex) when (ex is CryptographicException or FormatException)
+            {
+                unreadable[key] = 0;
+                return fallback;
+            }
+        }
         return JsonSerializer.Deserialize<T>(result) ?? fallback;
     }
 
     public void Save<T>(string key, T value)
     {
+        if (Unreadable(key)) return;
         var json = JsonSerializer.Serialize(value);
         if (Sealed?.Invoke(key) == true) json = JsonSerializer.Serialize(SealMark + Vault.Protect(json));
         Run("INSERT INTO state (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, json);

@@ -281,6 +281,7 @@ internal static class OllamaClient
         using var remote = ComputeDevices.Client(model);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
         if (remote is null && !model.Loaded) Owned.TryAdd(model.Name, 0); // already resident when last listed: another app loaded it, so it is not ours to unload
+        if (slot is not null) await MeasureContextAsync(model, ct);
         var estimated = EstimateTokens(content, tools);
         var window = PlannedContext(model, estimated);
         if (model.Source == "local" && estimated > window - 1024)
@@ -317,14 +318,60 @@ internal static class OllamaClient
     internal static int NextWindow(int tokens, int current, int ceiling) =>
         current > 0 && tokens <= current - 1024 ? current : Math.Min(ceiling, ContextSize(tokens, ceiling));
 
+    // Call under contextLock.
+    private static bool WarmFor(LocalModel model, long now) => warm.Id == model.Id && warm.Digest == model.Digest && warm.Bytes == model.Bytes &&
+        warm.Tokens == model.ContextTokens && now - warm.At < 120000;
+
+    private static bool Measured(LocalModel model)
+    {
+        if (TestFreeVram is not null) return true;
+        lock (contextLock) return WarmFor(model, Environment.TickCount64);
+    }
+
+    /// <summary>Sizes the window for a caller that plans before its chat call takes the slot (the tool loop). Never call it while holding the slot.</summary>
+    internal static async Task PrepareContextAsync(LocalModel model, CancellationToken ct)
+    {
+        if (Measured(model)) return;
+        using var slot = await AcquireInferenceSlotAsync(ct);
+        await MeasureContextAsync(model, ct);
+    }
+
+    // Runs inside the slot, after the other runtime was unloaded, so its memory reads as free. Ollama not answering leaves the estimate to PlannedContext.
+    private static async Task MeasureContextAsync(LocalModel model, CancellationToken ct)
+    {
+        if (Measured(model)) return;
+        JsonElement loaded;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(1.5));
+            loaded = await Http.GetFromJsonAsync<JsonElement>("api/ps", timeout.Token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is (HttpRequestException or JsonException or OperationCanceledException or NotSupportedException)) { return; }
+        var (ceiling, window) = LiveContext(model, loaded, FreeVram());
+        lock (contextLock) warm = (model.Id, model.Digest, model.Bytes, model.ContextTokens, Environment.TickCount64, ceiling, window);
+    }
+
+    /// <summary>The ceiling and current window from a live api/ps reading. Memory Ollama's models hold counts as free: this model reuses its own, and Ollama evicts the others to load it.</summary>
+    internal static (int Ceiling, int Window) LiveContext(LocalModel model, JsonElement loaded, double freeVramGb)
+    {
+        double held = 0; var context = 0;
+        foreach (var item in loaded.Get("models").Items())
+        {
+            if (item.Get("size_vram") is { ValueKind: JsonValueKind.Number } size && size.TryGetInt64(out var bytes)) held += bytes / 1073741824d;
+            if (string.Equals(item.Str("name"), model.Name, StringComparison.OrdinalIgnoreCase)) context = item.Int("context_length") ?? 0;
+        }
+        var ceiling = ContextCeiling(model with { Loaded = false }, freeVramGb < 0 ? freeVramGb : freeVramGb + held); // Loaded off: its memory is already in held
+        return (ceiling, context <= ceiling ? context : 0);
+    }
+
     internal static int PlannedContext(LocalModel model, int tokens = 0)
     {
         if (model.Source != "local") return Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
         lock (contextLock)
         {
             var now = Environment.TickCount64;
-            if (warm.Id != model.Id || warm.Digest != model.Digest || warm.Bytes != model.Bytes ||
-                warm.Tokens != model.ContextTokens || now - warm.At >= 120000)
+            if (!WarmFor(model, now))
             {
                 var ceiling = ContextCeiling(model, FreeVram());
                 var existing = model.Loaded && now - model.SampledAt < 10000 && model.ResidentContext > 0 && model.ResidentContext <= ceiling ? model.ResidentContext : 0;
@@ -368,6 +415,9 @@ internal static class OllamaClient
         if (model.Source == "local" && ModelCatalog.RentalGb(model.Name) > 0) throw new InvalidOperationException("Choose a rented GPU for this model.");
         if (!model.Completion || (images.Length > 0 && !model.Vision))
             throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
+        // Taken before the window is planned: it unloads the other runtime, whose memory this model then gets.
+        using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
+        if (slot is not null) await MeasureContextAsync(model, ct);
         if (includeLocalSkills)
         {
             var augmented = LocalSkills.Augment(prompt, student: model);
@@ -391,7 +441,6 @@ internal static class OllamaClient
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         using var remote = ComputeDevices.Client(model);
-        using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
         if (remote is null && !model.Loaded) Owned.TryAdd(model.Name, 0); // already resident when last listed: another app loaded it, so it is not ours to unload
         using var response = await (remote ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         // Ollama says why in the body (a full GPU, a missing model); the router needs that to pick the next route.

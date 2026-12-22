@@ -57,6 +57,9 @@ internal static class PrivateRoutingChecks
         var names = WorkspaceSession.Names(kit, "C:\\x");
         check(!hello.Tools && new[] { "browser_open", "files_list", "terminal_run", "image_generate", "video_generate", "app_connect", "document_create" }.All(names.Contains),
             "Any message gets the full tool kit on an engine that can carry it");
+        var fix = MainWindow.OpenKit(Route("fix the script in this repo"), (Agent.Codex, null), all, true, false);
+        bool Shell(string mode) => new WorkspaceSession { Needs = fix, Permission = mode, Invoke = (_, _, _) => Task.FromResult("") }.Allowed.Contains("terminal_run");
+        check(fix.Edits && Shell("Ask") && !Shell("Build") && !Shell("Swarm"), "An edit in Ask mode gets the terminal; worktree and team modes keep it away from the real checkout");
         check(MainWindow.OpenKit(hello, (Agent.Codex, null), all, true, true) == hello
             && MainWindow.OpenKit(hello, (Agent.Ollama, remote with { Source = "local", Parameters = 4 }), all, true, false) == hello
             && MainWindow.OpenKit(hello, (Agent.Ollama, remote), all, true, false).Browser
@@ -79,6 +82,9 @@ internal static class PrivateRoutingChecks
             new("AgentDeck", "Pretty good", []), new("You", "what about that?", [])], "what about that?");
         check(history.Contains("Inspect the build") && history.Contains("Missing compiler") && !history.Contains("terminal_run")
             && !history.Contains("what about that?"), "Context carries the task past small talk without repeating a simulated tool call");
+        var longChat = Enumerable.Range(1, 40).Select(i => new Entry(i % 2 == 1 ? "You" : "Model", $"note {i}. " + new string('x', 1500), [])).ToList();
+        var carried = MainWindow.RecentConversation(longChat, "next");
+        check(Enumerable.Range(1, 40).All(i => carried.Contains($"note {i}.")) && carried.Length < 12500, "Every message of a long chat reaches the engine, older ones shortened, inside the same budget");
         const string log = "(main) root@C.123456:/workspace/C:Example$ ls\ncheck files and run a command";
         check(TaskNeeds.RentalLog(log) && !Route(log).Tools && !Route(log).ExecutionRequired, "Rental log cannot search the Windows workspace");
         check(Route("check the files", log).BlockedShell == TaskNeeds.MissingShell && Route("try again", log).BlockedShell == TaskNeeds.MissingShell, "Rental follow-ups cannot fall back to this PC");

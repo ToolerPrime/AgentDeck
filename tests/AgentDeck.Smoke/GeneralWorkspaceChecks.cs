@@ -259,6 +259,26 @@ internal static class GeneralWorkspaceChecks
             await (Task)typeof(MainWindow).GetMethod("RunRoutineAsync", Flags)!.Invoke(window, [window.routines[0], null])!;
             Check(prompt.Text == "KEEP MY DRAFT" && window.routines[0].LastStatus!.StartsWith("Not started"), "A routine's routing failure preserves the user's draft and records an honest failure");
             Check(store.Load<List<string>>("routine-history:" + id, []).Count == 1, "Routine run history persists even when no model is available");
+            Check(MainWindow.DraftAfterRoutine("draft", "task", "task") == "draft" && MainWindow.DraftAfterRoutine("draft", "task", "") == "draft"
+                && MainWindow.DraftAfterRoutine("", "task", "new words") == "new words" && MainWindow.DraftAfterRoutine("draft", "task", "new words") == "draft" + Environment.NewLine + "new words",
+                "Text typed while a routine runs is added to the draft it restores");
+            var chats = (List<Project>)typeof(MainWindow).GetField("projects", Flags)!.GetValue(window)!;
+            chats.Add(new Project("shelved", "Shelved", null, "General", Archived: true));
+            chats.Add(new Project("tucked", "Tucked", null, "General", Parent: "general"));
+            SidebarState.Collapsed.Add("general");
+            window.RefreshSidebar();
+            var statuses = new List<string>();
+            foreach (var chat in new[] { "shelved", "tucked" })
+            {
+                var bound = window.routines.First(r => r.Id == id) with { Id = "bound-" + chat, ProjectId = chat };
+                window.SaveRoutine(bound);
+                await (Task)typeof(MainWindow).GetMethod("RunRoutineAsync", Flags)!.Invoke(window, [bound, null])!;
+                statuses.Add(window.routines.First(r => r.Id == bound.Id).LastStatus!);
+            }
+            Check(statuses[0].Contains("archived or hidden") && !statuses[1].Contains("archived or hidden") && prompt.Text == "KEEP MY DRAFT"
+                && ((Project)typeof(MainWindow).GetField("project", Flags)!.GetValue(window)!).Id == "general",
+                "A routine opens its chat inside a collapsed folder, and does not run in the open chat when its own is archived");
+            window.routines.RemoveAll(r => r.Id != id); chats.RemoveAll(p => p.Id is "shelved" or "tucked"); window.RefreshSidebar();
             window.SaveRoutine(window.routines[0] with { HookKey = MainWindow.NewHookKey() });
             typeof(MainWindow).GetMethod("StartHooks", Flags)!.Invoke(window, []);
             using (var http = new System.Net.Http.HttpClient())
@@ -339,6 +359,9 @@ internal static class GeneralWorkspaceChecks
             typeof(MainWindow).GetMethod("AddRoutine", Flags)!.Invoke(window, [null, window.routines[0]]);
             scroll.ScrollToTop();
             Capture(window, "routine-editor-1320", 1320);
+            var edited = window.routines[0];
+            ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Button>().Single(b => b.Content as string == "Save routine").RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Check(edited.HookKey is not null && window.routines.First(r => r.Id == edited.Id).HookKey == edited.HookKey, "Saving the routine editor keeps the webhook key");
             ((System.Windows.FrameworkElement)window.FindName("SettingsPanel")).Visibility = System.Windows.Visibility.Collapsed;
             window.RefreshOverview();
             Capture(window, "routines-1320", 1320);

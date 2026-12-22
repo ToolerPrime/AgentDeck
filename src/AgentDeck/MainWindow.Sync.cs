@@ -116,7 +116,7 @@ public partial class MainWindow
     private void PollTeam()
     {
         if (project is not { Team: { Length: > 0 } folder } || IsCloud(folder) || activeRun is not null) return;
-        if (!TeamChat.Merge(entries, TeamChat.ReadOthers(folder, machine))) return;
+        if (!TeamChat.Merge(entries, TeamChat.ReadOthers(folder, machine), Compacted(project.Id))) return;
         store.Save($"entries:{project.Id}", entries);
         RenderAll();
         Log("Team chat updated from the shared folder.");
@@ -190,7 +190,7 @@ public partial class MainWindow
             if (shared is not null && !IsCloud(current.Team))
             {
                 entries = entries.Select(x => Stamp(x)).ToList();
-                TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));
+                TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine), Compacted(current.Id));
                 SaveEntries();
                 RenderAll();
             }

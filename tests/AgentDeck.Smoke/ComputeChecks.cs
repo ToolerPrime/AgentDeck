@@ -51,6 +51,8 @@ internal static class ComputeChecks
         Check(instances.Length == 2 && instances[0].Url == "https://192.0.2.9:12345/" && instances[0].VramGb == 48 && instances[1].Url is null, "Existing rental list maps HTTPS port and status without creating a rental");
         bool rejected = false; try { GpuRental.ParseInstances(JsonNode.Parse("""{"success":false,"error":"deprecated_endpoint"}""")); } catch (InvalidOperationException) { rejected = true; }
         Check(rejected, "Malformed instance list fails visibly instead of hiding billed rentals");
+        Check(GpuRental.LaunchedId(JsonNode.Parse("""[{"id":7,"label":null},{"id":8,"label":"mine"}]"""), "mine") == "8" && GpuRental.LaunchedId(JsonNode.Parse("""[{"id":"pod1","name":"mine"}]"""), "mine") == "pod1"
+            && GpuRental.LaunchedId(JsonNode.Parse("""[{"id":9,"label":"other"}]"""), "mine") is null, "A rental whose create reply was lost is found by its own label, never someone else's machine");
     }
     public static async Task RunAsync()
     {

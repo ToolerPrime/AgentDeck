@@ -486,6 +486,12 @@ internal static class CapabilityRouter
             candidate ??= local.OrderByDescending(QualityFirst).First();
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; best eligible available model, quality review recommended");
         }
+        // Nothing else can take it: a signed-in Gemini CLI or Grok Build does, within the same limits as when it leads a category.
+        catch (InvalidOperationException) when (!strict && (roster.Gemini && ReadOnlyTask(needs) ? Agent.Gemini
+            : roster.Grok && (ReadOnlyTask(needs) || GrokCanTool(settings, needs)) ? Agent.Grok : (Agent?)null) is { } cli)
+        {
+            return new(cli, null, $"{needs.Describe()}; the only signed-in agent that can take it");
+        }
     }
 }
 

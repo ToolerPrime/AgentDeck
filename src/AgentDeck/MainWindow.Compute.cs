@@ -129,12 +129,12 @@ public partial class MainWindow
         var card = new Border { Child = body, MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(14, 4, 0, 12), Padding = new Thickness(16, 12, 16, 12),
             CornerRadius = new CornerRadius(14), BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
         System.Windows.Automation.AutomationProperties.SetName(card, title);
-        ConversationContent.Children.Insert(ConversationContent.Children.IndexOf(ThinkingRow), card);
-        ConversationScroll.ScrollToEnd();
+        var detach = AttachPendingCard(card, WorkspaceSession.Current.Value?.ProjectId ?? project?.Id);
         Notify(NotifyEvent.Question, title);
         using (ct.Register(() => Dispatcher.BeginInvoke(() => Decide(false))))
             System.Windows.Threading.Dispatcher.PushFrame(frame);
-        ConversationContent.Children.Remove(card);
+        detach();
+        Conversation.Children.Remove(card);
         if (!ok || ct.IsCancellationRequested) return false;
         foreach (var (key, box) in fields) args[key] = box.Text; // what the owner edited is what goes out
         return true;

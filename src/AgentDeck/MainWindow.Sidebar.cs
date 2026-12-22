@@ -87,8 +87,9 @@ public partial class MainWindow
         foreach (var p in projects)
         {
             var list = p.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{p.Id}", []);
-            SidebarState.Preview[p.Id] = (p.Archived ? "Archived \u00b7 " : "") + (list.LastOrDefault(e => e.Text.Trim().Length > 0) is { } last ? PreviewOf(last) : p.Root ?? p.Profile);
-            if (list.Count > 0) talked.Add(p.Id);
+            var unreadable = store.Unreadable($"entries:{p.Id}");
+            SidebarState.Preview[p.Id] = (p.Archived ? "Archived \u00b7 " : "") + (unreadable ? "Cannot be read on this Windows account" : list.LastOrDefault(e => e.Text.Trim().Length > 0) is { } last ? PreviewOf(last) : p.Root ?? p.Profile);
+            if (list.Count > 0 || unreadable) talked.Add(p.Id);
             if (LatestPull(list) is { } pull) SidebarState.Pulls[p.Id] = pull; else SidebarState.Pulls.Remove(p.Id);
             SidebarState.AgentNames[p.Id] = string.Join(", ", ProjectRoster(p).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)?.Name).OfType<string>());
         }
@@ -126,6 +127,7 @@ public partial class MainWindow
         store.Save($"entries:{fork.Id}", entries.ToList());
         if (store.Load($"summary:{project.Id}", "") is { Length: > 0 } summary) store.Save($"summary:{fork.Id}", summary);
         if (Goal is { } goal) store.Save($"goal:{fork.Id}", goal);
+        if (Compacted(project.Id) is { Count: > 0 } compacted) store.Save($"compacted:{fork.Id}", compacted);
         store.Save("projects", projects);
         SidebarSearch.Clear();
         if (parent is not null) SidebarState.Collapsed.Remove(parent);
@@ -308,8 +310,29 @@ public partial class MainWindow
         store.Save("projects", projects);
         if (project?.Id == id) project = next;
         store.Save($"entries:{id}", id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{id}", [])); // re-seal (or unseal) now, not at the next turn
+        SealChat(id, hidden);
+        SaveRuns();
         if (hidden && !settings.GoingDark && project?.Id == id) LeaveProject(id);
         RefreshSidebar();
+    }
+
+    // The rest of a chat's text on disk: its summary, goal and compacted messages. The store seals by key, so saving again is enough there.
+    private void SealChat(string id, bool hidden)
+    {
+        if (store.Load($"summary:{id}", "") is { Length: > 0 } summary) store.Save($"summary:{id}", summary);
+        if (store.Load<ChatGoal?>($"goal:{id}", null) is { } goal) store.Save($"goal:{id}", goal);
+        try { DeckStore.SealLines(ArchiveFile(id), hidden); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or FormatException)
+        { Log($"A chat's archived messages could not be {(hidden ? "encrypted" : "decrypted")}: " + ex.Message); }
+    }
+
+    // A run keeps the start of its prompt, so a hidden chat's runs stay in memory only.
+    private void SaveRuns() => store.Save("runs", runs.Where(r => !projects.Any(p => p.Hidden && p.Id == r.Project)).ToList());
+
+    // Going Dark went off with a hidden chat open. While the list is locked a message is being sent or reviewed there; unlocking it calls this again.
+    private void LeaveHiddenChat()
+    {
+        if (!settings.GoingDark && ProjectsList.IsEnabled && project is { Hidden: true } open) LeaveProject(open.Id);
     }
 
     internal void DeleteProject(string id)
@@ -321,12 +344,17 @@ public partial class MainWindow
             MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
         if (project?.Id == id) LeaveProject(id);
         projects.Remove(doomed);
+        queuedMessages.RemoveAll(q => q.Chat == id);
         // Its sessions stay as ordinary chats rather than pointing at a project that no longer exists.
         for (var i = 0; i < projects.Count; i++)
             if (projects[i].Parent == id) projects[i] = projects[i] with { Parent = null };
         store.Save("projects", projects);
         store.DeleteFor(id);
         RefreshSidebar();
+        var archive = ArchiveFile(id);
+        try { if (File.Exists(archive)) File.Delete(archive); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { DeckBox.Show(this, $"The chat is deleted, but its archived messages could not be removed. Delete this file yourself: {archive}\n\n{ex.Message}", "Delete chat"); }
     }
 
     private void LeaveProject(string id)

@@ -17,6 +17,9 @@ internal static class ReferenceChecks
         Check(OllamaClient.ContextCeiling(model, 24) == 32768, "Long window cap");
         var resident = model with { Loaded = true, ResidentVram = model.Bytes, SampledAt = Environment.TickCount64 };
         Check(OllamaClient.ContextCeiling(resident, 3) == 8192 && OllamaClient.ContextCeiling(resident with { SampledAt = Environment.TickCount64 - 20000 }, 3) == 2048, "Only credit recent resident weights");
+        using (var ps = System.Text.Json.JsonDocument.Parse("""{"models":[{"name":"test","size_vram":4294967296,"context_length":8192},{"name":"other","size_vram":4294967296,"context_length":4096}]}"""))
+            Check(OllamaClient.LiveContext(model, ps.RootElement, 2) == (8192, 8192) && OllamaClient.LiveContext(model with { Name = "new" }, ps.RootElement, 2) == (8192, 0) && OllamaClient.LiveContext(model, default, 2) == (2048, 0),
+                "Memory held by resident Ollama models counts as free for the next window");
         var victoria = new AgentProfile("v","Victoria","Auto");
         Check(ReaVideo.Wants("Break down this reel", victoria), "Victoria reference");
         Check(!ReaVideo.Wants("transcript only", victoria) && !ReaVideo.Wants("analyze this without REA Video", victoria), "Opt out");

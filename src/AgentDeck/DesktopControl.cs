@@ -246,7 +246,7 @@ internal static class DesktopControl
     private static readonly Regex MessageField = new(@"\b(message|reply|chat|comment|compose|post|tweet|email|mail|body|write)\b", RegexOptions.IgnoreCase);
 
     /// <summary>What this action would send, buy, delete, move or record, said for the approval card; null when it does none of those.</summary>
-    internal static string? RiskOf(string action, JsonObject args, ElementRef? element, (int X, int Y) point)
+    internal static string? RiskOf(string action, JsonObject args, ElementRef? element, (int X, int Y) point, string? focused = null)
     {
         if (action == "drag") return "Drag (this can move files or items)";
         if (action is "click" or "double_click" or "right_click")
@@ -256,9 +256,12 @@ internal static class DesktopControl
         }
         if (action is not ("key" or "type")) return null;
         var keys = (args["keys"]?.GetValue<string>() ?? "").ToLowerInvariant().Replace(" ", "");
-        if (action == "key" && (keys.Split('+').Any(k => k is "delete" or "del") || keys is "ctrl+enter" or "ctrl+return" or "alt+s" or "ctrl+shift+enter")) return $"Press {keys}";
-        var enter = action == "key" ? keys is "enter" or "return" : (args["text"]?.GetValue<string>() ?? "").Contains('\n');
-        return enter && FocusedName() is { } field && MessageField.IsMatch(field) ? $"Press Enter in \"{field}\" (this can send it)" : null;
+        var pressed = action == "key" ? ParseKeys(keys).ToHashSet() : []; // the keys really sent, so aliases and modifier order do not matter
+        if (pressed.Contains(0x2E) || pressed.Contains(0x0D) && pressed.Contains(0x11) || pressed.SetEquals([0x12, 0x53])) return $"Press {keys}";
+        var enter = action == "key" ? pressed.SetEquals([0x0D]) : (args["text"]?.GetValue<string>() ?? "").AsSpan().ContainsAny('\r', '\n');
+        if (!enter && !pressed.SetEquals([0x20]) || (focused ?? FocusedName()) is not { } field) return null;
+        if (enter && MessageField.IsMatch(field)) return $"Press Enter in \"{field}\" (this can send it)";
+        return Risky.IsMatch(field) ? $"Press {(enter ? "Enter" : "Space")} on \"{field}\"" : null; // Enter and Space press a focused button
     }
 
     private static string? NameAt((int X, int Y) p)

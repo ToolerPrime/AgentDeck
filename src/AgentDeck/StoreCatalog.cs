@@ -290,11 +290,20 @@ internal static partial class StoreCatalog
         return new[] { Path.Combine(user, ".agents", "skills"), Path.Combine(user, ".claude", "skills"), Directory.Exists(hermes) ? hermes : null }.OfType<string>().ToArray();
     }
 
+    private const string StoreMark = ".agentdeck-store"; // holds the owner/slug of the Store skill that made the folder
+
     /// <summary>Downloads a skill's ZIP from ClawHub and unpacks it into every skill folder. Rejects paths that escape the folder and oversized archives.</summary>
     internal static async Task<string> InstallSkillAsync(StoreItem item, string[] roots, CancellationToken ct, HttpMessageInvoker? client = null)
     {
         var (owner, slug) = (item.Id.Split('/')[0], item.Id.Split('/')[^1]);
         if (!Regex.IsMatch(slug, @"^[a-z0-9][a-z0-9._-]{0,80}$", RegexOptions.IgnoreCase)) throw new InvalidOperationException("That skill has an unsafe name.");
+        // Only a folder this same Store skill made may be written over; any other one is the user's own work or another publisher's skill.
+        foreach (var folder in roots.Select(root => SkillFolder(root, item)).Where(Directory.Exists))
+        {
+            var mark = Path.Combine(folder, StoreMark);
+            if (!File.Exists(mark) || File.ReadAllText(mark) != item.Id)
+                throw new InvalidOperationException($"You already have a different skill at {folder}. Rename or remove it, then install {item.Name} again.");
+        }
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://clawhub.ai/api/v1/download?slug={Uri.EscapeDataString(slug)}&owner={Uri.EscapeDataString(owner)}");
         using var response = await (client ?? http).SendAsync(request, ct);
         if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"ClawHub did not send {item.Name} ({(int)response.StatusCode}).");
@@ -310,7 +319,12 @@ internal static partial class StoreCatalog
             return zip.Entries.Where(e => e.Name.Length > 0).Select(e => (Entry: e, Path: Path.GetFullPath(Path.Combine(target, e.FullName)), Target: target));
         }).ToArray();
         if (files.Any(f => !f.Path.StartsWith(f.Target, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException($"{item.Name} tried to write outside its folder; not installed.");
-        foreach (var (entry, path, _) in files)
+        foreach (var folder in roots.Select(root => SkillFolder(root, item))) // marked first, so an install that stops halfway can be retried
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, StoreMark), item.Id);
+        }
+        foreach (var (entry, path, _) in files.Where(f => !Path.GetFileName(f.Path).Equals(StoreMark, StringComparison.OrdinalIgnoreCase)))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             entry.ExtractToFile(path, true);

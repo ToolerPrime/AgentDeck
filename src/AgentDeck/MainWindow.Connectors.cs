@@ -125,13 +125,31 @@ public partial class MainWindow
             var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
             DockPanel.SetDock(remove, Dock.Right);
             row.Children.Add(remove);
-            var pill = StatusPill.Make(connectorProblems.TryGetValue(id, out var problem) ? new(ConnState.Failed, problem) : server.SignedIn ? new(ConnState.Connected, "Signed in")
-                : new ConnStatus(ConnState.Saved, server.Headers is null ? "Added" : "Key saved"), server.Name!);
+            ConnStatus State() => connectorProblems.TryGetValue(id, out var problem) ? new(ConnState.Failed, problem)
+                : connectors.Any(c => c.Id == id && c.SignedIn) ? new(ConnState.Connected, "Signed in")
+                : new(ConnState.Saved, server.Headers is null ? "Added" : "Key saved");
+            var pill = StatusPill.Make(State(), server.Name!);
             pill.Margin = new Thickness(8, 0, 8, 0);
             DockPanel.SetDock(pill, Dock.Right);
             row.Children.Add(pill);
             row.Children.Add(new TextBlock { Text = $"{server.Name}  ·  {server.Url}", TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             list.Children.Add(row);
+            if (server.Headers is not null || server.Url is not { } signInUrl) continue; // a header key already works for both agents
+            var signInStatus = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted") };
+            var buttons = new WrapPanel();
+            foreach (var provider in new[] { "Codex", "Claude" })
+            {
+                var signedIn = server.SignedIn && (server.OAuthProviders ?? ["Codex", "Claude"]).Contains(provider);
+                var installed = Connectors.OnPath(provider.ToLowerInvariant());
+                var signIn = new Button { Content = $"{(signedIn ? "Reconnect" : "Connect")} {provider}", IsEnabled = installed, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 2, 6, 4),
+                    ToolTip = installed ? null : $"Install {provider} first." };
+                System.Windows.Automation.AutomationProperties.SetName(signIn, $"Connect {provider} to {server.Name}");
+                ToolTipService.SetShowOnDisabled(signIn, true);
+                signIn.Click += async (_, _) => await SignInConnector(id, signInUrl, signIn, signInStatus, null, provider, () => StatusPill.Set(pill, State(), server.Name!));
+                buttons.Children.Add(signIn);
+            }
+            list.Children.Add(buttons);
+            list.Children.Add(signInStatus);
         }
         TextBox Field(string name) { var t = new TextBox { MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 0, 6) }; System.Windows.Automation.AutomationProperties.SetName(t, name); return t; }
         var name = Field("Server name");

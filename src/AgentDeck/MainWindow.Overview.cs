@@ -48,6 +48,25 @@ public partial class MainWindow
         if (routine is not null) await RunRoutineAsync(routine);
     }
 
+    /// <summary>Opens a chat even when the search box or a collapsed folder hides it: the list ignores selecting a row it does not show. False when it stays hidden (archived, or hidden outside Going Dark).</summary>
+    private bool OpenListedChat(string id)
+    {
+        if (project?.Id == id) return true;
+        if (projects.FirstOrDefault(p => p.Id == id) is not { } chat) return false;
+        SidebarSearch.Clear();
+        if (chat.Parent is { } parent) SidebarState.Collapsed.Remove(parent);
+        RefreshSidebar();
+        ProjectsList.SelectedItem = Current(id);
+        return project?.Id == id;
+    }
+
+    /// <summary>The draft from before a routine plus what was typed while it ran. loaded is the routine's own prompt, still in the composer when the run never started.</summary>
+    internal static string DraftAfterRoutine(string before, string loaded, string now)
+    {
+        var typed = now.StartsWith(loaded, StringComparison.Ordinal) ? now[loaded.Length..] : now;
+        return typed.Length == 0 ? before : before.Length == 0 ? typed : before + Environment.NewLine + typed;
+    }
+
     /// <summary>promptOverride runs the routine once with a different prompt (a webhook body) without saving it.</summary>
     private async Task RunRoutineAsync(Routine routine, string? promptOverride = null)
     {
@@ -60,13 +79,18 @@ public partial class MainWindow
         var previousPlan = approvedPlan; var previousFresh = freshContext;
         var now = DateTimeOffset.Now;
         var before = runs.Select(r => r.Id).ToHashSet();
+        string? loaded = null; // set once the composer holds the routine's prompt instead of the person's draft
         try
         {
             SaveRoutine(routine with { LastRun = now, NextRun = routine.Next(now), LastStatus = "Running", RunOnce = false });
-            ProjectsList.SelectedItem = owner;
+            if (!OpenListedChat(owner.Id))
+            {
+                SaveRoutine(routines.First(r => r.Id == routine.Id) with { LastStatus = "Not started: its chat is archived or hidden" });
+                return;
+            }
             AgentPick.SelectedItem = agentProfiles.FirstOrDefault(a => a.Id == routine.AgentId)?.Name ?? SmartRouting;
             RunMode.SelectedItem = "Ask";
-            Prompt.Text = promptOverride ?? routine.Prompt;
+            Prompt.Text = loaded = promptOverride ?? routine.Prompt;
             freshContext = true;
             draft.Clear(); selectedSkills = []; RefreshDraft();
             ProjectsList.IsEnabled = false;
@@ -80,9 +104,15 @@ public partial class MainWindow
         catch (Exception ex) { SaveRoutine(routines.First(r => r.Id == routine.Id) with { LastStatus = "Failed", LastResult = ShortError(ex) }); }
         finally
         {
-            if (previous is not null) ProjectsList.SelectedItem = previous;
+            if (loaded is not null) // read before switching back, which empties the composer
+            {
+                prompt = DraftAfterRoutine(prompt, loaded, Prompt.Text);
+                attachments = [.. attachments, .. draft];
+            }
+            if (previous is not null) OpenListedChat(previous.Id);
             AgentPick.SelectedItem = agentName; RunMode.SelectedItem = runMode;
-            Prompt.Text = prompt; draft.Clear(); draft.AddRange(attachments); selectedSkills = skills; approvedPlan = previousPlan; freshContext = previousFresh; RefreshDraft(); RefreshSkillsLabel();
+            if (Prompt.Text != prompt) { Prompt.Text = prompt; Prompt.CaretIndex = prompt.Length; }
+            draft.Clear(); draft.AddRange(attachments); selectedSkills = skills; approvedPlan = previousPlan; freshContext = previousFresh; RefreshDraft(); RefreshSkillsLabel();
             routineRunning = preparing = false;
             ProjectsList.IsEnabled = RunButton.IsEnabled = true;
             RefreshOverview();
@@ -314,7 +344,7 @@ public partial class MainWindow
                 var interval = daily.IsChecked == true ? 0 : int.TryParse(minutes.Text, out var parsed) ? parsed : throw new InvalidOperationException("Enter an interval in minutes.");
                 var selectedDays = days.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(d => Enum.TryParse<DayOfWeek>(d, true, out var day) && Enum.IsDefined(day) ? day : throw new InvalidOperationException("Use full weekday names, separated by commas.")).Distinct().ToArray();
                 var routine = new Routine(existing?.Id ?? Guid.NewGuid().ToString("N"), agentProfiles.FirstOrDefault(a => a.Name == runner.SelectedItem as string)?.Id ?? "smart", title.Text.Trim(), prompt.Text.Trim(), interval, weekdays.IsChecked == true, existing?.On ?? true,
-                    existing?.LastRun, (owner.SelectedItem as Project)?.Id ?? throw new InvalidOperationException("Choose a project for this routine."), zone.Text.Trim(), daily.IsChecked == true ? time.Text.Trim() : null, selectedDays, LastStatus: existing?.LastStatus, LastResult: existing?.LastResult);
+                    existing?.LastRun, (owner.SelectedItem as Project)?.Id ?? throw new InvalidOperationException("Choose a project for this routine."), zone.Text.Trim(), daily.IsChecked == true ? time.Text.Trim() : null, selectedDays, LastStatus: existing?.LastStatus, LastResult: existing?.LastResult, HookKey: existing?.HookKey);
                 routine = routine with { NextRun = routine.Next(DateTimeOffset.Now) };
                 SaveRoutine(routine); CloseSettings(this, new RoutedEventArgs()); RefreshOverview();
             }

@@ -151,6 +151,7 @@ internal static class BrowserControlChecks
         }
         loop.Stop();
         Require(!TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && Directory.GetFiles(TeamChat.Dir(shared), "chat-*.jsonl").Length == 2, "Merging again adds nothing and each PC keeps its own file");
+        Require(TeamChat.Merge(mine = [], TeamChat.ReadOthers(shared, "pcA"), new HashSet<string> { "b1" }) && mine.Single().Id == "b2", "A teammate's message this PC compacted does not come back from the shared folder");
 
         // Updates: a clearly newer AgentDeck.exe in the source folder is offered; the running one and older ones are not.
         var repo = Path.Combine(Path.GetTempPath(), "deck-upd-" + Guid.NewGuid().ToString("N"));

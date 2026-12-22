@@ -38,7 +38,7 @@ public partial class MainWindow : Window
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
         CliAgent.GrokTools = settings.GrokTools;
         Dispatcher.BeginInvoke(ApplyGoingDark, System.Windows.Threading.DispatcherPriority.Loaded);
-        store.Sealed = key => key.StartsWith("entries:", StringComparison.Ordinal) && projects?.Any(p => p.Hidden && p.Id == key[8..]) == true;
+        store.Sealed = key => key.Split(':', 2) is ["entries" or "summary" or "goal", var id] && projects?.Any(p => p.Hidden && p.Id == id) == true;
         // A copy of the saved folder, not a read of this window's store: routing runs on any thread and may outlive the window.
         var comfySetting = store.Load("comfyui-folder", "");
         VideoGeneration.LocalReady = () => ComfyUi.Folder(comfySetting) is not null;
@@ -64,7 +64,10 @@ public partial class MainWindow : Window
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
         LoadAgents();
         ProjectsList.ItemsSource = projects;
-        ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general")) ?? projects[0];
+        foreach (var hidden in projects.Where(p => p.Hidden)) SealChat(hidden.Id, true); // chats hidden by a version that left these in plain text
+        ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general") && GoingDark.Shows(p, settings))
+            ?? projects.FirstOrDefault(p => !p.Archived && GoingDark.Shows(p, settings)) ?? projects[0];
+        ProjectsList.IsEnabledChanged += (_, _) => Dispatcher.BeginInvoke(LeaveHiddenChat);
         InitOverview();
         LoadNotify();
         RefreshSidebar();
@@ -132,9 +135,10 @@ public partial class MainWindow : Window
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
         store.Save("selected-project", selected.Id);
         entries = live.TryGetValue(selected.Id, out var running) ? running.Entries : store.Load<List<Entry>>($"entries:{selected.Id}", []);
-        if (selected.Team is { Length: > 0 } shared && !IsCloud(shared)) TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));
+        if (selected.Team is { Length: > 0 } shared && !IsCloud(shared)) TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine), Compacted(selected.Id));
         ApplyAppearance();
         RenderAll();
+        if (store.Unreadable($"entries:{selected.Id}")) Note("This chat cannot be read on this Windows account. Its saved messages are kept, and new messages here are not saved.");
         SetBusy(activeRun is not null);
         if (activeRun is null) { routeLine = ""; ComposerStatus.Text = ""; } // the last chat's route line is not this chat's
         if (changing)

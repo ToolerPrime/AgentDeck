@@ -121,7 +121,7 @@ public partial class MainWindow
                 liveRates[id] = instance.PerHour;
                 if (gauge != null) gauge.Text = $"Vast.ai  |  GPU {(instance.Utilization is double u ? $"{u:0.#}%" : "unreported")}  |  ${instance.PerHour:0.000}/hr  |  {DateTime.Now:T}";
                 if (!limits.TryGetValue(id,out var limit) || !initial.Any(x=>x.Key==id && ReferenceEquals(x.Value,limit))) continue;
-                var busy = routineRunning || preparing || activeRun != null || teamWorkerBusy || objectivesRunning > 0 || gpuJobs.Contains(id);
+                var busy = routineRunning || preparing || live.Count > 0 || teamWorkerBusy || objectivesRunning > 0 || gpuJobs.Contains(id);
                 if (!limit.Due(DateTimeOffset.Now,instance.Utilization,busy)) continue;
                 try
                 {

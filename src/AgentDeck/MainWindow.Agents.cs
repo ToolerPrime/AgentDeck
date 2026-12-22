@@ -415,6 +415,7 @@ public partial class MainWindow
         if (agent.Thinker == AgentKit.Auto)
         {
             delegated = false;
+            roster = UsagePreference.ForAuto(settings, roster);
             return worktree ? Coordinator.RouteWorktree(settings, roster, usage, false, DateTimeOffset.Now) : Coordinator.Route(settings, roster, usage, false, false, false, DateTimeOffset.Now);
         }
         var worker = agent.Worker == AgentKit.Auto ? roster.Models.Where(LocalWorker.Supports).OrderBy(m => m.Bytes == 0 ? long.MaxValue : m.Bytes).FirstOrDefault() : agent.Worker is null ? null : Local(agent.Worker);

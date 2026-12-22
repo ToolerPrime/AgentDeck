@@ -8,7 +8,7 @@ namespace AgentDeck;
 // Going Dark: applies the switch (local-only routing and the uncensored model come from IsLocalOnly and Runtime's Explicit check).
 public partial class MainWindow
 {
-    private (bool On, bool Tor, string Vpn) darkApplied;
+    private (bool On, string Tor, string Vpn) darkApplied = (false, "", ""); // Tor: the mode and folder in use, empty when off
     private Process? torProcess;
     private bool? torVerified;
 
@@ -107,11 +107,12 @@ public partial class MainWindow
         UpdateDarkCloudPick();
         FlightRecorder.Off = settings.TelemetryOff;
         BrowserTool.Enabled = settings.BrowserAccess && !settings.GoingDark; // the person's own Chrome stays out of Going Dark
-        (bool On, bool Tor, string Vpn) now = (settings.GoingDark, GoingDark.BrowserTor(settings), settings.GoingDark ? settings.VpnClient : "");
+        (bool On, string Tor, string Vpn) now = (settings.GoingDark, GoingDark.BrowserTor(settings) ? settings.TorMode + "|" + settings.TorDir : "", settings.GoingDark ? settings.VpnClient : "");
         var was = darkApplied;
         darkApplied = now;
-        if (was.Tor != now.Tor) SwitchBrowserTor(now.Tor);
+        if (was.Tor != now.Tor) SwitchBrowserTor(now.Tor.Length > 0);
         if (now.Vpn.Length > 0 && now.Vpn != was.Vpn && !GoingDark.VpnUp()) StartVpn(now.Vpn);
+        LeaveHiddenChat();
         if (was.On != now.On)
         {
             RefreshSidebar(); // hidden chats come and go
@@ -144,16 +145,17 @@ public partial class MainWindow
     {
         while (BrowserTabCount > 0) CloseBrowserTab(0);
         torVerified = null;
-        if (on)
-        {
-            if (GoingDark.TorPort(settings) == GoingDark.TorDaemonPort && torProcess is not { HasExited: false }) { _ = StartTorDaemonAsync(); return; }
-            _ = CheckTorAsync();
-            return;
-        }
-        try { if (torProcess is { HasExited: false }) torProcess.Kill(); }
+        // The port or folder may have changed, so the old proxy settings and tor.exe go in both directions.
+        try { if (torProcess is { HasExited: false }) { torProcess.Kill(); torProcess.WaitForExit(2000); } }
         catch (InvalidOperationException) { }
         torProcess = null;
         torEnvironment = null;
+        if (on)
+        {
+            if (GoingDark.TorPort(settings) == GoingDark.TorDaemonPort) { _ = StartTorDaemonAsync(); return; }
+            _ = CheckTorAsync();
+            return;
+        }
         _ = ClearTorProfileAsync();
     }
 

@@ -268,7 +268,7 @@ public partial class MainWindow
                 if (ReferenceEquals(screenControlStop, currentControl))
                 {
                     if (JarvisSleepWords().IsMatch(interrupt)) JarvisSleep(true);
-                    else if (JarvisStopWords().IsMatch(interrupt)) { currentControl.Cancel(); StopVoice(); }
+                    else if (StartsWithStop().IsMatch(interrupt)) { currentControl.Cancel(); StopVoice(); }
                 }
             }
             return;
@@ -355,9 +355,9 @@ public partial class MainWindow
         if (preparing || activeRun is not null)
         {
             if (screenControl.CanBeCanceled) { ComposerStatus.Text = "Finish the current Ultron task before starting screen control."; return; }
-            var waiting = Prompt.Text; Prompt.Text = command;
+            var waiting = Prompt.Text; var files = draft.ToArray(); Prompt.Text = command; draft.Clear(); // the person's attachments are not the spoken command's
             await SubmitAsync(); // queues behind the running task
-            Prompt.Text = waiting;
+            Prompt.Text = waiting; draft.AddRange(files); RefreshDraft();
             await SayAsync("Queued. I'll get to it after the current task.");
             return;
         }
@@ -617,8 +617,12 @@ public partial class MainWindow
     }
 
     [GeneratedRegex(@"^\s*(hey|okay|ok)?[\s,]*(?:jarvis|ultron|altron|all ?tron)\b[\s,.!?]*", RegexOptions.IgnoreCase)] private static partial Regex WakeName(); // Whisper does not always know "Ultron"
-    [GeneratedRegex(@"^(stop|cancel|never ?mind|that'?s all|be quiet|shut up)\b", RegexOptions.IgnoreCase)] private static partial Regex JarvisStopWords();
+    // The whole utterance: "cancel my 3 pm meeting" and "stop the dev server" are requests, not a stop.
+    [GeneratedRegex(@"^(stop|cancel|never ?mind|that'?s all|be quiet|shut up)([\s,.!?]+(stop|cancel|it|that|this|now|right now|for now|please|thanks|thank you|jarvis|ultron|all|everything|talking|speaking|working|doing (it|that|this)|what you'?re doing|((the|this|that|your) )?(current )?(task|run|request)))*[\s,.!?]*$", RegexOptions.IgnoreCase)] internal static partial Regex JarvisStopWords();
+    // While Ultron controls the screen nothing else is taken by voice, so any sentence that starts with stop stops him ("stop clicking that").
+    [GeneratedRegex(@"^(stop|cancel|never ?mind|that'?s all|be quiet|shut up)\b", RegexOptions.IgnoreCase)] private static partial Regex StartsWithStop();
     [GeneratedRegex(@"^(um+|uh+|e[hr]m?|ah+|hm+|mm+|oh|hey|ok(ay)?|so|yeah|well)$", RegexOptions.IgnoreCase)] private static partial Regex Filler();
     // Anywhere in the sentence: "do you hear me all the time? stop listening" means close the mic.
-    [GeneratedRegex(@"\b(stop|quit|no more) listening\b|\bgo to sleep\b|\bmute (yourself|the mic|jarvis|ultron)\b|\bdon'?t listen\b|\bturn (your|the) mic off\b", RegexOptions.IgnoreCase)] internal static partial Regex JarvisSleepWords();
+    // "Go to sleep" must be its own sentence: "remind me to go to sleep at 11" is a request.
+    [GeneratedRegex(@"\b(stop|quit|no more) listening\b|(^|[.!?]\s*)((please|now|just|okay|ok|you can|jarvis|ultron)[\s,]+)*go (back )?to sleep([\s,]+(now|please|jarvis|ultron|thanks|thank you))*\s*([.!?]|$)|\bmute (yourself|the mic|jarvis|ultron)\b|\bdon'?t listen\b|\bturn (your|the) mic off\b", RegexOptions.IgnoreCase)] internal static partial Regex JarvisSleepWords();
 }

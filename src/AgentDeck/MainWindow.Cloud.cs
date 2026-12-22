@@ -25,6 +25,7 @@ public partial class MainWindow
     private readonly Dictionary<string, string> cloudSeen = [];
     private readonly Dictionary<string, int> cloudSent = [];
     private readonly HashSet<string> askedBorrow = [];
+    private bool askingBorrow;
     private Dictionary<string, string> devicePrefs = [];
 
     private static string Shorten(string text, int max) => text.Length > max ? text[..max] : text;
@@ -48,7 +49,7 @@ public partial class MainWindow
     // A rented GPU bills by the hour, so it is stopped once nothing has been typed and no chat, routine or worker has run for the idle limit.
     private async Task StopIdleRentalsAsync()
     {
-        if (gpuJobs.Count > 0 || routineRunning || preparing || activeRun is not null || teamWorkerBusy || objectivesRunning > 0) { lastActive = DateTimeOffset.Now; return; }
+        if (gpuJobs.Count > 0 || routineRunning || preparing || live.Count > 0 || teamWorkerBusy || objectivesRunning > 0) { lastActive = DateTimeOffset.Now; return; }
         var limit = store.Load("gpu-idle-minutes", 15);
         if (stoppingIdle || limit <= 0 || DateTimeOffset.Now - lastActive < TimeSpan.FromMinutes(limit) || Rentals() is not { Count: > 0 } rentals) return;
         stoppingIdle = true;
@@ -92,10 +93,22 @@ public partial class MainWindow
             var account = GitAccounts.FirstOrDefault() ?? throw new InvalidOperationException("Connect GitHub first: Settings > GitHub, or run gh auth login.");
             var session = await Cloud.SignInAsync(Connectors.Unprotect(account.Secret), timeout.Token);
             ComposerStatus.Text = "Signed in to AgentDeck as " + session.Login + ".";
+            if (store.Load("apps-owner", "") != session.UserId) DropAppsServer();
+            _ = RefreshAppsAsync();
             return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException or System.Security.Cryptography.CryptographicException)
         { ComposerStatus.Text = "Sign-in: " + ShortError(ex); return false; }
+    }
+
+    // The apps server's device key belongs to the account that made it, so it goes when that account signs out.
+    private void DropAppsServer()
+    {
+        if (!Connectors.Personal) Connectors.Connected.Clear();
+        connectors = connectors.Where(c => c.Id != Connectors.AppsId).ToList();
+        store.Save("connectors", connectors);
+        Connectors.Apply(Connectors.ForAgents(connectors));
+        RefreshOverview();
     }
 
     private async Task PollCloudAsync()
@@ -329,7 +342,11 @@ public partial class MainWindow
             var nodeId = "b" + id.Replace("-", "");
             if (row["devices"]?["owner"]?.ToString() == me && row["requester"]?.ToString() != me)
             {
-                if (status == "pending" && row["devices"]?["machine"]?.ToString() == machine && askedBorrow.Add(id)) await AnswerBorrowAsync(row, ct);
+                if (status == "pending" && row["devices"]?["machine"]?.ToString() == machine && !askingBorrow && askedBorrow.Add(id))
+                {
+                    askingBorrow = true;
+                    _ = Dispatcher.InvokeAsync(() => AnswerBorrowAsync(row)); // outside this poll: the owner may take minutes to answer, and shared chats keep syncing meanwhile
+                }
                 if (status is "ended" or "denied" && BorrowGrants().Any(g => g.RequestId == id)) { store.Save("borrow-grants", BorrowGrants().Where(g => g.RequestId != id).ToList()); ApplyComputeShare(); }
                 continue;
             }
@@ -355,14 +372,27 @@ public partial class MainWindow
     }
 
     // The owner sees who is asking, for what, and which model, then says yes or no. Yes issues a key for this request only.
-    private async Task AnswerBorrowAsync(JsonNode row, CancellationToken ct)
+    private async Task AnswerBorrowAsync(JsonNode row)
+    {
+        try { await DecideBorrowAsync(row); }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException)
+        {
+            askedBorrow.Remove(row["id"]!.ToString()); // still pending: the next poll asks again
+            Log("Compute request: " + ShortError(ex));
+            DeckBox.Show(this, "Your answer did not reach the account. If the request is still open, AgentDeck asks you again.\n\n" + ShortError(ex), "Compute request");
+        }
+        finally { askingBorrow = false; }
+    }
+
+    private async Task DecideBorrowAsync(JsonNode row)
     {
         var id = row["id"]!.ToString(); var who = row["profiles"]?["github_login"]?.ToString() ?? "Someone"; var model = row["model"]?.ToString() ?? "";
         Notify(NotifyEvent.Question, $"{who} wants to use this computer.");
         var answer = DeckBox.Show(this, $"{who} wants to use this computer ({row["devices"]?["name"]}).\n\nTask: {row["task"]}\nModel: {(model.Length > 0 ? model : "any model you share")}\n\n" +
             "Approve gives them a key for this request only. You can end it any time in Settings > Devices and sharing.", "Compute request", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
         if (answer == MessageBoxResult.Cancel) return;
-        if (answer == MessageBoxResult.No) { await Cloud.RpcAsync("decide_borrow", new { request = id, approve = false }, ct); return; }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        if (answer == MessageBoxResult.No) { await Cloud.RpcAsync("decide_borrow", new { request = id, approve = false }, timeout.Token); return; }
         var url = store.Load("compute-public-url", "");
         if (url.Length == 0) { DeckBox.Show(this, "Add this computer's Tailscale Serve address in Settings > Devices and sharing first, then approve again from the next request.", "Compute request"); return; }
         var share = store.Load("compute-share", new ComputeShare());
@@ -371,10 +401,18 @@ public partial class MainWindow
         if (models.Length == 0) { DeckBox.Show(this, "Choose at least one model to share in Settings > Devices first.", "Compute request"); return; }
         if (store.Load("compute-share-key", "").Length == 0) store.Save("compute-share-key", Connectors.Protect(ComputeHost.NewKey()));
         var key = ComputeHost.NewKey();
-        store.Save("borrow-grants", BorrowGrants().Append(new BorrowGrant(id, who, Connectors.Protect(key))).ToList());
+        store.Save("borrow-grants", BorrowGrants().Where(g => g.RequestId != id).Append(new BorrowGrant(id, who, Connectors.Protect(key))).ToList());
         store.Save("compute-share", share with { On = true, Models = models });
         ApplyComputeShare();
-        await Cloud.RpcAsync("decide_borrow", new { request = id, approve = true, url, key }, ct);
+        try { await Cloud.RpcAsync("decide_borrow", new { request = id, approve = true, url, key }, timeout.Token); }
+        catch (InvalidOperationException)
+        {
+            // Refused, so nobody has this key. After a lost reply the grant stays: the approval may have gone through.
+            store.Save("borrow-grants", BorrowGrants().Where(g => g.RequestId != id).ToList());
+            store.Save("compute-share", share);
+            ApplyComputeShare();
+            throw;
+        }
         Log($"{who} can now use this computer for: {row["task"]}");
     }
 
@@ -842,7 +880,7 @@ public partial class MainWindow
         var accountPill = StatusPill.Make(ConnState.NotConnected, "Not signed in", "AgentDeck account");
         accountPill.Margin = new Thickness(0, 0, 0, 6);
         void Paint() { StatusPill.Set(accountPill, Cloud.Session is { } signedIn ? new(ConnState.Connected, "Signed in as " + signedIn.Login) : new ConnStatus(ConnState.NotConnected, "Not signed in"), "AgentDeck account"); who.Text = Cloud.Session is { } s ? $"Signed in as {s.Login} with GitHub." : "Not signed in. Sign in to share chats and agents, list this computer, and borrow friends' computers."; sign.Content = Cloud.Session is null ? "Sign in with GitHub" : "Sign out"; }
-        sign.Click += async (_, _) => { if (Cloud.Session is null) await EnsureSignedInAsync(); else Cloud.SignOut(); Paint(); };
+        sign.Click += async (_, _) => { if (Cloud.Session is null) await EnsureSignedInAsync(); else { Cloud.SignOut(); DropAppsServer(); } Paint(); };
         Paint();
         Section(page, "Account", accountPill, who, sign);
 

@@ -44,10 +44,13 @@ public partial class MainWindow
     // One device key per PC: Codex and Claude reach this account's apps through the backend's MCP proxy.
     private async Task EnsureAppsServerAsync()
     {
-        if (connectors.Any(c => c.Id == Connectors.AppsId)) return;
+        var account = Cloud.Session?.UserId ?? "";
+        if (connectors.Any(c => c.Id == Connectors.AppsId) && store.Load("apps-owner", "") == account) return;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var (url, key) = await Connectors.AppsEnableAsync(timeout.Token);
-        connectors = connectors.Append(new ConnectorState(Connectors.AppsId, true, null, url, new() { ["x-agentdeck-key"] = Connectors.Protect(key) }, false, "Connected apps")).ToList();
+        if (Cloud.Session?.UserId != account) return; // signed out or switched while waiting
+        store.Save("apps-owner", account);
+        connectors = connectors.Where(c => c.Id != Connectors.AppsId).Append(new ConnectorState(Connectors.AppsId, true, null, url, new() { ["x-agentdeck-key"] = Connectors.Protect(key) }, false, "Connected apps")).ToList();
         store.Save("connectors", connectors);
         Connectors.Apply(Connectors.ForAgents(connectors));
         RefreshOverview();

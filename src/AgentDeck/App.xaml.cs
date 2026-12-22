@@ -9,6 +9,7 @@ public partial class App : Application
     private EventWaitHandle? showRequest; // kept alive for the life of the app
     private DeckStore? store;
     private Mutex? desktopInstance;
+    internal string? StartOnExit { get; set; } // the build or installer a restart opens, once this instance has let go of its lock
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -117,6 +118,9 @@ public partial class App : Application
         LocalInference.Shutdown(force: true);
         store?.Dispose();
         desktopInstance?.ReleaseMutex(); desktopInstance?.Dispose();
+        if (StartOnExit is { } next)
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(next) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(next)! })?.Dispose(); }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException) { LogError(ex); } // no window is left to own a DeckBox; a declined installer prompt lands here
         base.OnExit(e);
     }
 }

@@ -159,7 +159,9 @@ internal sealed class WorkspaceSession : IDisposable
     {
         get
         {
-            var names = Names(ToolNeeds ?? Needs, Root).Where(n => RestrictTools is null || RestrictTools.Contains(n)).ToArray();
+            // The terminal works in the real checkout. An edit gets it only in Ask, where each command needs approval; Plan, Build, Full and Swarm do not.
+            var noShell = (ToolNeeds ?? Needs).Edits && Permission != "Ask";
+            var names = Names(ToolNeeds ?? Needs, Root).Where(n => (RestrictTools is null || RestrictTools.Contains(n)) && !(noShell && n is "terminal_run" or "terminal_read")).ToArray();
             if (ReferenceVideo != null && (RestrictTools is null || RestrictTools.Contains("video_analyze")))
                 names = [.. names, "video_analyze"];
             if (CompactMail && Needs.Connector && Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
@@ -182,7 +184,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Connector) names.Add("app_connect");
         if (needs.Connector || needs.Communications || needs.Terminal || needs.ImageGeneration || needs.VideoGeneration || needs.Seo) names.Add("key_request");
         if (needs.Files && root is not null) names.AddRange(["files_list", "file_read"]);
-        if (needs.Terminal && !needs.Edits) names.AddRange(["terminal_run", "terminal_read"]);
+        if (needs.Terminal) names.AddRange(["terminal_run", "terminal_read"]);
         if (needs.ImageGeneration) names.Add("image_generate");
         if (needs.VideoGeneration) names.Add("video_generate");
         if (needs.Seo) names.Add("seo_harvest");
@@ -335,6 +337,7 @@ internal static class LocalWorkspace
         Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>>? chat = null)
     {
         var session = WorkspaceSession.Current.Value ?? throw new InvalidOperationException("No active workspace tool session.");
+        var ollama = chat is null && model.Source == "local" && model.ViaOllama;
         chat ??= LocalInference.ChatFor(model);
         await CapabilityProbe.EnsureToolsAsync(model, chat, ct); // a build that cannot really call tools stops before any side effect
         var tools = DeckTools.Definitions(session.Allowed).OfType<JsonObject>().Select(tool => (object)new JsonObject
@@ -370,6 +373,7 @@ internal static class LocalWorkspace
         {
             ct.ThrowIfCancellationRequested();
             // Trim old results before asking for a larger window. Never apply this PC's Ollama budget to other servers.
+            if (ollama) await OllamaClient.PrepareContextAsync(model, ct);
             var capacity = LocalInference.ToolWindow(model);
             TrimOldResults(toolMsgs, messages, tools, capacity);
             var estimated = OllamaClient.EstimateTokens(messages, tools);

@@ -18,6 +18,16 @@ internal static class OrchestrationChecks
             !Orchestration.Starts("Single agent", "1. a thing to do\n2. another thing to do\n3. a third thing to do here, in parallel"),
             "Swarm always plans, Single agent never does, and an explicit ask for several agents counts");
 
+        ObjectiveStep Done(string id, int minute, params string[] after) => new(new WorkTask(id, id, id, id, after, "Done"), ObjectiveRole.Implementation,
+            Finished: DateTimeOffset.UnixEpoch.AddMinutes(minute));
+        ObjectiveStep[] chain = [Done("last", 9, "mid"), Done("mid", 2, "first"), Done("first", 1), Done("other", 0)];
+        var commits = chain.ToDictionary(s => s.Task.Id, s => new MainWindow.CodeStep("", "commit-" + s.Task.Id, []));
+        Check(MainWindow.EarlierCommits(chain, chain[0], commits).Select(c => c.Commit).SequenceEqual(["commit-first", "commit-mid"]),
+            "A code task starts from the commits of every task it builds on, oldest first, and no others");
+        var claimed = new ObjectiveRun("r", "x", chain, [], "Completed", Feedback: "Good");
+        Check(MainWindow.NotIntegrated(claimed, "Validation exited 1.") is { Status: "Needs correction", Feedback: "Validation exited 1. Good" } &&
+            MainWindow.NotIntegrated(claimed with { Status = "Partial" }, "x").Status == "Partial", "Code that does not combine or validate is not reported as Completed");
+
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-orchestration", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         using (var store = new DeckStore(Path.Combine(folder, "memory.db")))

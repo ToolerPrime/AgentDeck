@@ -28,7 +28,7 @@ public partial class MainWindow
 
     internal string MainContext() => MainContext(project?.Id);
 
-    internal string MainContext(string? projectId)
+    internal string MainContext(string? projectId, int guideChars = int.MaxValue)
     {
         if (projectId is not null && TeamScoped(projectId))
         {
@@ -44,7 +44,7 @@ public partial class MainWindow
         var context = text.Length == 0 ? "" : "Shared library, MAIN.md (applies to every project):\n" + Cap(text, 4000) + "\n";
         var guide = Path.Combine(Library, "FIELD_GUIDE.md");
         if (File.Exists(guide) && File.ReadAllLines(guide).Skip(1).Where(l => l.Trim().Length > 0).TakeLast(GuideLines).ToArray() is { Length: > 0 } lessons)
-            context += "Field guide (lessons agents learned; follow them):\n" + string.Join("\n", lessons) + "\n";
+            context += FitLines("Field guide (lessons agents learned; follow them):\n" + string.Join("\n", lessons) + "\n", guideChars, newest: true);
         if (projects.FirstOrDefault(p => p.Id == projectId)?.Root is { } root && File.Exists(Path.Combine(root, "DECISIONS.md")))
             context += "Project DECISIONS.md (owned by the planner; follow it, do not rewrite it):\n" + Cap(File.ReadAllText(Path.Combine(root, "DECISIONS.md")).Trim(), 4000) + "\n";
         if (Directory.Exists(Path.Combine(Library, "wiki")))

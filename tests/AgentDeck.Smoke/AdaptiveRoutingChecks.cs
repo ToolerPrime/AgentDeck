@@ -416,6 +416,10 @@ internal static class AdaptiveRoutingChecks
         Check(social.Lead == "social" && CapabilityRouter.Select(open, all, social, access, [], now).Agent == Agent.Grok, "Live X chatter goes to Grok Build");
         var facts = TaskNeeds.Analyze("Fact-check this claim: the Great Wall is visible from space", null, false);
         Check(facts.Lead == "facts" && CapabilityRouter.Select(open, all, facts, access, [], now).Agent == Agent.Gemini, "Fact checks go to Gemini CLI");
+        var plain = TaskNeeds.Analyze("write a poem about the sea", null, false);
+        Check(CapabilityRouter.Select(open, new Roster(false, false, [], Gemini: true), plain, access, [], now).Agent == Agent.Gemini
+            && CapabilityRouter.Select(open, new Roster(false, false, [], Grok: true), plain, access, [], now).Agent == Agent.Grok
+            && CapabilityRouter.Select(open, all with { Codex = false, Claude = false }, plain, access, [], now).Model == worker, "Gemini CLI or Grok Build takes an ordinary message when it is the only agent ready, after any local model");
         Check(CapabilityRouter.Select(open, all with { Gemini = false }, facts, access, [], now).Agent != Agent.Gemini, "Gemini not signed in: the task routes as before");
         Check(CapabilityRouter.Select(open, all, facts with { Vision = true }, access, [], now).Agent != Agent.Gemini && CapabilityRouter.Select(open, all, social with { Files = true }, access, [], now).Agent != Agent.Grok, "Read-only CLIs never get images or AgentDeck tools");
         Check(CapabilityRouter.Select(open with { Mode = "Local-first" }, all, facts, access, [], now).Agent != Agent.Gemini && CapabilityRouter.Select(open with { Mode = "GPT only" }, all, social, access, [], now).Agent == Agent.Codex, "Local-first and strict modes keep their own rules");

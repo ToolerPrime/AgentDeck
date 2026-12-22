@@ -23,5 +23,9 @@ internal static class ProjectWorkerChecks
             "No fallback outside a project's permitted provider pool");
         Check(MainWindow.AutomaticWorker([local with { Model = model with { Source = Venice.Source } }], settings, new()) == null,
             "A paid provider remains unavailable to Auto workers without paid API access");
+        var metered = new Roster(true, false, [model, model with { Name = "metered", Source = Venice.Source }]);
+        Check(MainWindow.SelectObjectiveProviders(settings, metered).Providers.Count(p => p.Model is not null) == 1 &&
+            MainWindow.SelectObjectiveProviders(settings with { AllowPaidApiAuto = true }, metered).Providers.Count(p => p.Model is not null && p.Cloud) == 1,
+            "A project run leaves metered API models out unless they are allowed, and then counts them as cloud calls");
     }
 }

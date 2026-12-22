@@ -106,7 +106,7 @@ internal static class RoutingIntentChecks
             && runtime.Contains("uncensoredChats.Add(project.Id)") && Coordinator.IsSafeguardBlock("API Error: Opus 5's safeguards flagged this message") && !Coordinator.IsSafeguardBlock("file not found"),
             "A Codex default the sign-in can't run falls to a listed model, and a chat handed to the uncensored model stays on it");
         var cloud = File.ReadAllText(SourceFile("MainWindow.Cloud.cs"));
-        Check(cloud.Contains("StopIdleRentalsAsync") && cloud.Contains("\"gpu-idle-minutes\", 15") && cloud.Contains("activeRun is not null || teamWorkerBusy || objectivesRunning > 0") && cloud.Contains("PreviewKeyDown += (_, _) => lastActive"),
+        Check(cloud.Contains("StopIdleRentalsAsync") && cloud.Contains("\"gpu-idle-minutes\", 15") && cloud.Contains("live.Count > 0 || teamWorkerBusy || objectivesRunning > 0") && cloud.Contains("PreviewKeyDown += (_, _) => lastActive"),
             "A rented GPU stops itself after 15 idle minutes by default, never while a chat, routine, worker or objective is running");
         var reply = File.ReadAllText(SourceFile("MainWindow.xaml.cs"));
         Check(reply.Contains("BlockUIContainer(CopyBox(") && reply.Contains("if (inlined.Contains(i)) continue;") && reply.Contains("Clipboard.SetText(body)")

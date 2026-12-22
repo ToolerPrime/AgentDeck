@@ -183,6 +183,28 @@ internal static class SchedulerChecks
         Check(run.Steps.Length == 2 && run.Steps.Single(s => s.Task.Id == "report").Task.DependsOn.SequenceEqual(["scan"]),
             "Duplicate tasks in a plan are merged and their dependents re-pointed");
 
+        // The write-up fails after every task finished: nothing is redone on resume, and long work reaches the writer whole.
+        var (down, worked, evidence) = (true, 0, "");
+        var report = string.Concat(Enumerable.Repeat("fact ", 1000)) + "END";
+        var two = Fake(Plan(("a", "routine", []), ("b", "routine", [])), (_, _, _) => { Interlocked.Increment(ref worked); return Task.FromResult(new AgentResult(report, 1, 1)); });
+        var writer = new ObjectiveOptions(Run: (p, s, prompt, schema, token) =>
+        {
+            if (s is null && schema is null) evidence = prompt;
+            return down && s is null && schema is null ? throw new InvalidOperationException("writer down") : two(p, s, prompt, schema, token);
+        });
+        var stranded = await Engine(writer).RunAsync(new ObjectiveRun("stranded", "Two parts.", [], []), ct);
+        down = false;
+        var written = await Engine(writer).RunAsync(stranded, ct);
+        Check(stranded.Status == "Failed" && ObjectiveWorkflow.Resumable(stranded) && written.Status == "Completed" && worked == 2, "A failed write-up resumes without redoing finished tasks");
+        Check(evidence.Split("END").Length == 3 && !evidence.Contains("[truncated]"), "The writer sees each task's whole result, not its first lines");
+
+        // The call limit stops new tasks early enough to write up and review the finished ones; the rest resume later.
+        var three = new ObjectiveOptions(MaxCalls: 5, Run: Fake(Plan(("a", "routine", []), ("b", "routine", []), ("c", "routine", [])), (_, task, _) => Task.FromResult(new AgentResult(task, 1, 1))));
+        var capped = await Engine(three).RunAsync(new ObjectiveRun("capped", "Three parts.", [], []), ct);
+        Check(capped is { Status: "Partial", Answer: "Final answer", Calls: 5 } && Status(capped, "c", "Pending"), $"The call limit leaves room for the write-up and review ({capped.Status}, {capped.Calls} calls)");
+        var rest = await Engine(three with { MaxCalls = 24 }).RunAsync(capped, ct);
+        Check(rest.Status == "Completed" && rest.Calls == 8, $"A higher limit finishes the rest and writes the answer again ({rest.Status}, {rest.Calls} calls)");
+
         var planner = new List<string>();
         await Engine(new ObjectiveOptions(Planner: "qwen-27b", Run: (p, s, prompt, schema, token) =>
         {

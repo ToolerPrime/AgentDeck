@@ -132,9 +132,9 @@ public partial class MainWindow
             voice.Sending = true;
             answer.Visibility = Visibility.Visible; open.Visibility = Visibility.Collapsed;
             answer.Text = "Thinking…";
-            answer.Text = await QuickAskAsync(input.Text.Trim(), screen.IsChecked == true);
+            (answer.Text, var sent) = await QuickAskAsync(input.Text.Trim(), screen.IsChecked == true);
             open.Visibility = Visibility.Visible;
-            input.Clear();
+            if (sent) input.Clear(); // a refused question stays, ready to send again
             voice.Sending = false;
             if (window.IsActive) input.Focus();
         };
@@ -144,13 +144,35 @@ public partial class MainWindow
 
     private bool busyQuick;
 
-    /// <summary>Sends one message through the composer in the open project and returns the reply, leaving the person's draft as it was.</summary>
-    private async Task<string> QuickAskAsync(string text, bool includeScreen)
+    /// <summary>Sends one message through the composer in the open project and returns the reply and whether it was sent, leaving the person's draft as it was.</summary>
+    private async Task<(string Reply, bool Sent)> QuickAskAsync(string text, bool includeScreen)
     {
-        if (preparing || activeRun is not null || routineRunning) return "AgentDeck is busy with another task. Try again when it finishes.";
-        if (project is null) return "Open a project in AgentDeck first.";
+        if (preparing || activeRun is not null || routineRunning) return ("AgentDeck is busy with another task. Try again when it finishes.", false);
+        if (project is null) return ("Open a project in AgentDeck first.", false);
         busyQuick = true;
-        var prompt = Prompt.Text; var attachments = draft.ToArray(); var before = entries.Count;
+        var chat = project.Id; var log = entries; var before = log.Count;
+        var prompt = Prompt.Text; var attachments = draft.ToArray(); Attachment[] own = [];
+        bool restored = false, sent = false;
+        // Runs once: when the message is committed to the chat, or when the send ends without a run.
+        void Restore()
+        {
+            if (restored) return;
+            restored = true;
+            log = entries; // from here the person may open another chat
+            if (activeRun is not null) before = log.Count;
+            // The composer gives back a message it did not take.
+            sent = activeRun is not null || !Prompt.Text.StartsWith(text, StringComparison.Ordinal);
+            if (project?.Id != chat) // the send moved to another project: the draft waits in its own chat
+            {
+                if (prompt.Length > 0 || attachments.Length > 0) chatDrafts[chat] = (prompt, attachments, []);
+                else chatDrafts.Remove(chat);
+                prompt = ""; attachments = [];
+            }
+            var typed = sent ? Prompt.Text : Prompt.Text[text.Length..].TrimStart('\r', '\n');
+            Prompt.Text = prompt.Length == 0 || typed.Length == 0 ? prompt + typed : prompt + Environment.NewLine + typed;
+            Prompt.CaretIndex = Prompt.Text.Length;
+            draft.RemoveAll(own.Contains); draft.InsertRange(0, attachments); RefreshDraft();
+        }
         try
         {
             draft.Clear();
@@ -158,16 +180,17 @@ public partial class MainWindow
             {
                 var (path, _, _, _) = DesktopControl.Capture(Path.Combine(data, "browser-shots"), quickChatTarget);
                 ImportFiles([path]);
+                own = draft.ToArray();
             }
             Prompt.Text = text;
-            await SubmitPromptAsync();
-            var reply = entries.Skip(before).LastOrDefault(e => e.Author != "You");
-            return reply is null ? (ComposerStatus.Text is { Length: > 0 } status ? status : "No reply.") : TextSafety.Answer(reply.Text);
+            await SubmitWithModeAsync(default, Restore);
+            var reply = log.Skip(before).LastOrDefault(e => e.Author != "You");
+            return (reply is null ? (ComposerStatus.Text is { Length: > 0 } status ? status : "No reply.") : TextSafety.Answer(reply.Text), sent);
         }
-        catch (Exception ex) { return "Could not ask: " + ShortError(ex); }
+        catch (Exception ex) { return ("Could not ask: " + ShortError(ex), sent); }
         finally
         {
-            Prompt.Text = prompt; draft.Clear(); draft.AddRange(attachments); RefreshDraft();
+            Restore();
             busyQuick = false;
         }
     }

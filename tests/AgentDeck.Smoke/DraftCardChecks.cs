@@ -14,7 +14,7 @@ internal static class DraftCardChecks
         store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, LocalPaused: true));
         var window = new MainWindow(store, folder);
         var review = typeof(MainWindow).GetMethod("ReviewInline", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        var content = (StackPanel)window.FindName("ConversationContent");
+        var content = (StackPanel)window.FindName("Conversation");
         bool Answer(JsonObject args, Action<Border> act)
         {
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
