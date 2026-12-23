@@ -536,6 +536,7 @@ public partial class MainWindow
             await HandleZephyrAsync(bidAgent, project.Id, prompt)) return;
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
         if (answerPrompt is null && !routineRunning && !jarvisWorking && HandleSharedMessage(ref prompt)) return;
+        if (!screen && answerPrompt is null && !routineRunning && !jarvisWorking && draft.Count == 0 && AnswerProjectRecall(prompt)) return; // decisions are answered from the record, no model
         bool OwnEntry(Entry entry) => !IsCloud(this.project?.Team) || entry.Origin == machine;
         // "Have Opus orchestrate this", "use Codex to review", "don't spend more Claude usage": the project's leadership policy.
         var led = screen ? (Stop: false, Prompt: prompt, Orchestrate: false) : ApplyOrchestrationIntent(prompt);
@@ -764,6 +765,8 @@ public partial class MainWindow
             var teamRun = orchestrate && (!autoSwarm || ProjectRoster(project).Length > 0);
             var signIn = needs.Browser || BrowserTool.Active && BrowserTool.VaultEntries > 0 ? Vault.Prompt(Vault.Load(store)).Length : 0;
             context = hints + BuildContext(prompt, [.. sent], teamRun ? 20000 - hints.Length - signIn - (skillText.Length > 0 ? skillText.Sum(t => t.Length + 2) + 40 : 0) : SendLimit);
+            if (!screen && context.Length < (teamRun ? 20000 : SendLimit) - 2500) context += await ResumeNotesAsync(project, prompt, cloud: !LocalOnly);
+            if (FamilyOf(project.Id) is { } remembered) memoryUsed[project.Id] = ProjectMemory.UsedIn(ProjectMemory.All(store, remembered), context).Select(i => i.Id).ToArray();
             // An @mention that brought nothing along is said out loud, so the answer is not read as if the agent had seen that chat.
             if (!silentPrompt)
                 foreach (var unseen in projects.Where(p => p.Id != project.Id && !p.Hidden && prompt.Contains("@" + p.Name, StringComparison.OrdinalIgnoreCase) && MentionSkipped(p) is not null).Take(3).ToArray())
@@ -1572,7 +1575,10 @@ public partial class MainWindow
                         ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
                         taskTrace.Ok(routeLine);
                         route = next; Rekit();
-                        try { await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
+                        var stopped = await SaveCheckpointAsync(project, entries, chat.Checklist.Snapshot(), session.Downloads, "the provider that hit its limit", "Stopped: usage limit", goal: prompt);
+                        var handover = LimitHandoff.WithCheckpoint(ChatContext(context, route.Agent, prompt), stopped?.Text([]) ?? "");
+                        if (stopped is not null) Log(LimitHandoff.Receipt(stopped, handover).Line);
+                        try { await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(handover, partial), images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                         catch (InvalidOperationException again) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude && LimitHandoff.IsUsageLimit(again.Message))
                         {
                             if (LimitBackup(route.Agent, open, Routing(), access, session.Calls, false) is not { } other) throw;
@@ -1708,6 +1714,7 @@ public partial class MainWindow
         {
             try
             {
+                _ = SaveCheckpointAsync(project, entries, chat.Checklist.Snapshot(), session.Downloads, route.Model?.Label ?? route.Agent.ToString(), status);
                 if (streaming is not null)
                 {
                     typing.Remove(streaming);
@@ -2257,7 +2264,7 @@ public partial class MainWindow
         contextParts.Add(("Connectors", context.Length - mark));
         mark = context.Length;
         var sessions = ProjectContext();
-        var memory = FamilyOf(project?.Id) is { } family ? ProjectMemory.Context(store, family, prompt, cloud: !LocalOnly) : "";
+        var memory = FamilyOf(project?.Id) is { } family ? ProjectMemory.Context(store, family, prompt, cloud: !LocalOnly, runId: routineRunning ? null : Guid.NewGuid().ToString("N")) : "";
         context.Append(sessions).Append(memory);
         var mentions = new List<string>();
         // "@Project" in the message brings that chat's latest messages along.

@@ -141,6 +141,7 @@ internal static class OrchestrationChecks
             window.Learn("Done.\n```finding\n- The exporter streams rows to keep memory flat\n```", "side");
             Check(ProjectMemory.All(store, "main").Any(m => m.Kind == "finding" && m.Text.Contains("streams rows")) && ProjectMemory.All(store, "other").Count == 0,
                 "A finding block from an agent lands in its own project's memory only");
+            ContinuityChecks.Chat(window, store);
 
             window.ShowTool("Mission", animate: false);
             string Texts() => string.Join("\n", Walk(window).OfType<TextBlock>().Select(t => t.Text));
