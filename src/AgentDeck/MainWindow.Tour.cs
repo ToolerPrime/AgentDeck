@@ -26,7 +26,7 @@ public partial class MainWindow
         new("CONTROL AND PRIVACY", "Decide what agents may touch.",
             "Agents always ask before anything risky. Going Dark keeps work on this PC: local uncensored models, the browser through Tor, and your VPN enforced.", ControlList),
         new("JARVIS", "A voice for the whole deck.",
-            "Say \u201CJarvis\u201D and ask for anything. He listens with Windows speech recognition and speaks with a voice that runs on this PC.", JarvisList),
+            "Say \u201CHey Watts\u201D and ask for anything. He listens with Windows speech recognition and speaks with a voice that runs on this PC.", JarvisList),
         new("YOU", "Make it yours.",
             "Your name, your theme and your second brain: an Obsidian vault agents read before they ask and write to when something is worth keeping.", YouList),
     ];
@@ -289,7 +289,7 @@ public partial class MainWindow
     private FrameworkElement JarvisList()
     {
         var list = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
-        var on = new CheckBox { Content = new TextBlock { Text = "Turn on Jarvis: say \u201CJarvis\u201D or \u201CHey Jarvis\u201D, then ask for anything", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap },
+        var on = new CheckBox { Content = new TextBlock { Text = "Turn on Watts: say \u201CHey Watts\u201D or \u201CJarvis\u201D, then ask for anything", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap },
             IsChecked = settings.Jarvis, Margin = new Thickness(0, 0, 0, 10) };
         on.Click += (_, _) => { SaveSetting(settings with { Jarvis = on.IsChecked == true }); ApplyJarvis(); };
         var voice = JarvisVoicePick();

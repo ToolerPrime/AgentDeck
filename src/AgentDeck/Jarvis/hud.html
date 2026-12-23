@@ -1,11 +1,13 @@
 <!doctype html>
-<!-- Jarvis HUD: a live WebGL energy core inside three tilted gyroscope rings, drawn at the screen's native resolution.
-     AgentDeck sends {state, heard, said, level, full, pulse, feeds} as web messages; the ring sends "run:<command>", "lock" and "settings"; the page sends "talk", "close", "full", "drag", "copy" and "keep" back. -->
+<!-- Jarvis HUD. Jarvis is shown as Watts, an animated sprite (Watts\clips.js, player.js, watts.png) or, in compact mode, an orb picture.
+     Ultron, and any case where the art cannot load, gets the live WebGL energy core inside three tilted gyroscope rings.
+     AgentDeck sends {state, heard, said, level, full, pulse, feeds, persona, watts:{clip,shot,n}, compact, hidden} as web messages, only the keys that changed;
+     the ring sends "run:<command>", "lock" and "settings"; the page sends "talk", "interrupt", "menu", "drop", "close", "full", "drag", "copy" and "keep" back. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Jarvis</title>
+<title>Watts</title>
 <style>
   :root { --ice: #22d3ee; --dim: #4f8a9c; --ink: #e8f6ff; color-scheme: dark; }
   html.ultron { filter: hue-rotate(172deg) saturate(1.35); } /* Ultron: the same HUD, red */
@@ -207,10 +209,26 @@
   .full .said { font-size: 26px; max-width: 48ch; -webkit-line-clamp: 6; }
   #mute .slash { display: none; } #mute[aria-pressed="true"] { color: #ffc95c; } #mute[aria-pressed="true"] .slash { display: inline; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  /* Watts takes the core's place. The status line says approval, problem and asleep in words, not by color. */
+  #watts, #orb { display: none; position: fixed; left: 50%; top: calc(50% - 8vmin); transform: translate(-50%, -50%); width: min(76vmin, 60vh); height: min(76vmin, 60vh); pointer-events: none; }
+  .watts #gl, .watts .mark, html.character .brandlogo { display: none; }
+  .watts.character #watts, .watts.compact #orb { display: block; }
+  .watts.full #watts, .watts.full #orb { width: 46vmin; height: 46vmin; }
+  .watts .core-hit { width: min(70vmin, 56vh); height: min(70vmin, 56vh); margin-bottom: 8vmin; border-radius: 24px; }
+  .watts.full .core-hit { width: 44vmin; height: 44vmin; margin-bottom: 14vmin; }
+  .watts { background: radial-gradient(circle at 50% 40%, #0d1c26, #02070a 70%); }
+  #alert { font-size: 12px; font-weight: 600; letter-spacing: .24em; color: #ffc95c; text-transform: uppercase; min-height: 1em; }
+  body:not(.watts) #alert { display: none; }
+  .watts.compact:not(.full) .heard, .watts.compact:not(.full) .said, .watts.compact:not(.full) .hint, .watts.compact:not(.full) .brand { display: none; }
+  .watts.compact:not(.full) .text { min-height: 0; padding-bottom: 12px; }
+  .compact:not(.full) .top { justify-content: flex-end; }
+  .compact:not(.full) #globe, .compact:not(.full) #copy, .compact:not(.full) #keep { display: none; }
 </style>
 </head>
 <body class="standby">
 <canvas id="gl" aria-hidden="true"></canvas>
+<canvas id="watts" role="img" aria-label="Watts"></canvas>
+<img id="orb" alt="Watts">
 <div class="scanline" aria-hidden="true"></div>
 <div class="boot" id="boot" aria-hidden="true">
   <div class="bootlog"><span>NEURAL INTERFACE</span><span>ENVIRONMENTAL SENSORS</span><span>THREAT ASSESSMENT</span><span>SECURE UPLINK</span><span>VOICE SYNTHESIS</span></div>
@@ -218,31 +236,32 @@
 </div>
 <div class="hud" id="hud">
   <div class="top" id="top">
-    <span class="brand">J.A.R.V.I.S.</span>
-<span class="logo" aria-label="J.A.R.V.I.S."><span class="badge" aria-hidden="true"><i class="r1"></i><i class="r2"></i><i class="r3"></i><i class="r4"></i><b>J.A.R.V.I.S.</b></span><img class="brandlogo" src="assets/jarvis-logo.png" alt="J.A.R.V.I.S."></span>
+    <span class="brand">WATTS</span>
+<span class="logo" aria-label="WATTS"><span class="badge" aria-hidden="true"><i class="r1"></i><i class="r2"></i><i class="r3"></i><i class="r4"></i><b>WATTS</b></span><img class="brandlogo" src="assets/jarvis-logo.png" alt=""></span>
     <span class="now" id="now"></span>
     <span class="tools">
       <button id="menu" type="button" aria-label="Command ring (M)" title="Command ring (M)" aria-pressed="false"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5"/></svg></button>
-<button id="mute" type="button" aria-label="Stop listening for Jarvis" title="Stop listening for &ldquo;Jarvis&rdquo;" aria-pressed="false"><svg viewBox="0 0 14 14"><path d="M7 1.5a2 2 0 0 1 2 2v3a2 2 0 0 1-4 0v-3a2 2 0 0 1 2-2zM3 6.5a4 4 0 0 0 8 0M7 10.5V13"/><path class="slash" d="M1.5 1.5l11 11"/></svg></button>
+<button id="mute" type="button" aria-label="Stop listening for Watts" title="Stop listening for &ldquo;Watts&rdquo;" aria-pressed="false"><svg viewBox="0 0 14 14"><path d="M7 1.5a2 2 0 0 1 2 2v3a2 2 0 0 1-4 0v-3a2 2 0 0 1 2-2zM3 6.5a4 4 0 0 0 8 0M7 10.5V13"/><path class="slash" d="M1.5 1.5l11 11"/></svg></button>
       <button id="copy" type="button" hidden aria-label="Copy the call transcript" title="Copy transcript"><svg viewBox="0 0 14 14"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M2 10V2h8"/></svg></button>
       <button id="keep" type="button" hidden aria-label="Add the call transcript to the chat" title="Add to chat"><svg viewBox="0 0 14 14"><path d="M7 2v10M2 7h10"/></svg></button>
       <button id="globe" type="button" aria-label="Gods Eye View globe (G)" title="Gods Eye View (G)" aria-pressed="false"><svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="6"/><path d="M1 7h12M7 1c3 2.2 3 9.8 0 12M7 1C4 3.2 4 10.8 7 13"/></svg></button>
       <button id="full" type="button" aria-label="Full screen (F11)" title="Full screen (F11)"><svg viewBox="0 0 14 14"><path d="M1 5V1h4M9 1h4v4M13 9v4H9M5 13H1V9"/></svg></button>
-      <button id="close" type="button" aria-label="Close Jarvis (Esc)" title="Close (Esc)"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+      <button id="close" type="button" aria-label="Close Watts (Esc)" title="Close (Esc)"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </span>
   </div>
-  <button class="core-hit" id="talk" type="button" aria-label="Talk to Jarvis" title="Talk to Jarvis"></button>
+  <button class="core-hit" id="talk" type="button" aria-label="Talk to Watts" title="Talk to Watts"></button>
   <div class="text" aria-live="polite">
     <div class="state" id="state">S T A N D I N G &nbsp; B Y</div>
+    <div id="alert" role="status"></div>
     <div class="hint">TAP TO WAKE</div>
     <div class="heard" id="heard"></div>
     <div class="said" id="said"></div>
   </div>
 </div>
 <svg class="frame" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M20 0H380L395 10H605L620 0H980L1000 20V420L993 440V560L1000 580V980L980 1000H620L605 990H395L380 1000H20L0 980V580L7 560V440L0 420V20Z"/></svg>
-<div class="mark wordmark" aria-hidden="true">J.A.R.V.I.S.<small>JUST A RATHER VERY INTELLIGENT SYSTEM</small></div>
+<div class="mark wordmark" aria-hidden="true">WATTS<small>YOUR DESK COMPANION</small></div>
 <div class="ring" id="ring"><svg class="spokes" id="spokes" aria-hidden="true"></svg></div>
-<button class="gear" id="gear" type="button" aria-label="Jarvis settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+<button class="gear" id="gear" type="button" aria-label="Watts settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
 <section class="dash l feed wx" id="wx" aria-label="Weather"></section>
 <section class="dash r feed" aria-label="Stocks"><div class="asof" id="asof">Prices loading</div><div id="quotes"></div></section>
 <section class="dash r feed" id="clockPanel" aria-label="Clock"><div class="big" id="big"></div><div class="date" id="bigDate"></div></section>
@@ -260,16 +279,18 @@
   <canvas id="net" aria-hidden="true"></canvas>
 </section>
 <section id="globeView" aria-label="Gods Eye View globe">
-  <div class="hint">Starting Gods Eye View&hellip;<br>If this stays blank, turn it on in Jarvis settings and install it.</div>
+  <div class="hint">Starting Gods Eye View&hellip;<br>If this stays blank, turn it on in Settings, Jarvis and install it.</div>
   <button id="globeClose" type="button" aria-label="Close globe" title="Close globe (Esc)"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
-  <button id="globeTalk" type="button" aria-label="Talk to Jarvis about the globe" title="Talk to Jarvis (he answers aloud and shows it on the globe)"><svg viewBox="0 0 14 14"><rect x="5" y="1.5" width="4" height="7" rx="2"/><path d="M3 7a4 4 0 0 0 8 0M7 11v2"/></svg><span id="globeTalkState">TALK</span></button>
+  <button id="globeTalk" type="button" aria-label="Talk to Watts about the globe" title="Talk to Watts (he answers aloud and shows it on the globe)"><svg viewBox="0 0 14 14"><rect x="5" y="1.5" width="4" height="7" rx="2"/><path d="M3 7a4 4 0 0 0 8 0M7 11v2"/></svg><span id="globeTalkState">TALK</span></button>
   <iframe id="globeFrame" title="Gods Eye View" allow="fullscreen; xr-spatial-tracking" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-pointer-lock"></iframe>
 </section>
-<section id="panelView" aria-label="Jarvis panel">
+<section id="panelView" aria-label="Watts panel">
   <div class="ph"><span id="panelIcon" aria-hidden="true"></span><b id="panelTitle"></b><button id="panelClose" type="button" aria-label="Close panel" title="Close (Esc)"><svg viewBox="0 0 14 14" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
   <div class="pb" id="panelBody"></div>
 </section>
 
+<script src="Watts/clips.js"></script>
+<script src="Watts/player.js"></script>
 <script>
 "use strict";
 const host = window.chrome && chrome.webview;
@@ -379,16 +400,20 @@ void main(){
 
 function shader(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
   if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
-const prog = gl.createProgram();
-gl.attachShader(prog, shader(gl.VERTEX_SHADER, vert)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, frag)); gl.linkProgram(prog); gl.useProgram(prog);
-gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-const U = (n) => gl.getUniformLocation(prog, n);
-const uRes = U("uRes"), uTime = U("uTime"), uLevel = U("uLevel"), uMode = U("uMode"), uSpin = U("uSpin");
+let uRes, uTime, uLevel, uMode, uSpin, core = false; // core: the WebGL scene is usable
+if (gl) try {
+  const prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vert)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, frag)); gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const U = (n) => gl.getUniformLocation(prog, n);
+  uRes = U("uRes"); uTime = U("uTime"); uLevel = U("uLevel"); uMode = U("uMode"); uSpin = U("uSpin");
+  core = true;
+} catch (e) { console.warn("WebGL core unavailable: " + e.message); }
 
 function resize(){ const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr); gl.viewport(0, 0, canvas.width, canvas.height); }
+  canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr); if (core) gl.viewport(0, 0, canvas.width, canvas.height); }
 addEventListener("resize", resize); resize();
 
 // ---- State from AgentDeck ----------------------------------------------------------------------------------
@@ -396,17 +421,77 @@ const MODES = { "Standing by": 0, "Listening": 1, "Thinking": 2, "Speaking": 3 }
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 function runBoot(){ const el = $("bootpct"); if(!el) return; const dur = 1450, t0 = performance.now(); requestAnimationFrame(function tick(now){ const p = Math.min(1, (now - t0) / dur); el.textContent = Math.round(p * 100); if (p < 1 && document.body.classList.contains("booting")) requestAnimationFrame(tick); }); }
 let mode = 0, target = 0, level = 0, spin = 1;
-let who = "Jarvis";
+let who = "Watts"; // the name shown; AgentDeck says "Jarvis" for Watts
 function persona(name){
-  who = name; const ultron = name === "Ultron", label = ultron ? "ULTRON" : "J.A.R.V.I.S.";
+  const ultron = name === "Ultron", label = ultron ? "ULTRON" : "WATTS";
+  isUltron = ultron; who = name = ultron ? name : "Watts";
   document.documentElement.classList.toggle("ultron", ultron); document.title = name;
   document.querySelectorAll(".brand, .badge b").forEach((e) => e.textContent = label);
-  const mark = document.querySelector(".wordmark"); mark.firstChild.data = label; mark.querySelector("small").textContent = ultron ? "PRIMARY AGENT" : "JUST A RATHER VERY INTELLIGENT SYSTEM";
+  const mark = document.querySelector(".wordmark"); mark.firstChild.data = label; mark.querySelector("small").textContent = ultron ? "PRIMARY AGENT" : "YOUR DESK COMPANION";
   [["talk", "Talk to " + name], ["close", "Close " + name + " (Esc)"], ["gear", name + " settings"]].forEach(([id, text]) => { $(id).title = text; $(id).setAttribute("aria-label", text); });
+  render();
+}
+
+// ---- Watts --------------------------------------------------------------------------------------------------
+// AgentDeck decides the clip (WattsState.cs); the page only shows it. A one-shot (success, idea) plays over it and gives way to the latest clip.
+const CLIPS = ["idle", "listening", "thinking", "speaking", "working", "idea", "success", "approval", "error", "sleep"];
+const ORB = { listening: "listening", thinking: "thinking", working: "thinking" };
+const ALERT = { approval: "Approval needed", error: "Something went wrong", sleep: "Asleep, microphone off" };
+let player = null, orbs = false, isUltron = false, compact = false, hostHidden = false, clip = "idle", shot = null, shotTimer = 0, seen = 0;
+const unseen = () => hostHidden || document.hidden;
+function render(){
+  const orb = !isUltron && compact && orbs, character = !isUltron && !orb && !!player;
+  document.body.classList.toggle("watts", orb || character);
+  document.body.classList.toggle("compact", compact && !isUltron);
+  document.body.classList.toggle("character", character);
+  document.documentElement.classList.toggle("character", orb || character);
+  $("alert").textContent = ALERT[clip] || "";
+  const hidden = unseen();
+  if (hidden) { clearTimeout(shotTimer); shot = null; }
+  if (orb) { const src = "Watts/watts-" + (ORB[clip] || "idle") + ".png"; if ($("orb").getAttribute("src") !== src) $("orb").setAttribute("src", src); $("orb").setAttribute("alt", "Watts, " + (ALERT[clip] || clip)); }
+  if (player) {
+    if (!character || hidden) { if (!player.still) { player.still = true; player.pause(true); } }
+    else {
+      const want = shot || clip;
+      if (player.state !== want) player.play(want);
+      if (player.still) { player.still = false; player.pause(false); }
+    }
+  }
+  spinCore();
+}
+function wattsIn(w){
+  if (!w || typeof w !== "object" || !CLIPS.includes(w.clip)) return;
+  if (Number.isFinite(w.n)) { if (w.n <= seen) return; seen = w.n; }
+  clip = w.clip;
+  if (["sleep", "approval", "error", "listening"].includes(clip)) { clearTimeout(shotTimer); shot = null; }
+  else if ((w.shot === "success" || w.shot === "idea") && player && !unseen()) {
+    shot = w.shot; clearTimeout(shotTimer);
+    shotTimer = setTimeout(() => { shot = null; render(); }, window.wattsData.clips[shot].ms.reduce((a, b) => a + b, 0));
+    if (player.state === shot) player.play(shot); // the same one again starts over
+  }
+  render();
+}
+async function loadWatts(){
+  try {
+    const data = window.wattsData, img = new Image();
+    img.src = "Watts/" + data.sheet; await img.decode();
+    if (img.naturalWidth !== data.width * data.columns) throw new Error("wrong size");
+    player = window.createWatts($("watts"), img, data);
+    player.still = false;
+  } catch (e) { player = null; console.warn("Watts art unavailable, keeping the core: " + e.message); }
+  try {
+    await Promise.all(["idle", "listening", "thinking"].map((n) => { const i = new Image(); i.src = "Watts/watts-" + n + ".png"; return i.decode(); }));
+    orbs = true;
+  } catch (e) { orbs = false; }
+  render();
 }
 function apply(m){
-  if (m.persona !== undefined) persona(m.persona);
-  if (m.state !== undefined){ $("globeTalkState").textContent = m.state === "Standing by" ? "TALK" : m.state.toUpperCase(); $("globeTalk").classList.toggle("live", m.state === "Listening");
+  if (!m || typeof m !== "object") return; // only the keys that changed arrive, so nothing missing is reset
+  if (typeof m.persona === "string") persona(m.persona);
+  if (typeof m.compact === "boolean") { compact = m.compact; render(); }
+  if (typeof m.hidden === "boolean") { hostHidden = m.hidden; render(); }
+  if (m.watts !== undefined) wattsIn(m.watts);
+  if (typeof m.state === "string"){ $("globeTalkState").textContent = m.state === "Standing by" ? "TALK" : m.state.toUpperCase(); $("globeTalk").classList.toggle("live", m.state === "Listening");
     mode = MODES[m.state] ?? 0; document.body.classList.toggle("standby", mode === 0);$("state").textContent = m.state.toUpperCase().split("").map((c) => c === " " ? "\u2003" : c).join(" "); }
   if (m.heard !== undefined) $("heard").textContent = m.heard ? "“" + m.heard + "”" : "";
   if (m.said !== undefined) $("said").textContent = m.said;
@@ -419,7 +504,7 @@ function apply(m){
   if (m.feeds) feedsIn(m.feeds);
   if (m.calendar) calIn(m.calendar);
 }
-if (host) host.addEventListener("message", (e) => apply(typeof e.data === "string" ? JSON.parse(e.data) : e.data));
+if (host) host.addEventListener("message", (e) => { let m = e.data; if (typeof m === "string") try { m = JSON.parse(m); } catch (error) { return; } apply(m); });
 window.jarvis = apply; // for previews without AgentDeck
 
 // ---- Dashboard ---------------------------------------------------------------------------------------------
@@ -524,6 +609,13 @@ function toggleMenu(on = !document.body.classList.contains("menu")){
 addEventListener("resize", () => document.body.classList.contains("menu") && layoutRing());
 
 const start = performance.now();
+let raf = 0;
+// The core only spins while it is the thing on screen: not under Watts, and not while hidden.
+function spinCore(){
+  const wanted = core && !unseen() && !document.body.classList.contains("watts");
+  if (wanted && !raf) raf = requestAnimationFrame(frame);
+  else if (!wanted && raf) { cancelAnimationFrame(raf); raf = 0; }
+}
 function frame(now){
   level += (target - level) * 0.25; target *= 0.92;
   const wantSpin = calm.matches ? 0.15 : mode === 2 ? 3.2 : mode === 1 ? 1.6 : 1;
@@ -532,12 +624,36 @@ function frame(now){
   gl.uniform1f(uTime, (now - start) / 1000);
   gl.uniform1f(uLevel, level); gl.uniform1f(uMode, mode); gl.uniform1f(uSpin, spin);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-  requestAnimationFrame(frame);
+  raf = requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+document.addEventListener("visibilitychange", render);
+spinCore();
+loadWatts();
 
 // ---- Controls ----------------------------------------------------------------------------------------------
-$("talk").addEventListener("click", () => send("talk"));
+// Watts: a click talks (or interrupts him), a drag moves the window, a double-click opens the full view.
+let press = null, clickTimer = 0;
+const onWatts = () => document.body.classList.contains("watts");
+const talk = () => send(clip === "speaking" && onWatts() ? "interrupt" : "talk");
+$("talk").addEventListener("mousedown", (e) => { press = e.button === 0 ? { x: e.screenX, y: e.screenY, dragged: false } : null; });
+addEventListener("mousemove", (e) => {
+  if (!press || press.dragged || !onWatts() || !(e.buttons & 1) || Math.hypot(e.screenX - press.x, e.screenY - press.y) < 5) return;
+  press.dragged = true; send("drag");
+});
+$("talk").addEventListener("click", (e) => {
+  if (press && press.dragged) { press = null; return; }
+  clearTimeout(clickTimer);
+  if (!onWatts() || e.detail === 0) talk(); // the keyboard cannot double-click
+  else if (e.detail === 1) clickTimer = setTimeout(talk, 250);
+});
+$("talk").addEventListener("dblclick", () => { if (onWatts() && !document.body.classList.contains("full")) { clearTimeout(clickTimer); send("full"); } });
+addEventListener("contextmenu", (e) => { if (/^(input|textarea)$/i.test(e.target.tagName)) return; e.preventDefault(); send("menu"); });
+addEventListener("dragover", (e) => e.preventDefault());
+addEventListener("drop", (e) => { // files become attachments in the message box; the browser never opens them
+  e.preventDefault();
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if (host && host.postMessageWithAdditionalObjects && files && files.length) host.postMessageWithAdditionalObjects("drop", files);
+});
 $("close").addEventListener("click", () => send("close"));
 $("copy").addEventListener("click", () => send("copy"));
 $("keep").addEventListener("click", () => send("keep"));
