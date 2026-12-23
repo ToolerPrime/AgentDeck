@@ -111,7 +111,7 @@ class Model:
     """
 
     def __init__(self, httpx, endpoint, name, key, ollama, bridge=None):
-        self._httpx, self._name, self._ollama, self._bridge = httpx, name, ollama, bridge
+        self._httpx, self._name, self._ollama, self._bridge, self._thinks = httpx, name, ollama, bridge, None
         self.connect(endpoint, key)
         self.reset()
 
@@ -127,12 +127,30 @@ class Model:
     def __getattr__(self, name):
         return getattr(self._httpx, name)
 
+    def _thinking(self):
+        """True for a local model that can think and is big enough to gain from it. Asked once.
+
+        shortcut: 20B is where our job tests split (a 35B went from 15 of 22 right to 22 of 24; a 9B gained nothing and sometimes
+        returned an empty answer). Make it a setting if a smaller model proves otherwise.
+        """
+        if self._thinks is None:
+            self._thinks = False
+            try:
+                with self._client() as client:
+                    shown = client.post(self._url.removesuffix("/v1/chat/completions") + "/api/show", json={"model": self._name}, timeout=15).json()
+                self._thinks = "thinking" in (shown.get("capabilities") or []) and (shown.get("model_info") or {}).get("general.parameter_count", 0) >= 20e9
+            except Exception:
+                pass  # an unknown model answers without thinking, as before
+        return self._thinks
+
     def _body(self, body):
         body = {**body, "model": self._name, "max_tokens": 4096}
         if body.get("stream"):
             body["stream_options"] = {"include_usage": True}
         if not self._ollama:
             body.pop("reasoning_effort", None)  # only some providers know it, and others refuse the request
+        elif self._thinking():
+            body.update(reasoning_effort="high", max_tokens=12000)  # upstream sends "none"; the limit covers thinking and answer
         # Some chat templates refuse a system message that is not first.
         system = [m["content"] for m in body["messages"] if m.get("role") == "system"]
         rest = [m for m in body["messages"] if m.get("role") != "system"]
