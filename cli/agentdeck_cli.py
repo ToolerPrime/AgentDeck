@@ -73,7 +73,23 @@ def run(argv):
     call.add_argument('name')
     call.add_argument('--file', type=Path)
     call.add_argument('--confirm', action='store_true')
+    subs.add_parser('serve', help='Run the queue worker in the foreground')
+    subs.add_parser('service').add_argument('action', choices=['start','status','stop'])
+    subs.add_parser('enqueue').add_argument('task')
+    jobs = subs.add_parser('jobs')
+    jobs.add_argument('action', choices=['list','get','cancel','delete'])
+    jobs.add_argument('id', nargs='?')
     a = p.parse_args(argv)
+    if a.cmd in ('serve','service','enqueue','jobs'):
+        import deck_worker
+        import sqlite3
+        try:
+            result = deck_worker.dispatch(a, server, rpc)
+        except (RuntimeError, sqlite3.Error) as exc:
+            raise ValueError(str(exc)) from exc
+        if result is not None:
+            print(json.dumps(result))
+        return
     if a.cmd == 'gpu':
         print(json.dumps(rentals()))
         return

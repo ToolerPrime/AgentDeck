@@ -11,4 +11,4 @@ requires-python = ">=3.10"
 agentdeck = "agentdeck_cli:main"
 
 [tool.setuptools]
-py-modules = ["agentdeck_cli"]
+py-modules = ["agentdeck_cli", "deck_worker"]

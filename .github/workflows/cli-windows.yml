@@ -1,0 +1,47 @@
+name: AgentDeck Windows CLI
+on:
+  push:
+    branches: [main, feature/agentdeck-cli-v1]
+    paths: ['cli/**', '.github/workflows/cli-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Run CLI and queue tests
+        working-directory: cli
+        run: python -m unittest -v
+      - name: Build self-contained MCP server
+        run: dotnet publish src/AgentDeck.Mcp -c Release -r win-x64 --self-contained true -o bundle/mcp
+      - name: Verify Windows launcher and background process
+        shell: pwsh
+        run: |
+          Copy-Item cli/agentdeck_cli.py,cli/deck_worker.py,cli/agentdeck.cmd,cli/README.md bundle/
+          Set-Location bundle
+          $health = .\agentdeck.cmd doctor | ConvertFrom-Json
+          if ($health.mcp_tools -notcontains 'delegate_task') { throw 'Missing MCP delegation' }
+          try {
+            $status = .\agentdeck.cmd service start | ConvertFrom-Json
+            if (!$status.running) { throw 'Worker start failed' }
+          } finally {
+            .\agentdeck.cmd service stop
+          }
+          Start-Sleep -Seconds 2
+          $status = .\agentdeck.cmd service status | ConvertFrom-Json
+          if ($status.running -or !$status) { throw 'Worker stop failed' }
+          Compress-Archive -Path * -DestinationPath ../AgentDeck-CLI-win-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentDeck-CLI-win-x64
+          path: AgentDeck-CLI-win-x64.zip
+          if-no-files-found: error
