@@ -94,7 +94,7 @@ internal static class JarvisChecks
             && Source(@"Jarvis\hud.html").Contains("if (m.pulse) dash(m.pulse)"), "Full screen Jarvis shows live CPU, memory, disk, uptime and network readings");
         var hud = Source(@"Jarvis\hud.html");
         Require(hud.Contains("feedsIn(m.feeds)") && hud.Contains("send(\"settings\")") && hud.Contains("\"lock\"") && Source("JarvisPanel.cs").Contains("message.StartsWith(\"run:\"")
-            && Source("MainWindow.Jarvis.cs").Contains("JarvisMenu,") && JarvisFeeds.Watchlist.Length == 5, "Full screen Jarvis shows weather, stocks and news, and its command ring and gear reach AgentDeck");
+            && Source("MainWindow.Watts.cs").Contains("JarvisMenu,") && JarvisFeeds.Watchlist.Length == 5, "Full screen Jarvis shows weather, stocks and news, and its command ring and gear reach AgentDeck");
         Require(hud.Contains("function openPanel(") && hud.Contains("\"panel:calendar\"") && hud.Contains("\"panel:weather\"") && hud.Contains("\"panel:stocks\"")
             && hud.Contains("\"panel:news\"") && hud.Contains("\"panel:map\"") && hud.Contains("if (m.calendar) calIn(m.calendar)") && Source("JarvisPanel.cs").Contains("case \"calendar\":"),
             "Command-ring buttons open real HUD panels (weather, markets, news, map) and the calendar");
