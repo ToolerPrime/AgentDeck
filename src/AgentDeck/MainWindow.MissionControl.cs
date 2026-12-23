@@ -191,18 +191,7 @@ public partial class MainWindow
         foreach (var lease in governor.Active) panel.Children.Add(MissionNote($"Running: {lease.Label}{(lease.Local ? $" (local, {lease.VramGb:0.#} GB VRAM)" : "")} since {lease.At:HH:mm:ss}"));
         foreach (var need in governor.Queued) panel.Children.Add(MissionNote($"Waiting for resources: {need.Label}{(governor.Refusal(need) is { } why ? " · " + why : "")}"));
 
-        panel.Children.Add(Heading("Project memory"));
-        var memory = ProjectMemory.All(store, family);
-        if (memory.Count == 0) panel.Children.Add(MissionNote("Empty. Decisions, findings, open issues and results from runs land here, and agents in this project read them."));
-        foreach (var item in memory.TakeLast(15).Reverse())
-        {
-            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
-            var remove = Small("Remove", () => { ProjectMemory.Remove(store, family, item.Id); RefreshMission(dynamicOnly: true); });
-            DockPanel.SetDock(remove, Dock.Right);
-            row.Children.Add(remove);
-            row.Children.Add(MissionNote($"[{item.Kind}] {item.Text[..Math.Min(260, item.Text.Length)]}"));
-            panel.Children.Add(row);
-        }
+        MemoryPanel(owner, panel, family);
     }
 
     // Who leads, advises, reviews and works, with the same controls as chat ("switch the lead to Opus", "stop using Claude",

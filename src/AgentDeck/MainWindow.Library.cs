@@ -106,6 +106,7 @@ public partial class MainWindow
         if (projectId is not null && owner is null) return; // deleted while the run was in flight
         var folder = id is not null && TeamScoped(id) ? TeamMemoryFolder(id) : null;
         var stays = local ?? (id is not null && IsLocalOnly(id));
+        var turn = id is not null && LessonBlocks().IsMatch(output) && store.Load<List<Entry>>($"entries:{id}", []).LastOrDefault()?.Id is { } said ? $"chat:{id}/{said}" : null; // the source a later "why" jumps to
         foreach (System.Text.RegularExpressions.Match m in LessonBlocks().Matches(TextSafety.Clean(output)))
         {
             var lines = m.Groups[2].Value.Split('\n').Select(x => x.Trim().TrimStart('-', ' ')).Where(x => x.Length > 0).Take(10).Select(x => "- " + Cap(x, 300)).ToArray();
@@ -114,7 +115,7 @@ public partial class MainWindow
             if (stays)
             {
                 if (FamilyOf(id) is { } mine)
-                    foreach (var line in lines) ProjectMemory.Add(store, mine, m.Groups[1].Value is "field-guide" ? "finding" : m.Groups[1].Value, line[2..], "agent", local: true);
+                    foreach (var line in lines) ProjectMemory.Add(store, mine, m.Groups[1].Value is "field-guide" ? "finding" : m.Groups[1].Value, line[2..], "agent", local: true, link: turn);
             }
             else if (m.Groups[1].Value == "field-guide")
             {
@@ -126,7 +127,7 @@ public partial class MainWindow
             {
                 // Project memory works without a folder; DECISIONS.md stays for projects that have one.
                 if (FamilyOf(id) is { } family)
-                    foreach (var line in lines) ProjectMemory.Add(store, family, m.Groups[1].Value, line[2..], "agent");
+                    foreach (var line in lines) ProjectMemory.Add(store, family, m.Groups[1].Value, line[2..], "agent", link: turn);
                 if (m.Groups[1].Value == "decision" && (folder ?? owner?.Root) is { } root && Directory.Exists(root))
                 {
                     var file = Path.Combine(root, "DECISIONS.md");

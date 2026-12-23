@@ -201,7 +201,7 @@ public partial class MainWindow
                 var options = new ObjectiveOptions(
                     Run: (provider, step, prompt, schema, ct) =>
                     {
-                        Task<AgentResult> Step(CancellationToken stop) => RunObjectiveStepAsync(owner, current.Id, code, localOnly, provider, step, prompt, schema, current.Steps, codeSteps, states, stop);
+                        Task<AgentResult> Step(CancellationToken stop) => RunObjectiveStepAsync(owner, current.Id, code, localOnly, provider, step, prompt + ProjectMemory.Handoff(store, family, cloud: !localOnly), schema, current.Steps, codeSteps, states, stop);
                         return ObjectiveCallLimit(code, provider, step) is { } limit ? WithinAsync(chat, limit, Step, ct) : Step(ct);
                     },
                     Lease: LeaseFor,
@@ -249,6 +249,7 @@ public partial class MainWindow
                             ProjectMemory.Add(store, family, "finding", $"{step.Task.Title}: {found[..Math.Min(600, found.Length)]}", step.Assigned ?? "agent", step.Task.Id, localOnly);
                     if (current.Answer is { } answer) ProjectMemory.Add(store, family, "artifact", answer[..Math.Min(1500, answer.Length)], current.AuthorName ?? "agent", local: localOnly); // a local-only run's results stay out of cloud prompts
                     LearnFromRun(current, owner.Id, localOnly);
+                    _ = SaveCheckpointAsync(owner, chat.Entries, null, [], current.AuthorName ?? "agent", current.Status, current);
                 }
                 if (code && current.Status is not ("Interrupted" or "Running" or "Planning" or "Awaiting approval"))
                     if (await IntegrateCodeStepsAsync(owner, current, codeSteps, family) is { } problem) Save(NotIntegrated(current, problem));

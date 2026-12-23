@@ -153,6 +153,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--build-info")) { BuildInfoChecks.Run(); return 0; }
         if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
         if (args.Contains("--memory")) { await MemoryChecks.RunAsync(); return 0; }
+        if (args.Contains("--continuity")) { ContinuityChecks.Run(); return 0; }
         if (args.Contains("--documents")) { await DocumentChecks.RunAsync(); return 0; }
         if (args.Contains("--grok")) { GrokToolChecks.Run(); return 0; }
         if (args.Contains("--video")) { await VideoChecks.RunAsync(); return 0; }
@@ -220,6 +221,7 @@ static async Task<int> RunAsync(string[] args)
         await JevChecks.RunAsync();
         await GovernorChecks.RunAsync();
         await MemoryChecks.RunAsync();
+        ContinuityChecks.Run();
         await DocumentChecks.RunAsync();
         CapabilityChecks.Run();
         RoutingIntentChecks.Run();
