@@ -168,6 +168,26 @@ internal sealed class WorkspaceSession : IDisposable
 
     /// <summary>Successful calls to tools that are not read-only. Reading a file or a page does not prove that something was changed.</summary>
     public int SuccessfulActions { get; private set; }
+    /// <summary>Mouse and keyboard input sent for this task, and how much of it was followed by a change AgentDeck could see. Input alone is not a result.</summary>
+    public int DesktopInputs { get; private set; }
+    public int DesktopChanges { get; private set; }
+    public bool LastInputUnchanged { get; private set; }
+    /// <summary>The run this session belongs to, for Watts and the run recorder.</summary>
+    internal string RunId { get; init; } = "";
+    /// <summary>Hears of every tool call as it starts. Names only.</summary>
+    internal static Action<WorkspaceSession, string>? Calling { get; set; }
+    /// <summary>Takes each finished call for the run's timeline. Names, outcome and time only.</summary>
+    internal Action<FlightEvent>? Trace { get; init; }
+    private readonly List<ToolUse> ran = [];
+    /// <summary>The tools that really ran for this task, in the order first used.</summary>
+    public ToolUse[] Ran { get { lock (ran) return ran.ToArray(); } }
+    private void Note(string tool, bool allowed, bool ok, long ms)
+    {
+        ToolAudit.Record(tool, allowed, ok, ms);
+        lock (ran) ToolUse.Add(ran, new(tool, ok ? 1 : 0, ok ? 0 : 1));
+        Trace?.Invoke(FlightEvent.ToolCall(tool, allowed, ok, ms));
+    }
+    private (string Surface, int Count) misses;
     /// <summary>True while this task's agent is in read-only approval mode. Checked on every call, so a mode change applies at once.</summary>
     public Func<bool>? IsReadOnly { get; init; }
     public string? CapturedImage { get; set; }
@@ -268,11 +288,12 @@ internal sealed class WorkspaceSession : IDisposable
         // The floor under every per-tool approval prompt: a read-only agent cannot reach a tool that is not read-only, whichever path called it.
         if (IsReadOnly?.Invoke() == true && !DeckTools.AllowedWhenReadOnly(name) && !(name == "computer_workflow" && arguments["do"]?.ToString() == "list"))
         {
-            ToolAudit.Record(name, false, false, 0);
+            Note(name, false, false, 0);
             return $"Error: this agent is read only, so it cannot use {name}. Tell the user what you would do instead.";
         }
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var ok = false;
+        Calling?.Invoke(this, name);
         try
         {
             var drafts = Drafts;
@@ -287,10 +308,25 @@ internal sealed class WorkspaceSession : IDisposable
                 if (name == "image_generate") result += drafts.Summary();
             }
             if (ok) lock (steps) steps.Add(Step(name, result));
-            if (ok && DeckTools.CountsAsWork(name)) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
+            var unseen = false;
+            if (name == "computer_action" && result.Contains("\nChanged: ", StringComparison.Ordinal))
+            {
+                unseen = result.Contains("\nChanged: nothing seen", StringComparison.Ordinal);
+                DesktopInputs++;
+                if (!unseen) DesktopChanges++;
+                LastInputUnchanged = unseen;
+            }
+            else if (name == "computer_action") unseen = true; // no receipt: a pointer move
+            if (ok && DeckTools.CountsAsWork(name)) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name) && !unseen) SuccessfulActions++; }
+            if (name.StartsWith("browser_", StringComparison.Ordinal) || name.StartsWith("computer_", StringComparison.Ordinal))
+            {
+                var surface = name[..name.IndexOf('_')];
+                misses = ok && !result.Contains("in the picture: not found", StringComparison.Ordinal) ? default : (surface, misses.Surface == surface ? misses.Count + 1 : 1);
+                if (misses.Count == 3) result += Surfaces.Reconsider(name, Allowed);
+            }
             return result;
         }
-        finally { ToolAudit.Record(name, true, ok, clock.ElapsedMilliseconds); }
+        finally { Note(name, true, ok, clock.ElapsedMilliseconds); }
     }
     /// <summary>Whether this kind of task is meant to change something, so only a successful non-read-only call can show it happened.</summary>
     public static bool ChangesState(TaskNeeds needs) => needs.Edits || needs.Terminal || needs.Desktop || needs.Routines || needs.ImageGeneration || needs.SkillInstall || needs.AgentManagement;
@@ -304,12 +340,29 @@ internal sealed class WorkspaceSession : IDisposable
         string[] done;
         lock (helper.steps) done = helper.steps.ToArray();
         lock (steps) steps.AddRange(done);
+        (DesktopInputs, DesktopChanges, LastInputUnchanged) = (DesktopInputs + helper.DesktopInputs, DesktopChanges + helper.DesktopChanges, helper.DesktopInputs > 0 ? helper.LastInputUnchanged : LastInputUnchanged);
+        lock (ran) foreach (var use in helper.Ran) ToolUse.Add(ran, use);
         foreach (var file in helper.Downloads) RecordDownload(file);
         ImageAttached |= helper.ImageAttached; VideoAttached |= helper.VideoAttached;
     }
     /// <summary>Raised when the session ends, so the agents it started end with it.</summary>
     internal event Action? Ended;
     public void Dispose() { Active = false; if (Current.Value == this) Current.Value = null; Ended?.Invoke(); }
+}
+
+/// <summary>One tool a task used: how often it worked and how often it did not.</summary>
+internal sealed record ToolUse(string Tool, int Ok, int Failed)
+{
+    internal static void Add(List<ToolUse> list, ToolUse use)
+    {
+        var at = list.FindIndex(u => u.Tool == use.Tool);
+        if (at < 0) list.Add(use);
+        else list[at] = list[at] with { Ok = list[at].Ok + use.Ok, Failed = list[at].Failed + use.Failed };
+    }
+
+    /// <summary>"browser_read x3, file_read (1 failed)", or "none".</summary>
+    internal static string Text(IReadOnlyCollection<ToolUse>? used) => used is not { Count: > 0 } ? "none"
+        : string.Join(", ", used.Take(12).Select(u => u.Tool + (u.Ok > 1 ? $" x{u.Ok}" : "") + (u.Failed > 0 ? $" ({u.Failed} failed)" : ""))) + (used.Count > 12 ? $" and {used.Count - 12} more" : "");
 }
 
 /// <summary>One tool invocation seen at the broker. Never holds arguments or results, which can contain secrets or file contents.</summary>

@@ -453,6 +453,12 @@ public partial class MainWindow
             await SayAsync("Queued. I'll get to it after the current task.");
             return;
         }
+        if (!screenControl.CanBeCanceled && TryProjectRecall(command, out var recall))
+        {
+            ShowRecall(command, recall);
+            await SayAsync(recall.Speak);
+            return;
+        }
         if (QuickReplies.Answer(command, DateTimeOffset.Now, settings.UserName) is { } quick)
         {
             // Small talk gets Jarvis's own answer at once; no model, no wait.

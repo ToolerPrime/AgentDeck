@@ -194,6 +194,8 @@ public partial class MainWindow
             return Task.FromResult(DeckBox.Show(this, detail, title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes);
         Notify(NotifyEvent.Question, title);
         chat.Waiting?.Invoke(true);
+        var cardId = Guid.NewGuid().ToString("N");
+        WattsEvent("approval-open", session.RunId is { Length: > 0 } run ? run : null, cardId);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
         var card = new Border
@@ -208,6 +210,8 @@ public partial class MainWindow
         {
             if (!done.TrySetResult(allow)) return;
             chat.Waiting?.Invoke(false);
+            WattsEvent("approval-close", null, cardId);
+            session.Trace?.Invoke(FlightEvent.Approve("approval card", allow ? "allowed" : word.ToLowerInvariant()));
             chat.PendingCards.Remove(card);
             if (ComposerStatus.Text == waiting) ComposerStatus.Text = "";
             buttons.Children.Clear();

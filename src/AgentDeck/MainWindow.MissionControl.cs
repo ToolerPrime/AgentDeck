@@ -87,20 +87,22 @@ public partial class MainWindow
         var calls = Number(plan.MaxCalls);
         var tokens = Number(plan.MaxTokens);
         var cloud = Number(plan.MaxCloudCalls);
+        var again = Number(plan.AutoContinue);
+        again.ToolTip = "When the calls or tokens run out and work is left, take the same amount again this many times without asking. Cloud calls are never extended.";
         var saved = MissionNote("");
         void SaveLimits()
         {
             int Read(TextBox box, int min, int max, int fallback) => int.TryParse(box.Text, out var n) ? Math.Clamp(n, min, max) : fallback;
-            var next = new ProjectRunSettings((string)execution.SelectedItem, Read(calls, 1, 200, plan.MaxCalls), Read(tokens, 1000, 5_000_000, plan.MaxTokens), Read(cloud, 0, 200, plan.MaxCloudCalls));
+            var next = new ProjectRunSettings((string)execution.SelectedItem, Read(calls, 1, 2000, plan.MaxCalls), Read(tokens, 1000, 50_000_000, plan.MaxTokens), Read(cloud, 0, 200, plan.MaxCloudCalls), Read(again, 0, 20, plan.AutoContinue));
             SaveRunSettings(owner.Id, next);
             ResourceGovernor.Shared.Profile = Enum.Parse<ResourceProfile>((string)profile.SelectedItem);
             store.Save("resource-profile", ResourceGovernor.Shared.Profile);
-            saved.Text = $"Saved. {next.Execution}; at most {next.MaxCalls} calls, {next.MaxTokens:N0} tokens and {next.MaxCloudCalls} cloud calls per run; {ResourceGovernor.Shared.Profile} resources.";
+            saved.Text = $"Saved. {next.Execution}; at most {next.MaxCalls} calls, {next.MaxTokens:N0} tokens and {next.MaxCloudCalls} cloud calls per run{(next.AutoContinue > 0 ? $", then up to {next.AutoContinue} more rounds of calls and tokens by itself" : "")}; {ResourceGovernor.Shared.Profile} resources.";
             plan = next;
         }
         missionStatic.Children.Add(Heading("How this project runs"));
         missionStatic.Children.Add(new WrapPanel { Children = { MissionNote("Execution"), execution, MissionNote("Resources"), profile } });
-        missionStatic.Children.Add(new WrapPanel { Children = { MissionNote("Max calls"), calls, MissionNote("Max tokens"), tokens, MissionNote("Max cloud calls"), cloud, Small("Save", SaveLimits) } });
+        missionStatic.Children.Add(new WrapPanel { Children = { MissionNote("Max calls"), calls, MissionNote("Max tokens"), tokens, MissionNote("Max cloud calls"), cloud, MissionNote("Continue by itself"), again, Small("Save", SaveLimits) } });
         missionStatic.Children.Add(saved);
         missionStatic.Children.Add(MissionNote("Automatic: one agent for simple requests, a swarm for requests with several independent parts. Local only keeps every call on this PC. Manual waits for you to approve the plan."));
         if (TeamScoped(owner.Id)) missionStatic.Children.Add(MissionNote("This project has a saved team, so Single agent does not apply here: the team takes every request."));
@@ -131,7 +133,7 @@ public partial class MainWindow
 
         missionProviders = SelectObjectiveProviders(Effective(), FittingRoster(), !IsLocalOnly(owner.Id) && ToolPath.Find("gemini") is not null,
             !IsLocalOnly(owner.Id) && ToolPath.Find("grok") is not null, UltronSettings.On).Providers.Select(p => p.Name).ToArray();
-        missionCatalog = LeadershipCatalog();
+        missionCatalog = LeadershipCatalog(owner);
     }
 
     private void BuildMissionDynamic()
@@ -150,14 +152,18 @@ public partial class MainWindow
         else
         {
             panel.Children.Add(new TextBlock { Text = (live ? "● " : "") + run.Status, Foreground = StatusBrush(run.Status), FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 0, 2) });
-            panel.Children.Add(MissionNote($"{run.Calls}/{plan.MaxCalls} calls · {run.CloudCalls}/{plan.MaxCloudCalls} cloud calls · {run.ReportedTokens:N0}/{plan.MaxTokens:N0} reported tokens" +
+            panel.Children.Add(MissionNote($"{run.Calls}/{(long)plan.MaxCalls * (1 + run.Extra)} calls · {run.CloudCalls}/{plan.MaxCloudCalls} cloud calls · {run.ReportedTokens:N0}/{(long)plan.MaxTokens * (1 + run.Extra):N0} reported tokens" +
                 " · subscriptions and local models have no per-call price, so usage is counted in calls and tokens"));
             var resumable = !live && (run.Status is "Interrupted" or "Running" or "Planning" or "Awaiting approval" ||
                 run.Status is "Failed" or "Partial" or "Needs independent review" && ObjectiveWorkflow.Resumable(run));
             var actions = new WrapPanel();
             if (live) actions.Children.Add(Small("Pause", () => PauseObjective(owner.Id)));
             if (run.Status == "Awaiting approval" && !run.Approved) actions.Children.Add(Small("Approve plan", () => { ControlObjective(owner.Id, new("approve")); _ = RunObjectiveAsync(owner, null); }));
-            if (resumable && run.Status != "Awaiting approval") actions.Children.Add(Small("Resume", () => _ = RunObjectiveAsync(owner, null), activeRun is null));
+            // Out of calls or tokens: a plain resume would stop again at once.
+            var spent = run.Calls >= (long)plan.MaxCalls * (1 + run.Extra) - 2 || run.ReportedTokens >= (long)plan.MaxTokens * (1 + run.Extra);
+            if (resumable && spent && run.Status != "Awaiting approval")
+                actions.Children.Add(Small($"Continue (+{plan.MaxCalls} calls, +{plan.MaxTokens:N0} tokens)", () => { ControlObjective(owner.Id, new("extend")); _ = RunObjectiveAsync(owner, null); }, activeRun is null));
+            else if (resumable && run.Status != "Awaiting approval") actions.Children.Add(Small("Resume", () => _ = RunObjectiveAsync(owner, null), activeRun is null));
             if (actions.Children.Count > 0) panel.Children.Add(actions);
             if (run.Notes is { Length: > 0 } notes) panel.Children.Add(MissionNote("Added instructions: " + string.Join(" · ", notes)));
 
@@ -213,6 +219,26 @@ public partial class MainWindow
             actions.Children.Add(MissionNote("Lead"));
             actions.Children.Add(pick);
         }
+        if (Leadership.Eligible(LeadRole.Verifier, missionCatalog, policy).Where(c => c.Choice != policy.Lead).Select(c => c.Label).ToArray() is { Length: > 0 } checkers)
+        {
+            var current = missionCatalog.FirstOrDefault(c => c.Choice == policy.Reviewer)?.Label;
+            var pick = new ComboBox { ItemsSource = checkers, SelectedItem = current, Width = 170, Margin = new Thickness(0, 0, 6, 4), ToolTip = "Reviewer: checks the finished answer, and never wrote it" };
+            pick.SelectionChanged += (_, _) => { if (pick.SelectedItem is string label && label != current) ChangeLeadership(owner, new OrchestrationDirective(false, Reviewer: label, KeepGoing: true), missionCatalog); };
+            actions.Children.Add(MissionNote("Reviewer"));
+            actions.Children.Add(pick);
+        }
+        var places = new[] { "Local and cloud", "Local first", "Local only" };
+        var where = new ComboBox { ItemsSource = places, SelectedIndex = (int)policy.Local, Width = 130, Margin = new Thickness(0, 0, 6, 4), ToolTip = "Where this project's work may run" };
+        where.SelectionChanged += (_, _) => { if (where.SelectedIndex >= 0 && where.SelectedIndex != (int)policy.Local) ChangeLeadership(owner, new OrchestrationDirective(false, Local: (LocalPolicy)where.SelectedIndex), missionCatalog); };
+        actions.Children.Add(MissionNote("Work runs"));
+        actions.Children.Add(where);
+        if (policy.Local == LocalPolicy.Prefer)
+            foreach (var family in missionCatalog.Where(c => c.Cloud && !policy.Stops(c.Family) && c.Family is "claude" or "codex").Select(c => c.Family).Distinct())
+            {
+                var may = new CheckBox { Content = $"Lead may give tasks to {family}", IsChecked = policy.Escalate?.Contains(family) == true, Foreground = Res("Muted"), Margin = new Thickness(0, 4, 8, 4), ToolTip = "On your subscription, inside the cloud call limit. Never a model billed per call." };
+                may.Click += (_, _) => ChangeLeadership(owner, new OrchestrationDirective(false, Escalate: [.. (policy.Escalate ?? []).Where(f => f != family), .. may.IsChecked == true ? new[] { family } : []]), missionCatalog);
+                actions.Children.Add(may);
+            }
         if (policy.Mode != LeadershipMode.Automatic || policy.Reviewer is not null || policy.Workers is not null)
             actions.Children.Add(Small("Back to automatic", () => ChangeLeadership(owner, new OrchestrationDirective(false, Revert: true), missionCatalog)));
         foreach (var family in missionCatalog.Where(c => c.Cloud).Select(c => c.Family).Distinct())
@@ -220,7 +246,56 @@ public partial class MainWindow
                 ? Small($"Allow {family} again", () => ChangeLeadership(owner, new OrchestrationDirective(false, Allow: [family]), missionCatalog))
                 : Small($"Stop {family}", () => ChangeLeadership(owner, new OrchestrationDirective(false, Stop: [family]), missionCatalog)));
         panel.Children.Add(actions);
+        var budget = RunSettingsFor(owner.Id).MaxCloudCalls;
+        var team = ProjectRoster(owner).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)).OfType<AgentProfile>().ToArray();
+        if (policy.Local == LocalPolicy.Strict && (budget > 0 || team.Any(a => Thinker.Parse(a.Thinker)?.Agent is Agent.Claude or Agent.Codex)))
+            panel.Children.Add(MissionNote($"Local only is on, so the {budget} allowed cloud calls are not used and agents on Claude or Codex sit out. Choose Local first to let them help."));
+        if (team.Length > 0)
+        {
+            panel.Children.Add(MissionNote("What each agent really gets"));
+            var kits = new WrapPanel();
+            foreach (var a in team) kits.Children.Add(Small(a.Name, () => ShowKit(a, owner)));
+            panel.Children.Add(kits);
+        }
     }
+
+    /// <summary>The instructions an agent really gets on this project, what was left out and why, and which tools it can be given.</summary>
+    internal string KitText(AgentProfile a, Project owner)
+    {
+        var localOnly = IsLocalOnly(owner.Id) || LeadershipFor(owner.Id).Local == LocalPolicy.Strict;
+        var auto = Thinker.Parse(a.Thinker) is { Auto: true };
+        string? why = null;
+        ObjectiveProvider? p = null;
+        if (!auto) TryAgentProvider(a, localOnly, out p, out why);
+        var engine = p?.Agent ?? Thinker.Parse(a.Thinker)?.Agent ?? Agent.Ollama;
+        var leftOut = new List<string>();
+        var room = TeamSkillRoom(engine);
+        var persona = TeamScoped(owner.Id) ? TeamPersona(a, owner.Id, leftOut, room) : AgentPrelude(a with { Skills = null }, owner.Id) + TeamSkills(a, leftOut, room);
+        var can = auto ? "decided by the model that is picked" : p is null ? "none, it cannot run now" : string.Join(", ", new (string Name, TaskNeeds Needs)[]
+        {
+            ("web pages", TextOnly with { Browser = true }), ("project files", TextOnly with { Files = true }), ("downloads", TextOnly with { Download = true }),
+            ("terminal", TextOnly with { Terminal = true }), ("apps you connected", TextOnly with { Connector = true }),
+        }.Where(t => TakesTools(p, t.Needs)).Select(t => t.Name)) is { Length: > 0 } some ? some : "none: this model works from text only";
+        var screen = settings.ComputerUse == "never" ? "off for everyone in Settings" : a.UseComputer != true ? "off for this agent" : engine is Agent.Codex or Agent.Claude or Agent.Ollama ? "on, when a task has tools" : "set by its own switch";
+        return $"""
+            Model: {(auto ? "picked when the run starts" : p?.Model?.Name ?? (engine == Agent.Ultron ? "Ultron on " + UltronFor(a).Model : p?.CloudModel ?? engine.ToString()))}
+            Can run now: {(auto || why is null ? "yes" : "no, " + why)}
+            Tools it can be given when a task needs them: {can}
+            Mouse and keyboard: {screen}
+            Skills: {(a.Skills ?? []).Length} assigned, room for {room:N0} characters
+            Left out: {(leftOut.Count == 0 ? "nothing" : string.Join("; ", leftOut))}
+
+            Instructions it gets, {persona.Length:N0} characters:
+
+            {persona}
+            """;
+    }
+
+    private void ShowKit(AgentProfile a, Project owner) => new Window
+    {
+        Title = a.Name + " on " + owner.Name, Owner = this, Width = 760, Height = 620, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Res("Panel"),
+        Content = new TextBox { Text = Vault.Scrub(KitText(a, owner), Vault.Secrets(store)), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new Thickness(0), Background = Res("Panel"), Foreground = Res("Text"), Padding = new Thickness(16) },
+    }.Show();
 
     /// <summary>The dependency graph as levels: each level runs after the one above it; tasks in a level can run at once.</summary>
     private FrameworkElement GraphView(ObjectiveRun run)
@@ -262,6 +337,7 @@ public partial class MainWindow
         body.Children.Add(MissionNote($"{step.Role} · {(step.Assigned is { } who ? who : "not assigned yet")}{(step.Pinned is { } pin ? $" (you chose {pin})" : "")}" +
             $"{(step.Task.DependsOn.Length > 0 ? " · after " + string.Join(", ", step.Task.DependsOn) : "")} · attempt {step.Attempts}" +
             $"{(elapsed is { } s ? $" · {s:0}s" : "")}{(used > 0 ? $" · {used:N0} tokens" : "")}{(step.TriedNames is { Length: > 0 } tried ? " · replaced: " + string.Join(", ", tried) : "")}"));
+        if (step.Tools is { } ran) body.Children.Add(MissionNote(ran == "none" ? "No tool ran: this result is what the model already knew or was given." : "Tools that ran: " + ran));
         var actions = new WrapPanel();
         if (status is "Pending" or "Running") actions.Children.Add(Small("Cancel", () => ControlObjective(owner.Id, new("cancel", step.Task.Id))));
         if (status is "Failed" or "Cancelled" or "Blocked" or "Interrupted") actions.Children.Add(Small("Retry", () => ControlObjective(owner.Id, new("retry", step.Task.Id))));

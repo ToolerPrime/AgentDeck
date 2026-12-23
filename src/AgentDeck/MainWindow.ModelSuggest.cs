@@ -74,6 +74,7 @@ public partial class MainWindow
                 && Trusted.Contains(p.Repo.Split('/')[0], StringComparer.OrdinalIgnoreCase) && !have.Any(n => n.Contains(p.Repo, StringComparison.OrdinalIgnoreCase)));
             if (pick is null) { if (asked) ShowModelSearch(idea.Query); return; }
             ModelSuggestCard(idea, pick, ollamaFolder);
+            WattsEvent("idea");
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or InvalidOperationException or KeyNotFoundException)
         { if (asked) ComposerStatus.Text = "Could not look up models right now: " + ShortError(ex); } // a suggestion is optional; offline just means no card

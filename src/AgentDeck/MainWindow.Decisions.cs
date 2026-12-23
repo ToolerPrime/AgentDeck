@@ -61,10 +61,24 @@ public partial class MainWindow
             if (found.Length == 0) return false;
         }
         else found = ProjectMemory.Why(items, intent.Subject);
+        // What is written here goes to the chat's model with the next message, so a decision from a local-only chat is named, not quoted.
+        if (!local && found.FirstOrDefault() is { Local: true })
+        {
+            result = Say("That was decided in a chat kept on local models, so it is not repeated here. Ask in that chat, or look in Mission Control.");
+            return true;
+        }
 
         if (intent.Verb == "why")
         {
             var best = found.FirstOrDefault();
+            if (best is null && intent.Subject is { } about && GoingDark.Effective(settings).BrainSearch && projects.FirstOrDefault(p => p.Id == family) is { } whole &&
+                ProjectMemory.FromNotes(settings.LibraryPath, [whole.Name, Path.GetFileName(whole.Root?.TrimEnd('\\', '/'))], about) is { } noted)
+            {
+                noted = noted with { Text = Hide(noted.Text)!, Reason = Hide(noted.Reason) };
+                var (written, aloud) = ProjectMemory.Explain(noted, about);
+                result = new(written, aloud, noted); // not kept in the project's memory: the note stays the source
+                return true;
+            }
             var (answer, speak) = ProjectMemory.Explain(best, intent.Subject);
             if (best?.Supersedes is { } was && items.FirstOrDefault(i => i.Id == was) is { } earlier) answer += $"\nBefore that: {earlier.Text} ({earlier.At:yyyy-MM-dd}).";
             if (found.Count(i => i.Active) > 1) answer += $"\n{found.Count(i => i.Active) - 1} more recorded decisions match; Mission Control lists them.";
@@ -113,7 +127,16 @@ public partial class MainWindow
     private bool AnswerProjectRecall(string typed)
     {
         if (!TryProjectRecall(typed, out var recall)) return false;
-        AddEntry(new Entry("You", typed, []));
+        ShowRecall(typed, recall);
+        ComposerStatus.Text = "";
+        Prompt.Clear();
+        return true;
+    }
+
+    /// <summary>The question and the recorded answer in the chat, with a button that opens where it was decided.</summary>
+    private void ShowRecall(string asked, ProjectRecall recall)
+    {
+        AddEntry(new Entry("You", asked, []));
         AddEntry(new Entry("AgentDeck · Memory", recall.Answer, []));
         if (recall.Source is { Link: not null } source)
         {
@@ -122,9 +145,6 @@ public partial class MainWindow
             Conversation.Children.Add(open);
             ConversationScroll.ScrollToEnd();
         }
-        ComposerStatus.Text = "";
-        Prompt.Clear();
-        return true;
     }
 
     /// <summary>Opens a memory item's source: the chat message it came from, or the note. Never a chat outside this project.</summary>

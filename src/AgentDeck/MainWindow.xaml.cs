@@ -52,6 +52,7 @@ public partial class MainWindow : Window
         Vault.ReloadKeys(store);
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
+        WorkspaceSession.Calling = (session, _) => { if (session.RunId.Length > 0) WattsEvent("working", session.RunId); };
         ProjectsColumn.MinWidth = ProjectsMinimumWidth;
         InitWorkspace();
         InitCompute();

@@ -27,6 +27,7 @@ internal static class LeadershipChecks
         await SwitchAndStopAsync(ct);
         await ReviewerAndLeadFailureAsync(ct);
         await PivotPreferAndDeadlockAsync(ct);
+        await ProjectAgentsAsync(ct);
     }
 
     private static void Authority()
@@ -176,7 +177,7 @@ internal static class LeadershipChecks
     /// <summary>A fake run: records every call (who, what kind) and answers from canned replies.</summary>
     private static (ObjectiveWorkflow Engine, List<Call> Calls) Engine(string plan, RunLeadership leadership, Func<ObjectiveProvider, string, string, AgentResult?>? custom = null,
         ObjectiveProvider[]? providers = null, int concurrency = 3, Func<ObjectiveProvider, CancellationToken, Task<IDisposable?>>? lease = null, int maxCloud = int.MaxValue,
-        Action<ObjectiveRun>? saved = null)
+        Action<ObjectiveRun>? saved = null, Func<ObjectiveOptions, ObjectiveOptions>? more = null)
     {
         var calls = new List<Call>();
         var options = new ObjectiveOptions(
@@ -198,8 +199,63 @@ internal static class LeadershipChecks
                 };
             },
             Lease: lease, Leadership: leadership, MaxCloudCalls: maxCloud);
+        if (more is not null) options = more(options);
         return (new ObjectiveWorkflow(providers ?? Providers, "Automatic balanced", (_, _, _, _) => throw new InvalidOperationException("Run option not used"),
             s => saved?.Invoke(s), [], concurrency, options: options), calls);
+    }
+
+    /// <summary>The project's own agents: one leads, one hands work to an authorised subscription, one reviews, and every task shows the tools that ran.</summary>
+    private static async Task ProjectAgentsAsync(CancellationToken ct)
+    {
+        var shared = new LocalModel("qwen-9b", ["completion"], Parameters: 9e9);
+        ObjectiveProvider lead = new(Agent.Ollama, "Director", shared, AgentId: "d", Specialty: "Plans the work", Engine: "qwen-9b"),
+            writer = new(Agent.Ollama, "Writer", shared, AgentId: "w", Specialty: "Writes texts", Engine: "qwen-9b"),
+            tester = new(Agent.Ollama, "Tester", shared, AgentId: "t", Specialty: "Checks results", Engine: "qwen-9b"),
+            expert = new(Agent.Claude, "Expert", AgentId: "e", Specialty: "Hard cases", Engine: "Claude");
+        string[] team = ["Director", "Writer", "Tester", "Expert"];
+        var prompts = new List<string>();
+        AgentResult? Keep(ObjectiveProvider p, string kind, string prompt) { lock (prompts) prompts.Add(kind + "|" + p.Name + "|" + prompt); return null; }
+        ObjectiveOptions Team(ObjectiveOptions o) => o with { Workers = team, ToolsRan = id => id == "a" ? "browser_read x2" : "none" };
+
+        var plan = Plan(("a", "routine", [], "Writer"), ("b", "routine", ["a"], "Tester"));
+        var (engine, calls) = Engine(plan, new RunLeadership(LeadershipMode.LeadDirected, Lead: "Director", Reviewer: "Tester"), Keep, [lead, writer, tester], more: Team);
+        var run = await engine.RunAsync(Fresh(), ct);
+        Check(run.Status == "Completed" && calls.Where(c => c.Kind is "plan" or "synthesis").All(c => c.Provider == "Director") && calls.Single(c => c.Task == "a").Provider == "Writer" && calls.Single(c => c.Task == "b").Provider == "Tester",
+            "MOCK: a project agent chosen as lead plans, hands each task to another agent and writes the answer");
+        Check(prompts.Single(p => p.StartsWith("plan|")) is var ask && ask.Contains("- Writer: Writes texts") && !ask.Contains("- Director:"), "The planner sees what each agent is for, and does not see the lead as a worker");
+        Check(run.Steps[0].Tools == "browser_read x2" && run.Steps[1].Tools == "none" && prompts.Single(p => p.StartsWith("task|Tester")).Contains("tools that ran: browser_read x2")
+            && prompts.Single(p => p.StartsWith("synthesis|")).Contains("no tool ran, so anything it says about live pages"), "Handoffs and the final evidence say which tools really ran, and that a task without any is unverified");
+        Check(calls.Single(c => c.Kind == "review").Provider == "Tester" && run.Events.Any(e => e.Detail.Contains("both run on qwen-9b")), "A review by the same model behind another agent is named as such, not called independent");
+
+        (engine, calls) = Engine(Plan(("a", "routine", [], "")), new RunLeadership(LeadershipMode.LeadDirected, Lead: "Director"), (p, kind, _) => kind == "task" && p.Name == "Writer" ? throw new InvalidOperationException("quota") : null, [lead, writer], more: Team);
+        run = await engine.RunAsync(Fresh(), ct);
+        Check(calls.Where(c => c.Kind == "task").Select(c => c.Provider).SequenceEqual(["Writer", "Director"]), "The lead does a task itself only when no other agent of the project can");
+
+        // Local first, with one subscription the person authorised.
+        async Task<(ObjectiveRun Run, List<Call> Calls)> Hand(string[]? may, int cloud)
+        {
+            var (e, c) = Engine(Plan(("a", "routine", [], "Expert"), ("b", "routine", [], "Writer")), new RunLeadership(LeadershipMode.LeadDirected, Lead: "Director", Local: LocalPolicy.Prefer, Escalate: may), null, [lead, writer, tester, expert], maxCloud: cloud, more: Team);
+            return (await e.RunAsync(Fresh(), ct), c);
+        }
+        (run, calls) = await Hand(["claude"], 2);
+        Check(calls.Single(c => c.Task == "a").Provider == "Expert" && calls.Single(c => c.Task == "b").Provider != "Expert" && run.CloudCalls <= 2, "Local first: the lead's task for an authorised subscription goes there, the rest stays local (" + string.Join(", ", calls.Select(c => c.Kind + ":" + c.Task + ":" + c.Provider)) + $", {run.CloudCalls} cloud)");
+        (_, calls) = await Hand(null, 2);
+        Check(calls.Where(c => c.Kind == "task").All(c => c.Provider != "Expert"), "Without that permission the same plan stays local");
+        (_, calls) = await Hand(["claude"], 0);
+        Check(calls.All(c => c.Provider != "Expert"), "The permission never goes past the cloud call limit");
+
+        // Limits: continue by itself, or when the person says so.
+        var long3 = Plan(("a", "routine", [], ""), ("b", "routine", ["a"], ""), ("c", "routine", ["b"], ""));
+        (engine, _) = Engine(long3, new(), null, [writer, tester], more: o => o with { MaxCalls = 4 });
+        run = await engine.RunAsync(Fresh(), ct);
+        var undone = run.Steps.Count(s => s.Task.Status != "Done");
+        Check(undone > 0 && run.Calls <= 4 && run.Events.Any(e => e.Detail.Contains("Press Continue")), "A run out of calls stops and says how to go on");
+        (engine, _) = Engine(long3, new(), null, [writer, tester], more: o => o with { MaxCalls = 4 });
+        run = await engine.RunAsync(ObjectiveWorkflow.Apply(run, new("extend")), ct);
+        Check(run.Status == "Completed" && run is { Extra: 1, Calls: > 4 and <= 8 }, $"Continue adds one more allowance and finishes the rest ({run.Status}, {run.Calls} calls)");
+        (engine, _) = Engine(long3, new(), null, [writer, tester], more: o => o with { MaxCalls = 4, AutoContinue = 1 });
+        run = await engine.RunAsync(Fresh(), ct);
+        Check(run.Status == "Completed" && run.Extra == 1 && run.Events.Any(e => e.Detail.Contains("cloud call limit is unchanged")), "With automatic continuation the run takes the extra allowance itself and says so");
     }
 
     private static ObjectiveRun Fresh(string context = "Build the settings page with three independent parts and review it.") =>

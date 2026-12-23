@@ -38,6 +38,15 @@ public partial class MainWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or FormatException or ArgumentException or InvalidOperationException or NotSupportedException) { return null; }
     }
 
+    /// <summary>How a run ended, for Watts: only a result AgentDeck checked itself is celebrated.</summary>
+    internal static string EndOf(string status, bool verified) => status switch
+    {
+        "Completed" => verified ? "done-verified" : "done-unverified",
+        "Failed" or "Timed out" => "error",
+        "Stopped" or "Cancelled or timed out" => "cancel",
+        _ => "done-unverified",
+    };
+
     // Everything the HUD needs besides what its constructor takes.
     private void WireWatts(JarvisPanel ui)
     {

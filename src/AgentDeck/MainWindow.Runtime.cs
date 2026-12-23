@@ -578,6 +578,7 @@ public partial class MainWindow
         var images = sent.Where(x => x.IsImage).ToArray();
         var priorGoal = routineRunning || freshContext ? null : Goal?.EndGoal ?? TaskNeeds.PreviousTask(entries.Where(OwnEntry));
         var needs = TaskNeeds.Analyze(ask, priorGoal, images.Length > 0);
+        if (!screen && Surfaces.Depends(needs, ask)) needs = Surfaces.Refine(needs, ask, OpenSurfaces()); // "click the gear", "on this page": what is open decides
         if (needs.BlockedShell is { } shellReason)
         {
             ComposerStatus.Text = shellReason;
@@ -1268,7 +1269,7 @@ public partial class MainWindow
         var limit = RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : offered); // one limit for the whole run (in a swarm, for each member): resets and "time left" read the same number
         cancellation.CancelAfter(limit);
         WorkspaceSession? session = null;
-        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(ScopedAgentId(agent?.Id == "model" ? null : agent?.Id, project.Id), project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier), UltronSpeaker = jarvisWorking && speaker == "Jarvis" ? "Jarvis" : "Ultron",
+        session = new WorkspaceSession { RunId = run.Id, Trace = e => Record(run.Id, e), ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(ScopedAgentId(agent?.Id == "model" ? null : agent?.Id, project.Id), project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier), UltronSpeaker = jarvisWorking && speaker == "Jarvis" ? "Jarvis" : "Ultron",
             InferenceDevice = PrivateRouting.PairedDevice(route.Model),
             ScreenControl = screen, ToolNeeds = screen ? null : route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, agent, settings.ComputerUse, route.Agent, offered) ?? (offered != needs ? offered : null), DownloadsUnreviewed = needs.SkipDownloadReview,
             RestrictTools = rentalLog ? [] : needs.NativeMail ? ["gmail_lookup"] : screen ? ["computer_windows", "computer_screenshot", "computer_elements", "computer_action", "computer_wait", "computer_workflow"] : null,
@@ -1300,7 +1301,7 @@ public partial class MainWindow
         WorkspaceSession SwarmSession(AgentProfile member, TaskNeeds kit, CancellationToken stop)
         {
             WorkspaceSession? mine = null;
-            mine = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = member.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : member.Connections, Repository = ChatRepository,
+            mine = new WorkspaceSession { RunId = run.Id, Trace = e => Record(run.Id, e), ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = member.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : member.Connections, Repository = ChatRepository,
                 Hermes = HermesFor(Thinker.Parse(member.Thinker) is { XaiApi: true } grok ? grok.Model : null), HermesHome = HermesProfile(ScopedAgentId(member.Id, project.Id), project.Id), Ultron = UltronFor(member), UltronHome = UltronHome, UltronPicks = UltronClient.Picks(UltronFor(member), Effective(), needs.Tier), UltronSpeaker = session!.UltronSpeaker,
                 InferenceDevice = PrivateRouting.PairedDevice(route.Model),
                 ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, member, settings.ComputerUse, route.Agent, kit) ?? (kit != needs ? kit : null), DownloadsUnreviewed = needs.SkipDownloadReview, RestrictTools = session!.RestrictTools,
@@ -1318,6 +1319,8 @@ public partial class MainWindow
         // after the setup above, which can throw, so a failed start never leaves Run disabled
         var chat = BeginRun(project, entries, cancellation, planOnly || worktreeRun || swarm);
         chat.Session = session;
+        WattsEvent("thinking", run.Id);
+        var proven = false; // AgentDeck checked the result itself
         if (chat.Locked) ProjectsList.IsEnabled = false;
         bool Visible() => this.project?.Id == project.Id;
         RefreshOverview();
@@ -1738,8 +1741,12 @@ public partial class MainWindow
                     var downloadMissing = completed && needs.ExecutionRequired && missing.Length > 0;
                     var blenderMissing = completed && needs.Blender && session.SuccessfulActions == 0;
                     var imageMissing = completed && needs.ImageGeneration && !session.ImageAttached && !(needs.VideoGeneration && session.VideoAttached); // a finished video answers an "image for a video" ask
-                    var finished = completed && !imageMissing && !documentMissing && !downloadMissing && !blenderMissing;
+                    var screenUnchanged = completed && session.DesktopInputs > 0 && session.DesktopChanges == 0;
+                    var finished = completed && !imageMissing && !documentMissing && !downloadMissing && !blenderMissing && !screenUnchanged;
                     var verified = finished && (judged.ImageGeneration ? session.ImageAttached : judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) && !(judged.SkillInstall && StoreCatalog.SearchOnly(ask)) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
+                    if (needs.Desktop && session.LastInputUnchanged) verified = false; // the last press did nothing that could be seen
+                    proven = verified;
+                    if (session.Ran is { Length: > 0 } used) taskTrace.Ok("Tools that ran: " + ToolUse.Text(used));
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
                     RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, finished, verified, failure, runClock.Elapsed.TotalSeconds, spent, needs.Work);
                     if (downloadMissing)
@@ -1754,6 +1761,12 @@ public partial class MainWindow
                     {
                         status = "Needs review: no Blender action recorded";
                         taskTrace.Fail("No successful action was recorded for the Blender request.");
+                    }
+                    else if (screenUnchanged)
+                    {
+                        status = "Needs review: nothing changed on screen";
+                        taskTrace.Fail($"{session.DesktopInputs} screen action(s) were sent and none was followed by a visible change.");
+                        AddEntry(new Entry("AgentDeck", "The clicks or keys in this run changed nothing AgentDeck could see. If the answer above says it is done, check the app before relying on it.", []));
                     }
                     else if (documentMissing)
                     {
@@ -1780,6 +1793,7 @@ public partial class MainWindow
                 }
                 else taskTrace.Finish(status.ToUpperInvariant());
                 UpdateRun(run with { Status = status, Updated = DateTimeOffset.Now });
+                WattsEvent(EndOf(status, proven), run.Id);
                 var lastText = entries.Count > 0 ? entries[^1].Text : "";
                 Notify(lastText.Contains("```question") || status.StartsWith("Plan") ? NotifyEvent.Question : status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification,
                     $"{project.Name}: {status}");

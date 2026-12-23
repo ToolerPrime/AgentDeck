@@ -80,10 +80,17 @@ public partial class MainWindow
                 var lines = result.Split('\n', 2); // the second line is the change receipt, which already waited for the app
                 AgentActivity.Report(ActivityKind.Browser, lines[0].TrimEnd('.'));
                 if (lines.Length == 1) await Task.Delay(action is "type" or "key" or "focus" ? 250 : 400); // let the app react before the next screenshot
-                return lines[0] + " Take a screenshot to check the result." + (lines.Length > 1 ? "\n" + lines[1] : "");
+                return lines[0] + " Take a screenshot to check the result." + (lines.Length > 1 ? "\n" + lines[1] + (lines[1] == "Changed: nothing seen" ? ". Do not report this as done unless a new look shows it." : "") : "");
             }
             default: return $"Error: unknown tool {name}.";
         }
+    }
+
+    private Surfaces.Scene OpenSurfaces()
+    {
+        var windows = DesktopControl.Windows();
+        return new([.. windows.Select(w => w.App).Distinct()], windows.FirstOrDefault()?.App,
+            BrowserWeb is { IsVisible: true, Source: { } page } && page.Scheme is "http" or "https");
     }
 
     /// <summary>In "ask" mode, asks once per app per task, like Grok Bot's per-site page consent; "Always allow" on the card saves it to the agent's rules.</summary>
@@ -139,6 +146,7 @@ public partial class MainWindow
         screenControlStop?.Cancel();
         StopVoiceControl();
         StopVoice();
+        WattsEvent("cancel");
         ComposerStatus.Text = "Desktop control stopped.";
     }
 

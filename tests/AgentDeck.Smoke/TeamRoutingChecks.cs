@@ -264,6 +264,17 @@ internal static class TeamRoutingChecks
         (status, notes) = await Send(window, store, Team("t2", "q", "g"), ask, sent);
         Check(sent.Count == 0 && (status + notes).Contains("Opus"), "SCRIPTED: an unavailable named lead stops the run before anything is sent: " + status);
 
+        // One of the project's own agents in the lead seat, as itself.
+        Use(window, new(true, true, [Qwen, Gemma]), Profile("q", "Quill", "Ollama · qwen3.5:9b", "Writes short texts"), Profile("d", "Project Director", "Ollama · gemma:12b", "Plans"));
+        window.SetProjectsForTests(Team("t5", "q", "d"));
+        Check(window.PlanTeam(["q", "d"], new(), window.Effective(), false, "t5").Notes.Any(n => n.Contains("Project Director is on this team but does not lead it")), "An agent called Director is not the lead until it is chosen, and the person is told");
+        window.Invoke("SaveLeadership", "t5", new ProjectLeadership(LeadershipMode.LeadDirected, Lead: "Project Director", Reviewer: "Quill"));
+        (status, notes) = await Send(window, store, Team("t5", "q", "d"), ask, sent);
+        Check(sent.Where(s => s.Kind is "plan" or "synthesis").All(s => s.Model == "gemma:12b") && sent.Where(s => s.Kind is "task" or "review").All(s => s.Model == "qwen3.5:9b") && sent.Count(s => s.Kind == "task") == 2,
+            "SCRIPTED: a project agent chosen as lead plans and writes up, and the other agent does the tasks and the review (" + Who() + ") " + status + notes);
+        var kit = window.KitText(Profile("q", "Quill", "Ollama · qwen3.5:9b", "Writes short texts"), Team("t5", "q", "d"));
+        Check(kit.Contains("qwen3.5:9b") && kit.Contains("Can run now: yes") && kit.Contains("Left out: nothing") && kit.Contains("Writes short texts"), "The inspector shows an agent's model, tools, what was left out and its real instructions");
+
         // Same name twice, and a name a seat already has.
         Use(window, new(true, true, [Qwen, Gemma]), Profile("a", "Codex", "Ollama · qwen3.5:9b"), Profile("b", "Twin", "Ollama · qwen3.5:9b"), Profile("c", "Twin", "Ollama · gemma:12b"));
         var same = window.PlanTeam(["a", "b", "c"], new(), window.Effective(), false);

@@ -4,7 +4,8 @@ namespace AgentDeck;
 
 /// <summary>How a project runs requests, and its spending limits. Saved per project family under project-run:{id}.</summary>
 internal sealed record ProjectRunSettings(string Execution = "Automatic", int MaxCalls = ObjectiveWorkflow.MaxCalls,
-    int MaxTokens = ObjectiveWorkflow.MaxReportedTokens, int MaxCloudCalls = 12);
+    int MaxTokens = ObjectiveWorkflow.MaxReportedTokens, int MaxCloudCalls = 12,
+    int AutoContinue = 0); // how many times a run may take the calls and tokens again by itself; cloud calls are never extended
 
 internal static partial class Orchestration
 {

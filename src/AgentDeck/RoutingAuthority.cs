@@ -17,7 +17,8 @@ internal sealed record RouteRules(
     bool Escalated = false,                                 // a local attempt already failed for this work (Prefer allows cloud then)
     string[]? Preferred = null,                             // the user's named workers for this kind of work
     string? Proposed = null,                                // the planner's proposed worker for this task (advisory)
-    string[]? Penalized = null);                            // for example the premium lead on routine work
+    string[]? Penalized = null,                            // for example the premium lead on routine work
+    string? Handed = null);                                 // with LocalPolicy.Prefer: the authorised subscription the lead chose for this task, which need not wait for a local failure
 
 internal sealed record RouteVerdict(string Id, double Score, string? Rejected = null);
 
@@ -67,7 +68,7 @@ internal static class RoutingAuthority
         // Local preferred: while a local candidate can take the work, cloud waits until a local attempt has failed.
         if (rules.Local == LocalPolicy.Prefer && !rules.Escalated && eligible.Any(o => !o.Cloud))
         {
-            foreach (var o in eligible.Where(o => o.Cloud).ToArray())
+            foreach (var o in eligible.Where(o => o.Cloud && o.Id != rules.Handed).ToArray())
             {
                 eligible.Remove(o);
                 rejected.Add(new(o.Id, o.Score, "local preferred until a local attempt fails"));
@@ -97,7 +98,8 @@ internal static class RoutingAuthority
         if (rules.Preferred?.Contains(o.Id) == true) score += PreferredBonus;
         if (rules.Proposed == o.Id) score += ProposedBonus;
         if (rules.Penalized?.Contains(o.Id) == true) score -= Penalty;
-        if (rules.Local == LocalPolicy.Prefer && o.Cloud) score -= LocalFirst; // escalated: cloud only after every local candidate
+        if (rules.Handed == o.Id) score += LocalFirst;
+        else if (rules.Local == LocalPolicy.Prefer && o.Cloud) score -= LocalFirst; // escalated: cloud only after every local candidate
         return score;
     }
 

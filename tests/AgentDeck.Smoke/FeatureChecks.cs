@@ -269,7 +269,7 @@ internal static class FeatureChecks
         voice.Heard("what's on my calendar");
         voice.State("Speaking", "Two meetings after lunch.");
         voice.State("Thinking", "Working on it…");
-        Check(voice.TranscriptText() == "You: what's on my calendar\nJarvis: Two meetings after lunch.", "The voice panel keeps the call as turns, without status lines");
+        Check(voice.TranscriptText() == "You: what's on my calendar\nWatts: Two meetings after lunch.", "The voice panel keeps the call as turns, without status lines");
         var hud = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Jarvis", "hud.html"));
         Check(hud.Contains("send(\"keep\")") && hud.Contains("send(\"copy\")") && hud.Contains("m.turns"), "The Jarvis HUD offers Copy and Add to chat once the call has turns");
         voice.Close();

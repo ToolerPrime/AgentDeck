@@ -157,6 +157,7 @@ public partial class MainWindow
             var chat = BeginRun(owner, entries, cancellation, true);
             using var runClock = new CardClock(chat, cancellation, TimeSpan.FromMinutes(90)); // a card that waits on the person does not use up the run
             if (localOnly) DelegationChain.LocalOnlyRun.Value = true; // a local-only leadership policy counts like a local-only chat
+            WattsEvent("thinking", current.Id);
             DelegationChain.StoppedRun.Value = policy.Stopped; // a one-run "without Claude" is already used up above, so BeginRun cannot see it
             ProjectsList.IsEnabled = false;
             try
@@ -180,7 +181,7 @@ public partial class MainWindow
                 {
                     store.Save(key, state);
                     current = state;
-                    ExecutionStatus.Text = $"{state.Status} · {state.Calls}/{plan.MaxCalls} calls";
+                    ExecutionStatus.Text = $"{state.Status} · {state.Calls}/{plan.MaxCalls * (1 + state.Extra)} calls";
                     foreach (var item in state.Events.Skip(eventCount))
                     {
                         Log($"{item.Stage} · {item.Name ?? item.Provider.ToString()} · {item.Detail}" +
@@ -223,6 +224,8 @@ public partial class MainWindow
                         "A task that needs a web page, the project's files or a file from the web gets AgentDeck's tools for it when its objective says so plainly. " +
                         "To fetch a file, use one routine task that starts with the word Download and names the page or URL, the exact file, version and platform; it counts as done only when that file is saved and verified. Every other task has only the supplied context.",
                     Cannot: (provider, step) => CannotDo(code, provider, step) ?? ReadOnlyBlocker(code, provider, step), Tooled: (provider, step) => ObjectiveToolNeeds(code, provider, step) is not null, Workers: team.Workers,
+                    // A code task works in its own copy of the project, which has its own record of changed files.
+                    ToolsRan: id => codeSteps.ContainsKey(id) ? null : ToolUse.Text(states.TryGetValue(id, out var seen) ? seen.Ran : []), AutoContinue: plan.AutoContinue,
                     Manual: plan.Execution == "Manual",
                     MaxCalls: plan.MaxCalls, MaxTokens: plan.MaxTokens, MaxCloudCalls: localOnly ? 0 : plan.MaxCloudCalls,
                     Leadership: leadership,
@@ -257,7 +260,7 @@ public partial class MainWindow
 
                 var status = $"{current.Status} · {current.Calls} calls ({current.CloudCalls} cloud) · {current.ReportedTokens:N0} reported tokens";
                 var details = string.Join("\n", current.Steps.Select(s =>
-                    $"{s.Task.Id} · {s.Task.Status} · {s.Assigned ?? s.Provider?.ToString()}\n{(s.Task.Result is { Length: > 3200 } full ? full[..3200] + " [truncated, the full result is in Mission Control]" : s.Task.Result)}"));
+                    $"{s.Task.Id} · {s.Task.Status} · {s.Assigned ?? s.Provider?.ToString()}{(s.Tools is { } ran ? " · tools: " + ran : "")}\n{(s.Task.Result is { Length: > 3200 } full ? full[..3200] + " [truncated, the full result is in Mission Control]" : s.Task.Result)}"));
                 var summary = string.Join("\n\n", new[] { status, current.Answer, current.Feedback, details }
                     .Where(part => !string.IsNullOrWhiteSpace(part)));
                 AddEntry(new Entry("AgentDeck · Orchestrate", summary, []));
@@ -266,6 +269,7 @@ public partial class MainWindow
             finally
             {
                 objectiveStops.Remove(owner.Id);
+                WattsEvent(current.Status switch { "Completed" => "done-verified", "Failed" => "error", "Interrupted" => "cancel", _ => "done-unverified" }, current.Id); // completed means another model accepted it
                 EndRun(owner.Id);
                 ProjectsList.IsEnabled = !ChatListLocked;
             }
@@ -313,6 +317,7 @@ public partial class MainWindow
         public VerifiedDownload[] Files = [];
         public ArtifactExpectation[] Expected = [];
         public string Handoff = "";
+        public List<ToolUse> Ran = []; // every tool of every attempt, so a retry does not hide what was really looked at
         public FailureKind Failure;
         public WorkspaceSession? Last; // whose browser tab the next attempt goes on in
         public string? Executor; // who the failure belongs to
@@ -337,7 +342,7 @@ public partial class MainWindow
         var stage = step is null ? "Objective" : $"Objective · {step.Task.Id}";
         var state = step is null ? new StepState() : states.GetOrAdd(step.Task.Id, _ => new());
         using var tools = ObjectiveToolSession(owner, code, provider, step, schema, step is null ? "Follow the instructions in the supplied context exactly and return only what they ask for."
-            : $"{step.Task.Title}\n{step.Task.Objective}\nAcceptance criteria: {step.Task.Acceptance}", ct, store.Load<string?>(RunModeKey(runId), null), localOnly); // the mode this run started in
+            : $"{step.Task.Title}\n{step.Task.Objective}\nAcceptance criteria: {step.Task.Acceptance}", ct, store.Load<string?>(RunModeKey(runId), null), localOnly, runId); // the mode this run started in
         if (tools is not null)
         {
             // Saved and checked by an earlier attempt at this same task, and still on disk unchanged; a file deleted or changed since is owed again.
@@ -385,6 +390,8 @@ public partial class MainWindow
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"{stage} · Memory not saved: {ShortError(ex)}"); } // a locked notes file must not lose the task result
                 result = result with { Text = shared };
             }
+            if (schema is null && tools?.LastInputUnchanged == true)
+                result = result with { Text = result.Text + "\n\n[AgentDeck: nothing changed on screen after this task's last mouse or keyboard input, so what it says it did there is unverified.]" };
             return result;
         }
         catch (Exception ex)
@@ -395,7 +402,7 @@ public partial class MainWindow
         }
         finally
         {
-            if (tools is not null) { state.Files = tools.Downloads; state.Expected = tools.Expected; stepSessions.TryRemove(tools.Id, out _); }
+            if (tools is not null) { foreach (var use in tools.Ran) ToolUse.Add(state.Ran, use); if (tools.NativeCalls > 0) ToolUse.Add(state.Ran, new("built-in tools", tools.NativeCalls, 0)); state.Files = tools.Downloads; state.Expected = tools.Expected; stepSessions.TryRemove(tools.Id, out _); }
         }
     }
 
@@ -404,7 +411,7 @@ public partial class MainWindow
     /// role. Each session has its own browser tab. Hermes and Ultron only run inside a session, so theirs exists for text calls too, with no tools in it. A local model gets the same
     /// empty session: without one its chat falls back to the browser-only loop, which would let a planning or review call act.
     /// Codex and Claude get it too: with no session they start with every connector, the person's Chrome when that switch is on, and all of AgentDeck's own tools.</summary>
-    internal WorkspaceSession? ObjectiveToolSession(Project owner, bool code, ObjectiveProvider provider, ObjectiveStep? step, object? schema, string goal, CancellationToken ct, string? runMode = null, bool localOnly = false)
+    internal WorkspaceSession? ObjectiveToolSession(Project owner, bool code, ObjectiveProvider provider, ObjectiveStep? step, object? schema, string goal, CancellationToken ct, string? runMode = null, bool localOnly = false, string? runId = null)
     {
         if (WorkspaceSession.Current.Value is not null) return null;
         var needs = schema is null ? ObjectiveToolNeeds(code, provider, step) : null;
@@ -416,6 +423,7 @@ public partial class MainWindow
         WorkspaceSession session = null!;
         session = new WorkspaceSession
         {
+            RunId = runId ?? "", Trace = runId is null ? null : e => Record(runId, step is null ? e : e with { TaskIds = [step.Task.Id], Who = provider.Name }),
             LocalOnly = localOnly, ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = IsLocalOnly(owner.Id) && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Goal = goal,
             Needs = needs ?? TextOnly, ToolNeeds = WithComputer(code, agent, settings.ComputerUse, provider.Agent, needs), Permission = TeamMode(runMode, settings.PermissionMode, owner.Root), CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
             Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(ScopedAgentId(agent?.Id, owner.Id), owner.Id + (step is null ? "" : ":" + step.Task.Id)) : null,
@@ -544,22 +552,30 @@ public partial class MainWindow
             else
             {
                 var leftOut = new List<string>();
-                if (projectId != null && TeamScoped(projectId)) workers.Add(p with { Persona = TeamPersona(a, projectId, leftOut) });
+                p = p with
+                {
+                    Specialty = Cap((a.Role ?? "").ReplaceLineEndings(" ").Trim(), 200),
+                    Engine = p.Model?.Name ?? (p.Agent == Agent.Ultron ? UltronFor(a).Model : p.CloudModel) ?? p.Agent.ToString(),
+                };
+                var room = TeamSkillRoom(p.Agent);
+                if (projectId != null && TeamScoped(projectId)) workers.Add(p with { Persona = TeamPersona(a, projectId, leftOut, room) });
                 // An agent put on a chat without a saved team is itself, as in its own chats: soul, memory, notes and library files.
                 // Its skills follow under the team's size rule (whole or not at all), so they are left out of the profile and added once here.
-                else workers.Add(p with { Persona = AgentPrelude(a with { Skills = null }, projectId) + TeamSkills(a, leftOut) });
+                else workers.Add(p with { Persona = AgentPrelude(a with { Skills = null }, projectId) + TeamSkills(a, leftOut, room) });
                 if (leftOut.Count > 0) notes.Add($"{a.Name} works without these (skills too long together, changed or missing, or the end of a long soul): {string.Join(", ", leftOut)}.");
             }
         }
         if (workers.Count == 0) return Refuse("Not sent: none of this project's agents can run right now. Check Settings, or assign agents whose models are available.", notes);
 
-        var (seated, led, refusal, seatNotes) = LeadRun(policy with { Workers = null }, pool, snapshot, localOnly, LeadershipCatalog());
+        // One of the project's own agents can take a seat, as itself. A model with the same name comes first, as it always did.
+        var own = workers.Where(w => pool.All(p => !p.Name.Equals(w.Name, StringComparison.OrdinalIgnoreCase))).DistinctBy(w => w.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        var (seated, led, refusal, seatNotes) = LeadRun(policy with { Workers = null }, [.. pool, .. own], snapshot, localOnly, LeadershipCatalog(projects.FirstOrDefault(p => p.Id == projectId)));
         if (refusal is not null) return Refuse(refusal, notes);
         notes.AddRange(seatNotes);
         if (policy.Workers is { Length: > 0 }) notes.Add("This project's assigned agents do the work, so the preferred-worker setting is not used.");
         var auto = policy.Lead is null && policy.Mode != LeadershipMode.Advisor
-            ? new[] { Agent.Codex, Agent.Claude, Agent.Ultron }.Select(kind => seated.FirstOrDefault(p => p.Agent == kind && !policy.Stops(p.Family) && p.Name != policy.Reviewer)).FirstOrDefault(p => p is not null) : null;
-        var seats = seated.Where(p => p == auto || p.Name == policy.Lead && policy.Mode != LeadershipMode.Automatic || p.Name == policy.Reviewer || p.Name == policy.Advisor && policy.Mode == LeadershipMode.Advisor).ToArray();
+            ? new[] { Agent.Codex, Agent.Claude, Agent.Ultron }.Select(kind => seated.FirstOrDefault(p => p.Agent == kind && p.AgentId is null && !policy.Stops(p.Family) && p.Name != policy.Reviewer)).FirstOrDefault(p => p is not null) : null;
+        var seats = seated.Where(p => !own.Contains(p)).Where(p => p == auto || p.Name == policy.Lead && policy.Mode != LeadershipMode.Automatic || p.Name == policy.Reviewer || p.Name == policy.Advisor && policy.Mode == LeadershipMode.Advisor).ToArray();
         // The scheduler tells models apart by name, so a second agent called the same gets a number.
         var taken = seats.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < workers.Count; i++)
@@ -569,11 +585,16 @@ public partial class MainWindow
             workers[i] = workers[i] with { Name = name };
         }
         var names = workers.Select(p => p.Name).ToArray();
+        if (policy.Lead is null && known.Where(a => LeadTitle().IsMatch(a.Name)).ToArray() is [var titled])
+            notes.Add($"{titled.Name} is on this team but does not lead it. To have it plan and check the work, choose it as Lead in Mission Control.");
         notes.Add(led.Lead is { } lead && policy.Mode != LeadershipMode.Automatic ? $"{lead} leads; the project's agents do the work."
             : auto is not null ? $"{auto.Name} plans first (no lead is named, so the team takes over if it cannot answer); the project's agents do the work."
             : "The project's agents plan and do the work.");
         return new([.. workers, .. seats], names, auto?.Name, led with { Workers = names }, null, notes.ToArray());
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(?:lead(?:er)?|director|orchestrator|coordinator|manager)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex LeadTitle();
 
     private static readonly JsonElement EditSchema = JsonDocument.Parse("""
         {"type":"object","properties":{"summary":{"type":"string"},"files":{"type":"array","items":{"type":"object","properties":{

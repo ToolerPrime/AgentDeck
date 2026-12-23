@@ -489,7 +489,7 @@ internal static class DesktopControl
         if (DesktopLease.Enter(scope) is { } busy) return busy;
         var engine = Engine;
         var state = State(scope);
-        if (engine && state.Progress.Stalled >= 3) return EndedText;
+        if (state.Progress.Stalled >= 3) return EndedText;
         var keyboard = action is "type" or "key";
         var combo = args["keys"]?.GetValue<string>();
         if (action == "key" && DesktopRisk.Chord(combo).Split('+').Contains("meta")) return "Error: Windows-key shortcuts are not allowed.";
@@ -556,7 +556,7 @@ internal static class DesktopControl
         var app = AppName(pid);
         var text = args["text"]?.GetValue<string>();
         var mark = action is "focus" or "move" ? null : Mark(action, args, element, point, end);
-        if (engine && mark is not null && state.Progress.Blocked(mark) && state.Refused.Add(mark))
+        if (mark is not null && state.Progress.Blocked(mark) && state.Refused.Add(mark))
             return "Error: the last time, this changed nothing that could be seen, so it was not repeated. Look again with computer_screenshot or computer_elements and try another control or way.";
         if (await approveApp(app) is { } refused) return refused;
 
@@ -603,7 +603,7 @@ internal static class DesktopControl
         }
         if (Elsewhere() is { } moved) return moved;
 
-        var seen = engine && mark is not null ? await Task.Run(() => Observe(target.Handle)) : null;
+        var seen = mark is not null ? await Task.Run(() => Observe(target.Handle)) : null;
         var watch = engine ? new Watch() : null; // from here, not from the card: the person had to move the mouse to answer it
         // Why nothing more may be sent, checked before each piece of input.
         (long Window, string? Why) front = (-1, null); // the process is named once per window, not once per character
@@ -671,6 +671,11 @@ internal static class DesktopControl
             // Off the UI thread when the stop key and the takeover watch must be able to act during long input.
             if ((engine ? await Task.Run(Send) : Send()) is { } failed) return failed;
             done = $"Done: {action} in {app}.";
+        }
+        if (action == "focus")
+        {
+            for (var i = 0; i < 10 && Root(ForegroundWindow()) != target.Handle; i++) await Task.Delay(50);
+            return done + (Root(ForegroundWindow()) == target.Handle ? "\nChanged: this window is in front" : "\nChanged: nothing seen");
         }
         if (seen is null) return done;
         await Task.Delay(action is "type" or "key" ? 250 : 400); // let the app react

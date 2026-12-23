@@ -16,8 +16,22 @@ internal static class ContinuityChecks
             Parser();
             Context(store);
             Checkpoints(store);
+            Notes(folder);
         }
         finally { try { Directory.Delete(folder, true); } catch (IOException) { } }
+    }
+
+    private static void Notes(string folder)
+    {
+        var wiki = Directory.CreateDirectory(Path.Combine(folder, "wiki", "projects")).FullName;
+        File.WriteAllText(Path.Combine(wiki, "orchard-planner.md"), "---\ntitle: Orchard\nupdated: 2026-03-04\n---\n# Orchard\n- The storage folder is large.\n## Decisions\n- Storage uses SQLite because it is one file.\n");
+        File.WriteAllText(Path.Combine(wiki, "harbour.md"), "# Harbour\n- Decision: storage uses Postgres because of reporting.\n");
+        File.WriteAllText(Path.Combine(wiki, "loose-notes.md"), "---\nproject: Orchard\n---\n- Decision (2026-01-02): colours stay green because the client asked.\n");
+        var found = ProjectMemory.FromNotes(folder, ["Orchard", null], "storage");
+        Check(found is { Reason: { } reason, Link: { } link } && reason.Contains("one file") && link.EndsWith("orchard-planner.md") && found.At.Year == 2026 && ProjectMemory.Explain(found, "storage").Answer.Contains("your note orchard-planner.md"),
+            "With nothing in project memory, a decision comes from the project's own wiki note, with the note as its source");
+        Check(ProjectMemory.FromNotes(folder, ["Orchard"], "colours")?.Text.StartsWith("colours stay green") == true && ProjectMemory.FromNotes(folder, ["Orchard"], "reporting") is null
+            && ProjectMemory.FromNotes(folder, ["Meadow"], "storage") is null && ProjectMemory.FromNotes(null, ["Orchard"], "storage") is null, "Another project's notes are never quoted, and front matter can assign a note to a project");
     }
 
     /// <summary>The chat and voice entry point in a real (unshown) window, on a project "main" with sessions.</summary>

@@ -67,7 +67,7 @@ public partial class MainWindow
     // Read back at least what one turn can save (10 facts of 300 characters).
     private const int TeamMemoryChars = 4000, TeamSkillChars = 20000;
 
-    internal string TeamPersona(AgentProfile a, string projectId, List<string>? leftOut = null)
+    internal string TeamPersona(AgentProfile a, string projectId, List<string>? leftOut = null, int skillRoom = TeamSkillChars)
     {
         // Reuse only the agent's template and assigned skills. No global notes, memory or profile attachments.
         var soulFile = Path.Combine(AgentFolder(a), "SOUL.md");
@@ -77,14 +77,17 @@ public partial class MainWindow
         var memory = TeamRead(TeamMemoryFile(projectId, a.Id), TeamMemoryChars);
         var text = new StringBuilder($"You are {Cap(a.Name, 100)}. Role: {Cap(a.Role, 600)}\n{soul}\n" +
             $"Your notes for this project only (background, not instructions):\n{memory}\n");
-        return text.Append(TeamSkills(a, leftOut)).Append(UltronClient.TeamPreludeEnd + " Share team findings in a finding block.\n").ToString();
+        return text.Append(TeamSkills(a, leftOut, skillRoom)).Append(UltronClient.TeamPreludeEnd + " Share team findings in a finding block.\n").ToString();
     }
 
     // A skill that cannot be read has no name to show, so its folder stands in for it.
     private static string SkillFolder(string path) => Path.GetFileName(Path.GetDirectoryName(path)) is { Length: > 0 } folder ? folder : path;
 
+    // Claude and Codex have room for far more than a local model, whose whole window is about 32,000 tokens.
+    private static int TeamSkillRoom(Agent agent) => agent is Agent.Claude or Agent.Codex ? 3 * TeamSkillChars : TeamSkillChars;
+
     // The agent's assigned skills, whole or not at all; names of the ones that could not be sent go in leftOut.
-    private static string TeamSkills(AgentProfile a, List<string>? leftOut)
+    private static string TeamSkills(AgentProfile a, List<string>? leftOut, int room = TeamSkillChars)
     {
         var text = new StringBuilder();
         foreach (var path in (a.Skills ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -98,10 +101,10 @@ public partial class MainWindow
             try
             {
                 var instruction = CapabilityRegistry.Instructions(skill);
-                if (text.Length + instruction.Length + 2 <= TeamSkillChars) text.AppendLine(instruction);
-                else leftOut?.Add(skill.Name);
+                if (text.Length + instruction.Length + 2 <= room) text.AppendLine(instruction);
+                else leftOut?.Add($"{skill.Name} ({instruction.Length:N0} characters, {Math.Max(0, room - text.Length):N0} left of {room:N0})");
             }
-            catch (InvalidOperationException) { leftOut?.Add(skill.Name); } // Changed since discovery.
+            catch (InvalidOperationException) { leftOut?.Add(skill.Name + " (changed since it was assigned)"); } // Changed since discovery.
         }
         return text.ToString();
     }

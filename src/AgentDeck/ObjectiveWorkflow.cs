@@ -8,7 +8,8 @@ internal enum ObjectiveRole { Planning, Routine, Implementation, Review, Synthes
 // Assigned/TriedNames name the exact provider (one of several local models or a paired PC), not just its kind.
 internal sealed record ObjectiveStep(WorkTask Task, ObjectiveRole Role, int Attempts = 0,
     Agent? Provider = null, Agent[]? Tried = null, string? Assigned = null, string[]? TriedNames = null, string? Pinned = null,
-    DateTimeOffset? Started = null, DateTimeOffset? Finished = null, string? Proposed = null); // Proposed: the planner's suggested worker (advisory)
+    DateTimeOffset? Started = null, DateTimeOffset? Finished = null, string? Proposed = null, // Proposed: the planner's suggested worker (advisory)
+    string? Tools = null); // the tools AgentDeck saw run for this task, or "none"; null when it was not watched
 internal sealed record ObjectiveEvent(DateTimeOffset At, string Stage, Agent Provider, string Detail,
     int? InputTokens = null, int? OutputTokens = null, long? ElapsedMs = null, string? Name = null);
 internal sealed record ObjectiveRun(string Id, string Context, ObjectiveStep[] Steps, ObjectiveEvent[] Events,
@@ -19,10 +20,12 @@ internal sealed record ObjectiveRun(string Id, string Context, ObjectiveStep[] S
     LeadershipMode Leading = LeadershipMode.Automatic, string? Lead = null, string? Advisor = null, string? Reviewer = null,
     string[]? Stopped = null, int PlanVersion = 0, int AdvisorCalls = 0, int Pivots = 0,
     string[]? LeadNotes = null, // "taskId: text" from a lead or advisor pivot; shown to that task's worker as model guidance, never as the user's words
-    string? Draft = null); // the answer the reviewer rejected, for the correction pass
+    string? Draft = null, // the answer the reviewer rejected, for the correction pass
+    int Extra = 0); // allowances of calls and tokens added after the first one, by the user or by the project's setting; never cloud calls
 // CloudModel: the exact model a cloud harness is asked for ("claude-opus-5-5"), or null for the harness default.
 // AgentId: the saved agent this worker is, so its own approval mode and rules apply to the tools it uses.
-internal sealed record ObjectiveProvider(Agent Agent, string Name, LocalModel? Model = null, string? CloudModel = null, string? Persona = null, string? AgentId = null)
+internal sealed record ObjectiveProvider(Agent Agent, string Name, LocalModel? Model = null, string? CloudModel = null, string? Persona = null, string? AgentId = null,
+    string? Specialty = null, string? Engine = null) // Specialty: one line for the planner. Engine: the model behind a saved agent, to tell a second opinion from the same model twice
 {
     // Subscription and paid CLIs; local models, Ultron and Hermes on this PC do not count against the cloud budget.
     // Hermes with an exact model is that model on xAI's API, so it is a cloud Grok call. A metered API model is one too.
@@ -33,7 +36,7 @@ internal sealed record ObjectiveProvider(Agent Agent, string Name, LocalModel? M
 /// providers of this run are ignored by the scheduler; the caller reports them to the user before the run starts.</summary>
 internal sealed record RunLeadership(LeadershipMode Mode = LeadershipMode.Automatic, string? Lead = null, string[]? Workers = null,
     string? Advisor = null, string? Reviewer = null, string[]? Stopped = null, LocalPolicy Local = LocalPolicy.Any,
-    int AdvisorCalls = Leadership.DefaultAdvisorCalls);
+    int AdvisorCalls = Leadership.DefaultAdvisorCalls, string[]? Escalate = null);
 internal delegate Task<AgentResult> ObjectiveDispatch(Agent agent, string prompt, object? schema, CancellationToken ct);
 /// <summary>A change the user makes to a run: cancel, retry or reassign one task, add an instruction, or approve a manual plan.</summary>
 internal sealed record ObjectiveControl(string Kind, string? TaskId = null, string? Value = null);
@@ -48,6 +51,8 @@ internal sealed record ObjectiveOptions(
     Func<ObjectiveProvider, ObjectiveStep?, TimeSpan?>? Limit = null, // this call's own time limit; null keeps the run's default
     Func<ObjectiveProvider, ObjectiveStep, string?>? Cannot = null, // why a provider is unable to do this task at all (no tools for a download); never tried
     Func<ObjectiveProvider, ObjectiveStep, bool>? Tooled = null, // whether this provider gets AgentDeck tools for this task
+    Func<string, string?>? ToolsRan = null, // the tools that really ran for a task, by its id
+    int AutoContinue = 0, // how many more allowances a run may take by itself when its calls or tokens run out
     string[]? Workers = null); // the only providers that may take tasks (an assigned team); others can still lead, advise or review
 
 internal sealed partial class ObjectiveWorkflow(
@@ -136,6 +141,7 @@ internal sealed partial class ObjectiveWorkflow(
         {
             "note" when !string.IsNullOrWhiteSpace(control.Value) => run with { Notes = [.. run.Notes ?? [], Bound(TextSafety.Clean(control.Value).Trim(), 1000)] },
             "approve" => run with { Approved = true },
+            "extend" => run with { Extra = run.Extra + 1 },
             "cancel" when step?.Task.Status is "Pending" => run with { Steps = Mark(run.Steps, step.Task.Id, "Cancelled", "Cancelled by the user.") },
             "retry" when step?.Task.Status is "Failed" or "Cancelled" or "Blocked" or "Interrupted" => Reopen(step, step.Pinned),
             "reassign" when step is not null && step.Task.Status is not ("Done" or "Running") => Reopen(step, control.Value),
@@ -280,7 +286,7 @@ internal sealed partial class ObjectiveWorkflow(
         extraction and summarization, implementation to implementation proposals and debugging, review to analysis
         and critique. Give each task measurable acceptance criteria and lowercase hyphenated IDs. Use the smallest
         useful plan, and never two tasks for the same work. {opts.PlanGuidance ?? "Agents have only the supplied context. They must not edit, run commands, use tools or contact services."}
-        For each task, propose a worker from this list in "worker" (or an empty string to let AgentDeck choose): {string.Join(", ", WorkerNames())}.
+        For each task, propose a worker from this list in "worker" (or an empty string to let AgentDeck choose): {WorkerList()}
         AgentDeck checks every proposal against its own policy and may choose differently.{(advice is null ? "" : $"\nA senior advisor reviewed your first plan. Revise it with this advice:\n{Bound(advice, 1500)}")}
         Return JSON only.
 
@@ -290,7 +296,14 @@ internal sealed partial class ObjectiveWorkflow(
 
     // Who may take worker tasks: never a provider the user stopped, and in Advisor mode never the advisor.
     private string[] WorkerNames() => providers.Where(p => opts.Workers?.Contains(p.Name) != false && !(run.Stopped ?? []).Contains(p.Family) &&
-        !(run.Leading == LeadershipMode.Advisor && p.Name == run.Advisor)).Select(p => p.Name).ToArray();
+        !(run.Leading == LeadershipMode.Advisor && p.Name == run.Advisor) && !LeadsOnly(p, [])).Select(p => p.Name).ToArray();
+    private string WorkerList() => providers.Any(p => p.Specialty is { Length: > 0 })
+        ? "\n" + string.Join("\n", WorkerNames().Select(n => $"- {n}{(providers.First(p => p.Name == n).Specialty is { Length: > 0 } s ? ": " + Bound(s, 200) : "")}")) + "\nPut only the name in \"worker\"."
+        : string.Join(", ", WorkerNames()) + ".";
+
+    /// <summary>A project agent that leads keeps to leading while another of the project's agents can still take the task.</summary>
+    private bool LeadsOnly(ObjectiveProvider p, string[] tried) => run.Leading == LeadershipMode.LeadDirected && p.Name == run.Lead && p.AgentId is not null && opts.Workers is { } team &&
+        providers.Any(o => o.Name != p.Name && team.Contains(o.Name) && !tried.Contains(o.Name) && !unavailable.Contains(o.Name) && !(run.Stopped ?? []).Contains(o.Family));
 
     // Lead-directed: the named lead plans and writes the answer. Advisor: the executor (the named lead, if any) does, never the advisor.
     private string? LeadPin => run.Leading is LeadershipMode.LeadDirected or LeadershipMode.Advisor ? run.Lead : null;
@@ -351,8 +364,9 @@ internal sealed partial class ObjectiveWorkflow(
         // slowest step of a wave. A step goes to the best provider that is not already working; if all are busy it waits.
         var jobs = new Dictionary<Task<(ObjectiveStep Step, ObjectiveProvider Provider, Outcome Outcome)>, ObjectiveProvider>();
         // Two calls stay back for the write-up and its review once there is work to write up.
-        bool Spent() => run.ReportedTokens >= opts.MaxTokens ||
-            run.Calls >= opts.MaxCalls - (jobs.Count > 0 || run.Steps.Any(s => s.Task.Status == "Done") ? 2 : 0);
+        bool Out() => run.ReportedTokens >= TokenLimit ||
+            run.Calls >= CallLimit - (jobs.Count > 0 || run.Steps.Any(s => s.Task.Status == "Done") ? 2 : 0);
+        bool Spent() => Out() && !Extend();
         pivoted.UnionWith(run.Steps.Where(s => s.Task.Status == "Failed").Select(s => s.Task.Id)); // failures from before a resume were already judged
         try
         {
@@ -382,7 +396,7 @@ internal sealed partial class ObjectiveWorkflow(
                     }
                     if (ranked.FirstOrDefault(p => !jobs.ContainsValue(p)) is not { } provider) continue;
                     var dependencies = string.Join("\n\n", run.Steps.Where(s => step.Task.DependsOn.Contains(s.Task.Id))
-                        .Select(s => $"Handoff from {s.Task.Id} ({s.Assigned ?? s.Provider?.ToString()}):\n{Bound(s.Task.Result ?? "", Share(HandoffLength, step.Task.DependsOn.Length, 900))}"));
+                        .Select(s => $"Handoff from {s.Task.Id} ({s.Assigned ?? s.Provider?.ToString()}{Ran(s)}):\n{Bound(s.Task.Result ?? "", Share(HandoffLength, step.Task.DependsOn.Length, 900))}"));
                     var notes = run.Notes is { Length: > 0 } added
                         ? "\nInstructions the user added during the run (follow them):\n" + string.Join("\n", added.Select(n => "- " + n)) : "";
                     var advice = (run.LeadNotes ?? []).Where(n => n.StartsWith(step.Task.Id + ": ", StringComparison.Ordinal)).Select(n => n[(step.Task.Id.Length + 2)..]).ToArray();
@@ -418,7 +432,7 @@ internal sealed partial class ObjectiveWorkflow(
                     if (ready.Length == 0) return;
                     if (Spent() && run.Steps.Any(s => s.Task.Status == "Done"))
                     {
-                        Note("Budget", $"No more tasks started at {run.Calls}/{opts.MaxCalls} calls and {run.ReportedTokens:N0}/{opts.MaxTokens:N0} tokens. Raise the limits in Mission Control and resume to finish the rest.");
+                        Note("Budget", $"No more tasks started at {run.Calls}/{CallLimit} calls and {run.ReportedTokens:N0}/{TokenLimit:N0} tokens. Press Continue in Mission Control to finish the rest.");
                         return;
                     }
                     CheckBudget(ct);
@@ -448,7 +462,7 @@ internal sealed partial class ObjectiveWorkflow(
                 var tokens = (outcome.Result?.InputTokens ?? 0) + (outcome.Result?.OutputTokens ?? 0);
                 opts.Observed?.Invoke(provider2, current, outcome.Result is { Text.Length: > 0 } ? null : outcome.Error ?? "Empty response.", outcome.ElapsedMs, tokens);
                 if (outcome.Result is { } output && !string.IsNullOrWhiteSpace(output.Text))
-                    SetStep(current with { Finished = DateTimeOffset.Now }, "Done", Bound(output.Text, ResultLength));
+                    SetStep(current with { Finished = DateTimeOffset.Now, Tools = opts.ToolsRan?.Invoke(done.Task.Id) }, "Done", Bound(output.Text, ResultLength));
                 else
                 {
                     var tried = (current.TriedNames ?? []).Append(provider2.Name).ToArray();
@@ -480,7 +494,7 @@ internal sealed partial class ObjectiveWorkflow(
     private async Task SynthesizeAndReviewAsync(CancellationToken ct)
     {
         var evidence = string.Join("\n\n", run.Steps.Select(s => s.Task.Status == "Done"
-            ? $"Task {s.Task.Id} ({s.Assigned ?? s.Provider?.ToString()}): {Bound(s.Task.Result!, Share(EvidenceLength, run.Steps.Length, 1200))}"
+            ? $"Task {s.Task.Id} ({s.Assigned ?? s.Provider?.ToString()}{Ran(s)}): {Bound(s.Task.Result!, Share(EvidenceLength, run.Steps.Length, 1200))}"
             : $"Task {s.Task.Id} did not finish ({s.Task.Status}): {Bound(s.Task.Result ?? "", 300)}. Say what is missing because of it."));
         var prompt = $"Objective:\n{run.Context}\n\nTask evidence:\n{evidence}";
         for (var revision = run.CorrectionRequested ? 1 : 0; revision <= 1; revision++)
@@ -507,11 +521,12 @@ internal sealed partial class ObjectiveWorkflow(
                 return;
             }
             ReviewReply verdict;
+            ObjectiveProvider by;
             try
             {
-                verdict = (await QueryAsync(ObjectiveRole.Review, viaAdvisor ? "Advisor final review" : "Independent review",
+                (verdict, by) = (await QueryAsync(ObjectiveRole.Review, viaAdvisor ? "Advisor final review" : "Independent review",
                     $"Independently assess the deliverable against the objective and evidence. You have read-only access: change nothing, and base every point on the evidence. Reject substantive gaps. Return only JSON with accepted and feedback.\n{prompt}\n\nDeliverable:\n{run.Answer}",
-                    ReviewSchema, ParseReview, ct, exclude: Author, pinned: reviewer, advisor: viaAdvisor)).Value;
+                    ReviewSchema, ParseReview, ct, exclude: Author, pinned: reviewer, advisor: viaAdvisor));
             }
             catch (InvalidOperationException ex) when (named is not null)
             {
@@ -527,10 +542,12 @@ internal sealed partial class ObjectiveWorkflow(
                     Checkpoint(run with { Status = "Needs independent review" });
                     return;
                 }
-                verdict = (await QueryAsync(ObjectiveRole.Review, "Independent review",
+                (verdict, by) = (await QueryAsync(ObjectiveRole.Review, "Independent review",
                     $"Independently assess the deliverable against the objective and evidence. You have read-only access: change nothing. Reject substantive gaps. Return only JSON with accepted and feedback.\n{prompt}\n\nDeliverable:\n{run.Answer}",
-                    ReviewSchema, ParseReview, ct, exclude: Author)).Value;
+                    ReviewSchema, ParseReview, ct, exclude: Author));
             }
+            if (by.Engine is { } same && same == EngineOf(run.AuthorName))
+                Note("Review", $"{by.Name} and {run.AuthorName} both run on {same}, so this is a second look by the same model, not an independent one.");
             if (verdict.Accepted)
             {
                 Checkpoint(run with { Status = "Completed", Feedback = Bound(verdict.Feedback, 1000) });
@@ -544,6 +561,12 @@ internal sealed partial class ObjectiveWorkflow(
             Checkpoint(run with { Answer = null, Draft = run.Answer, CorrectionRequested = true, Feedback =Bound(verdict.Feedback, 1000) });
         }
     }
+
+    // What AgentDeck saw run goes with every result, so old knowledge cannot pass for something just looked up.
+    private static string Ran(ObjectiveStep s) => s.Tools is null ? "" : s.Tools == "none"
+        ? "; no tool ran, so anything it says about live pages, files or the present state is unverified" : "; tools that ran: " + s.Tools;
+
+    private string? EngineOf(string? name) => providers.FirstOrDefault(p => p.Name == name)?.Engine;
 
     // A different model reviews: another local model counts as independent; checkpoints saved before names were kept compare kinds.
     private bool IsAuthor(ObjectiveProvider p) => run.AuthorName is { } name ? p.Name == name : p.Agent == run.Author;
@@ -629,16 +652,19 @@ internal sealed partial class ObjectiveWorkflow(
             else if (pinned is null && tried.Contains(p.Name)) excluded[p.Name] = "already tried for this task";
             else if (exclude?.Invoke(p) is { } why) excluded[p.Name] = why;
             else if (task && run.Leading == LeadershipMode.Advisor && p.Name == run.Advisor) excluded[p.Name] = "the advisor does not take worker tasks";
+            else if (task && pinned is null && LeadsOnly(p, tried)) excluded[p.Name] = "leads this project, so another agent does the task";
             else if (task && opts.Workers?.Contains(p.Name) == false) excluded[p.Name] = "not one of this project's agents";
             else if (step is not null && opts.Cannot?.Invoke(p, step) is { } unable) excluded[p.Name] = unable;
         }
         var local = opts.Leadership?.Local ?? LocalPolicy.Any;
         // Prefer local: a worker task escalates to cloud only after a local attempt failed; planning and review try locals first.
         var escalated = !task || tried.Any(n => providers.FirstOrDefault(p => p.Name == n) is { Cloud: false });
+        // The lead may hand a task straight to a subscription the user authorised for this project. Only to that one, and never to a model billed per call.
+        var handed = task && local == LocalPolicy.Prefer && providers.FirstOrDefault(p => p.Name == proposed) is { Cloud: true, Model: null } hand && opts.Leadership?.Escalate?.Contains(hand.Family) == true ? hand.Name : null;
         var rules = new RouteRules(pinned, excluded, run.Stopped, run.CloudCalls < opts.MaxCloudCalls,
             opts.MaxCloudCalls == 0 ? "local only" : "cloud call budget spent", local, escalated,
             task ? opts.Leadership?.Workers : null, task ? proposed : null,
-            task && role == ObjectiveRole.Routine && run.Leading == LeadershipMode.LeadDirected && run.Lead is { } lead ? [lead] : null);
+            task && role == ObjectiveRole.Routine && run.Leading == LeadershipMode.LeadDirected && run.Lead is { } lead ? [lead] : null, Handed: handed);
         var decision = RoutingAuthority.Decide(role.ToString(), providers.Select(p => new RouteOption(p.Name, p.Family, p.Cloud, Score(p, role, contextLength), Order: (int)p.Agent)), rules);
         // Every eligible provider already failed this task once: retry while attempts remain (a single-provider setup).
         return decision.Ranked.Length == 0 && pinned is null && tried.Length > 0 && step is { Attempts: < MaxAttempts }
@@ -649,6 +675,7 @@ internal sealed partial class ObjectiveWorkflow(
     {
         var score = Score(provider.Agent, role, contextLength, provider.Agent == Agent.Ollama && !provider.Cloud) + (opts.Bias?.Invoke(provider, role) ?? 0);
         if (role == ObjectiveRole.Planning && provider.Name == opts.Planner) score += 10; // Ultron plans when it is on
+        if (role == ObjectiveRole.Review && provider.Engine is { } engine && EngineOf(run.AuthorName) is { } wrote && engine != wrote) score += 3; // a different model sees different mistakes
         // Between local models, the bigger one takes implementation and review, the smaller one routine work.
         if (provider.Model?.Parameters is > 0 and var size)
             score += role == ObjectiveRole.Routine ? -size / 1e11 : size / 1e11;
@@ -707,8 +734,7 @@ internal sealed partial class ObjectiveWorkflow(
     }
 
     private static bool IsUnavailable(string detail) =>
-        new[] { "rate limit", "usage limit", "quota", "429", "subscription-only runs paused", "too many requests", "out of memory" }
-            .Any(term => detail.Contains(term, StringComparison.OrdinalIgnoreCase));
+        LimitHandoff.IsUsageLimit(detail) || new[] { "subscription-only runs paused", "out of memory" }.Any(term => detail.Contains(term, StringComparison.OrdinalIgnoreCase));
 
     // Higher-ranked providers were busy with other tasks of this run: the record names the provider that actually ran and why.
     private static RouteDecision Busy(RouteDecision decision, string taken, IEnumerable<string> busy)
@@ -733,8 +759,19 @@ internal sealed partial class ObjectiveWorkflow(
     private void CheckBudget(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (run.Calls >= opts.MaxCalls || run.ReportedTokens >= opts.MaxTokens)
-            throw new InvalidOperationException($"Objective usage budget reached ({run.Calls}/{opts.MaxCalls} calls, {run.ReportedTokens:N0}/{opts.MaxTokens:N0} tokens).");
+        if ((run.Calls >= CallLimit || run.ReportedTokens >= TokenLimit) && !Extend())
+            throw new InvalidOperationException($"Objective usage budget reached ({run.Calls}/{CallLimit} calls, {run.ReportedTokens:N0}/{TokenLimit:N0} tokens).");
+    }
+
+    private long CallLimit => (long)opts.MaxCalls * (1 + run.Extra);
+    private long TokenLimit => (long)opts.MaxTokens * (1 + run.Extra);
+    /// <summary>One more allowance of calls and tokens, when the project's setting still has one. Cloud calls keep their own limit.</summary>
+    private bool Extend()
+    {
+        if (run.Extra >= opts.AutoContinue) return false;
+        Checkpoint(run with { Extra = run.Extra + 1 });
+        Note("Budget", $"Continuing by itself ({run.Extra} of {opts.AutoContinue}): now at most {CallLimit} calls and {TokenLimit:N0} tokens. The cloud call limit is unchanged.");
+        return true;
     }
 
     private void Observe(string stage, ObjectiveProvider provider, Outcome outcome)

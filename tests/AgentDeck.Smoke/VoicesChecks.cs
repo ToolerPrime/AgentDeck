@@ -131,7 +131,7 @@ internal static class VoicesChecks
                 Check(store.Load("jarvis-asleep", false) && !File.Exists(sent), "SCREEN: \"mute the mic\" mutes and sends nothing");
                 asked = false;
                 await window.StartScreenControlAsync(_ => Read("Open Calculator"), "Jarvis");
-                Check(!asked && status.Text.StartsWith("Jarvis is muted", StringComparison.Ordinal), "SCREEN: while muted Jarvis does not listen");
+                Check(!asked && status.Text.StartsWith("Watts is muted", StringComparison.Ordinal), "SCREEN: while muted Jarvis does not listen");
 
                 store.Save("ultron-runtime", worker);
                 window.Invoke("ShowUltron", window, new RoutedEventArgs());

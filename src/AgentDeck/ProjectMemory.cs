@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.RegularExpressions;
 
 namespace AgentDeck;
@@ -189,6 +190,47 @@ internal static partial class ProjectMemory
             .Where(x => x.Score > 0 && x.Score * 2 >= terms.Count)
             .OrderByDescending(x => x.Item.Active).ThenByDescending(x => x.Score).ThenByDescending(x => x.Item.At)
             .Select(x => x.Item).ToArray();
+    }
+
+    /// <summary>
+    /// A decision written down in this project's own notes in the person's wiki, when the project's memory has none. A note belongs to the project when its file name starts with the
+    /// project's name or its folder's name (agentdeck-memory.md for AgentDeck), or its front matter says "project: name". Other notes are never read for this. Nothing is written.
+    /// </summary>
+    public static MemoryItem? FromNotes(string? vault, string?[] names, string question)
+    {
+        var terms = Terms(question);
+        terms.ExceptWith(Asking);
+        var wiki = Path.Combine(vault ?? "", "wiki");
+        var slugs = names.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => SecondBrainServices.Slug(n!)).Where(s => s.Length > 3).Distinct().ToArray();
+        if (terms.Count == 0 || slugs.Length == 0 || string.IsNullOrEmpty(vault) || !Directory.Exists(wiki)) return null;
+        MemoryItem? best = null;
+        var top = 0;
+        // shortcut: the first 500 notes, 200 KB each; use the search index when a wiki outgrows that
+        foreach (var file in new DirectoryInfo(wiki).EnumerateFiles("*.md", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System }).Take(500))
+        {
+            if (file.Length > 200_000) continue;
+            string[] lines;
+            try { lines = File.ReadAllLines(file.FullName); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            var note = SecondBrainServices.Slug(Path.GetFileNameWithoutExtension(file.Name));
+            var ends = lines is ["---", ..] ? Array.IndexOf(lines, "---", 1) : 0;
+            string? Front(string key) => lines.Take(Math.Max(0, ends)).FirstOrDefault(l => l.StartsWith(key + ":", StringComparison.OrdinalIgnoreCase))?[(key.Length + 1)..].Trim().Trim('"');
+            if (!slugs.Any(s => note == s || note.StartsWith(s + "-", StringComparison.Ordinal) || Front("project") is { Length: > 0 } of && SecondBrainServices.Slug(of) == s)) continue;
+            var at = DateTimeOffset.TryParse(Front("updated"), out var said) ? said : new DateTimeOffset(file.LastWriteTime);
+            var section = false;
+            foreach (var line in lines.Skip(ends + 1))
+            {
+                if (line.StartsWith('#')) { section = line.Contains("decision", StringComparison.OrdinalIgnoreCase); continue; }
+                var text = line.TrimStart(' ', '-', '*').Trim();
+                var labelled = text.StartsWith("Decision", StringComparison.OrdinalIgnoreCase);
+                if (text.Length < 12 || !section && !labelled) continue;
+                var score = terms.Count(Terms(text).Contains);
+                if (score * 2 < terms.Count || score == 0 || score < top || score == top && best is not null && at <= best.At) continue;
+                if (labelled && text.IndexOf(':') is > 0 and < 40 and var colon) text = text[(colon + 1)..].Trim();
+                (best, top) = (new("note:" + note, "decision", Cut(TextSafety.Clean(text), 600), $"your note {file.Name}", at, Reason: Because().Match(text) is { Success: true } m ? m.Groups[1].Value.Trim() : null, Link: "file:" + file.FullName), score);
+            }
+        }
+        return best;
     }
 
     /// <summary>The answer to "why": decision, stated reason, status, date and source; and one short sentence to say aloud.</summary>
