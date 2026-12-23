@@ -239,14 +239,14 @@ public partial class MainWindow
         var godsEye = new CheckBox { Content = Wrapped($"Show the Gods Eye View globe in the HUD (runs it on this PC, port {GodsEyePort})"), IsChecked = settings.GodsEye };
         var godsEyeDir = new TextBox { Tag = "God's Eye View folder", Text = settings.GodsEyeDir.Trim() is { Length: > 0 } gd ? gd : GodsEyeDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The Gods Eye View checkout (the folder with package.json). Install it with Voice\\..\\GodsEye\\install.ps1; blank uses the default folder." };
         System.Windows.Automation.AutomationProperties.SetName(godsEyeDir, "Gods Eye View folder");
-        var godsEyeNote = Note("A Cesium 3D globe (Bilawal Sidhu, MIT) embedded in the HUD and drivable by Jarvis through its MCP. Run GodsEye\\install.ps1 once to fetch, build and register it; needs Node.js 24+. Full imagery needs your own Cesium ion or Google Maps key, entered in the globe's own POWER UP panel.");
+        var godsEyeNote = Note("A Cesium 3D globe (Bilawal Sidhu, MIT) embedded in the HUD and drivable by Watts through its MCP. Run GodsEye\\install.ps1 once to fetch, build and register it; needs Node.js 24+. Full imagery needs your own Cesium ion or Google Maps key, entered in the globe's own POWER UP panel.");
         var worldMonitor = new CheckBox { Content = Wrapped($"Show World Monitor in the HUD (runs it on this PC, port {WorldMonitorPort})"), IsChecked = settings.WorldMonitor };
         var worldMonitorDir = new TextBox { Tag = "World Monitor folder", Text = settings.WorldMonitorDir.Trim() is { Length: > 0 } wd ? wd : WorldMonitorDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The World Monitor checkout (the folder with package.json). Install it with WorldMonitor\\install.ps1; blank uses the default folder." };
         System.Windows.Automation.AutomationProperties.SetName(worldMonitorDir, "World Monitor folder");
-        var worldMonitorNote = Note("A live global-intelligence dashboard (Elie Habib, AGPL-3.0) shown as the HUD's World panel; Jarvis reads its news, markets, conflict, hazard and risk data through its MCP. Run WorldMonitor\\install.ps1 once to fetch it and register the MCP; needs Node.js 24+. No key needed; a World Monitor Pro key (install.ps1 -ApiKey) adds country briefs, risk scores and search.");
+        var worldMonitorNote = Note("A live global-intelligence dashboard (Elie Habib, AGPL-3.0) shown as the HUD's World panel; Watts reads its news, markets, conflict, hazard and risk data through its MCP. Run WorldMonitor\\install.ps1 once to fetch it and register the MCP; needs Node.js 24+. No key needed; a World Monitor Pro key (install.ps1 -ApiKey) adds country briefs, risk scores and search.");
         var engineInstall = new Button { Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         // Voice cloning: Fish Audio or Higgs Audio copy the voice in a short clip you choose; Whisper writes down what the clip says.
-        var cloneClip = new TextBox { Tag = "Voice clip, 10 to 30 seconds", Text = settings.JarvisClip, Margin = new Thickness(0, 4, 0, 6), ToolTip = "A clean 10 to 30 second recording of the voice Jarvis should copy (wav, mp3, m4a or flac). Blank uses the voice picked above." };
+        var cloneClip = new TextBox { Tag = "Voice clip, 10 to 30 seconds", Text = settings.JarvisClip, Margin = new Thickness(0, 4, 0, 6), ToolTip = "A clean 10 to 30 second recording of the voice Watts should copy (wav, mp3, m4a or flac). Blank uses the voice picked above." };
         System.Windows.Automation.AutomationProperties.SetName(cloneClip, "Voice clip to clone");
         var cloneText = new TextBox { Tag = "What the clip says", Text = settings.JarvisClipText, Margin = new Thickness(0, 4, 0, 6), TextWrapping = TextWrapping.Wrap, MinHeight = 54, ToolTip = "Exactly what the clip says. Filled in for you; fix any wrong words." };
         System.Windows.Automation.AutomationProperties.SetName(cloneText, "What the voice clip says");
@@ -254,7 +254,7 @@ public partial class MainWindow
         var cloneBrowse = new Button { Content = "Choose a voice clip\u2026", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         cloneBrowse.Click += async (_, _) =>
         {
-            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Voice clip for Jarvis", Filter = "Audio|*.wav;*.mp3;*.m4a;*.flac;*.ogg" };
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Voice clip for Watts", Filter = "Audio|*.wav;*.mp3;*.m4a;*.flac;*.ogg" };
             if (dialog.ShowDialog(this) != true) return;
             cloneClip.Text = dialog.FileName;
             cloneBrowse.IsEnabled = false; cloneText.Text = "Listening to the clip\u2026";
@@ -619,7 +619,7 @@ public partial class MainWindow
         Section(lookPage, "Message colors", Fold("My messages", "Follows your theme unless you pick a color", "", userBubble), Fold("Agent messages", "Follows your theme unless you pick a color", "", agentBubble),
             Note("Set a background picture per project: Project settings in the left panel."));
         Section(lookPage, "Sounds and alerts", notifyUi);
-        Section(lookPage, "Closing the window", new TextBlock { Text = "When I click the X" }, CloseBehaviorPick(), Note("In the tray, routines, running tasks and Jarvis carry on. Right-click the tray icon to quit."));
+        Section(lookPage, "Closing the window", new TextBlock { Text = "When I click the X" }, CloseBehaviorPick(), Note("In the tray, routines, running tasks and Watts carry on. Right-click the tray icon to quit."));
 
         Section(Page("Second brain", "\uE8F1", () => (library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder") + (brainSearch.IsChecked == true ? ", search on" : "")), "Markdown library folder", library,
             Note("Choose your vault folder to share notes across projects. Local search needs no Obsidian API key. Keep MAIN.md short because every chat receives it."), browse, captureChats, brainSearch, testLessons, LessonList());
@@ -633,7 +633,7 @@ public partial class MainWindow
 
         var updatesPage = Page("Updates and help", "\uE895", () => $"{BuildLabel}, update notices {OnOff(notify)}");
         Section(updatesPage, "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
-        Section(updatesPage, "Help", Note("Setup walks through sign-in, local models, apps, privacy, Jarvis and your look again. Each step saves as you go."), runSetup);
+        Section(updatesPage, "Help", Note("Setup walks through sign-in, local models, apps, privacy, Watts and your look again. Each step saves as you go."), runSetup);
 
         var target = pages.FirstOrDefault(p => p.Title == open);
         if (target.Row is not null) opened = target.Row;
