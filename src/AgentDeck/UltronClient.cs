@@ -102,8 +102,8 @@ internal static class UltronClient
 
     /// <summary>Why Ultron cannot run under the current settings, or null.</summary>
     internal static string? Blocker(UltronOptions o, Settings settings, bool localOnly) =>
-        !Installed(o) ? "Watts is not set up yet (Settings, Watts)."
-        : !o.On ? "Watts is turned off (Settings, Watts)."
+        !Installed(o) ? "Watts's tools are not set up yet (Settings, Watts)."
+        : !o.On ? "Watts's tools are turned off (Settings, Watts)."
         : settings.LocalPaused && OnThisPc(o) ? "Local models are paused in Settings."
         : settings.OffModels?.Contains(o.Model) == true && OnThisPc(o) ? $"{o.Model} is turned off in Settings, LLMs."
         : IsManagedGguf(o) && ManagedBlocker(o) is { } why ? why

@@ -60,6 +60,6 @@ if ($codex) {
 }
 
 Write-Output ''
-Write-Output "Done. In AgentDeck: Settings > Jarvis > turn on 'Show the Gods Eye View globe in the HUD'."
+Write-Output "Done. In AgentDeck: Settings > Watts > turn on 'Show the Gods Eye View globe in the HUD'."
 Write-Output "Gods Eye View folder: $Dir"
 Write-Output "Press G in the HUD (or the globe button) to open it."

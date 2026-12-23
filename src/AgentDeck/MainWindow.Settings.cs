@@ -221,7 +221,7 @@ public partial class MainWindow
         restartNow.Click += (_, _) => RestartForUpdate(restartNow, new RoutedEventArgs());
 
         // Jarvis
-        var jarvisOn = new CheckBox { Content = Wrapped("Turn on Watts: say \u201CHey Watts\u201D or \u201CJarvis\u201D (or click the Watts button), then ask for anything"), IsChecked = settings.Jarvis };
+        var jarvisOn = new CheckBox { Content = Wrapped("Talk to Watts: say \u201CHey Watts\u201D or \u201CJarvis\u201D (or click his button), then ask for anything"), IsChecked = settings.Jarvis };
         var jarvisVoice = JarvisVoicePick();
         var jarvisNote = Note("He listens for his name with Windows speech recognition and speaks with a voice that runs on this PC. Only what you ask him goes to the agents, through smart routing, like a typed message. Say \u201CHey Watts, stop\u201D to cut him off or cancel a run.");
         var jarvisTest = HearVoiceButton(jarvisVoice);

@@ -53,6 +53,6 @@ foreach ($cli in 'claude', 'codex') {
 }
 
 Write-Output ''
-Write-Output "Done. In AgentDeck: Settings > Jarvis > turn on 'Show World Monitor in the HUD'."
+Write-Output "Done. In AgentDeck: Settings > Watts > turn on 'Show World Monitor in the HUD'."
 Write-Output "World Monitor folder: $Dir"
 if (-not $ApiKey) { Write-Output 'No API key: Jarvis answers from the public data tiers. A Pro key (worldmonitor.app/pro) adds country briefs, risk scores and search: re-run with -ApiKey wm_xxx.' }

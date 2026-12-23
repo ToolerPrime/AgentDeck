@@ -116,7 +116,8 @@ internal static class VoicesChecks
                 window.Invoke("MergeAssistants");
                 Check(!window.Field<Settings>("settings").Jarvis, "MERGE: turned off later, he stays off");
                 window.Invoke("ShowUltron", window, new RoutedEventArgs());
-                Check(Boxes(window).Count(b => b.IsVisible && (b.Content as TextBlock)?.Text.Contains("Turn on Watts") == true) == 1 && Boxes(window).Any(b => b.IsVisible && (b.Content as TextBlock)?.Text == "Let Watts use the mouse and keyboard"), "SETTINGS: one page holds his switch and his tools");
+                window.UpdateLayout();
+                Check(Boxes(window).Count(b => b.IsVisible && (b.Content as TextBlock)?.Text.Contains("Talk to Watts") == true) == 1 && Boxes(window).Any(b => b.IsVisible && (b.Content as TextBlock)?.Text == "Let Watts use the mouse and keyboard"), "SETTINGS: one page holds his switch and his tools");
             }, new Settings(SetupComplete: true, UpdateNotify: false, CodexPaused: true, ClaudePaused: true, AutoSkills: false), show: true);
         }
         finally { JarvisFeeds.Last = last; JarvisFeeds.LastAt = lastAt; UltronClient.Stop(); }

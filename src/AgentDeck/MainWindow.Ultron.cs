@@ -83,7 +83,7 @@ public partial class MainWindow
         TextBox Field(string label, string value) { var field = new TextBox { Text = value, MinHeight = 34, Margin = new Thickness(0, 4, 0, 10) }; AutomationProperties.SetName(field, label); return field; }
         CheckBox Switch(string text, bool on) => new() { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, IsChecked = on, Margin = new Thickness(0, 6, 0, 2) };
         string Ready() => !UltronClient.Installed(saved) ? "Watts is AgentDeck's primary agent: it opens apps, works websites in its own browser window, finds files and remembers what you ask it to. It is not set up on this PC yet."
-            : !saved.On ? "Watts is installed but turned off. AgentDeck routes work as it did before."
+            : !saved.On ? "His tools are installed but turned off. AgentDeck routes work as it did before."
             : saved.Primary ? $"Watts takes everyday requests first, with {saved.Model}. Coding, images, connected apps and hard tasks go to your other agents."
             : $"Watts is on with {saved.Model}. Pick Watts under the chat to use it.";
         var status = Note(Ready());
@@ -119,7 +119,7 @@ public partial class MainWindow
         var endpoint = Field("Watts model endpoint", saved.BaseUrl); var customModel = Field("Watts model name", saved.Model);
         var secret = new PasswordBox { MinHeight = 34, Margin = new Thickness(0, 4, 0, 10) }; AutomationProperties.SetName(secret, "Watts model API key");
         var setup = new Button { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 8, 14, 8), Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas") };
-        var off = new Button { Content = "Turn Watts off", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+        var off = new Button { Content = "Turn his tools off", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
         var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("QuietButton"), Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left };
         var save = new Button { Content = "Save and check", HorizontalAlignment = HorizontalAlignment.Left };
         CancellationTokenSource? pending = null;
@@ -129,7 +129,7 @@ public partial class MainWindow
         {
             refreshing = true;
             StatusPill.Set(pill, State(), "Watts");
-            setup.Content = !UltronClient.Installed(saved) ? "Set up Watts" : saved.On ? "Check Watts" : "Turn Watts on";
+            setup.Content = !UltronClient.Installed(saved) ? "Set up his tools" : saved.On ? "Check his tools" : "Turn his tools on";
             off.Visibility = saved.On ? Visibility.Visible : Visibility.Collapsed;
             local.SelectedItem = saved.BaseUrl == UltronClient.OllamaUrl && names.Contains(saved.Model) ? saved.Model : null;
             gguf.SelectedItem = UltronClient.IsManagedGguf(saved) && ggufNames.Contains(saved.Model) ? saved.Model : null;
