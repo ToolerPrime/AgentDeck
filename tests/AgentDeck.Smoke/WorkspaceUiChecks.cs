@@ -53,7 +53,7 @@ internal static class WorkspaceUiChecks
         {
             // Setup: six steps; every engine and app row is Ready or a clickable button; the local models step is the one gated step; choices save at once.
             var tour = window.TourSteps();
-            Require(tour.Select(step => step.Kicker).SequenceEqual(["SIGN IN", "LOCAL MODELS", "CONNECT APPS", "CONTROL AND PRIVACY", "JARVIS", "YOU"]), "Setup is six steps: sign in, local models, apps, privacy, Jarvis, you");
+            Require(tour.Select(step => step.Kicker).SequenceEqual(["SIGN IN", "LOCAL MODELS", "CONNECT APPS", "CONTROL AND PRIVACY", "WATTS", "YOU"]), "Setup is six steps: sign in, local models, apps, privacy, Watts, you");
             var signIn = (Panel)tour[0].Extra!()!;
             var rows = new[] { signIn, (Panel)tour[1].Extra!()!, (Panel)tour[2].Extra!()! }.SelectMany(step => step.Children.OfType<DockPanel>()).ToList();
             var states = rows.Select(row => row.Children[0]).ToList();

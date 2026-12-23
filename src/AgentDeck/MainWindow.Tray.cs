@@ -4,7 +4,7 @@ using System.Windows.Controls;
 namespace AgentDeck;
 
 /// <summary>
-/// The X can keep AgentDeck running in the notification area instead of quitting, so routines, running tasks and Jarvis carry on with no
+/// The X can keep AgentDeck running in the notification area instead of quitting, so routines, running tasks and Watts carry on with no
 /// window. The choice ("close-behavior": ask, tray or quit) is asked once and changed in Settings, Look and sound.
 /// </summary>
 public partial class MainWindow
@@ -28,7 +28,7 @@ public partial class MainWindow
     {
         var body = new StackPanel { Margin = new Thickness(22) };
         body.Children.Add(new TextBlock { Text = "Close AgentDeck, or keep it running?", FontSize = 17, FontWeight = FontWeights.SemiBold });
-        body.Children.Add(Muted("Keep running hides the window in the notification area by the clock. Routines, running tasks and Jarvis carry on, and loaded models stay in memory. Quit stops everything and unloads every local model in Ollama and LM Studio, also ones another program is using."));
+        body.Children.Add(Muted("Keep running hides the window in the notification area by the clock. Routines, running tasks and Watts carry on, and loaded models stay in memory. Quit stops everything and unloads every local model in Ollama and LM Studio, also ones another program is using."));
         var remember = new CheckBox { Content = "Do this every time (change it in Settings, Look and sound)", Margin = new Thickness(0, 10, 0, 0) };
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         var dialog = Dialog("Close AgentDeck", body, 520);

@@ -79,7 +79,7 @@ public partial class MainWindow
             Dispatcher.ShutdownStarted -= OnShutdownStopVoice;
             Dispatcher.ShutdownStarted += OnShutdownStopVoice;
         }
-        catch (System.ComponentModel.Win32Exception ex) { ComposerStatus.Text = "Jarvis's voice server didn't start: " + ex.Message; }
+        catch (System.ComponentModel.Win32Exception ex) { ComposerStatus.Text = "Watts's voice server didn't start: " + ex.Message; }
     }
 
     private void OnShutdownStopVoice(object? sender, EventArgs e) => StopVoiceServer();
@@ -159,7 +159,7 @@ public partial class MainWindow
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidDataException or FormatException or IOException)
         {
             voiceDownUntil = DateTime.UtcNow.AddMinutes(1); // a dead server costs one try a minute, not one per sentence
-            _ = Dispatcher.BeginInvoke(() => ComposerStatus.Text = $"Jarvis's {VoiceEngines.FirstOrDefault(v => v.Id == settings.JarvisEngine)?.Name} voice server isn't answering at {VoiceServerUrl}, so he's using Kokoro.");
+            _ = Dispatcher.BeginInvoke(() => ComposerStatus.Text = $"Watts's {VoiceEngines.FirstOrDefault(v => v.Id == settings.JarvisEngine)?.Name} voice server isn't answering at {VoiceServerUrl}, so he's using Kokoro.");
             return null;
         }
     }

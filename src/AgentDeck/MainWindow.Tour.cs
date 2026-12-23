@@ -25,7 +25,7 @@ public partial class MainWindow
             "Sign in once and every agent can use them. Composio brings 1,000+ apps like Gmail, Slack and GitHub, Orgo gives agents cloud computers, and AgentPhone gives them a phone number.", AppsList),
         new("CONTROL AND PRIVACY", "Decide what agents may touch.",
             "Agents always ask before anything risky. Going Dark keeps work on this PC: local uncensored models, the browser through Tor, and your VPN enforced.", ControlList),
-        new("JARVIS", "A voice for the whole deck.",
+        new("WATTS", "A voice for the whole deck.",
             "Say \u201CHey Watts\u201D and ask for anything. He listens with Windows speech recognition and speaks with a voice that runs on this PC.", JarvisList),
         new("YOU", "Make it yours.",
             "Your name, your theme and your second brain: an Obsidian vault agents read before they ask and write to when something is worth keeping.", YouList),
