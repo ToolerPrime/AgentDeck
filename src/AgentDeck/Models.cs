@@ -72,7 +72,10 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // Browser tasks in a chat go to that browser unless the words say otherwise (BrowserChoice). Only the Settings window changes it.
     bool OwnBrowserFirst = false,
     // A lesson an agent writes is tried on a local model (LessonTrial) and joins the field guide only when the user keeps it.
-    bool TestLessons = false);
+    bool TestLessons = false,
+    // Watts (Jarvis's face): the small orb instead of the character, a bare "Watts" also waking him, staying on screen between turns,
+    // and a folder of recorded voice lines (VoicePack).
+    bool WattsCompact = false, bool WattsBareWake = false, bool WattsStay = false, string? VoicePackDir = null);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch
