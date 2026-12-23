@@ -35,6 +35,24 @@ internal static class FinderChecks
         return 0;
     }
 
+    /// <summary>--finder-live picture.png "the gear icon": one real look with the finder installed on this PC, and whether the graphics memory comes back.</summary>
+    public static async Task LiveAsync(string picture, string what)
+    {
+
+        using var image = new System.Drawing.Bitmap(picture);
+        var before = OllamaClient.FreeVram();
+        var lowest = before;
+        using var done = new CancellationTokenSource();
+        var watch = Task.Run(async () => { while (!done.IsCancellationRequested) { lowest = Math.Min(lowest, OllamaClient.FreeVram()); await Task.Delay(100); } });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var reply = await ScreenFinder.FindAsync(picture, what, image.Width, image.Height, default);
+        var took = clock.Elapsed.TotalSeconds;
+        clock.Restart();
+        while (OllamaClient.FreeVram() < before - 0.3 && clock.Elapsed < TimeSpan.FromSeconds(20)) await Task.Delay(100);
+        done.Cancel(); await watch;
+        Console.WriteLine($"MEASURED {reply.Status} {string.Join(" ", reply.Points)} in {took:0.0} s with start and stop; free graphics memory {before:0.00} GB before, {lowest:0.00} at the lowest, {OllamaClient.FreeVram():0.00} after ({clock.Elapsed.TotalSeconds:0.0} s later); servers left: {System.Diagnostics.Process.GetProcessesByName("llama-server").Count(p => { try { return p.MainModule?.FileName.Contains("locate-anything") == true; } catch (Exception) { return false; } })}");
+    }
+
     private static void Guesses()
     {
         var window = new DesktopControl.Target(77, 5, DateTime.UnixEpoch, new Int32Rect(100, 100, 800, 600), 96);

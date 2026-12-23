@@ -92,6 +92,8 @@ internal static class GovernorChecks
             ModelMemory.Observe("qwen:iq3", 32768, (long)(12.0 * gib), (long)(12.0 * gib));
             ModelMemory.Reset(file);
             Require(Math.Abs(ModelMemory.Need(model, 32768) - 12.25) < 0.01, "What Ollama reported last time is remembered across restarts and wins over the estimate");
+            Require(OllamaClient.ContextCeiling(model, 13.3) == 16384 && OllamaClient.ContextCeiling(model, 14) == 32768 && OllamaClient.ContextCeiling(model, 6) == 2048 && OllamaClient.ContextCeiling(model with { KvBytesPerToken = 0 }, 13.3) == 4096,
+                "A plan or chat gets the room the model's real size leaves, not what a flat estimate per token leaves");
             ModelMemory.Observe("qwen:iq3", 16384, (long)(300 * gib), (long)(300 * gib));
             Require(ModelMemory.Need(model, 16384) < 13, "A size that cannot belong to this file is ignored");
 

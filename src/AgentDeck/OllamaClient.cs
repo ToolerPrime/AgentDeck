@@ -436,6 +436,8 @@ internal static class OllamaClient
                 warm = (model.Id, model.Digest, model.Bytes, model.ContextTokens, now, ceiling, existing);
             }
             warm.At = now;
+            // A team task was admitted with room for this much, part of the model in system memory if need be.
+            if (ResourceGovernor.Shared.FitFor(model.Name) is { } fit) warm.Ceiling = Math.Max(warm.Ceiling, model.ContextTokens > 0 ? Math.Min(model.ContextTokens, fit.Context) : fit.Context);
             return warm.Window = NextWindow(tokens, warm.Window, warm.Ceiling);
         }
     }
@@ -449,6 +451,8 @@ internal static class OllamaClient
         // A fresh Ollama snapshot already includes this model's resident weights in used VRAM.
         var resident = model.Loaded && Environment.TickCount64 - model.SampledAt < 10000
             ? Math.Clamp(model.ResidentVram / 1073741824d, 0, weights) : 0;
+        // A model whose shape is known is sized by what it really takes. The flat estimate below left a 12 GB model on a 16 GB card no room for a plan.
+        if (model.KvBytesPerToken > 0) return Math.Min(cap, new[] { 32768, 16384, 8192, 4096 }.FirstOrDefault(c => ModelMemory.Need(model, c) <= (freeVramGb + resident) * 0.9, 2048));
         var budget = (freeVramGb + resident) * 0.9 - weights - 0.4;
         var fits = (int)Math.Clamp(budget * 1073741824d / 163840d, 2048, 32768);
         return Math.Min(cap, 1 << System.Numerics.BitOperations.Log2((uint)fits));

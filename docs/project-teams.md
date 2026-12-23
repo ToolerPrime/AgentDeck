@@ -29,3 +29,5 @@ Use **No, continue** for one request or dismiss the specialty for this project. 
 ## Regression checks
 
 Run AgentDeck.Smoke with --project-team, --team, --browser, --agent-chats and --routing separately. The plant prompt checks classification and planner selection without sending a generation request. Team transport checks use scripted providers.
+
+A real local team can be checked without any cloud call: `AgentDeck.Smoke.exe --team-live <installed model>` runs three agents on it in a temporary folder. The first run of it showed that planning still used a flat memory estimate per token and gave a 12 GB model on a 16 GB card no room for a plan. Planning and chats now use the measured size, the same as admission.
