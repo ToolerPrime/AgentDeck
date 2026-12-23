@@ -29,9 +29,10 @@ public partial class MainWindow
     /// <summary>Why the named pick cannot take work right now, or null when it can.</summary>
     internal string? RoutingBlocker(string pick)
     {
-        var thinker = agentProfiles.FirstOrDefault(a => a.Name == pick)?.Thinker ?? pick;
+        var agent = agentProfiles.FirstOrDefault(a => a.Name == pick);
+        var thinker = agent?.Thinker ?? pick;
         if (LocalOnly && IsCloudPick(thinker)) return LocalOnlyRefusal(pick);
-        return ThinkerBlocker(thinker, LocalOnly);
+        return ThinkerBlocker(thinker, LocalOnly, agent);
     }
 
     // The project's own "local only" rule outlives /routing auto, so the way back is named for the rule that applies.
@@ -41,7 +42,7 @@ public partial class MainWindow
         : $"This chat is set to local models only, so {who} was not used. Type /routing auto to allow cloud models again.";
 
     /// <summary>Why a model label cannot take work right now, or null. The one eligibility check for solo chats, project teams and /delegate.</summary>
-    internal string? ThinkerBlocker(string thinker, bool localOnly)
+    internal string? ThinkerBlocker(string thinker, bool localOnly, AgentProfile? agent = null)
     {
         if (Thinker.Parse(thinker) is not { } t) return $"\"{thinker}\" is not a model AgentDeck knows, so nothing was sent to it. Edit the agent and pick a model.";
         if (localOnly && t.Cloud) return $"{thinker} runs in the cloud and this project is local only.";
@@ -56,7 +57,7 @@ public partial class MainWindow
             "Gemini CLI" => Missing("gemini", "Gemini CLI"),
             "Grok Build" => Missing("grok", "Grok Build"),
             "Factory droid" => Missing("droid", "Factory droid"),
-            "Ultron" => UltronClient.Blocker(UltronSettings, s, localOnly),
+            "Ultron" => UltronClient.Blocker(UltronFor(agent), s, localOnly),
             _ when t.XaiApi => !HermesClient.Installed(HermesSettings) ? $"{thinker} runs on xAI's API through Hermes, and Hermes is not set up yet (Settings, Hermes). Grok Build is the one that uses a Grok subscription."
                 : store.Load<string?>("xai-key", null) is null ? $"{thinker} runs on xAI's API, which needs its own xAI API key and is billed separately from a Grok subscription. Add the key from the Grok menu under the chat, or pick Grok Build." : null,
             "Hermes" => HermesClient.Blocker(HermesSettings, s, localOnly),

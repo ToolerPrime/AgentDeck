@@ -255,7 +255,7 @@ public partial class MainWindow
         Section(more, "Models", Label("Thinking model"), thinker, Hint("Plans, decides and talks to you. Its mark shows on the avatar."),
             Label("Worker model"), worker, Hint(local.Length == 0
                 ? "Start Ollama and refresh health to pick a local worker."
-                : "Optional. A local model that writes the code or does the routine work the thinker hands it."));
+                : "Optional. A local model that writes the code or does the routine work the thinker hands it. With Ultron as the thinking model, Ultron runs on this model instead of the one in Settings."));
         var approvals = Pick(Approvals.Modes.Select(m => m.Label).ToArray(), Approvals.Modes.First(m => m.Key == Approvals.Of(draftAgent)).Label);
         System.Windows.Automation.AutomationProperties.SetName(approvals, "Agent approval mode");
         var approvalHint = Hint(Approvals.Modes.First(m => m.Key == Approvals.Of(draftAgent)).Hint);
@@ -440,7 +440,7 @@ public partial class MainWindow
             return (Agent.Ollama, worktree ? worker ?? Local(served) : Local(served));
         }
         // Hermes and Ultron can be pointed at a cloud address in Settings; a local-only chat must not reach it on any path.
-        if (LocalOnly && (agent.Thinker is "Hermes" or "Ultron") && ThinkerBlocker(agent.Thinker, true) is { } remote) throw new InvalidOperationException(remote);
+        if (LocalOnly && (agent.Thinker is "Hermes" or "Ultron") && ThinkerBlocker(agent.Thinker, true, agent) is { } remote) throw new InvalidOperationException(remote);
         if (agent.Thinker is "Factory droid" or "Hermes" || agent.Thinker.StartsWith("Grok · "))
         {
             // The exact xAI model the person picked, or a plain reason; never another engine in its place.
@@ -478,7 +478,7 @@ public partial class MainWindow
         var roster = EffectiveRoster();
         if (agent.Archived) { why = "is archived"; return false; }
         if (Thinker.Parse(agent.Thinker) is { Auto: true }) { why = "uses smart routing, not a fixed model"; return false; }
-        why = ThinkerBlocker(agent.Thinker, localOnly);
+        why = ThinkerBlocker(agent.Thinker, localOnly, agent);
         if (why is not null) return false;
         var t = Thinker.Parse(agent.Thinker)!;
         if (t.Agent == Agent.Codex && !roster.Codex) { why = "Codex is not signed in"; return false; }

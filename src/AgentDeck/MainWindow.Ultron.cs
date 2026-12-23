@@ -10,6 +10,15 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     internal UltronOptions UltronSettings => store.Load("ultron-runtime", new UltronOptions());
+    /// <summary>Ultron as this agent runs it: on the agent's own local worker model when it names one, else on the model in Settings.
+    /// A named model that is missing is still used, so the run fails with its name instead of moving to a subscription.</summary>
+    internal UltronOptions UltronFor(AgentProfile? agent) => OwnUltronModel(agent) is { } worker
+        ? UltronSettings with { Model = roster.Models.FirstOrDefault(m => m.Label == worker || m.Name == worker || m.Id == worker)?.Name ?? worker, Secret = null,
+            BaseUrl = worker.StartsWith(RuntimeAttestation.ModelPrefix, StringComparison.Ordinal) ? UltronClient.ManagedUrl : UltronClient.OllamaUrl }
+        : UltronSettings;
+    /// <summary>The local model this Ultron agent is pinned to, or null. Such an agent is not offered ask_agent either: it never spends a subscription.</summary>
+    internal static string? OwnUltronModel(AgentProfile? agent) => agent is { Thinker: "Ultron", Worker: { Length: > 0 } worker } && worker != AgentKit.Auto ? worker : null;
+    private UltronOptions UltronFor(string? agentId) => UltronFor(agentProfiles.FirstOrDefault(a => a.Id == agentId));
     private string UltronHome => Path.Combine(data, "ultron");
     private string UltronSummary() { var o = UltronSettings; return !UltronClient.Installed(o) ? "Not set up" : !o.On ? "Off" : (o.Primary ? "Primary agent · " : "On · ") + o.Model; }
 

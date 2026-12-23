@@ -169,7 +169,7 @@ internal static class ProjectTeamChecks
                 w.SelectChoice(venice.Label);
                 Check(w.ActiveAgent?.Thinker == venice.Label && !w.EffectiveRoster().Models.Any(),
                     "Dark picker preserves Venice without granting off-PC access");
-                Check(w.Invoke("ConfirmDarkTurn", turn, chat, venice.Label, false) is false &&
+                Check(w.Invoke("ConfirmDarkTurn", turn, chat, venice.Label, false, null!) is false &&
                     !GoingDark.Turn.Cloud(chat.Id) && GoingDark.Turn.Device(chat.Id) is null &&
                     !w.EffectiveRoster().Models.Any() && !UsagePreference.ForAuto(w.Effective(),w.EffectiveRoster()).Models.Any(),
                     "Going Dark rejects a hosted model through the actual approval path");

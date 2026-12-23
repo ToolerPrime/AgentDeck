@@ -295,7 +295,7 @@ public partial class MainWindow
     /// cloud agents and paired PCs only count toward the parallel limit, since their own machine does the work.</summary>
     private async Task<IDisposable?> LeaseFor(ObjectiveProvider provider, CancellationToken ct)
     {
-        var model = provider.Model ?? (provider.Agent == Agent.Ultron ? roster.Models.FirstOrDefault(m => m.Name == UltronSettings.Model) : null);
+        var model = provider.Model ?? (provider.Agent == Agent.Ultron ? roster.Models.FirstOrDefault(m => m.Name == UltronFor(provider.AgentId).Model) : null);
         var local = model is { Source: "local" } || provider.Agent == Agent.Ultron;
         return await ResourceGovernor.Shared.AdmitAsync(new ResourceNeed(provider.Name, local,
             local && model is { Bytes: > 0 } ? model.Bytes / 1e9 * 1.15 + 1 : 0, local ? 2 : 0, model?.Name), ct);
@@ -406,7 +406,7 @@ public partial class MainWindow
         var text = needs is null;
         var agent = agentProfiles.FirstOrDefault(a => a.Id == provider.AgentId);
         var settings = Effective();
-        var ultron = provider.Agent == Agent.Ultron ? UltronSettings : null;
+        var ultron = provider.Agent == Agent.Ultron ? UltronFor(agent) : null;
         WorkspaceSession session = null!;
         session = new WorkspaceSession
         {
@@ -475,7 +475,7 @@ public partial class MainWindow
     /// <summary>Why a call to this provider could leave this PC, or null when it stays here. Looks at the endpoint behind the name, not the name.</summary>
     internal string? LocalBlocker(ObjectiveProvider p) =>
         p.Cloud || p.Model is { } model && !GoingDark.OnPc(model) ? $"{p.Name} runs off this PC and this project is local only."
-        : p.Agent == Agent.Ultron ? UltronClient.Blocker(UltronSettings, Effective(), true)
+        : p.Agent == Agent.Ultron ? UltronClient.Blocker(UltronFor(p.AgentId), Effective(), true)
         : p.Agent == Agent.Hermes ? HermesClient.Blocker(HermesSettings, Effective(), true) : null;
 
     /// <summary>One run's models: everyone taking part, who may take tasks (null: anyone), the roles, and what to tell the person. A refusal means nothing is sent.</summary>

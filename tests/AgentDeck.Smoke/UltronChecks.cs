@@ -116,6 +116,21 @@ internal static class UltronChecks
             store.Save("ultron-runtime", o with { On = false });
             Check(window.RoutingBlocker("Ultron")!.Contains("turned off"), "/delegate ultron names why it cannot run");
             Check(!MainWindow.IsCloudPick("Ultron") && MainWindow.ModelLabel(Agent.Ultron, null, null, null, "qwen3.5:9b") == "qwen3.5:9b", "Replies show the model Ultron used");
+            // Settings on a subscription, one agent on its own local model: the agent never touches the plan.
+            store.Save("ultron-runtime", o with { Model = UltronClient.Subscriptions[1].Model, BaseUrl = UltronClient.Subscriptions[1].Url });
+            var plan = new AgentProfile("u1", "On the plan", "Ultron", AgentKit.Auto);
+            var own = new AgentProfile("u2", "On this PC", "Ultron", "qwen3.5:9b");
+            Check(UltronClient.OnSubscription(window.UltronFor(plan)) && window.UltronFor(own) is { Model: "qwen3.5:9b", BaseUrl: UltronClient.OllamaUrl, Secret: null } mine && UltronClient.OnThisPc(mine),
+                "An Ultron agent with its own local worker model runs on that model; one without keeps the model in Settings");
+            Check(window.UltronFor(own with { Worker = "gone:1b" }) is { Model: "gone:1b", BaseUrl: UltronClient.OllamaUrl }, "A missing local model is never replaced by the subscription");
+            Check(window.ThinkerBlocker("Ultron", true, plan)!.Contains("local models only") && window.ThinkerBlocker("Ultron", true, own) is null, "A local-only chat takes the agent on this PC and refuses the one on the plan");
+            var agents = (List<AgentProfile>)typeof(MainWindow).GetField("agentProfiles", Flags)!.GetValue(window)!;
+            agents.AddRange([plan, own]);
+            Check(window.TryAgentProvider(own, true, out var seat, out _) && window.LocalBlocker(seat!) is null && !window.TryAgentProvider(plan, true, out _, out _), "A local-only team seats the agent on this PC only");
+            using (var step = window.ObjectiveToolSession(new Project("p", "P", null, ""), false, seat!, null, null, "x", default))
+                Check(step?.Ultron is { Model: "qwen3.5:9b" } && step.UltronPicks is { Length: 0 }, "Its team steps run on that model with no subscription to fall back to");
+            Check(MainWindow.OwnUltronModel(own) == "qwen3.5:9b" && MainWindow.OwnUltronModel(plan) is null && MainWindow.OwnUltronModel(own with { Thinker = "Codex" }) is null, "Only an Ultron agent with a named local model is kept off the stronger agents");
+            store.Save("ultron-runtime", o with { On = false });
             typeof(MainWindow).GetMethod("ShowUltron", Flags)!.Invoke(window, [window, new System.Windows.RoutedEventArgs()]);
             Check(Buttons(window).Any(b => b.Content as string == "Turn Ultron on"), "The Ultron page opens in Settings");
         }

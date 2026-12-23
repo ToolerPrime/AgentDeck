@@ -545,7 +545,7 @@ public partial class MainWindow
         // Switching the picker by itself never grants permission for later turns.
         if (settings.GoingDark && RoutingIntent.Parse(prompt, RoutingChoices()) is
             { Action: RoutingIntent.Delegate or RoutingIntent.Review, Target: { } target } &&
-            !ConfirmDarkTurn(darkTurn, project, ProfileFor(target).Thinker, false)) return;
+            !ConfirmDarkTurn(darkTurn, project, ProfileFor(target).Thinker, false, ProfileFor(target))) return;
         var routed = screen ? (Stop: false, Prompt: prompt, Pick: (string?)"Ultron", ReadOnly: false) : ApplyRoutingIntent(prompt);
         if (routed.Stop) return;
         prompt = routed.Prompt;
@@ -611,7 +611,7 @@ public partial class MainWindow
         if (GoingDark.Turn.Dark(settings.GoingDark))
         {
             var thinker = requestedAgent?.Thinker; // the named or picked agent, or the assigned one a Single agent project sends to
-            if (!ConfirmDarkTurn(darkTurn, project, thinker, needs.Connector && !needs.NativeMail || needs.Globe || needs.GitHub)) return;
+            if (!ConfirmDarkTurn(darkTurn, project, thinker, needs.Connector && !needs.NativeMail || needs.Globe || needs.GitHub, requestedAgent)) return;
             routeTrace.Ok(GoingDark.Turn.Cloud(project.Id) ? "Cloud access approved for this request only" :
                 DarkRental ? "Selected device approved for this request only" : "Going Dark · local models only");
         }
@@ -701,7 +701,7 @@ public partial class MainWindow
         var spokenDesktop = !screen && jarvisWorking && speaker != "Ultron" && settings.ComputerUse != "never" && !needs.Desktop && !needs.ImageGeneration;
         if (spokenDesktop || screen) needs = needs with { Desktop = true };
         var hermesOptions = HermesSettings;
-        var ultronOptions = UltronSettings;
+        var ultronOptions = UltronFor(agent);
         (Agent Agent, LocalModel? Model) route;
         string context;
         var browserByDefault = false; // the Settings default, not the words, put this task in the person's own browser
@@ -1269,7 +1269,7 @@ public partial class MainWindow
             InferenceDevice = PrivateRouting.PairedDevice(route.Model),
             ScreenControl = screen, ToolNeeds = screen ? null : route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, agent, settings.ComputerUse, route.Agent, offered) ?? (offered != needs ? offered : null), DownloadsUnreviewed = needs.SkipDownloadReview,
             RestrictTools = rentalLog ? [] : needs.NativeMail ? ["gmail_lookup"] : screen ? ["computer_windows", "computer_screenshot", "computer_elements", "computer_action", "computer_wait", "computer_workflow"] : null,
-            Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = screen || gpuSelected || LocalOnly || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
+            Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask)).Task.Unwrap(), Delegate = screen || gpuSelected || LocalOnly || OwnUltronModel(agent) is not null || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
             CloudApproved = GoingDark.Turn.Cloud(project.Id), CompactMail = UseCompactMail(needs, ask, agent?.Connections), Communications = CommunicationSnapshot(agent), Attachments = sent, ReferenceVideo = referenceClip == null ? null : new ReaVideo(referenceClip, data), Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
@@ -1298,10 +1298,10 @@ public partial class MainWindow
         {
             WorkspaceSession? mine = null;
             mine = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = member.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : member.Connections, Repository = ChatRepository,
-                Hermes = HermesFor(Thinker.Parse(member.Thinker) is { XaiApi: true } grok ? grok.Model : null), HermesHome = HermesProfile(ScopedAgentId(member.Id, project.Id), project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = session!.UltronPicks, UltronSpeaker = session!.UltronSpeaker,
+                Hermes = HermesFor(Thinker.Parse(member.Thinker) is { XaiApi: true } grok ? grok.Model : null), HermesHome = HermesProfile(ScopedAgentId(member.Id, project.Id), project.Id), Ultron = UltronFor(member), UltronHome = UltronHome, UltronPicks = UltronClient.Picks(UltronFor(member), Effective(), needs.Tier), UltronSpeaker = session!.UltronSpeaker,
                 InferenceDevice = PrivateRouting.PairedDevice(route.Model),
                 ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, member, settings.ComputerUse, route.Agent, kit) ?? (kit != needs ? kit : null), DownloadsUnreviewed = needs.SkipDownloadReview, RestrictTools = session!.RestrictTools,
-                Approve = (title, detail, wouldAsk) => Dispatcher.InvokeAsync(() => ApproveForAsync(mine!, title, detail, wouldAsk)).Task.Unwrap(), Delegate = session!.Delegate is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(mine!, task, ct)).Task.Unwrap(),
+                Approve = (title, detail, wouldAsk) => Dispatcher.InvokeAsync(() => ApproveForAsync(mine!, title, detail, wouldAsk)).Task.Unwrap(), Delegate = session!.Delegate is null || OwnUltronModel(member) is not null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(mine!, task, ct)).Task.Unwrap(),
                 CloudApproved = session!.CloudApproved, CompactMail = UseCompactMail(needs, ask, member.Connections), Communications = CommunicationSnapshot(member), Attachments = sent, ReferenceVideo = session!.ReferenceVideo, Goal = ask, Needs = needs, Permission = mode, Stop = stop, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(mine),
                 Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, mine!, ct)).Task.Unwrap(), ManagedBrowser = BrowserChoice.Managed(route.Agent) };
             return mine;
@@ -1831,7 +1831,7 @@ public partial class MainWindow
         void ShowEvent(RunEvent item)
         {
             // Engine and the model actually used (Smart routing's size pick, the agent's own model, or the CLI default).
-            var label = ModelLabel(item.Agent, route.Model, agent, Smart.Current.Value, item.Agent == Agent.Hermes ? HermesSettings.Model : item.Agent == Agent.Ultron ? ultronOptions.Model : null) is { Length: > 0 } used ? $"{item.Agent} / {used}" : item.Agent.ToString();
+            var label = ModelLabel(item.Agent, route.Model, agent, Smart.Current.Value, item.Agent == Agent.Hermes ? HermesSettings.Model : item.Agent == Agent.Ultron ? (swarm ? UltronFor(agent) : ultronOptions).Model : null) is { Length: > 0 } used ? $"{item.Agent} / {used}" : item.Agent.ToString();
             if (agent is { Id: not "model" } && agent.Name != label) label = $"{agent.Name} · {label}";
             speaking = label;
             if (item.Output is null)
