@@ -16,6 +16,9 @@ internal static class Watts
     private static readonly string[] Art = ["watts.png", "clips.js", "player.js"];
     internal static readonly string[] Orbs = ["watts-idle.png", "watts-listening.png", "watts-thinking.png"];
 
+    /// <summary>The round picture for a clip: standby, listening, or busy. Used by the toolbar and by the small orb.</summary>
+    internal static string Orb(string clip) => clip switch { "listening" => "listening", "thinking" or "working" => "thinking", _ => "idle" };
+
     /// <summary>Art files missing from the HUD folder. He then shows as a still face and says so.</summary>
     internal static string[] Missing(string hudFolder) => Art.Concat(Orbs).Where(f => !File.Exists(Path.Combine(hudFolder, "Watts", f))).ToArray();
 

@@ -107,7 +107,7 @@ internal static class WattsChecks
     {
         _ = Application.Current; // sets up pack: addresses, which the running app has already
         var said = WattsArt.Check(hud);
-        Require(said.StartsWith("OK: 10 animations, 50 frames, 3 orbs and the toolbar face"), "Every frame of every animation draws with a see-through background: " + said);
+        Require(said.StartsWith("OK: 10 animations, 50 frames, 3 orbs and the still face"), "Every frame of every animation draws with a see-through background: " + said);
         var copy = Path.Combine(folder, "art", "Watts");
         void Fresh() { Directory.CreateDirectory(copy); foreach (var f in Directory.GetFiles(Path.Combine(hud, "Watts"))) File.Copy(f, Path.Combine(copy, Path.GetFileName(f)), true); }
         bool Refused() { try { WattsArt.Check(Path.GetDirectoryName(copy)!); return false; } catch (InvalidDataException) { return true; } }
@@ -137,15 +137,34 @@ internal static class WattsChecks
             "A publish that lost a file fails, and every installer checks the pictures; install.ps1 before and after copying");
     }
 
-    /// <summary>Size and clear background only. Whether the shipped program finds the picture is proved by its own --watts-check, since WPF looks it up differently there.</summary>
-    private static void Toolbar(MainWindow window)
+    /// <summary>The round picture in the toolbar follows the reducer, with or without him on screen.</summary>
+    private static async Task Toolbar(MainWindow window)
     {
+        Require(WattsClips.Needed.All(c => Watts.Orb(c) == c switch { "listening" => "listening", "thinking" or "working" => "thinking", _ => "idle" }), "Three round pictures cover every state");
+        Image orb = (Image)window.FindName("JarvisOrb"), before = (Image)window.FindName("JarvisOrbBefore");
+        await (Task)window.Invoke("LoadOrbsAsync")!; // Watts is off in a test window
+        var pictures = window.Field<Dictionary<string, BitmapSource>>("orbs");
+        Require(pictures.Count == 3 && pictures.Values.All(p => p.PixelWidth == 96), "The three pictures are read at toolbar size");
+        bool Shows(string name) => ReferenceEquals(orb.Source, pictures[name]);
+        Require(Shows("idle") && window.Field<WattsCompanion?>("jarvisUi") is null, "Standby shows the star, before he was ever called up");
+        foreach (var (kind, name) in new[] { ("listening", "listening"), ("thinking", "thinking"), ("rest", "idle"), ("working", "thinking"), ("cancel", "idle") })
+        {
+            var old = orb.Source;
+            window.WattsEvent(kind);
+            Require(Shows(name) && (!SystemParameters.ClientAreaAnimation || ReferenceEquals(before.Source, old) && orb.HasAnimatedProperties), $"{kind} fades to the {name} picture over the old one");
+            for (var i = 0; i < 60 && before.Source is not null; i++) await Task.Delay(25);
+            Require(before.Source is null && orb.Opacity == 1, $"{name} is alone and solid after the fade");
+        }
+        window.WattsEvent("listening"); window.WattsEvent("thinking"); window.WattsEvent("cancel");
+        await Task.Delay(500);
+        Require(Shows("idle") && before.Source is null && orb.Opacity == 1, "Quick changes end on the latest state");
+
         var icon = ((StackPanel)((Button)window.FindName("JarvisButton")).Content).Children[0];
-        icon.Measure(new Size(40, 40)); icon.Arrange(new Rect(icon.DesiredSize)); icon.UpdateLayout();
+        icon.Measure(new Size(60, 40)); icon.Arrange(new Rect(icon.DesiredSize)); icon.UpdateLayout();
         var drawn = new RenderTargetBitmap(40, 40, 96, 96, PixelFormats.Pbgra32); drawn.Render(icon);
         var pixels = new byte[40 * 40 * 4]; drawn.CopyPixels(pixels, 160, 0);
         var solid = Enumerable.Range(0, 1600).Count(i => pixels[i * 4 + 3] > 200);
-        Require(icon is Image { Width: >= 28 and <= 32 } && solid > 400 && pixels[3] == 0, $"The toolbar shows his own face on a clear background, {solid} pixels of it");
+        Require(((Grid)icon).Width is >= 28 and <= 32 && solid is > 450 and < 900 && pixels[3] == 0, $"It is a circle on a clear background, {solid} solid pixels");
     }
 
     private static void Film(string hud)
@@ -177,7 +196,7 @@ internal static class WattsChecks
         TestWindow.Run(Path.Combine(folder, "floating"), async (window, store) =>
         {
             store.Save("watts-places", new WattsPlaces()); store.Save("watts-met", true);
-            Toolbar(window);
+            await Toolbar(window);
             window.Invoke("JarvisClick", window, new System.Windows.RoutedEventArgs());
             var him = window.Field<WattsCompanion>("jarvisUi");
             Require(him is { AllowsTransparency: true, WindowStyle: System.Windows.WindowStyle.None, ShowInTaskbar: false, ShowActivated: false, Topmost: true, Width: 180, Height: 180, Dashboard: null }

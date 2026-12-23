@@ -43,18 +43,23 @@ internal sealed class WattsArt
                 throw new InvalidDataException($"{clips.Sheet} is {picture.PixelWidth} by {picture.PixelHeight}, which does not fit its animations.");
             (art.sheet, art.Clips) = (picture, clips);
         });
-        foreach (var file in Watts.Orbs) Try(() => art.Orbs[file["watts-".Length..^".png".Length]] = Picture(Path.Combine(hudFolder, "Watts", file)));
+        foreach (var file in Watts.Orbs) Try(() => art.Orbs[OrbName(file)] = Picture(Path.Combine(hudFolder, "Watts", file)));
         art.Problem = problems.Count == 0 ? null : string.Join(" ", problems);
         return art;
     }
 
+    private static string OrbName(string file) => file["watts-".Length..^".png".Length];
+
+    /// <summary>The three round pictures at toolbar size (32 units, sharp up to 300% scaling), without reading the animation sheet. Throws when one cannot be read.</summary>
+    internal static Dictionary<string, BitmapSource> Icons(string hudFolder) => Watts.Orbs.ToDictionary(OrbName, file => Picture(Path.Combine(hudFolder, "Watts", file), 96));
+
     // Decoded to the end here, so a cut-off file fails now and not while he is on screen. Frozen: loaded off the UI thread.
-    private static BitmapSource Picture(string path)
+    private static BitmapSource Picture(string path, int width = 0)
     {
         var image = new BitmapImage();
         using (var file = File.OpenRead(path))
         {
-            image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.StreamSource = file; image.EndInit();
+            image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = width; image.StreamSource = file; image.EndInit();
         }
         image.Freeze();
         return image;
@@ -69,7 +74,7 @@ internal sealed class WattsArt
         return frames[n] = crop;
     }
 
-    /// <summary>Draws every frame, the orbs and the toolbar face the way the window does. Throws when a picture is missing, broken, blank or has a filled background. For installs and tests.</summary>
+    /// <summary>Draws every frame, the orbs and the still face the way the window does. Throws when a picture is missing, broken, blank or has a filled background. For installs and tests.</summary>
     internal static string Check(string hudFolder)
     {
         var art = Load(hudFolder);
@@ -90,8 +95,8 @@ internal sealed class WattsArt
         foreach (var (name, clip) in art.Clips!.Clips)
             for (var i = 0; i < clip.Count; i++) Drawn(art.Frame(clip.Start + i), $"{name} frame {i + 1}");
         foreach (var (name, orb) in art.Orbs) Drawn(orb, "the " + name + " orb");
-        Drawn(Face, "his face for the toolbar"); // from inside the exe, so only the real program can prove it
-        return $"OK: {art.Clips.Clips.Count} animations, {art.Clips.Frames} frames, {art.Orbs.Count} orbs and the toolbar face drawn";
+        Drawn(Face, "his still face"); // from inside the exe, so only the real program can prove it
+        return $"OK: {art.Clips.Clips.Count} animations, {art.Clips.Frames} frames, {art.Orbs.Count} orbs and the still face drawn";
     }
 }
 
@@ -200,7 +205,7 @@ internal sealed class WattsCompanion : Window
         step.Stop();
         if (gone || art is null || !IsVisible) return;
         AutomationProperties.SetName(picture, Watts.Name + ", " + clip);
-        if (compact && art.Orbs.Count == Watts.Orbs.Length) { picture.Source = art.Orbs[clip switch { "listening" => "listening", "thinking" or "working" => "thinking", _ => "idle" }]; return; }
+        if (compact && art.Orbs.Count == Watts.Orbs.Length) { picture.Source = art.Orbs[Watts.Orb(clip)]; return; }
         if (film is null) { picture.Source = WattsArt.Face; return; }
         var still = !SystemParameters.ClientAreaAnimation; // Windows' "Animation effects" switch
         picture.Source = art.Frame(film.Frame(still));

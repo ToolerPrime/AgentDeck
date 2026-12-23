@@ -1,6 +1,9 @@
 using System.IO;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 
 namespace AgentDeck;
 
@@ -19,10 +22,42 @@ public partial class MainWindow
     {
         if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke(() => WattsEvent(kind, taskId, detail)); return; }
         var shot = watts.Apply(kind, taskId, detail);
+        ShowOrb();
         if (jarvisUi is { Gone: false } ui) ui.Animate(watts.Clip, shot);
         // A voice pack can also say these; without one nothing new is spoken.
         var cue = kind switch { "approval-open" => "approval", "done-verified" => "done", "error" => "blocked", _ => null };
         if (cue is not null && !jarvisAsleep && !jarvisListening && !jarvisWorking && watts.Clip != "speaking") PlayCue(cue);
+    }
+
+    // ---- His toolbar picture ----
+
+    private Dictionary<string, BitmapSource>? orbs;
+    private bool orbsAsked;
+
+    private async Task LoadOrbsAsync()
+    {
+        if (orbsAsked) return;
+        orbsAsked = true;
+        try { orbs = await Task.Run(() => WattsArt.Icons(WattsArt.Folder)); }
+        catch (Exception ex)
+        {
+            App.LogError(new InvalidDataException("Watts's toolbar pictures: " + ex.Message, ex));
+            JarvisOrb.Source = WattsArt.Face; // inside the exe, so always there
+            return;
+        }
+        ShowOrb();
+    }
+
+    /// <summary>The round picture for what he is doing. A new one fades in over the old one, so the button is never empty.</summary>
+    private void ShowOrb()
+    {
+        if (orbs is null || orbs[Watts.Orb(watts.Clip)] is var next && ReferenceEquals(JarvisOrb.Source, next)) return;
+        JarvisOrbBefore.Source = JarvisOrb.Source;
+        JarvisOrb.Source = next;
+        if (JarvisOrbBefore.Source is null || !SystemParameters.ClientAreaAnimation) { JarvisOrbBefore.Source = null; return; }
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(250)) { FillBehavior = FillBehavior.Stop };
+        fade.Completed += (_, _) => { if (ReferenceEquals(JarvisOrb.Source, next)) JarvisOrbBefore.Source = null; };
+        JarvisOrb.BeginAnimation(OpacityProperty, fade);
     }
 
     private void PlayCue(string cue)

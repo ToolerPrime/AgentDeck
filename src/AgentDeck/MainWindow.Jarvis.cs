@@ -50,6 +50,7 @@ public partial class MainWindow
         JarvisButton.Visibility = settings.Jarvis ? Visibility.Visible : Visibility.Collapsed;
         System.Windows.Automation.AutomationProperties.SetName(JarvisButton, Watts.Name);
         if (!jarvisAsleep) JarvisButton.ToolTip = ButtonTip(false);
+        if (settings.Jarvis) _ = LoadOrbsAsync();
         ApplyVoiceServer();
         ApplyGodsEyeServer();
         ApplyWorldMonitorServer();
