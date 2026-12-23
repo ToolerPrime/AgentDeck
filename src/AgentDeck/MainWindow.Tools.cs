@@ -196,6 +196,8 @@ public partial class MainWindow
             "computer_screenshot" => "Looking at the screen",
             "computer_elements" => "Reading the app's controls",
             "computer_action" => "Using an app",
+            "computer_wait" => "Waiting for the app",
+            "computer_workflow" => "Running a saved workflow",
             "browser_sign_in" or "browser_ask_login" => "Signing in",
             "browser_download" or "download_file" => host is null ? "Downloading the file" : "Downloading from " + host,
             "nexus_download" => "Downloading a mod from Nexus",

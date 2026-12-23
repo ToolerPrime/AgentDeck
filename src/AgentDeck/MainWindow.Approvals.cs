@@ -109,7 +109,7 @@ public partial class MainWindow
     }
 
     /// <summary>The one gate for agent actions. wouldAsk is whether the chat's run mode asks for this action at all.</summary>
-    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk, AgentProfile? agentOverride = null, (string Label, Func<string> Allow)? also = null, bool persistent = false)
+    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk, AgentProfile? agentOverride = null, (string Label, Func<string> Allow)? also = null, bool persistent = false, bool once = false)
     {
         var session = WorkspaceSession.Current.Value;
         var agent = agentOverride ?? agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId);
@@ -117,11 +117,12 @@ public partial class MainWindow
         if (mode == Approvals.ReadOnly) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
         if (!wouldAsk || mode == Approvals.RunEverything || settings.BypassPermissions || WorkspaceSession.SafetyDisengaged(session, persistent)) return (true, "");
         var key = Approvals.AlwaysKey(title, detail);
-        if (agent?.AllowRules?.Contains(key) == true || session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key)) return (true, "");
+        // once: this card is for this time only, so a saved rule neither skips it nor is offered.
+        if (!once && (agent?.AllowRules?.Contains(key) == true || session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key))) return (true, "");
         string? note = null;
         if (mode == Approvals.AutoReview)
         {
-            var (allow, reason) = await AutoReviewAsync(Approvals.ReviewPrompt(session?.Goal ?? "", title, detail, agent?.AllowRules, agent?.BlockRules), session?.Stop ?? default);
+            var (allow, reason) = await AutoReviewAsync(Approvals.ReviewPrompt(session?.Goal ?? "", title, detail, once ? null : agent?.AllowRules, agent?.BlockRules), session?.Stop ?? default);
             if (allow) { Log($"Auto review allowed {title}: {reason}"); return (true, ""); }
             note = "Auto review didn't allow this: " + reason;
         }
@@ -135,7 +136,7 @@ public partial class MainWindow
             if (allow) { Log($"Jev review allowed {title}: {verdict}"); return (true, ""); }
             note = verdict;
         }
-        return await AskInChatAsync(title, detail, note, key, also) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
+        return await AskInChatAsync(title, detail, note, once ? null : key, also) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
     }
 
     // "Always allow" in a chat with no saved agent: remembered for that chat until AgentDeck closes. Agent chats save a rule instead.

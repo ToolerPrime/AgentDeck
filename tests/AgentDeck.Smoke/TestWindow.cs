@@ -31,6 +31,8 @@ internal static class TestWindow
             ready.Set();
             Dispatcher.Run();
         }) { IsBackground = true, Name = "Test UI" };
+        // Registered before WPF's own exit handler, which tears down data binding from the exiting thread and crashes a cleanup still running here.
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { ui?.BeginInvokeShutdown(DispatcherPriority.Send); thread.Join(TimeSpan.FromSeconds(5)); };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         ready.Wait();

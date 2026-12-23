@@ -82,6 +82,7 @@ public partial class MainWindow
             ToolTip = "Runs a short check the first time a model build is used. A model that only claims tool calling is then not given tool tasks." };
         var localFirst = new CheckBox { Content = Wrapped("When a local model fails a task, try one other proven local model before a cloud agent"), IsChecked = settings.LocalFirstRecovery };
         var computer = ComputerUsePick();
+        var desktopEngine = new CheckBox { Content = Wrapped("Stricter desktop control: asks in more cases even when apps need no approval, checks that each action changed something, stops when you move the mouse or type, and adds the stop key Ctrl+Alt+Backspace." + (stopKeyNote.Length > 0 ? " " + stopKeyNote : "")), IsChecked = settings.DesktopEngine };
 
         // Appearance: the current theme by name, one row of swatches, and the rest behind "Show all".
         var userName = new TextBox { Tag = "Your name", Text = settings.UserName, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Shown above every message you send, in personal and team projects." };
@@ -291,7 +292,7 @@ public partial class MainWindow
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
                 LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, OwnBrowser = PickedBrowser().Id, OwnBrowserFirst = browserFirst.SelectedIndex == 1, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
                 GoingDarkTor = darkTor.IsChecked == true, TorMode = (string)torMode.SelectedItem, TorDir = torDir.Text.Trim(),
-                VpnClient = VpnOf(vpn), WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true, TelemetryOff = telemetryOff.IsChecked == true, ComputerUse = ComputerUseOf(computer), SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
+                VpnClient = VpnOf(vpn), WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true, TelemetryOff = telemetryOff.IsChecked == true, ComputerUse = ComputerUseOf(computer), DesktopEngine = desktopEngine.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 AutoEscalation = escalate.IsChecked == true,
                 MaxFailedAttemptsPerAgent = perAgent.SelectedItem is int each ? each : settings.MaxFailedAttemptsPerAgent,
@@ -317,6 +318,7 @@ public partial class MainWindow
             this.notify = readNotify();
             store.Save("notify", this.notify);
             store.Save("settings", settings);
+            SyncDesktopEngine();
             ApplyJarvis();
             ApplyGoingDark();
             FollowBrainSwitch();
@@ -586,7 +588,7 @@ public partial class MainWindow
 
         Group("Privacy and control");
         Section(Page("Computer and browser", "\uE7F4", () => $"Computer use {ComputerUseOf(computer)}, own browser {OnOff(browser)}, browser control {OnOff(control)}"), "What agents may use",
-            new TextBlock { Text = "Computer use" }, computer, browser, ownBrowser, ownBrowserNote, new TextBlock { Text = "Default browser for tasks" }, browserFirst, browserFirstNote, control, trustedNote, trusted, searxNote, searx);
+            new TextBlock { Text = "Computer use" }, computer, desktopEngine, browser, ownBrowser, ownBrowserNote, new TextBlock { Text = "Default browser for tasks" }, browserFirst, browserFirstNote, control, trustedNote, trusted, searxNote, searx);
         // Turning it on here uses the Tor and VPN choices on this page, so they are applied first.
         darkToggle.Click += (_, e) =>
         {

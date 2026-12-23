@@ -255,7 +255,7 @@ internal static class JarvisChecks
         Task<(bool Ok, string Why)> Gate(string? agentId, string command = "Remove-Item .\\bin -Recurse")
         {
             WorkspaceSession.Current.Value = new WorkspaceSession { ProjectId = chatId, AgentId = agentId, Goal = "clean up the build folder", Needs = TaskNeeds.Analyze("clean up the build folder", null, false), Invoke = (_, _, _) => Task.FromResult("") };
-            try { return (Task<(bool, string)>)typeof(MainWindow).GetMethod("ApproveAsync", Any)!.Invoke(window, ["Run in the Terminal?", command, true])!; }
+            try { return (Task<(bool, string)>)typeof(MainWindow).GetMethod("ApproveAsync", Any)!.Invoke(window, Any | System.Reflection.BindingFlags.OptionalParamBinding, null, ["Run in the Terminal?", command, true, .. Enumerable.Repeat(Type.Missing, 4)], null)!; }
             finally { WorkspaceSession.Current.Value = null; }
         }
         var asked = Gate(null);

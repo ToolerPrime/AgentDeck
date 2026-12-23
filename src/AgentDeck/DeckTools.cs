@@ -82,8 +82,13 @@ internal static class DeckTools
             """{"type":"object","properties":{"window":{"type":"integer"}},"required":["window"]}"""),
         Tool("computer_action", "Use the mouse and keyboard on this PC. action: focus (bring window to front), click, double_click, right_click, move, drag (x,y to x2,y2), scroll (clicks, positive is down), type (text), key (keys like enter, ctrl+s, alt+f4), set_value (text into a numbered field). " +
             "Best: pass element (a number from computer_elements) with click or set_value; AgentDeck then presses, toggles, selects or fills that control directly. Otherwise x,y are pixels in the latest screenshot or elements list. " +
-            "An action is refused if the window moved, closed or changed, another window covers the point, or the person switched windows; take a new screenshot then. The person approves each new app first. Take a screenshot after acting to check the result. Never type passwords or codes: ask the person.",
+            "An action is refused if the window moved, closed or changed, another window covers the point, or the person switched windows; take a new screenshot then. The person approves each new app first. Take a screenshot after acting to check the result. Never type passwords or codes: ask the person. With type or key you may pass window (a handle): nothing is sent unless that window is in front.",
             """{"type":"object","properties":{"action":{"type":"string","enum":["focus","click","double_click","right_click","move","drag","scroll","type","key","set_value"]},"window":{"type":"integer"},"element":{"type":"integer","description":"Control number from computer_elements."},"frame":{"type":"integer","description":"Optional: the frame number of the screenshot these pixels come from."},"x":{"type":"number"},"y":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"clicks":{"type":"integer"},"text":{"type":"string"},"keys":{"type":"string"}},"required":["action"]}"""),
+        Tool("computer_wait", "Wait for a window to show something instead of taking screenshots in a loop. for: text (value appears anywhere in the window), control (a control whose name contains value), gone (value is no longer shown), idle (the window stops changing). Reads only.",
+            """{"type":"object","properties":{"window":{"type":"integer"},"for":{"type":"string","enum":["text","control","gone","idle"]},"value":{"type":"string"},"seconds":{"type":"integer","minimum":1,"maximum":30}},"required":["window","for","seconds"]}"""),
+        Tool("computer_workflow", "Saved desktop workflows for this project. do: list, run (name, plus fields for its {{inputs}}), save_last (name: propose a workflow from this task's own successful computer_ steps) or delete (name). "
+            + "The person approves a new or changed workflow before it first runs, approves saving and deleting, and still approves each risky step.",
+            """{"type":"object","properties":{"do":{"type":"string","enum":["list","run","save_last","delete"]},"name":{"type":"string"},"fields":{"type":"object","additionalProperties":{"type":"string"}}},"required":["do"]}"""),
         Tool("browser_ask_login", "Ask the person to sign in when a page needs a login that is not saved, or a code the site texted or emailed them. AgentDeck opens a secure form in its own window, " +
             "saves the login to the vault for the open page's site and types it into the page; you never see it, and you continue the task. kind: login (default) or code. " +
             "reason: one short line the person sees. Set saved_login_failed when a saved login was rejected. When driving the person's own Chrome, pass site.",
@@ -129,7 +134,13 @@ internal static class DeckTools
         Tool("routine_update", "Pause, resume, run now, or change a saved routine. No routine is deleted by this tool.", """{"type":"object","properties":{"id":{"type":"string"},"action":{"type":"string","enum":["edit","pause","resume","run_now"]},"title":{"type":"string"},"prompt":{"type":"string"},"every_minutes":{"type":"integer"},"time":{"type":["string","null"]},"timezone":{"type":"string"},"days":{"type":"array","items":{"type":"string"}},"agent":{"type":"string"}},"required":["id","action"]}"""),
         Tool(CodeRunner.Tool, CodeRunner.Describe(["the other tools listed for this task"]), """{"type":"object","properties":{"code":{"type":"string","description":"JavaScript to run. Call tools as tools.<name>({...}); the last expression is the result."}},"required":["code"]}"""),
     ];
-    internal static JsonArray Definitions(string[]? names = null) => names is null ? (JsonArray)Tools.DeepClone() : new JsonArray(Tools.OfType<JsonObject>().Where(t => names.Contains(t["name"]!.GetValue<string>())).Select(t => (JsonNode)t.DeepClone()).ToArray());
+    internal static JsonArray Definitions(string[]? names = null)
+    {
+        var tools = names is null ? (JsonArray)Tools.DeepClone() : new JsonArray(Tools.OfType<JsonObject>().Where(t => names.Contains(t["name"]!.GetValue<string>())).Select(t => (JsonNode)t.DeepClone()).ToArray());
+        // The MCP process has no settings; computer_wait is only ever offered with DesktopEngine on.
+        if (DesktopControl.Engine || names?.Contains("computer_wait") == true) DesktopSight.Describe(tools);
+        return tools;
+    }
 
     /// <summary>True only when the tool's own annotations say readOnlyHint. A tool with no annotation, or an unknown name, is treated as not read-only.</summary>
     internal static bool IsReadOnly(JsonObject? tool) => tool?["annotations"]?["readOnlyHint"] is JsonValue hint && hint.TryGetValue<bool>(out var only) && only;
@@ -142,7 +153,7 @@ internal static class DeckTools
 
     private static JsonObject Tool(string name, string description, string schema)
     {
-        var readOnly = name is "video_analyze" or "brain_search" or "terminal_read" or "browser_read" or "browser_elements" or "browser_screenshot" or "settings_list" or "computer_windows" or "computer_screenshot" or "computer_elements" or "files_list" or "file_read" or "routine_list" or "github_status" or "mesh_list_nodes" or "mesh_find_best_agent" or "web_search" or "gmail_lookup" or "web_image" or "web_read" or "seo_harvest" or "agent_list" or "agent_read" or "skill_find";
+        var readOnly = name is "video_analyze" or "brain_search" or "terminal_read" or "browser_read" or "browser_elements" or "browser_screenshot" or "settings_list" or "computer_windows" or "computer_screenshot" or "computer_elements" or "computer_wait" or "files_list" or "file_read" or "routine_list" or "github_status" or "mesh_list_nodes" or "mesh_find_best_agent" or "web_search" or "gmail_lookup" or "web_image" or "web_read" or "seo_harvest" or "agent_list" or "agent_read" or "skill_find";
         return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
             ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is CodeRunner.Tool or "terminal_run" or "browser_run_js" or "computer_action" or "routine_update" or "github_sync" or "communications",
                 ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "download_file" or "nexus_download" or "release_download" or "image_generate" or "video_generate" or "seo_harvest" or "github_sync" or "communications" or "web_search" or "gmail_lookup" or "web_image" or "web_read" or "skill_find" or "skill_install" or "connector_install" } };

@@ -25,6 +25,7 @@ internal static class ReferenceChecks
             Check(OllamaClient.LiveContext(model, tight.RootElement, 0.5) == (4096, 4096) && OllamaClient.LiveContext(model, spilled.RootElement, 0.5) == (2048, 0),
                 "A window already running fully on the GPU is kept, one that spills to the CPU is not");
         Check(OllamaClient.PlannedContext(model with { Name = "running", Loaded = true, ResidentVram = model.Bytes, ResidentContext = 4096, SampledAt = Environment.TickCount64 }) >= 4096, "A running model never plans a smaller window than it has");
+        Check(OllamaClient.Mmap(7L << 30, 16) == false && OllamaClient.Mmap(15L << 30, 16) is null && OllamaClient.Mmap(0, 16) is null && OllamaClient.Mmap(7L << 30, 0) is null, "Weights leave RAM only when the whole model fits the GPU");
         var victoria = new AgentProfile("v","Victoria","Auto");
         Check(ReaVideo.Wants("Break down this reel", victoria), "Victoria reference");
         Check(!ReaVideo.Wants("transcript only", victoria) && !ReaVideo.Wants("analyze this without REA Video", victoria), "Opt out");

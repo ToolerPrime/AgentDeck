@@ -38,3 +38,22 @@ The advanced tooling review asked for correctness fixes (Phase A), the missing v
 ## Rollback
 
 Each decision is in its own commit on the branch. Revert the commit, or drop the branch; no stored data format changed except new optional settings fields, which older builds ignore.
+
+## Revision 2026-12-21: port Opensky decision logic
+
+This replaces "OpenSky used as a pattern reference" in the spoken desktop control row, and the "Ideas only" entry
+for Opensky in the notices. The text above stays as history.
+
+**Decision.** Port the Electron-free decision logic of Opensky v0.9.9 (`5002669de200`, MIT) to C#, behind
+AgentDeck's single `WorkspaceSession` and `computer_*` executor.
+
+- No Electron or Node sidecar.
+- No second mouse controller.
+- No second voice, provider or credential stack.
+- Opt-in and off by default.
+- Parity is tested by running the real upstream JS modules and the C# port on the same inputs and comparing.
+
+**Why.** A sidecar would be a second input injector outside the approval pipeline and `DesktopLease`, and it needs
+native koffi and Electron binaries. AgentDeck already owns capture, UI Automation, voice and providers.
+
+**Status.** Per capability in the [capability matrix](../opensky-capability-matrix.md).

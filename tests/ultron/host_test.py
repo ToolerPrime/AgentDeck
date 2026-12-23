@@ -77,7 +77,7 @@ def main():
     def asked(events):
         return [e["title"] for e in events if e["type"] == "ask" and e["ask"]]
 
-    send(type="init", source=sys.argv[1], home=home, endpoint=f"http://127.0.0.1:{server.server_port}/v1", model="m", api_key="k-test", ollama=False)
+    send(type="init", source=sys.argv[1], home=home, endpoint=f"http://127.0.0.1:{server.server_port}/v1", model="m", api_key="k-test", ollama=False, desktop=True)
     check(read()["type"] == "ready", "host loads the pinned Ultron source")
 
     ev = run("hello there", "Hi!", context="BACKGROUND-MARK")
@@ -89,6 +89,12 @@ def main():
     names = {t["function"]["name"] for t in body["tools"]}
     check({"open_app", "web_search", "find_files", "browser_open"} <= names and not names & {"check_email", "draft_email", "bugbounty_recon", "desktop_type", "sentinel_mode", "read_screen"},
           "only supported tools are offered; desktop control and bug bounty are off")
+    source = HOST.read_text(encoding="utf-8")
+    check(not any(n.startswith("desktop_") for n in names) and not any(w in source for w in ("desktop_control", "guard_input", "DRIVES_APP", "desktop_click")),
+          "with desktop work allowed there is still no desktop_* tool or driver: AgentDeck's computer_* tools are the only way")
+    deck = [{"name": "computer_action", "description": "d", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}}}}]
+    ev = run("click it", ("computer_action", {"action": "click"}), "Done.", tools=deck)
+    check(any(e["type"] == "call" and e["name"] == "computer_action" for e in ev) and not any(e["type"] == "ask" for e in ev), "computer use goes back to AgentDeck, which asks for itself")
 
     ev = run("say hi in Spanish", "Hola. Let me know if you want more!")
     check(len(seen) == 1 and ev[-1]["text"].count("Hola") == 1, "a closing 'let me know' does not make the model answer twice")

@@ -179,6 +179,7 @@ public partial class MainWindow
 
     private void StopScreenControl(object sender, RoutedEventArgs e)
     {
+        if (settings.DesktopEngine) StopDesktop();
         screenControlStop?.Cancel();
         StopVoice();
     }
@@ -341,6 +342,7 @@ public partial class MainWindow
             return;
         }
         if (VoiceControl.Parse(command) is { } voice) { await VoiceControlAsync(voice, ui); return; }
+        if (settings.DesktopEngine && await DesktopCommandAsync(command, true, voiceFront) is { } done) { await SayAsync(done); return; }
         if (!IsRequest(command)) { ui.State("Standing by"); ui.HideSoon(); return; } // after stop and voice control, so "stop" still works
         await RunJarvisCommandAsync(command, ui);
     }

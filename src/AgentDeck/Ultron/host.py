@@ -39,19 +39,9 @@ DROP = {
 }
 READS = {
     "get_weather", "web_search", "recall", "system_status", "startup_apps", "find_files", "browser_read",
-    "desktop_elements", "read_clipboard",
+    "read_clipboard",
 }
 DRIVES_PAGE = {"browser_click", "browser_type", "browser_key"}
-DRIVES_APP = {"desktop_click", "desktop_type", "desktop_keys"}
-# Keys and clicks here could run any command, change the system, or press Allow on AgentDeck's own approval card.
-NEVER_DRIVE = {
-    "agentdeck", "cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "wt", "conhost", "openconsole", "wsl", "bash",
-    "mintty", "alacritty", "wezterm-gui", "explorer", "searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost",
-    "regedit", "taskmgr", "mmc", "consent", "credentialuibroker", "systemsettings", "code", "cursor", "devenv", "claude", "codex",
-    "python", "pythonw", "node",
-}
-
-
 def send(**event):
     _out.write(json.dumps(event, ensure_ascii=False) + "\n")
     _out.flush()
@@ -75,47 +65,6 @@ def named(host, said):
         return True
     labels = base.split(".")
     return len(labels) == 2 and labels[1] == "com" and len(labels[0]) > 2 and labels[0] in words
-
-
-def guard_input(desktop):
-    """Last check on the real mouse and keyboard, at the moment they act.
-
-    Windows can refuse to bring the target window to the front (for one, right after the user clicked Allow in AgentDeck). The
-    click or keys would then land in whatever is on top, so each one looks at the window that would receive it.
-    """
-    import ctypes
-    from ctypes import wintypes
-
-    import psutil
-
-    user32 = ctypes.WinDLL("user32")
-    user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
-    user32.GetForegroundWindow.restype = wintypes.HWND
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-
-    def check(hwnd):
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        app = psutil.Process(pid.value).name().lower().removesuffix(".exe") if pid.value else "an unknown window"
-        if not pid.value or app in NEVER_DRIVE:
-            raise RuntimeError(f"Stopped: {app} was in front, so nothing was clicked or typed. Ask the user to bring the right window forward.")
-
-    click, press, type_text = desktop.click_at, desktop.press, desktop.type_text
-
-    def click_at(x, y, **kwargs):
-        check(user32.WindowFromPoint(wintypes.POINT(int(x), int(y))))
-        click(x, y, **kwargs)
-
-    def guarded_press(combo):
-        check(user32.GetForegroundWindow())
-        press(combo)
-
-    def guarded_type(text):
-        for line in re.split(r"(\n)", text):  # checked again on every line: Enter can open another window
-            check(user32.GetForegroundWindow())
-            type_text(line)
-
-    desktop.click_at, desktop.press, desktop.type_text = click_at, guarded_press, guarded_type
 
 
 def startup_entries():
@@ -290,11 +239,6 @@ class Host:
             pc_control._startup_entries = startup_entries
             pc_control._PROTECTED.add("agentdeck")
             found = [pc_control, browser_control, assistant_tools]
-            if self.config.get("desktop"):
-                from ultron.server import desktop_control
-
-                guard_input(desktop_control)
-                found.append(desktop_control)
             if self.carl:
                 found.append(SimpleNamespace(__name__="housecarl", NAMES=housecarl.NAMES, TOOLS=housecarl.TOOLS, run=self.skyrim))
             self._upstream_modules = found
@@ -370,16 +314,6 @@ class Host:
         text = self.reply().get("text") or ""
         return text if text.startswith("Error:") else {"untrusted": f"AgentDeck's {name}", "data": text}
 
-    def _app(self, args):
-        """Process name of the window a desktop tool would act on."""
-        import psutil
-        import uiautomation as auto
-        from ultron.server import desktop_control
-
-        with auto.UIAutomationInitializerInThread():
-            window = desktop_control._window(str(args.get("app") or ""))
-            return psutil.Process(window.ProcessId).name().lower().removesuffix(".exe") if window else ""
-
     def _site(self):
         worker = self.browser._worker
         return (urlparse(worker.call(lambda w: w._page().url)).hostname or "") if worker else ""
@@ -388,15 +322,6 @@ class Host:
         """Why this call must not run, or None. Asks AgentDeck where the user's own words do not cover the action."""
         if name in READS or name in self.deck:
             return None  # AgentDeck's own tools ask for themselves
-        if name in DRIVES_APP:
-            app = self._app(args)
-            if not app:
-                return "Error: no window found for that app. Is it open?"
-            if app in NEVER_DRIVE:
-                return f"Error: AgentDeck does not let {self.speaker} click or type in {app}. Tell the user what to do there instead."
-            if "win" in re.split(r"[+\s]+", str(args.get("keys") or "").lower()):
-                return "Error: Windows-key shortcuts are not allowed."
-            return self._once(f"Use the app {app} on this PC?", said)
         if name in DRIVES_PAGE:
             site = self._site()
             # Naming the site is the permission, as for AgentDeck's own browser. Buying, sending and deleting still ask below.
@@ -492,7 +417,7 @@ def load(config):
     logging.basicConfig(level=logging.CRITICAL)  # upstream logs prompts and tool results at WARNING
     os.environ["OPENJARVIS_HOME"] = config["home"]  # upstream's name for its data folder, kept from OpenJarvis
     os.environ["ULTRON_DISABLE_BUGBOUNTY"] = "1"
-    os.environ["ULTRON_DISABLE_DESKTOP_CONTROL"] = "" if config.get("desktop") else "1"
+    os.environ["ULTRON_DISABLE_DESKTOP_CONTROL"] = "1"  # the only desktop driver is AgentDeck's computer_* tools
     sys.path.insert(0, os.path.join(config["source"], "src"))
     from ultron.server import browser_control, ultron_brain
 

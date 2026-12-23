@@ -2,6 +2,13 @@
 
 ## Tyler's Way (branch tylers-way)
 
+### Shared desktop control (Dec 22, 2026)
+
+Off until turned on in Settings, Computer and browser. Opensky's rules in AgentDeck's own computer use: `docs/integration/opensky-integration.md`.
+
+- `--providers` and `--browser-live` failed before this because their scripted models never answered the first-use tool check, and finished window suites could crash at exit. Both are test fixes.
+- Local Ollama models that fit the GPU load with `use_mmap` false; see "A real local model" in the desktop document for why.
+
 ### Phase II (Dec 17, 2026): project leadership, conversational control, attested runtime
 
 What changed, why, results and what is not done: section 10 of `docs/tylers-way-architecture.md` and `docs/plans/phase-ii-ledger.md`. Built and checked in a Linux container only: the app and smoke project build with no warnings, and the pure-logic groups pass (`--leadership` 78, `--swarm` 29, `--orchestration` 67, `--attest` 60, `--runtime` 31, `--lifecycle` 47, `--arena` 26, `--build-info` 7, all with labelled fake providers). Nothing in Phase II has run on Windows or against a live model yet.

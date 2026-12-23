@@ -15,7 +15,9 @@ public partial class MainWindow
     {
         if (settings.ComputerUse == "never") return "Error: computer use is off in Settings. Ask the person to turn it on.";
         if (WorkspaceSession.Current.Value is not { } scope) return "Error: no active task.";
-        long Window() => args["window"]?.GetValue<long>() ?? 0;
+        SyncDesktopEngine();
+        if (DesktopControl.Halted(scope)) return "Error: the person stopped desktop control for this task. Do not try again; say what was done.";
+        long Window() => DesktopControl.Whole(args, "window") ?? 0;
         var shots = Path.Combine(data, "browser-shots");
         switch (name)
         {
@@ -23,13 +25,26 @@ public partial class MainWindow
                 return JsonSerializer.Serialize(DesktopControl.Windows().Select(w => new { handle = w.Handle, app = w.App, title = w.Title, x = w.Bounds.X, y = w.Bounds.Y, width = w.Bounds.Width, height = w.Bounds.Height }));
             case "computer_screenshot":
             {
-                var (path, frame, width, height) = DesktopControl.Capture(shots, Window());
-                scope.Frame = frame;
+                string path, reply;
+                // A close-up leaves scope.Frame alone: actions stay in the base frame's pixels.
+                if (settings.DesktopEngine && args["region"] is { } region)
+                {
+                    (path, reply) = await DesktopSight.CloseUpAsync(scope, region, Window(), shots);
+                    if (path.Length == 0) return reply;
+                }
+                else if (settings.DesktopEngine && args["marks"]?.ToString() == "true")
+                    (path, reply, scope.Frame) = await DesktopSight.MarkedAsync(scope, Window(), shots);
+                else
+                {
+                    (path, var frame, var width, var height) = DesktopControl.Capture(shots, Window());
+                    scope.Frame = frame;
+                    reply = JsonSerializer.Serialize(new { path, width, height, frame = frame.Id });
+                }
                 scope.CapturedImage = path;
                 if (project?.Team is not { Length: > 0 } && project?.Id == scope.ProjectId)
                     AddCapturedImage(path, scope, "Computer screenshot");
                 AgentActivity.Report(ActivityKind.Browser, Window() == 0 ? "Looked at the screen" : "Looked at a window");
-                return JsonSerializer.Serialize(new { path, width, height, frame = frame.Id });
+                return reply;
             }
             case "computer_elements":
             {
@@ -38,18 +53,25 @@ public partial class MainWindow
                 var (path, frame, width, height) = DesktopControl.Capture(shots, window);
                 var (list, refs) = await Task.Run(() => DesktopControl.ElementList(window, frame, includeText: scope.ScreenControl));
                 scope.Frame = frame with { Elements = refs };
+                if (settings.DesktopEngine) list += await DesktopSight.TextAsync(scope, window, path, frame, refs);
                 return $"Window screenshot {width}x{height} saved at {path} (frame {frame.Id}). Controls ([number], then x, y in that screenshot's pixels; pass element: number to click or set_value):\n{list}";
             }
+            case "computer_wait" when settings.DesktopEngine:
+                return await DesktopControl.WaitAsync(scope, Window(), args["for"]?.GetValue<string>() ?? "", args["value"]?.GetValue<string>() ?? "", (int)(DesktopControl.Whole(args, "seconds") ?? 0));
+            case "computer_workflow" when settings.DesktopEngine:
+                return await WorkflowToolAsync(scope, args);
             case "computer_action":
             {
                 // Identity, frame, foreground and occlusion checks, the one-task desktop lease and UI Automation patterns live in DesktopControl.ActAsync.
                 var action = args["action"]?.GetValue<string>() ?? "";
                 DesktopControl.Pointer ??= (x, y, dpi) => Dispatcher.BeginInvoke(() => ShowPointer(x, y, dpi));
-                var result = await DesktopControl.ActAsync(scope, args, app => ApproveApp(scope, app), settings.ComputerUse == "always" ? null : (app, what) => ApproveRisk(scope, app, what));
+                var result = await DesktopControl.ActAsync(scope, args, app => { if (settings.DesktopEngine) ShowDesktopActive(app); return ApproveApp(scope, app); },
+                    (app, what) => ApproveRisk(scope, app, what), askRisky: settings.ComputerUse != "always");
                 if (!result.StartsWith("Done", StringComparison.Ordinal)) return result;
-                AgentActivity.Report(ActivityKind.Browser, result.TrimEnd('.'));
-                await Task.Delay(action is "type" or "key" or "focus" ? 250 : 400); // let the app react before the next screenshot
-                return result + " Take a screenshot to check the result.";
+                var lines = result.Split('\n', 2); // the second line is the change receipt, which already waited for the app
+                AgentActivity.Report(ActivityKind.Browser, lines[0].TrimEnd('.'));
+                if (lines.Length == 1) await Task.Delay(action is "type" or "key" or "focus" ? 250 : 400); // let the app react before the next screenshot
+                return lines[0] + " Take a screenshot to check the result." + (lines.Length > 1 ? "\n" + lines[1] : "");
             }
             default: return $"Error: unknown tool {name}.";
         }
@@ -66,7 +88,57 @@ public partial class MainWindow
 
     /// <summary>Asks before each action that sends, buys, deletes, moves or records, like Opensky; never remembered for the task.</summary>
     private async Task<string?> ApproveRisk(WorkspaceSession scope, string app, string what) =>
-        await ApproveAsync($"{what} in {app}?", scope.Goal, true) is { Ok: false } no ? no.Why : null;
+        // The stricter engine writes whole sentences; the older short forms get the app added.
+        await ApproveAsync(what.EndsWith('.') ? what : $"{what} in {app}?", scope.Goal, true, once: settings.DesktopEngine) is { Ok: false } no ? no.Why : null;
+
+    private const string StopKeyName = "Ctrl+Alt+Backspace";
+    private bool stopKeyWanted, stopKeyHooked;
+    private string stopKeyNote = "";
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        SyncDesktopEngine();
+    }
+
+    /// <summary>Applies the DesktopEngine setting: the stop key is registered only while it is on.</summary>
+    private void SyncDesktopEngine()
+    {
+        DesktopControl.Engine = settings.DesktopEngine;
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == 0 || stopKeyWanted == settings.DesktopEngine) return;
+        stopKeyWanted = settings.DesktopEngine;
+        stopKeyNote = "";
+        if (!stopKeyWanted) { GlobalKeys.UnregisterStop(handle); return; }
+        if (!stopKeyHooked)
+        {
+            HwndSource.FromHwnd(handle).AddHook((nint h, int msg, nint w, nint l, ref bool handled) =>
+            {
+                if (msg == 0x0312 && w == GlobalKeys.StopId) { handled = true; StopDesktop(); }
+                return nint.Zero;
+            });
+            stopKeyHooked = true;
+        }
+        if (!GlobalKeys.RegisterStop(handle)) ComposerStatus.Text = stopKeyNote = $"{StopKeyName} is taken by another app, so the desktop stop key is off. Use Stop in AgentDeck.";
+    }
+
+    /// <summary>Ends every task that holds or waits for the desktop, also while its approval card is open.</summary>
+    private void StopDesktop()
+    {
+        var stopped = DesktopControl.StopAll();
+        foreach (var chat in live.Values.Where(c => c.Session is { } s && stopped.Contains(s)).ToArray()) chat.Stop.Cancel();
+        screenControlStop?.Cancel();
+        StopVoiceControl();
+        StopVoice();
+        ComposerStatus.Text = "Desktop control stopped.";
+    }
+
+    private void ShowDesktopActive(string app)
+    {
+        var text = $"Active: {DesktopNames.Clean(app)}." + (stopKeyNote.Length == 0 ? $" {StopKeyName} stops." : "");
+        ComposerStatus.Text = text;
+        if (screenControlStop is not null) jarvisUi?.State("Working", text);
+    }
 
     private Window? pointer;
     private int pointerShows;

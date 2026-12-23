@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -147,6 +150,7 @@ public partial class MainWindow
     /// <summary>Sends one message through the composer in the open project and returns the reply and whether it was sent, leaving the person's draft as it was.</summary>
     private async Task<(string Reply, bool Sent)> QuickAskAsync(string text, bool includeScreen)
     {
+        if (settings.DesktopEngine && await DesktopCommandAsync(text, false, quickChatTarget) is { } done) return (done, true);
         if (preparing || activeRun is not null || routineRunning) return ("AgentDeck is busy with another task. Try again when it finishes.", false);
         if (project is null) return ("Open a project in AgentDeck first.", false);
         busyQuick = true;
@@ -193,5 +197,171 @@ public partial class MainWindow
             Restore();
             busyQuick = false;
         }
+    }
+
+    // ---- the person's own desktop commands and saved workflows (DesktopEngine only) ----
+
+    private CancellationTokenSource? personStop;
+    /// <summary>Asks the person themselves. Never ApproveAsync: no bypass mode, reviewer or saved rule may approve a workflow. Replaceable in tests.</summary>
+    internal Func<string, string, Task<bool>>? askPerson;
+    internal Func<string, JsonObject, Task<string>>? personTool; // tests replace the desktop with a fake
+    private Action<ProcessStartInfo> launchApp = start => Process.Start(start)?.Dispose();
+
+    private Task<bool> AskPerson(string title, string detail) => askPerson?.Invoke(title, detail) ?? AskInChatAsync(title, detail);
+
+    private const string Declined = "Error: the user declined. Do not retry the same action.";
+
+    /// <summary>
+    /// A typed or spoken sentence handled without a model: a saved workflow or one local command, through the same computer_ tools and approvals
+    /// as an agent. window is the one that was in front before AgentDeck's bar took focus, or 0. Null means it is for a model.
+    /// </summary>
+    internal async Task<string?> DesktopCommandAsync(string text, bool voice, long window)
+    {
+        if (!settings.DesktopEngine) return null;
+        var workflow = DesktopWorkflows.IsWorkflow(text);
+        var command = workflow ? null : DesktopCommands.Parse(text);
+        if (command is StopCommand) { StopDesktop(); activeRun?.Cancel(); return "Stopped."; }
+        if (!workflow && command is null || preparing || activeRun is not null || routineRunning) return null;
+        if (project is null) return "Open a project in AgentDeck first.";
+        if (settings.ComputerUse == "never") return "Computer use is off in Settings.";
+        if (personStop is not null) return "A desktop command is still running. Say stop to end it.";
+        SyncDesktopEngine();
+        using var stop = personStop = new CancellationTokenSource();
+        using var scope = PersonSession(text, stop.Token);
+        var previous = WorkspaceSession.Current.Value;
+        WorkspaceSession.Current.Value = scope;
+        var wasBusy = busyQuick;
+        busyQuick = true; // keeps the quick bar open and lets it show approvals
+        var hidden = false;
+        try
+        {
+            if (workflow)
+            {
+                if (DesktopWorkflows.LearningCommand(text) is not null) return "Watching you work is not available. Ask AgentDeck to do the task, then to save it as a workflow.";
+                var reply = DesktopWorkflows.Handle(store, project.Id, text, voice);
+                return reply.Run is null ? reply.Message : Spoken(await RunWorkflowAsync(scope, project.Id, reply.Run, reply.Inputs));
+            }
+            if (command is OpenCommand open) return open.Path is null ? $"{open.Name} is not installed in a standard location." : Spoken(await OpenAppAsync(scope, open));
+            if (command is WaitCommand wait) { await Task.Delay(wait.Milliseconds, stop.Token); return "Done."; }
+            var listed = await scope.CallAsync("computer_windows", [], stop.Token);
+            if (listed.StartsWith("Error", StringComparison.Ordinal)) return Spoken(listed);
+            var windows = JsonDocument.Parse(listed).RootElement.EnumerateArray()
+                .Select(e => (Handle: e.GetProperty("handle").GetInt64(), App: e.Str("app") ?? "", Title: e.Str("title") ?? "")).ToArray();
+            if (command is SwitchWindowCommand to)
+            {
+                var found = windows.Where(w => w.Title.Contains(to.Title, StringComparison.OrdinalIgnoreCase) || w.App.Contains(to.Title, StringComparison.OrdinalIgnoreCase)).ToArray();
+                return found.Length != 1 ? $"{found.Length} windows match \"{to.Title}\", so I did not switch." : Spoken(await scope.CallAsync("computer_action", new() { ["action"] = "focus", ["window"] = found[0].Handle }, stop.Token));
+            }
+            var target = windows.FirstOrDefault(w => w.Handle == window);
+            if (window == 0 || target.Handle == 0) return "I don't know which window you mean. Click it first, then ask again.";
+            if (command is ScreenshotCommand) return Spoken(await scope.CallAsync("computer_screenshot", new() { ["window"] = window }, stop.Token));
+            var at = new WorkflowTarget(target.App, "", window);
+            DesktopWorkflowStep? step = command switch
+            {
+                PressCommand p => new("press", at, p.Keys),
+                TypeCommand t => new("type", at, t.Text),
+                ScrollCommand s => new("scroll", at, Dy: s.Dy),
+                ClickCommand { Name: { } name, Button: var button } => new(button, at, name),
+                _ => null,
+            };
+            if (step is null) return "Say which control to click, for example \"click Save\".";
+            // The bar is topmost, and a click or scroll at a point it covers would be refused.
+            if (step.Action is "click" or "scroll" && quickChat is { IsVisible: true }) { quickChat.Hide(); hidden = true; }
+            var result = await DesktopWorkflows.RunAsync(new("command", [step]), null, scope.CallAsync, stop.Token);
+            return result.Completed ? "Done." : Spoken(result.Message.Replace("Stopped at step 1: ", ""));
+        }
+        catch (OperationCanceledException) { return "Stopped."; }
+        catch (InvalidOperationException ex) { return ex.Message; }
+        catch (Exception ex) { return "Could not do that: " + ShortError(ex); } // nothing may escape into the bar or voice handlers
+        finally
+        {
+            personStop = null;
+            busyQuick = wasBusy;
+            WorkspaceSession.Current.Value = previous;
+            if (hidden) quickChat?.Show();
+        }
+
+        static string Spoken(string result) => result.Replace("Error: ", "");
+    }
+
+    private WorkspaceSession PersonSession(string goal, CancellationToken stop)
+    {
+        WorkspaceSession? made = null;
+        return made = new WorkspaceSession
+        {
+            ProjectId = project!.Id, Goal = goal,
+            Needs = TaskNeeds.Analyze("use the app on screen", null, false) with { Desktop = true },
+            RestrictTools = ["computer_windows", "computer_screenshot", "computer_elements", "computer_action"],
+            Invoke = async (name, args, _) =>
+            {
+                var previous = WorkspaceSession.Current.Value;
+                WorkspaceSession.Current.Value = made;
+                try { return await (personTool?.Invoke(name, args) ?? ComputerToolAsync(name, args)); }
+                finally { WorkspaceSession.Current.Value = previous; }
+            },
+            Stop = stop,
+        };
+    }
+
+    /// <summary>computer_workflow. There is no way to approve here: only the person's answer on the card does.</summary>
+    private async Task<string> WorkflowToolAsync(WorkspaceSession scope, JsonObject args)
+    {
+        var what = args["do"]?.ToString() ?? "";
+        var project = scope.ProjectId;
+        var all = DesktopWorkflows.All(store, project);
+        if (what == "list")
+            return JsonSerializer.Serialize(all.Select(w => new { name = w.Name, fields = w.Fields, approved = w.Approved, steps = DesktopWorkflows.Describe(w) }));
+        if (DesktopWorkflows.Slug(args["name"]?.ToString()) is not { } name) return "Error: give a short workflow name with letters, numbers or hyphens.";
+        var saved = all.FirstOrDefault(w => w.Name == name);
+        try
+        {
+            switch (what)
+            {
+                case "run":
+                    if (saved is null) return "Error: there is no workflow with that name. Use do: list.";
+                    var inputs = (args["fields"] as JsonObject ?? []).ToDictionary(p => p.Key, p => p.Value?.ToString() ?? "");
+                    return await RunWorkflowAsync(scope, project, saved, inputs);
+                case "delete":
+                    if (saved is null) return "Error: there is no workflow with that name.";
+                    if (!await AskPerson($"Delete the workflow {name}?", DesktopWorkflows.Describe(saved))) return Declined;
+                    return "Done: " + DesktopWorkflows.Handle(store, project, "delete workflow " + name).Message;
+                case "save_last":
+                    if (saved is not null) return "Error: this workflow already exists.";
+                    var (lines, why) = DesktopWorkflows.Learn(scope);
+                    if (lines is null) return "Error: " + why;
+                    if (!await AskPerson($"Save this as the workflow {name}?", DesktopWorkflows.Describe(DesktopWorkflows.Compile(name, lines)))) return Declined;
+                    return "Done: " + DesktopWorkflows.Handle(store, project, DesktopWorkflows.Draft(name, lines)).Message;
+                default: return "Error: do must be list, run, save_last or delete.";
+            }
+        }
+        catch (InvalidOperationException ex) { return "Error: " + ex.Message; }
+    }
+
+    private async Task<string> RunWorkflowAsync(WorkspaceSession scope, string project, DesktopWorkflow w, IReadOnlyDictionary<string, string>? inputs)
+    {
+        DesktopWorkflows.Bind(w, inputs); // wrong inputs are refused before anyone is asked
+        if (!w.Approved)
+        {
+            if (!await AskPerson($"Run the workflow {w.Name}?", DesktopWorkflows.Describe(w))) return Declined;
+            if (!DesktopWorkflows.Approve(store, project, w.Name, w.Hash)) return "Error: the workflow changed while you were looking at it. Nothing was run.";
+        }
+        var result = await DesktopWorkflows.RunAsync(w, inputs, scope.CallAsync, scope.Stop, (app, _) => OpenAppAsync(scope, app));
+        return (result.Completed ? "Done: " : "Error: ") + result.Message;
+    }
+
+    /// <summary>Starts a listed app from its fixed path, after the usual app approval. Never a shell, never a typed path.</summary>
+    private async Task<string> OpenAppAsync(WorkspaceSession scope, OpenCommand app)
+    {
+        if (app.Path is null) return $"Error: {app.Name} is not installed in a standard location.";
+        if (DesktopControl.Denied(app.Name) || DesktopControl.Denied(Path.GetFileNameWithoutExtension(app.Path))) return $"Error: AgentDeck does not let agents use {app.Name}.";
+        if (await ApproveApp(scope, app.Name) is { } refused) return refused;
+        if (!scope.Active || scope.Stop.IsCancellationRequested) return "Error: this task was stopped, so nothing was opened.";
+        var start = new ProcessStartInfo(app.Path) { UseShellExecute = false };
+        if (app.Argument is not null) start.ArgumentList.Add(app.Argument);
+        var ok = false;
+        try { launchApp(start); ok = true; }
+        catch (System.ComponentModel.Win32Exception) { return $"Error: could not open {app.Name}."; }
+        finally { ToolAudit.Record("computer_open", true, ok, 0); }
+        return $"Done: opened {app.Name}.";
     }
 }

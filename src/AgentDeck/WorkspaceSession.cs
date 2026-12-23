@@ -236,6 +236,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Download && needs.Browser && needs.Target == ToolTarget.Embedded) names.Add("release_download");
         if (needs.SkillInstall) names.AddRange(["skill_find", "skill_install", "connector_install"]);
         if (needs.Desktop) names.AddRange(["computer_windows", "computer_screenshot", "computer_elements", "computer_action"]);
+        if (needs.Desktop && DesktopControl.Engine) names.AddRange(["computer_wait", "computer_workflow"]);
         if (needs.Settings) names.AddRange(["settings_list", "settings_update"]);
         if (needs.Team) names.AddRange(["agent_list", "agent_read", "agent_send", "agent_start"]);
         return names.ToArray();
@@ -265,7 +266,7 @@ internal sealed class WorkspaceSession : IDisposable
         }
         if (DeckTools.CountsAsWork(name)) Calls++;
         // The floor under every per-tool approval prompt: a read-only agent cannot reach a tool that is not read-only, whichever path called it.
-        if (IsReadOnly?.Invoke() == true && !DeckTools.AllowedWhenReadOnly(name))
+        if (IsReadOnly?.Invoke() == true && !DeckTools.AllowedWhenReadOnly(name) && !(name == "computer_workflow" && arguments["do"]?.ToString() == "list"))
         {
             ToolAudit.Record(name, false, false, 0);
             return $"Error: this agent is read only, so it cannot use {name}. Tell the user what you would do instead.";
@@ -279,6 +280,7 @@ internal sealed class WorkspaceSession : IDisposable
             if (name == "image_generate" && drafts?.BeforeRender(scene) is { } missing) return missing;
             var result = await Invoke(name, arguments, linked.Token);
             ok = !result.StartsWith("Error:", StringComparison.Ordinal);
+            if (ok) DesktopWorkflows.Record(this, name, arguments, result); // for computer_workflow save_last
             if (ok && drafts != null)
             {
                 drafts.Record(name, result, scene);

@@ -254,6 +254,13 @@ internal static class OllamaClient
         return result.ToArray();
     }
 
+    private static readonly Lazy<double> GpuGb = new(() => { try { return HardwareSampler.Vram().Total; } catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { return 0; } });
+    private static bool? Mmap(LocalModel model) => model.Source == "local" ? Mmap(model.Bytes, GpuGb.Value) : null;
+
+    /// <summary>False when the whole model fits the GPU: mapped weights would also stay in RAM (5 GB for a 9B), and RAM under the governor's reserve made every turn wait 30 s.
+    /// Null, Ollama's default, for a model that needs RAM anyway. By total memory, not free, because a changed value reloads the model.</summary>
+    internal static bool? Mmap(long bytes, double gpuGb) => bytes > 0 && bytes / 1073741824d + 2 <= gpuGb ? false : null;
+
     internal static string[] Capabilities(JsonElement metadata)
     {
         var capabilities = metadata.Get("capabilities").Items().Select(x => x.GetString()).OfType<string>();
@@ -303,7 +310,7 @@ internal static class OllamaClient
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
-            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096 }
+            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096, use_mmap = Mmap(model) }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException("Ollama: " + TextSafety.Clean(MainWindow.Cap(await response.Content.ReadAsStringAsync(ct), 400)), null, response.StatusCode);
@@ -461,7 +468,7 @@ internal static class OllamaClient
             Content = JsonContent.Create(new
             {
                 model = model.Name, stream = true, keep_alive = KeepAlive, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
-                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096 }
+                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096, use_mmap = Mmap(model) }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         using var remote = ComputeDevices.Client(model);

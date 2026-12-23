@@ -17,6 +17,9 @@ internal static class GlobalKeys
 
     public static bool Register(nint window) => RegisterHotKey(window, 0x4447, 0x0001 | 0x0002 | 0x4000, 0x44); // Alt + Ctrl, no auto-repeat, D
     public static bool RegisterQuickChat(nint window) => RegisterHotKey(window, 0x4448, 0x0001 | 0x0002 | 0x4000, 0x20); // Alt + Ctrl + Space: quick chat
+    public const int StopId = 0x4449;
+    public static bool RegisterStop(nint window) => RegisterHotKey(window, StopId, 0x0001 | 0x0002 | 0x4000, 0x08); // Alt + Ctrl + Backspace: stop desktop control
+    public static void UnregisterStop(nint window) => UnregisterHotKey(window, StopId);
     public static void Unregister(nint window) { UnregisterHotKey(window, 0x4447); UnregisterHotKey(window, 0x4448); }
 
     public static void Paste()

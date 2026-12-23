@@ -18,13 +18,16 @@ public partial class MainWindow
     private WorkspaceSession? voiceScope;
     private CancellationTokenSource? voiceStop;
     private readonly List<VoiceStep> voiceSteps = [];
+    private long voiceFront; // the window in front at this wake, or 0: a local command never guesses
     private string voiceApp = "";
     private Window? numbersOverlay;
 
     /// <summary>The window to control: whatever was in front when Jarvis was called, unless that is AgentDeck itself.</summary>
     private void RememberVoiceTarget()
     {
-        if (DesktopControl.Identify(DesktopControl.ForegroundWindow().ToInt64()) is { } target && target.Handle != voiceTarget)
+        var front = DesktopControl.Identify(DesktopControl.ForegroundWindow().ToInt64());
+        voiceFront = front?.Handle ?? 0;
+        if (front is { } target && target.Handle != voiceTarget)
         {
             voiceTarget = target.Handle;
             EndVoiceScope(); // a new window is a new workflow and asks for its own app approval
@@ -43,7 +46,9 @@ public partial class MainWindow
     /// <summary>"stop" while a voice workflow runs: nothing more is sent.</summary>
     private bool StopVoiceControl()
     {
-        if (voiceScope is null) return false;
+        var running = personStop is { IsCancellationRequested: false };
+        if (running) personStop!.Cancel();
+        if (voiceScope is null) return running;
         EndVoiceScope();
         return true;
     }

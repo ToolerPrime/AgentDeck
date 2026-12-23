@@ -1,0 +1,1896 @@
+{
+ "upstream": "0.9.9",
+ "commands": [
+  {
+   "input": "new tab",
+   "expected": {
+    "action": "press",
+    "text": "primary+t"
+   }
+  },
+  {
+   "input": "open a new tab",
+   "expected": {
+    "action": "press",
+    "text": "primary+t"
+   }
+  },
+  {
+   "input": "open new tab",
+   "expected": {
+    "action": "press",
+    "text": "primary+t"
+   }
+  },
+  {
+   "input": "next tab",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+tab"
+   }
+  },
+  {
+   "input": "previous tab",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+shift+tab"
+   }
+  },
+  {
+   "input": "last tab",
+   "expected": {
+    "action": "press",
+    "text": "primary+9"
+   }
+  },
+  {
+   "input": "reopen closed tab",
+   "expected": {
+    "action": "press",
+    "text": "primary+shift+t"
+   }
+  },
+  {
+   "input": "reopen the last tab",
+   "expected": {
+    "action": "press",
+    "text": "primary+shift+t"
+   }
+  },
+  {
+   "input": "address bar",
+   "expected": {
+    "action": "press",
+    "text": "primary+l"
+   }
+  },
+  {
+   "input": "select the address bar",
+   "expected": {
+    "action": "press",
+    "text": "primary+l"
+   }
+  },
+  {
+   "input": "focus the address bar",
+   "expected": {
+    "action": "press",
+    "text": "primary+l"
+   }
+  },
+  {
+   "input": "find on page",
+   "expected": {
+    "action": "press",
+    "text": "primary+f"
+   }
+  },
+  {
+   "input": "find on this page",
+   "expected": {
+    "action": "press",
+    "text": "primary+f"
+   }
+  },
+  {
+   "input": "zoom in",
+   "expected": {
+    "action": "press",
+    "text": "primary+="
+   }
+  },
+  {
+   "input": "zoom out",
+   "expected": {
+    "action": "press",
+    "text": "primary+-"
+   }
+  },
+  {
+   "input": "reset zoom",
+   "expected": {
+    "action": "press",
+    "text": "primary+0"
+   }
+  },
+  {
+   "input": "actual size",
+   "expected": {
+    "action": "press",
+    "text": "primary+0"
+   }
+  },
+  {
+   "input": "page down",
+   "expected": {
+    "action": "press",
+    "text": "pagedown"
+   }
+  },
+  {
+   "input": "page up",
+   "expected": {
+    "action": "press",
+    "text": "pageup"
+   }
+  },
+  {
+   "input": "select all",
+   "expected": {
+    "action": "press",
+    "text": "primary+a"
+   }
+  },
+  {
+   "input": "copy selection",
+   "expected": {
+    "action": "press",
+    "text": "primary+c"
+   }
+  },
+  {
+   "input": "copy the selection",
+   "expected": {
+    "action": "press",
+    "text": "primary+c"
+   }
+  },
+  {
+   "input": "copy selected text",
+   "expected": {
+    "action": "press",
+    "text": "primary+c"
+   }
+  },
+  {
+   "input": "bold the selection",
+   "expected": {
+    "action": "press",
+    "text": "primary+b"
+   }
+  },
+  {
+   "input": "italicize selected text",
+   "expected": {
+    "action": "press",
+    "text": "primary+i"
+   }
+  },
+  {
+   "input": "underline the selection",
+   "expected": {
+    "action": "press",
+    "text": "primary+u"
+   }
+  },
+  {
+   "input": "go back",
+   "expected": {
+    "action": "press",
+    "text": "alt+left"
+   }
+  },
+  {
+   "input": "go forward",
+   "expected": {
+    "action": "press",
+    "text": "alt+right"
+   }
+  },
+  {
+   "input": "switch apps",
+   "expected": {
+    "action": "press",
+    "text": "alt+tab"
+   }
+  },
+  {
+   "input": "scroll to the top",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+home"
+   }
+  },
+  {
+   "input": "scroll to the bottom",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+end"
+   }
+  },
+  {
+   "input": "start of line",
+   "expected": {
+    "action": "press",
+    "text": "home"
+   }
+  },
+  {
+   "input": "end of line",
+   "expected": {
+    "action": "press",
+    "text": "end"
+   }
+  },
+  {
+   "input": "select to the start of the line",
+   "expected": {
+    "action": "press",
+    "text": "shift+home"
+   }
+  },
+  {
+   "input": "select to the end of the line",
+   "expected": {
+    "action": "press",
+    "text": "shift+end"
+   }
+  },
+  {
+   "input": "select previous word",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+shift+left"
+   }
+  },
+  {
+   "input": "select next word",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+shift+right"
+   }
+  },
+  {
+   "input": "go to next tab",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+tab"
+   }
+  },
+  {
+   "input": "switch to the previous tab",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+shift+tab"
+   }
+  },
+  {
+   "input": "switch to tab 3",
+   "expected": {
+    "action": "press",
+    "text": "primary+3"
+   }
+  },
+  {
+   "input": "tab 9",
+   "expected": {
+    "action": "press",
+    "text": "primary+9"
+   }
+  },
+  {
+   "input": "go to tab 0",
+   "expected": null
+  },
+  {
+   "input": "press the left arrow",
+   "expected": {
+    "action": "press",
+    "text": "left"
+   }
+  },
+  {
+   "input": "press up arrow key",
+   "expected": {
+    "action": "press",
+    "text": "up"
+   }
+  },
+  {
+   "input": "scroll up",
+   "expected": {
+    "action": "scroll",
+    "dy": -600
+   }
+  },
+  {
+   "input": "scroll down",
+   "expected": {
+    "action": "scroll",
+    "dy": 600
+   }
+  },
+  {
+   "input": "scroll down a little",
+   "expected": {
+    "action": "scroll",
+    "dy": 200
+   }
+  },
+  {
+   "input": "scroll up a bit more",
+   "expected": {
+    "action": "scroll",
+    "dy": -200
+   }
+  },
+  {
+   "input": "scroll down more",
+   "expected": {
+    "action": "scroll",
+    "dy": 600
+   }
+  },
+  {
+   "input": "scroll up again",
+   "expected": {
+    "action": "scroll",
+    "dy": -600
+   }
+  },
+  {
+   "input": "scroll down 250",
+   "expected": {
+    "action": "scroll",
+    "dy": 250
+   }
+  },
+  {
+   "input": "scroll down 4000",
+   "expected": {
+    "action": "scroll",
+    "dy": 4000
+   }
+  },
+  {
+   "input": "scroll sideways",
+   "expected": null
+  },
+  {
+   "input": "right click",
+   "expected": {
+    "action": "right_click"
+   }
+  },
+  {
+   "input": "double-click",
+   "expected": {
+    "action": "double_click"
+   }
+  },
+  {
+   "input": "take a screenshot",
+   "expected": {
+    "action": "copy_region",
+    "x": 0,
+    "y": 0,
+    "w": 1000,
+    "h": 1000
+   }
+  },
+  {
+   "input": "screenshot",
+   "expected": {
+    "action": "copy_region",
+    "x": 0,
+    "y": 0,
+    "w": 1000,
+    "h": 1000
+   }
+  },
+  {
+   "input": "click",
+   "expected": {
+    "action": "click"
+   }
+  },
+  {
+   "input": "click the save button",
+   "expected": null
+  },
+  {
+   "input": "record 5 seconds",
+   "expected": {
+    "action": "record",
+    "seconds": 5
+   }
+  },
+  {
+   "input": "record 20",
+   "expected": {
+    "action": "record",
+    "seconds": 20
+   }
+  },
+  {
+   "input": "label Here",
+   "expected": {
+    "action": "label",
+    "text": "Here",
+    "x": 500,
+    "y": 400
+   }
+  },
+  {
+   "input": "open calendar",
+   "expected": {
+    "action": "open",
+    "text": "calendar"
+   }
+  },
+  {
+   "input": "open mail",
+   "expected": {
+    "action": "open",
+    "text": "mail"
+   }
+  },
+  {
+   "input": "open calculator",
+   "expected": {
+    "action": "open",
+    "text": "calculator"
+   }
+  },
+  {
+   "input": "open notes",
+   "expected": {
+    "action": "open",
+    "text": "notes"
+   }
+  },
+  {
+   "input": "open files",
+   "expected": {
+    "action": "open",
+    "text": "files"
+   }
+  },
+  {
+   "input": "open browser",
+   "expected": {
+    "action": "open",
+    "text": "browser"
+   }
+  },
+  {
+   "input": "open settings",
+   "expected": {
+    "action": "open",
+    "text": "settings"
+   }
+  },
+  {
+   "input": "open music",
+   "expected": {
+    "action": "open",
+    "text": "music"
+   }
+  },
+  {
+   "input": "open camera",
+   "expected": {
+    "action": "open",
+    "text": "camera"
+   }
+  },
+  {
+   "input": "open spotify",
+   "expected": {
+    "action": "open",
+    "text": "spotify"
+   }
+  },
+  {
+   "input": "open chrome",
+   "expected": {
+    "action": "open",
+    "text": "chrome"
+   }
+  },
+  {
+   "input": "open slack",
+   "expected": {
+    "action": "open",
+    "text": "slack"
+   }
+  },
+  {
+   "input": "open textedit",
+   "expected": {
+    "action": "open",
+    "text": "textedit"
+   }
+  },
+  {
+   "input": "open notepad",
+   "expected": {
+    "action": "open",
+    "text": "notepad"
+   }
+  },
+  {
+   "input": "open edge",
+   "expected": {
+    "action": "open",
+    "text": "edge"
+   }
+  },
+  {
+   "input": "open word",
+   "expected": {
+    "action": "open",
+    "text": "word"
+   }
+  },
+  {
+   "input": "open excel",
+   "expected": {
+    "action": "open",
+    "text": "excel"
+   }
+  },
+  {
+   "input": "open vscode",
+   "expected": {
+    "action": "open",
+    "text": "vscode"
+   }
+  },
+  {
+   "input": "open whatsapp",
+   "expected": {
+    "action": "open",
+    "text": "whatsapp"
+   }
+  },
+  {
+   "input": "open teams",
+   "expected": {
+    "action": "open",
+    "text": "teams"
+   }
+  },
+  {
+   "input": "open safari",
+   "expected": {
+    "action": "open",
+    "text": "browser"
+   }
+  },
+  {
+   "input": "open google chrome",
+   "expected": {
+    "action": "open",
+    "text": "chrome"
+   }
+  },
+  {
+   "input": "open microsoft edge",
+   "expected": {
+    "action": "open",
+    "text": "edge"
+   }
+  },
+  {
+   "input": "open vs code",
+   "expected": {
+    "action": "open",
+    "text": "vscode"
+   }
+  },
+  {
+   "input": "open file explorer",
+   "expected": {
+    "action": "open",
+    "text": "files"
+   }
+  },
+  {
+   "input": "open finder",
+   "expected": {
+    "action": "open",
+    "text": "files"
+   }
+  },
+  {
+   "input": "open system preferences",
+   "expected": {
+    "action": "open",
+    "text": "settings"
+   }
+  },
+  {
+   "input": "open desktop",
+   "expected": {
+    "action": "open",
+    "text": "desktop"
+   }
+  },
+  {
+   "input": "open downloads",
+   "expected": {
+    "action": "open",
+    "text": "downloads"
+   }
+  },
+  {
+   "input": "open documents",
+   "expected": {
+    "action": "open",
+    "text": "documents"
+   }
+  },
+  {
+   "input": "open pictures",
+   "expected": {
+    "action": "open",
+    "text": "pictures"
+   }
+  },
+  {
+   "input": "open videos",
+   "expected": {
+    "action": "open",
+    "text": "videos"
+   }
+  },
+  {
+   "input": "open terminal",
+   "expected": null
+  },
+  {
+   "input": "open regedit",
+   "expected": null
+  },
+  {
+   "input": "open powershell",
+   "expected": null
+  },
+  {
+   "input": "open cmd",
+   "expected": null
+  },
+  {
+   "input": "open the calculator app",
+   "expected": {
+    "action": "open",
+    "text": "calculator"
+   }
+  },
+  {
+   "input": "open my pictures folder",
+   "expected": {
+    "action": "open",
+    "text": "pictures"
+   }
+  },
+  {
+   "input": "open up finder",
+   "expected": {
+    "action": "open",
+    "text": "files"
+   }
+  },
+  {
+   "input": "open chrome folder",
+   "expected": null
+  },
+  {
+   "input": "open downloads app",
+   "expected": null
+  },
+  {
+   "input": "open steam",
+   "expected": null
+  },
+  {
+   "input": "open chrome https://example.com",
+   "expected": null
+  },
+  {
+   "input": "press enter",
+   "expected": {
+    "action": "press",
+    "text": "enter"
+   }
+  },
+  {
+   "input": "press control+enter",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+enter"
+   }
+  },
+  {
+   "input": "press Option + Arrow Right",
+   "expected": {
+    "action": "press",
+    "text": "alt+right"
+   }
+  },
+  {
+   "input": "press cmd+tab",
+   "expected": {
+    "action": "press",
+    "text": "primary+tab"
+   }
+  },
+  {
+   "input": "press del",
+   "expected": {
+    "action": "press",
+    "text": "delete"
+   }
+  },
+  {
+   "input": "press Command A",
+   "expected": {
+    "action": "press",
+    "text": "primary+a"
+   }
+  },
+  {
+   "input": "press control a",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+a"
+   }
+  },
+  {
+   "input": "press Shift Tab",
+   "expected": {
+    "action": "press",
+    "text": "shift+tab"
+   }
+  },
+  {
+   "input": "press Command Shift P",
+   "expected": {
+    "action": "press",
+    "text": "primary+shift+p"
+   }
+  },
+  {
+   "input": "press Ctrl page down",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+pagedown"
+   }
+  },
+  {
+   "input": "press command .",
+   "expected": {
+    "action": "press",
+    "text": "primary+."
+   }
+  },
+  {
+   "input": "press primary+.",
+   "expected": {
+    "action": "press",
+    "text": "primary+."
+   }
+  },
+  {
+   "input": "press ctrl+s",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+s"
+   }
+  },
+  {
+   "input": "press win+r",
+   "expected": {
+    "action": "press",
+    "text": "meta+r"
+   }
+  },
+  {
+   "input": "press f5",
+   "expected": null
+  },
+  {
+   "input": "press shift",
+   "expected": null
+  },
+  {
+   "input": "press command",
+   "expected": null
+  },
+  {
+   "input": "press a b",
+   "expected": null
+  },
+  {
+   "input": "press shift tab twice",
+   "expected": null
+  },
+  {
+   "input": "press control a and click",
+   "expected": null
+  },
+  {
+   "input": "press ctrl ++ a",
+   "expected": null
+  },
+  {
+   "input": "press +delete",
+   "expected": null
+  },
+  {
+   "input": "press ctrl++a",
+   "expected": null
+  },
+  {
+   "input": "press ctrl+enter+",
+   "expected": null
+  },
+  {
+   "input": "press plus",
+   "expected": null
+  },
+  {
+   "input": "press +",
+   "expected": null
+  },
+  {
+   "input": "press enter then click",
+   "expected": null
+  },
+  {
+   "input": "press enter and click",
+   "expected": null
+  },
+  {
+   "input": "press space bar",
+   "expected": {
+    "action": "press",
+    "text": "space"
+   }
+  },
+  {
+   "input": "press a+b",
+   "expected": null
+  },
+  {
+   "input": "press page down",
+   "expected": {
+    "action": "press",
+    "text": "pagedown"
+   }
+  },
+  {
+   "input": "press alt+f4",
+   "expected": null
+  },
+  {
+   "input": "press ctrl+alt+shift+meta+a",
+   "expected": {
+    "action": "press",
+    "text": "ctrl+alt+shift+meta+a"
+   }
+  },
+  {
+   "input": "press escape",
+   "expected": {
+    "action": "press",
+    "text": "escape"
+   }
+  },
+  {
+   "input": "NEW TAB",
+   "expected": {
+    "action": "press",
+    "text": "primary+t"
+   }
+  },
+  {
+   "input": "  new tab.  ",
+   "expected": {
+    "action": "press",
+    "text": "primary+t"
+   }
+  },
+  {
+   "input": "please new tab",
+   "expected": {
+    "action": "press",
+    "text": "primary+t"
+   }
+  },
+  {
+   "input": "Hey Opensky, new tab",
+   "expected": {
+    "action": "press",
+    "text": "primary+t"
+   }
+  },
+  {
+   "input": "Hey, Open Sky, can you new tab?",
+   "expected": {
+    "action": "press",
+    "text": "primary+t"
+   }
+  },
+  {
+   "input": "could you new tab please",
+   "expected": {
+    "action": "press",
+    "text": "primary+t"
+   }
+  },
+  {
+   "input": "don't new tab",
+   "expected": null
+  },
+  {
+   "input": "new tab and then close it",
+   "expected": null
+  },
+  {
+   "input": "OPEN CALCULATOR",
+   "expected": {
+    "action": "open",
+    "text": "calculator"
+   }
+  },
+  {
+   "input": "  open calculator.  ",
+   "expected": {
+    "action": "open",
+    "text": "calculator"
+   }
+  },
+  {
+   "input": "please open calculator",
+   "expected": {
+    "action": "open",
+    "text": "calculator"
+   }
+  },
+  {
+   "input": "Hey Opensky, open calculator",
+   "expected": {
+    "action": "open",
+    "text": "calculator"
+   }
+  },
+  {
+   "input": "Hey, Open Sky, can you open calculator?",
+   "expected": {
+    "action": "open",
+    "text": "calculator"
+   }
+  },
+  {
+   "input": "could you open calculator please",
+   "expected": {
+    "action": "open",
+    "text": "calculator"
+   }
+  },
+  {
+   "input": "don't open calculator",
+   "expected": null
+  },
+  {
+   "input": "open calculator and then close it",
+   "expected": null
+  },
+  {
+   "input": "SCROLL DOWN",
+   "expected": {
+    "action": "scroll",
+    "dy": 600
+   }
+  },
+  {
+   "input": "  scroll down.  ",
+   "expected": {
+    "action": "scroll",
+    "dy": 600
+   }
+  },
+  {
+   "input": "please scroll down",
+   "expected": {
+    "action": "scroll",
+    "dy": 600
+   }
+  },
+  {
+   "input": "Hey Opensky, scroll down",
+   "expected": {
+    "action": "scroll",
+    "dy": 600
+   }
+  },
+  {
+   "input": "Hey, Open Sky, can you scroll down?",
+   "expected": {
+    "action": "scroll",
+    "dy": 600
+   }
+  },
+  {
+   "input": "could you scroll down please",
+   "expected": {
+    "action": "scroll",
+    "dy": 600
+   }
+  },
+  {
+   "input": "don't scroll down",
+   "expected": null
+  },
+  {
+   "input": "scroll down and then close it",
+   "expected": null
+  },
+  {
+   "input": "PRESS ENTER",
+   "expected": {
+    "action": "press",
+    "text": "enter"
+   }
+  },
+  {
+   "input": "  press enter.  ",
+   "expected": {
+    "action": "press",
+    "text": "enter"
+   }
+  },
+  {
+   "input": "please press enter",
+   "expected": {
+    "action": "press",
+    "text": "enter"
+   }
+  },
+  {
+   "input": "Hey Opensky, press enter",
+   "expected": {
+    "action": "press",
+    "text": "enter"
+   }
+  },
+  {
+   "input": "Hey, Open Sky, can you press enter?",
+   "expected": {
+    "action": "press",
+    "text": "enter"
+   }
+  },
+  {
+   "input": "could you press enter please",
+   "expected": {
+    "action": "press",
+    "text": "enter"
+   }
+  },
+  {
+   "input": "don't press enter",
+   "expected": null
+  },
+  {
+   "input": "press enter and then close it",
+   "expected": null
+  },
+  {
+   "input": "SELECT ALL",
+   "expected": {
+    "action": "press",
+    "text": "primary+a"
+   }
+  },
+  {
+   "input": "  select all.  ",
+   "expected": {
+    "action": "press",
+    "text": "primary+a"
+   }
+  },
+  {
+   "input": "please select all",
+   "expected": {
+    "action": "press",
+    "text": "primary+a"
+   }
+  },
+  {
+   "input": "Hey Opensky, select all",
+   "expected": {
+    "action": "press",
+    "text": "primary+a"
+   }
+  },
+  {
+   "input": "Hey, Open Sky, can you select all?",
+   "expected": {
+    "action": "press",
+    "text": "primary+a"
+   }
+  },
+  {
+   "input": "could you select all please",
+   "expected": {
+    "action": "press",
+    "text": "primary+a"
+   }
+  },
+  {
+   "input": "don't select all",
+   "expected": null
+  },
+  {
+   "input": "select all and then close it",
+   "expected": null
+  },
+  {
+   "input": "type hello world",
+   "expected": {
+    "action": "type",
+    "text": "hello world"
+   }
+  },
+  {
+   "input": "TYPE Keep  My Spacing.",
+   "expected": {
+    "action": "type",
+    "text": "Keep  My Spacing."
+   }
+  },
+  {
+   "input": "  type  x",
+   "expected": {
+    "action": "type",
+    "text": " x"
+   }
+  },
+  {
+   "input": "type ",
+   "expected": null
+  },
+  {
+   "input": "type press Command A",
+   "expected": {
+    "action": "type",
+    "text": "press Command A"
+   }
+  },
+  {
+   "input": "press enter.",
+   "expected": {
+    "action": "press",
+    "text": "enter"
+   }
+  },
+  {
+   "input": "press enter please",
+   "expected": {
+    "action": "press",
+    "text": "enter"
+   }
+  },
+  {
+   "input": "Please press primary+.",
+   "expected": {
+    "action": "press",
+    "text": "primary+."
+   }
+  },
+  {
+   "input": "stop",
+   "expected": null
+  },
+  {
+   "input": "wait",
+   "expected": null
+  },
+  {
+   "input": "switch to the notepad window",
+   "expected": null
+  },
+  {
+   "input": "what is on my screen",
+   "expected": null
+  },
+  {
+   "input": "email Bob the report",
+   "expected": null
+  },
+  {
+   "input": "",
+   "expected": null
+  },
+  {
+   "input": "open",
+   "expected": null
+  },
+  {
+   "input": "scroll",
+   "expected": null
+  },
+  {
+   "input": "打开Chrome",
+   "expected": {
+    "action": "open",
+    "text": "chrome"
+   }
+  },
+  {
+   "input": "按向左键",
+   "expected": {
+    "action": "press",
+    "text": "left"
+   }
+  },
+  {
+   "input": "Desplázate hacia abajo",
+   "expected": {
+    "action": "scroll",
+    "dy": 600
+   }
+  }
+ ],
+ "shortcuts": [
+  {
+   "input": "control+return",
+   "expected": "ctrl+enter"
+  },
+  {
+   "input": "Ctrl + Option + Del",
+   "expected": "ctrl+alt+delete"
+  },
+  {
+   "input": "cmd+shift+p",
+   "expected": "primary+shift+p"
+  },
+  {
+   "input": "win+r",
+   "expected": "meta+r"
+  },
+  {
+   "input": "opt+bs",
+   "expected": "alt+backspace"
+  },
+  {
+   "input": "esc",
+   "expected": "escape"
+  },
+  {
+   "input": "cr",
+   "expected": "enter"
+  },
+  {
+   "input": "Space Bar",
+   "expected": "space"
+  },
+  {
+   "input": "arrow_right",
+   "expected": "right"
+  },
+  {
+   "input": "shift+pgdn",
+   "expected": "shift+pagedown"
+  },
+  {
+   "input": "alt+prior",
+   "expected": "alt+pageup"
+  },
+  {
+   "input": "next",
+   "expected": "pagedown"
+  },
+  {
+   "input": "equal",
+   "expected": "="
+  },
+  {
+   "input": "dash",
+   "expected": "-"
+  },
+  {
+   "input": "forwardslash",
+   "expected": "/"
+  },
+  {
+   "input": "rightbracket",
+   "expected": "]"
+  },
+  {
+   "input": "+delete",
+   "expected": "+delete"
+  },
+  {
+   "input": "ctrl++a",
+   "expected": "ctrl++a"
+  },
+  {
+   "input": "primary + +",
+   "expected": "primary++"
+  },
+  {
+   "input": "a+b",
+   "expected": "a+b"
+  }
+ ],
+ "transcripts": [
+  {
+   "input": "Scroll down.",
+   "expected": "Scroll down"
+  },
+  {
+   "input": "press primary+.",
+   "expected": "press primary+."
+  },
+  {
+   "input": "press .",
+   "expected": "press ."
+  },
+  {
+   "input": "run workflow note with .",
+   "expected": "run workflow note with ."
+  },
+  {
+   "input": "run workflow note with apples!",
+   "expected": "run workflow note with apples"
+  },
+  {
+   "input": "type hi...",
+   "expected": "type hi"
+  },
+  {
+   "input": "open Chrome?",
+   "expected": "open Chrome"
+  }
+ ],
+ "learning": [
+  {
+   "input": "learn workflow find text",
+   "expected": {
+    "action": "learn",
+    "name": "find-text"
+   }
+  },
+  {
+   "input": "learn workflow",
+   "expected": {
+    "action": "invalid"
+   }
+  },
+  {
+   "input": "review workflow",
+   "expected": {
+    "action": "review"
+   }
+  },
+  {
+   "input": "please review workflow {oops",
+   "expected": {
+    "action": "invalid"
+   }
+  },
+  {
+   "input": "cancel workflow",
+   "expected": {
+    "action": "cancel"
+   }
+  },
+  {
+   "input": "Hey, Open Sky, could you learn workflow a!",
+   "expected": {
+    "action": "invalid"
+   }
+  },
+  {
+   "input": "Please learn workflow Select View",
+   "expected": {
+    "action": "learn",
+    "name": "select-view"
+   }
+  },
+  {
+   "input": "learn workflow ../file",
+   "expected": {
+    "action": "invalid"
+   }
+  },
+  {
+   "input": "learn workflow 8-view",
+   "expected": {
+    "action": "invalid"
+   }
+  },
+  {
+   "input": "Explain how I can learn workflows",
+   "expected": null
+  },
+  {
+   "input": "learn workflows",
+   "expected": {
+    "action": "invalid"
+   }
+  }
+ ],
+ "workflows": [
+  [
+   {
+    "text": "list workflows",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "No saved workflows"
+   },
+   {
+    "text": "save workflow find-text [\"find on page\",\"type {{query}}\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved find-text · query"
+   },
+   {
+    "text": "List workflows.",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "find-text"
+   },
+   {
+    "text": "Run workflow find text with Apples then press Enter.",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "steps": [
+     {
+      "action": "press",
+      "text": "primary+f",
+      "state": false
+     },
+     {
+      "action": "type",
+      "text": "Apples then press Enter.",
+      "state": false
+     }
+    ]
+   },
+   {
+    "text": "save workflow find-text [\"scroll down\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "delete workflow find-text",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Deleted find-text"
+   },
+   {
+    "text": "run workflow find-text",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   }
+  ],
+  [
+   {
+    "text": "save workflow sample [\"new tab\",\"type {{one}}\",\"type {{two}}\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved sample · one · two"
+   },
+   {
+    "text": "run workflow sample",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "run workflow sample with yes",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "run workflow sample {\"one\":\"x\",\"two\":3}",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "run workflow sample {\"one\":\"x\",\"two\":\"y\",\"z\":\"a\"}",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "run workflow sample {\"one\":\"x\",\"__proto__\":\"z\"}",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "run workflow sample {\"one\":\"{{two}}\",\"two\":\"click\"}",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "steps": [
+     {
+      "action": "press",
+      "text": "primary+t",
+      "state": false
+     },
+     {
+      "action": "type",
+      "text": "{{two}}",
+      "state": false
+     },
+     {
+      "action": "type",
+      "text": "click",
+      "state": false
+     }
+    ]
+   },
+   {
+    "text": "run workflow sample [",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   }
+  ],
+  [
+   {
+    "text": "save workflow ../notes []",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow sample [",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow a [\"zoom in\",\"unknown\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow b [\"type store me\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow c [\"type {{bad name}}\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow d [\"press {{key}}\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow e [\"scroll down 4000\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow f [\"wait\",\"wait\",\"wait\",\"wait\",\"wait\",\"wait\",\"wait\",\"wait\",\"wait\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow g []",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow 8x [\"wait\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh [\"wait\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow i [\"stop\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow j [\"wait 3 seconds\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow k [\"switch to notepad\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow l [\"wait\",\"Wait\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved l"
+   }
+  ],
+  [
+   {
+    "text": "save workflow states [\"expect selected Page 1\",\"click Next\",\"wait for named checked items\",\"expect Reports\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved states"
+   },
+   {
+    "text": "run workflow states",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "steps": [
+     {
+      "action": "expect",
+      "text": "Page 1",
+      "state": true
+     },
+     {
+      "action": "click",
+      "text": "Next",
+      "state": false
+     },
+     {
+      "action": "wait for",
+      "text": "checked items",
+      "state": false
+     },
+     {
+      "action": "expect",
+      "text": "Reports",
+      "state": false
+     }
+    ]
+   },
+   {
+    "text": "save workflow open-it [\"open calculator\",\"open files\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved open-it"
+   },
+   {
+    "text": "run workflow open-it",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "steps": [
+     {
+      "action": "open",
+      "text": "calculator",
+      "state": false
+     },
+     {
+      "action": "open",
+      "text": "files",
+      "state": false
+     }
+    ]
+   },
+   {
+    "text": "save workflow mail-it [\"open calendar\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved mail-it"
+   },
+   {
+    "text": "save workflow shot [\"screenshot\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved shot"
+   },
+   {
+    "text": "save workflow lbl [\"label Here\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved lbl"
+   },
+   {
+    "text": "save workflow rec [\"record 5 seconds\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved rec"
+   },
+   {
+    "text": "save workflow long [\"click xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow by [\"click {{target}}\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved by · target"
+   },
+   {
+    "text": "run workflow by with xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "run workflow by with Reports",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "steps": [
+     {
+      "action": "click",
+      "text": "Reports",
+      "state": false
+     }
+    ]
+   },
+   {
+    "text": "save workflow secret [\"type {{password}}\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved secret · password"
+   }
+  ],
+  [
+   {
+    "text": "save workflow press it [\"press enter\",\"click\",\"right click\",\"scroll up 212\"]",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Saved press-it"
+   },
+   {
+    "text": "run workflow press it",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "steps": [
+     {
+      "action": "press",
+      "text": "enter",
+      "state": false
+     },
+     {
+      "action": "click",
+      "state": false
+     },
+     {
+      "action": "right_click",
+      "state": false
+     },
+     {
+      "action": "scroll",
+      "dy": -212,
+      "state": false
+     }
+    ]
+   },
+   {
+    "text": "Run Workflow press-it please",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "delete workflow press-it now",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   }
+  ],
+  [
+   {
+    "text": "save workflow v [\"new tab\"]",
+    "voice": true,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "save workflow v [\"new tab\"]",
+    "voice": false,
+    "draft": true,
+    "ok": true,
+    "result": "Saved v"
+   },
+   {
+    "text": "run workflow v",
+    "voice": false,
+    "draft": true,
+    "ok": false
+   },
+   {
+    "text": "delete workflow v",
+    "voice": true,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "Run workflow v.",
+    "voice": true,
+    "draft": false,
+    "ok": true,
+    "steps": [
+     {
+      "action": "press",
+      "text": "primary+t",
+      "state": false
+     }
+    ]
+   },
+   {
+    "text": "run workflow v with",
+    "voice": true,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "delete workflow v with x",
+    "voice": false,
+    "draft": false,
+    "ok": false
+   },
+   {
+    "text": "delete workflow v",
+    "voice": false,
+    "draft": false,
+    "ok": true,
+    "result": "Deleted v"
+   }
+  ]
+ ]
+}

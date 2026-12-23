@@ -46,6 +46,8 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool WorldMonitor = false, string WorldMonitorDir = "",
     // Computer use on this PC: risky (the default, ask only before sending, buying, deleting, moving or recording, like Opensky), ask (per app), always, or never.
     string ComputerUse = "risky",
+    // The stricter desktop executor: DesktopRisk approvals, change receipts, no blind repeats, takeover watch, stop key and computer_wait. Off by default.
+    bool DesktopEngine = false,
     bool JevPrivacy = false, bool JevScreen = false, bool CodeMode = false,
     // Effort: Auto sizes the model to the task; Low, Medium, High and Max fix model size, reasoning effort and how many agents work at once.
     // BypassPermissions: every tool, command, download and connector action runs without an approval card.

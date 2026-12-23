@@ -154,7 +154,7 @@ internal static class ActionLedgerChecks
             var more = new[] { await Click(b, "Show more"), await Click(b, "Show more") };
             var lists = new[] { await b.CallAsync("browser_elements", [], default), await b.CallAsync("browser_elements", [], default) };
             Check(!one.StartsWith("Error") && !two.StartsWith("Error") && site.Count("GET /results") == 2 && more.All(m => m.StartsWith("Clicked") && !m.Contains("operation")) && site.Count("GET /api/more") == 2 && lists.All(l => l.Contains("Show more")),
-                $"{level}: searches, show-more buttons and reads repeat freely: {Text(two)} / {Text(more[1])}");
+                $"{level}: searches, show-more buttons and reads repeat freely ({site.Count("GET /results")} searches, {site.Count("GET /api/more")} loads): {Text(one)} / {Text(two)} / {Text(more[1])}");
         }
 
         // Download receipt: same shape from every backend, the source without its signed query.

@@ -565,7 +565,7 @@ public partial class MainWindow
                 try { return await RunPageScriptAsync(web.CoreWebView2, Arg("script")); }
                 finally { MarkScripted(tab); } // the page may have changed while the script was on its way
             }
-            case "computer_windows" or "computer_screenshot" or "computer_elements" or "computer_action":
+            case "computer_windows" or "computer_screenshot" or "computer_elements" or "computer_action" or "computer_wait" or "computer_workflow":
                 return await ComputerToolAsync(name, args);
             default: return $"Error: unknown tool {name}.";
         }

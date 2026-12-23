@@ -19,6 +19,8 @@ static async Task RunTeamwork()
 
 static async Task<int> RunAsync(string[] args)
 {
+        // Scripted, so these suites pass with Ollama closed. --scope covers the real lookup.
+        if (args is [] or ["--ultron"] or ["--voices"]) RuntimeAttestation.ListenersOn = port => port == RuntimeAttestation.OllamaPort ? [new(77, "ollama")] : [];
     try
     {
         if (args.Contains("--private-gpu"))
@@ -114,6 +116,11 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--jarvis-live") is var j and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.Live(args[j + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--ultron")) { RunUltron(); return 0; }
         if (args.Contains("--voices")) { VoicesChecks.Run(); return 0; }
+        if (args.Contains("--desktopworkflows")) { await DesktopWorkflowChecks.RunAsync(); return 0; }
+        if (args.Contains("--desktopguard")) { DesktopGuardChecks.Run(); return 0; }
+        if (args.Contains("--desktopexecutor")) { Exception? fail = null; var t = new Thread(() => { try { DesktopExecutorChecks.Run(args); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
+        if (args.Contains("--desktopvision")) { DesktopVisionChecks.Run(); return 0; }
+        if (Array.IndexOf(args, "--desktopbench") is var bench and >= 0) { if (args.ElementAtOrDefault(bench + 1) == "fixture") DesktopBenchmark.RunFixture(); else DesktopBenchmark.Run(args.ElementAtOrDefault(bench + 1) ?? "native", args.ElementAtOrDefault(bench + 2)); return 0; }
         if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--builder")) { BuilderChecks.Run(); return 0; }
         if (args.Contains("--builder-live")) { await BuilderChecks.Live(); return 0; }
