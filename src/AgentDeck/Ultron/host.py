@@ -150,7 +150,9 @@ class Model:
         if not self._ollama:
             body.pop("reasoning_effort", None)  # only some providers know it, and others refuse the request
         elif self._thinking():
-            body.update(reasoning_effort="high", max_tokens=12000)  # upstream sends "none"; the limit covers thinking and answer
+            # Upstream sends "none". No level at all means the model's own default: templates refuse different names (Holo4 has no "high").
+            body.pop("reasoning_effort", None)
+            body["max_tokens"] = 12000  # covers thinking and answer
         # Some chat templates refuse a system message that is not first.
         system = [m["content"] for m in body["messages"] if m.get("role") == "system"]
         rest = [m for m in body["messages"] if m.get("role") != "system"]

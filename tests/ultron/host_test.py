@@ -203,7 +203,7 @@ def main():
     import httpx
 
     asked_body = {"messages": [], "reasoning_effort": "none"}
-    for size, able, want in [(35e9, True, "high"), (9e9, True, "none"), (35e9, False, "none"), (None, False, "none")]:
+    for size, able, want in [(35e9, True, None), (9e9, True, "none"), (35e9, False, "none"), (None, False, "none")]:
         shown = {"capabilities": ["tools", *(["thinking"] if able else [])], "model_info": {"general.parameter_count": size}} if size else ValueError("no answer")
 
         def respond(request, shown=shown):
@@ -214,7 +214,7 @@ def main():
 
         fake = type("H", (), {"Client": lambda **k: httpx.Client(transport=httpx.MockTransport(respond)), "Timeout": httpx.Timeout})
         body = module.Model(fake, "http://127.0.0.1:1/v1", "m", None, True)._body(asked_body)
-        check(body["reasoning_effort"] == want and body["max_tokens"] == (12000 if want == "high" else 4096), f"size {size}, can think {able}: effort {want}")
+        check(body.get("reasoning_effort") == want and body["max_tokens"] == (4096 if want else 12000), f"size {size}, can think {able}: effort {want or 'left to the model'}")
 
     host.stdin.close()
     check(host.wait(15) == 0, "host exits when AgentDeck closes its input")
