@@ -3,6 +3,10 @@ using System.Speech.AudioFormat;
 using System.Speech.Recognition;
 using System.Speech.Synthesis;
 using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using AgentDeck;
 
 // Watts: the animation state, the wake phrases, old settings, missing art, recorded voice lines and where the window goes.
@@ -125,9 +129,22 @@ internal static class WattsChecks
         var project = RoutingIntentChecks.SourceFile("AgentDeck.csproj");
         var loose = System.Xml.Linq.XDocument.Load(project).Descendants("Content").ToArray();
         Require(loose.Length > 10 && loose.All(c => (string?)c.Attribute("ExcludeFromSingleFile") == "true"), "Every loose file is kept out of the single exe");
+        string[] Named(string kind) => [.. System.Xml.Linq.XDocument.Load(project).Descendants(kind).Select(e => (string?)e.Attribute("Include") ?? "")];
+        Require(!Named("Resource").Intersect(Named("Content"), StringComparer.OrdinalIgnoreCase).Any(), "No picture is both Resource and Content");
         string Script(string name) => File.ReadAllText(Path.Combine(Path.GetDirectoryName(project)!, "..", "..", "scripts", name));
         Require(File.ReadAllText(project).Contains("AfterTargets=\"Publish\"") && Script("install.ps1").Split("Test-Assets.ps1").Length == 3 && Script("Build-Installer.ps1").Contains("Test-Assets.ps1") && Script("Install-Desktop.ps1").Contains("Test-Assets.ps1"),
             "A publish that lost a file fails, and every installer checks the pictures; install.ps1 before and after copying");
+    }
+
+    /// <summary>Size and clear background only. Whether the shipped program finds the picture is proved by its own --watts-check, since WPF looks it up differently there.</summary>
+    private static void Toolbar(MainWindow window)
+    {
+        var icon = ((StackPanel)((Button)window.FindName("JarvisButton")).Content).Children[0];
+        icon.Measure(new Size(40, 40)); icon.Arrange(new Rect(icon.DesiredSize)); icon.UpdateLayout();
+        var drawn = new RenderTargetBitmap(40, 40, 96, 96, PixelFormats.Pbgra32); drawn.Render(icon);
+        var pixels = new byte[40 * 40 * 4]; drawn.CopyPixels(pixels, 160, 0);
+        var solid = Enumerable.Range(0, 1600).Count(i => pixels[i * 4 + 3] > 200);
+        Require(icon is Image { Width: >= 28 and <= 32 } && solid > 400 && pixels[3] == 0, $"The toolbar shows his own face on a clear background, {solid} pixels of it");
     }
 
     private static void Film(string hud)
@@ -159,6 +176,7 @@ internal static class WattsChecks
         TestWindow.Run(Path.Combine(folder, "floating"), async (window, store) =>
         {
             store.Save("watts-places", new WattsPlaces()); store.Save("watts-met", true);
+            Toolbar(window);
             window.Invoke("JarvisClick", window, new System.Windows.RoutedEventArgs());
             var him = window.Field<WattsCompanion>("jarvisUi");
             Require(him is { AllowsTransparency: true, WindowStyle: System.Windows.WindowStyle.None, ShowInTaskbar: false, ShowActivated: false, Topmost: true, Width: 180, Height: 180, Dashboard: null }

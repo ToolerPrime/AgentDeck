@@ -37,8 +37,8 @@
     <Content Include="WorldMonitor\install.ps1" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="WorldMonitor\mcp.mjs" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="Jarvis\**" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <!-- Shown in the dashboard when the animation cannot load. -->
-    <Content Include="artwork\watts-face.png" Link="Jarvis\Watts\watts-face.png" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- The page's copy, shown when the animation cannot load. None, not Content: the toolbar uses the Resource below, and WPF looks for a file that is also Content beside the exe instead of inside it. -->
+    <None Include="artwork\watts-face.png" Link="Jarvis\Watts\watts-face.png" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="SecondBrain\template\**" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <!-- Jarvis's British voices only; KokoroSharp's other 50+ voices stay out of the installer. -->
     <Content Include="$(NuGetPackageRoot)kokorosharp\0.8.5\content\voices\bm_*.npy" Link="voices\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
@@ -108,6 +108,7 @@
     <ItemGroup>
       <LooseFile Include="@(Content)" Condition="'%(Content.ExcludeFromSingleFile)' == 'true' And '%(Content.Link)' == ''" Published="$(PublishDir)%(Content.Identity)" />
       <LooseFile Include="@(Content)" Condition="'%(Content.ExcludeFromSingleFile)' == 'true' And '%(Content.Link)' != ''" Published="$(PublishDir)%(Content.Link)" />
+      <LooseFile Include="@(None)" Condition="'%(None.ExcludeFromSingleFile)' == 'true'" Published="$(PublishDir)%(None.Link)" />
       <LooseFileLost Include="@(LooseFile)" Condition="!Exists('%(LooseFile.Published)')" />
     </ItemGroup>
     <Error Condition="'@(LooseFile)' == ''" Text="No loose files were found to check, so this publish cannot be trusted." />

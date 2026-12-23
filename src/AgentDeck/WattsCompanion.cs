@@ -69,7 +69,7 @@ internal sealed class WattsArt
         return frames[n] = crop;
     }
 
-    /// <summary>Draws every frame and orb the way the window does. Throws when a picture is missing, broken, blank or has a filled background. For installs and tests.</summary>
+    /// <summary>Draws every frame, the orbs and the toolbar face the way the window does. Throws when a picture is missing, broken, blank or has a filled background. For installs and tests.</summary>
     internal static string Check(string hudFolder)
     {
         var art = Load(hudFolder);
@@ -90,7 +90,8 @@ internal sealed class WattsArt
         foreach (var (name, clip) in art.Clips!.Clips)
             for (var i = 0; i < clip.Count; i++) Drawn(art.Frame(clip.Start + i), $"{name} frame {i + 1}");
         foreach (var (name, orb) in art.Orbs) Drawn(orb, "the " + name + " orb");
-        return $"OK: {art.Clips.Clips.Count} animations, {art.Clips.Frames} frames and {art.Orbs.Count} orbs drawn";
+        Drawn(Face, "his face for the toolbar"); // from inside the exe, so only the real program can prove it
+        return $"OK: {art.Clips.Clips.Count} animations, {art.Clips.Frames} frames, {art.Orbs.Count} orbs and the toolbar face drawn";
     }
 }
 
