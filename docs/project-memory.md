@@ -1,0 +1,42 @@
+# Project memory and continuation
+
+Each project family (the main chat and its sessions) has one memory, saved as `project-memory:{id}` in the AgentDeck database. No other project reads it, and deleting the project deletes it. No model call is made to record, recall or hand off.
+
+## Decision records
+
+A memory item carries optional fields: topic, status (active, proposed, superseded, expired, revoked), authority (user, agent, import), reason, source link, review date, the id it supersedes, and pinned. Memory saved earlier loads unchanged.
+
+- The same text is stored once.
+- A new active decision on the same topic supersedes the old one. The old one stays as history.
+- An agent's or import's decision never overrides the user's. It is stored as proposed.
+- A reason is only what was written down (given, or a "because" clause). Otherwise the answer says no reason was recorded.
+- Forget removes the text and leaves a hashed tombstone, so learning and import cannot add it again. The user can.
+- Undo takes back the user's last change (one step). Until the next change, the undo slot still holds what was forgotten.
+
+## Asking in chat
+
+These whole, one-line messages are answered from the record, with a button to the source message or note. Anything else goes to the model.
+
+- why did we choose X / why was that decided
+- what did we decide about X
+- record a decision about X: Y because Z
+- change the decision about X to Y because Z
+- for this run only, change the decision about X to Y
+- forget the decision about X / pin that decision / unpin the decision about X
+- undo that (only right after a memory change) / undo the last memory change
+
+"That" means the decision last talked about in the chat, or the only one used in the last answer. When nothing is recorded the answer says so; it never looks in another project.
+
+## What a prompt gets
+
+Standing instructions, then pinned items and active decisions, then items that match the request, up to 3,500 characters. A resume checkpoint adds up to about 2,400, so a turn stays within 6,000. Superseded, proposed, expired and revoked items are not sent. Items from local-only chats never go to a cloud model. Mission Control lists the memory used in the last answer, with Why, Source, Pin, Forget and Undo.
+
+Second Brain notes are not queried by AgentDeck itself. A memory item may link to a note path, which opens on request; its text is not read into a prompt.
+
+## Checkpoint and handoff
+
+`project-checkpoint:{id}` records the goal, branch and commit, changed files, completed actions with their evidence (tool receipt, verified download, validation exit), failed attempts, open questions, decision ids, next step, provider and time. It is built from saved checklists, downloads and entries.
+
+It is added to a prompt when the message asks to continue, or the last run stopped unfinished within a day. The checkout is compared first and differences are listed. Actions with a receipt are "already done, do not repeat". Actions that may have happened, including ones only the agent reported, are "unknown whether it happened: check first, never replay".
+
+A usage-limit handoff sends the same section to the next provider and logs a receipt: how many facts the prompt holds, the decision ids and a hash, with no content. In team runs each step is given the active decisions with their ids.
