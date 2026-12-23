@@ -3,9 +3,18 @@ namespace AgentDeck;
 internal enum ResourceProfile { Eco, Balanced, Performance, Unrestricted }
 internal sealed record ResourceLimits(int MaxLocal, int MaxParallel, double RamReserveGb, double VramReserveGb, double CpuCeiling);
 internal sealed record ResourceSample(DateTimeOffset At, double CpuPercent, double RamTotalGb, double RamFreeGb,
-    double VramTotalGb, double VramFreeGb /* -1 when unknown */, double? GpuPercent, double? GpuTempC, string[] LoadedModels);
-internal sealed record ResourceNeed(string Label, bool Local, double VramGb = 0, double RamGb = 0, string? Model = null);
-internal sealed record ResourceLease(string Label, bool Local, double VramGb, double RamGb, string? Model, DateTimeOffset At); // what Mission Control lists
+    double VramTotalGb, double VramFreeGb /* -1 when unknown */, double? GpuPercent, double? GpuTempC, string[] LoadedModels)
+{
+    /// <summary>Graphics memory Ollama's loaded models hold. Ollama puts an idle one out to load another, so it is free for the next model when no local task is running.</summary>
+    public double HeldVramGb { get; init; }
+}
+/// <summary>What one task needs. Fits lists the sizes its model can run at, largest first (see ModelMemory); without it VramGb is the one size.</summary>
+internal sealed record ResourceNeed(string Label, bool Local, double VramGb = 0, double RamGb = 0, string? Model = null)
+{
+    public ModelFit[] Fits { get; init; } = [];
+    public int Layers { get; init; }
+}
+internal sealed record ResourceLease(string Label, bool Local, double VramGb, double RamGb, string? Model, DateTimeOffset At, ModelFit? Fit = null); // what Mission Control lists
 
 /// <summary>Admits agent work against this PC's limits: how many tasks and local models run at once, and the CPU, RAM and
 /// GPU memory a local model may take while keeping the profile's reserve free. Waiters are served first come, first served.</summary>
@@ -92,7 +101,9 @@ internal sealed class ResourceGovernor
                     if (ReferenceEquals(queue.First(q => q.Local == need.Local), need) && RefusalLocked(need) is null)
                     {
                         Dequeue(need);
-                        var lease = new ResourceLease(need.Label, need.Local, Loaded(need) ? 0 : need.VramGb, need.RamGb, need.Model, DateTimeOffset.Now);
+                        var fit = need.Local && !Loaded(need) ? FitLocked(need) : null;
+                        var spill = fit?.GpuLayers is null ? 0 : need.Fits[^1].VramGb - fit.VramGb; // the layers that go to system memory
+                        var lease = new ResourceLease(need.Label, need.Local, Loaded(need) ? 0 : fit?.VramGb ?? need.VramGb, need.RamGb + spill, need.Model, DateTimeOffset.Now, fit);
                         active.Add(lease);
                         admitted = new Release(this, lease);
                     }
@@ -120,16 +131,33 @@ internal sealed class ResourceGovernor
         if (locals >= limits.MaxLocal) return $"Local model limit: {locals} of {limits.MaxLocal} local models already running";
         if (Latest is not { } s) return null;
         if (s.CpuPercent >= limits.CpuCeiling) return $"CPU: {s.CpuPercent:0}% busy, the ceiling is {limits.CpuCeiling:0}%";
-        // Leases admitted after the sample are not visible in it yet (a model still loading), so they still count against it.
-        // shortcut: a sample taken mid-load sees only part of the model and the lease stops counting, so a slow load can be under-counted; upgrade by keeping leases unseen until their model shows in LoadedModels.
-        var unseen = active.Where(l => l.Local && l.At >= s.At).ToArray();
-        var ramFree = s.RamFreeGb - unseen.Sum(l => l.RamGb) - limits.RamReserveGb;
+        var (vramFree, ramFree) = Free(s, limits);
         // A need of 0 states no size (a chat with a model that may already be warm): being under the reserve must not hold it.
         if (need.RamGb > 0 && need.RamGb > ramFree) return $"RAM: needs {need.RamGb:0.0} GB, {Math.Max(0, ramFree):0.0} GB free after the {limits.RamReserveGb:0.0} GB reserve";
         if (s.VramFreeGb < 0 || Loaded(need)) return null;
-        var vramFree = s.VramFreeGb - unseen.Sum(l => l.VramGb) - limits.VramReserveGb;
+        if (need.Fits.Length > 0)
+            return FitLocked(need) is null ? $"GPU memory: needs {need.Fits[^1].VramGb:0.0} GB, {Math.Max(0, vramFree):0.0} GB free after the {limits.VramReserveGb:0.0} GB reserve" : null;
         return need.VramGb > 0 && need.VramGb > vramFree ? $"GPU memory: needs {need.VramGb:0.0} GB, {Math.Max(0, vramFree):0.0} GB free after the {limits.VramReserveGb:0.0} GB reserve" : null;
     }
+
+    // What is free for a new model once the reserves are kept. Leases admitted after the sample are not visible in it yet (a model still loading), so they still count against it.
+    // shortcut: a sample taken mid-load sees only part of the model and the lease stops counting, so a slow load can be under-counted; upgrade by keeping leases unseen until their model shows in LoadedModels.
+    private (double Vram, double Ram) Free(ResourceSample s, ResourceLimits limits)
+    {
+        var unseen = active.Where(l => l.Local && l.At >= s.At).ToArray();
+        return (s.VramFreeGb + (active.Any(l => l.Local) ? 0 : s.HeldVramGb) - unseen.Sum(l => l.VramGb) - limits.VramReserveGb, s.RamFreeGb - unseen.Sum(l => l.RamGb) - limits.RamReserveGb);
+    }
+
+    private ModelFit? FitLocked(ResourceNeed need)
+    {
+        if (Latest is not { VramFreeGb: >= 0 } s) return null;
+        var (vram, ram) = Free(s, LimitsFor(profile));
+        return ModelMemory.Choose(need.Fits, need.Layers, vram, ram - need.RamGb);
+    }
+
+    /// <summary>The size the running task of this model was admitted at, or null when it was already loaded or no size was worked out.</summary>
+    public ModelFit? FitFor(string model) { lock (gate) return active.LastOrDefault(l => l.Model == model)?.Fit; }
+    public bool Holds(string model) { lock (gate) return active.Any(l => l.Model == model); }
 
     // A need that would not fit even with nothing else running: waiting for it would never end.
     private string? Impossible(ResourceNeed need)
@@ -138,12 +166,15 @@ internal sealed class ResourceGovernor
         var limits = LimitsFor(profile);
         if (s.RamTotalGb > 0 && need.RamGb > s.RamTotalGb - limits.RamReserveGb)
             return $"RAM: needs {need.RamGb:0.0} GB, but this PC has {s.RamTotalGb:0.0} GB and keeps {limits.RamReserveGb:0.0} GB in reserve";
+        if (need.Fits.Length > 0)
+            return s.VramTotalGb > 0 && s.VramFreeGb >= 0 && !Loaded(need) && ModelMemory.Choose(need.Fits, need.Layers, s.VramTotalGb - limits.VramReserveGb, s.RamTotalGb - limits.RamReserveGb - need.RamGb) is null
+                ? $"GPU memory: needs {need.Fits[^1].VramGb:0.0} GB, but the card has {s.VramTotalGb:0.0} GB, keeps {limits.VramReserveGb:0.0} GB in reserve, and too much of the model would run from system memory" : null;
         if (s.VramTotalGb > 0 && s.VramFreeGb >= 0 && !Loaded(need) && need.VramGb > s.VramTotalGb - limits.VramReserveGb)
             return $"GPU memory: needs {need.VramGb:0.0} GB, but the card has {s.VramTotalGb:0.0} GB and keeps {limits.VramReserveGb:0.0} GB in reserve";
         return null;
     }
 
-    private bool Loaded(ResourceNeed need) => need.Model is { } m && (Latest?.LoadedModels.Contains(m) == true || active.Any(l => l.Model == m));
+    private bool Loaded(ResourceNeed need) => need.Model is { } m && (Latest?.LoadedModels is { } loaded && (loaded.Contains(m) || OllamaClient.HeldByAlias(m, loaded)) || active.Any(l => l.Model == m));
 
     private bool Dequeue(ResourceNeed need) { var at = queue.FindIndex(q => ReferenceEquals(q, need)); if (at >= 0) queue.RemoveAt(at); return at >= 0; }
 

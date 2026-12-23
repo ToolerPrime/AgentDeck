@@ -16,6 +16,9 @@ internal sealed record LocalModel(string Name, string[] Capabilities, string? Fa
     public string? Digest { get; init; }
     internal int ResidentContext { get; init; }
     internal long ResidentVram { get; init; }
+    /// <summary>The model's own shape, for ModelMemory: cache bytes per token and number of layers. 0 when it does not say.</summary>
+    internal long KvBytesPerToken { get; init; }
+    internal int Layers { get; init; }
     internal long SampledAt { get; init; }
     /// <summary>Set for a model served by an OpenAI-compatible server on this PC (LocalServers).</summary>
     public OpenAiServer? Server { get; init; }
@@ -148,13 +151,18 @@ internal static class OllamaClient
     }
 
     /// <summary>Names of the models Ollama holds in memory now; empty when Ollama is not answering within 1.5 s.</summary>
-    internal static async Task<string[]> LoadedModelsAsync(CancellationToken ct)
+    internal static async Task<string[]> LoadedModelsAsync(CancellationToken ct) => [.. (await LoadedAsync(ct)).Select(m => m.Name)];
+
+    /// <summary>The same with each model's size, how much of it is on the graphics card, and its context.</summary>
+    internal static async Task<(string Name, long Bytes, long OnCard, int Context)[]> LoadedAsync(CancellationToken ct)
     {
+        static long Bytes(JsonElement m, string key) => m.Get(key) is { ValueKind: JsonValueKind.Number } n && n.TryGetInt64(out var bytes) ? bytes : 0;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(1.5));
-            return (await Http.GetFromJsonAsync<JsonElement>("api/ps", timeout.Token)).Get("models").Items().Select(m => m.Str("name")).OfType<string>().ToArray();
+            return (await Http.GetFromJsonAsync<JsonElement>("api/ps", timeout.Token)).Get("models").Items().Where(m => m.Str("name") is not null)
+                .Select(m => (m.Str("name")!, Bytes(m, "size"), Bytes(m, "size_vram"), m.Int("context_length") ?? 0)).ToArray();
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException) { return []; }
     }
@@ -187,15 +195,16 @@ internal static class OllamaClient
     internal static Task<string> PrepareHermesModelAsync(string model, CancellationToken ct) => PrepareContextModelAsync(model, "hermes", 64000, ct);
 
     /// <summary>A copy of the model with a fixed context size (shares the weights), for engines that use Ollama's OpenAI endpoint, where a request cannot set it.</summary>
-    internal static async Task<string> PrepareContextModelAsync(string model, string engine, int tokens, CancellationToken ct)
+    internal static async Task<string> PrepareContextModelAsync(string model, string engine, int tokens, CancellationToken ct, int? gpuLayers = null)
     {
         if (ModelCatalog.RentalGb(model) > 0) throw new InvalidOperationException("Choose a rented GPU for this model.");
         using var response = await Http.PostAsJsonAsync("api/show", new { model }, ct); response.EnsureSuccessStatusCode();
         var data = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
         var context = data.Get("model_info").ValueKind == JsonValueKind.Object ? data.Get("model_info").EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var n) ? n : 0).DefaultIfEmpty().Max() : 0;
         if (context < tokens) throw new InvalidOperationException($"This model does not advertise the {tokens / 1000}K context that {char.ToUpperInvariant(engine[0]) + engine[1..]} needs. Choose a compatible model.");
-        var alias = AliasPrefix(model, engine) + $"{tokens / 1000}k";
-        using var created = await Http.PostAsJsonAsync("api/create", new { model = alias, from = model, parameters = new { num_ctx = tokens }, stream = false }, ct);
+        var alias = AliasPrefix(model, engine) + $"{tokens / 1000}k" + (gpuLayers is { } part ? $"-g{part}" : "");
+        object parameters = gpuLayers is { } layers ? new { num_ctx = tokens, num_gpu = layers } : new { num_ctx = tokens };
+        using var created = await Http.PostAsJsonAsync("api/create", new { model = alias, from = model, parameters, stream = false }, ct);
         created.EnsureSuccessStatusCode();
         var result = await created.Content.ReadFromJsonAsync<JsonElement>(ct);
         if (result.Str("status") != "success") throw new InvalidOperationException("Ollama did not confirm the model configuration: " + TextSafety.Clean(result.Str("error") ?? "unknown result"));
@@ -203,6 +212,25 @@ internal static class OllamaClient
     }
     private static string AliasPrefix(string model, string engine) =>
         $"agentdeck-{engine}-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(model))).ToLowerInvariant()[..16] + ":";
+
+    /// <summary>The names a model can be loaded under: its own, and the starts of AgentDeck's names for it (they end in a colon).</summary>
+    internal static string[] NamesOf(string model) => [model, AliasPrefix(model, "hermes"), AliasPrefix(model, "ultron")];
+
+    /// <summary>
+    /// The name and context a team task's Ultron run uses. A loaded copy is reused as it is, so agents on the same model share it instead of loading it again;
+    /// otherwise the size the task was admitted at. Outside a team run nothing changes: the full context.
+    /// </summary>
+    internal static async Task<(string Name, int Context)> UltronModelAsync(string model, int context, CancellationToken ct)
+    {
+        var governor = ResourceGovernor.Shared;
+        if (governor.Holds(model))
+        {
+            var prefix = AliasPrefix(model, "ultron");
+            if ((await LoadedAsync(ct)).FirstOrDefault(m => m.Name.StartsWith(prefix, StringComparison.Ordinal) && m.Context >= 16384) is { Name: { } loaded } held) return (loaded, Math.Min(context, held.Context));
+            if (governor.FitFor(model) is { } fit) return (await PrepareContextModelAsync(model, "ultron", Math.Min(context, fit.Context), ct, fit.GpuLayers), Math.Min(context, fit.Context));
+        }
+        return (await PrepareContextModelAsync(model, "ultron", context, ct), context);
+    }
 
     /// <summary>Hermes and Ultron run a model through AgentDeck's own alias of it (same weights), so a loaded alias is that model in memory.</summary>
     internal static bool HeldByAlias(string model, string[] loaded)
@@ -249,7 +277,7 @@ internal static class OllamaClient
             var context = info.ValueKind == JsonValueKind.Object ? info.EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.TryGetInt32(out var size) ? size : 0).DefaultIfEmpty(0).Max() : 0;
             var number = System.Text.RegularExpressions.Regex.Match(metadata.Get("details").Str("parameter_size") ?? "", @"([\d.]+)\s*([BM])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             var parameters = number.Success && double.TryParse(number.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var count) ? count / (number.Groups[2].Value.Equals("M", StringComparison.OrdinalIgnoreCase) ? 1000 : 1) : 0;
-            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.ContainsKey(name)) { Digest = model.Str("digest"), ResidentVram = loaded.GetValueOrDefault(name).Bytes, ResidentContext = loaded.GetValueOrDefault(name).Context, SampledAt = Environment.TickCount64 });
+            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.ContainsKey(name)) { Digest = model.Str("digest"), ResidentVram = loaded.GetValueOrDefault(name).Bytes, ResidentContext = loaded.GetValueOrDefault(name).Context, KvBytesPerToken = ModelMemory.KvBytesPerToken(info), Layers = ModelMemory.Layers(info), SampledAt = Environment.TickCount64 });
         }
         return result.ToArray();
     }
@@ -310,7 +338,7 @@ internal static class OllamaClient
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
-            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096, use_mmap = Mmap(model) }
+            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096, use_mmap = Mmap(model), num_gpu = model.Source == "local" ? ResourceGovernor.Shared.FitFor(model.Name)?.GpuLayers : null }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException("Ollama: " + TextSafety.Clean(MainWindow.Cap(await response.Content.ReadAsStringAsync(ct), 400)), null, response.StatusCode);
@@ -468,7 +496,7 @@ internal static class OllamaClient
             Content = JsonContent.Create(new
             {
                 model = model.Name, stream = true, keep_alive = KeepAlive, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
-                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096, use_mmap = Mmap(model) }
+                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096, use_mmap = Mmap(model), num_gpu = model.Source == "local" ? ResourceGovernor.Shared.FitFor(model.Name)?.GpuLayers : null }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         using var remote = ComputeDevices.Client(model);

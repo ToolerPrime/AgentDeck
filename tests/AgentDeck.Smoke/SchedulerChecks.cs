@@ -252,7 +252,7 @@ internal static class SchedulerChecks
             Lease: async (p, token) =>
             {
                 Interlocked.Increment(ref leases);
-                return await governor.AdmitAsync(new ResourceNeed(p.Name, p.Model is not null, p.Model is { Bytes: > 0 } m ? m.Bytes / 1e9 * 1.15 + 1 : 0, p.Model is null ? 0 : 2, p.Model?.Name), token);
+                return await governor.AdmitAsync(new ResourceNeed(p.Name, p.Model is not null, p.Model is { Bytes: > 0 } m ? ModelMemory.Need(m, 16384) : 0, p.Model is null ? 0 : 2, p.Model?.Name), token);
             },
             // The missing model looks best on paper, so the scheduler tries it first and has to replace it.
             Bias: (p, role) => p.Name == broken.Name && role is ObjectiveRole.Routine or ObjectiveRole.Implementation ? 50 : 0,

@@ -291,14 +291,19 @@ public partial class MainWindow
 
     internal static string SwarmCapability(ObjectiveRole role) => "swarm-" + role.ToString().ToLowerInvariant();
 
-    /// <summary>Every swarm call asks the resource governor first. Models on this PC are local work sized by their file;
+    /// <summary>Every swarm call asks the resource governor first. Models on this PC are local work sized by what they really take (ModelMemory);
     /// cloud agents and paired PCs only count toward the parallel limit, since their own machine does the work.</summary>
     private async Task<IDisposable?> LeaseFor(ObjectiveProvider provider, CancellationToken ct)
     {
         var model = provider.Model ?? (provider.Agent == Agent.Ultron ? roster.Models.FirstOrDefault(m => m.Name == UltronFor(provider.AgentId).Model) : null);
         var local = model is { Source: "local" } || provider.Agent == Agent.Ultron;
-        return await ResourceGovernor.Shared.AdmitAsync(new ResourceNeed(provider.Name, local,
-            local && model is { Bytes: > 0 } ? model.Bytes / 1e9 * 1.15 + 1 : 0, local ? 2 : 0, model?.Name), ct);
+        var fits = local && model is { Bytes: > 0 } ? ModelMemory.Fits(model, provider.Agent == Agent.Ultron ? [32768, 24576, 16384] : [16384, 8192]) : [];
+        // Ollama can keep part of a model in system memory; other servers on this PC decide that for themselves.
+        var lease = await ResourceGovernor.Shared.AdmitAsync(new ResourceNeed(provider.Name, local, fits.Length > 0 ? fits[0].VramGb : 0, local ? 2 : 0, model?.Name)
+            { Fits = fits, Layers = model is { ViaOllama: true } ? model.Layers : 0 }, ct);
+        if (model is not null && ResourceGovernor.Shared.FitFor(model.Name) is { GpuLayers: { } layers })
+            Log($"{provider.Name} · {model.Name} keeps {layers} of {model.Layers + 1} layers on the graphics card, so the {ResourceGovernor.Shared.Limits.VramReserveGb:0.#} GB reserve stays free. It runs slower; the Performance profile keeps less free.");
+        return lease;
     }
 
     /// <summary>What one task has achieved across its attempts: files it saved, where a stuck model left off, and why the last attempt failed.</summary>

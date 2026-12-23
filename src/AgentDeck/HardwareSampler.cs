@@ -13,13 +13,14 @@ internal static class HardwareSampler
 
     public static async Task<ResourceSample> SampleAsync(CancellationToken ct)
     {
-        var models = await OllamaClient.LoadedModelsAsync(ct);
+        var held = await OllamaClient.LoadedAsync(ct);
+        foreach (var m in held) ModelMemory.Observe(m.Name, m.Context, m.Bytes, m.OnCard);
         double cpu; double? gpu;
         // shortcut: the first reading after start is 0% CPU (SystemPulse needs two samples), fine because the governor re-samples every 2 s.
         lock (Pulse) { cpu = TryCpu(); gpu = GpuPercent(); }
         var (ramTotal, ramFree) = ComputeHost.Memory();
         var (vramTotal, vramFree) = Vram();
-        return new ResourceSample(DateTimeOffset.Now, cpu, ramTotal, ramFree, vramTotal, vramFree, gpu, null, models);
+        return new ResourceSample(DateTimeOffset.Now, cpu, ramTotal, ramFree, vramTotal, vramFree, gpu, null, [.. held.Select(m => m.Name)]) { HeldVramGb = held.Sum(m => m.OnCard) / 1073741824d };
     }
 
     private static double TryCpu() { try { return Pulse.Sample().Cpu; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { return 0; } }

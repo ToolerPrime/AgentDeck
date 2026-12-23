@@ -314,9 +314,10 @@ internal static class UltronClient
             if (IsManagedGguf(options)) hold = await ManagedHold.AcquireAsync(options, ct);
             ManagedHold.Mine = hold;
             var managed = hold?.Runtime;
-            var process = await WorkerAsync(options, ollama ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
+            var (named, room) = ollama ? await OllamaClient.UltronModelAsync(options.Model, ContextTokens, ct) : (managed?.ModelName ?? options.Model, ContextFor(managed));
+            var process = await WorkerAsync(options, named, home, managed, ct);
             DesktopControl.MarkUltron(session);
-            var background = Background(context, ContextFor(managed));
+            var background = Background(context, room);
             if (background != context) AgentActivity.Report(ActivityKind.Connector, "Ultron · left out part of a long background to fit the model");
             await process.SendAsync(new { type = "run", chat = session.ProjectId, context = background, prompt = session.Goal, tools = Tools(session, options.Desktop), drop = OwnBrowser, screen_only = session.ScreenControl, speaker = session.UltronSpeaker }, ct);
             while (await process.ReadLineAsync(ct) is { } line)
