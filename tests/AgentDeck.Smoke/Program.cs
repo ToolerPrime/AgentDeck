@@ -205,20 +205,25 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--intent")) { RoutingIntentChecks.Run(); await DelegationChecks.RunAsync(); return 0; }
         if (args.Contains("--orchestration")) { OrchestrationIntentChecks.Run(); return 0; }
         if (args.Contains("--leadership")) { using var leadLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await LeadershipChecks.RunAsync(leadLimit.Token); return 0; }
-        WorkspaceUiChecks.Run(args.Contains("--browser-local"));
-        RunUltron();
-        VoicesChecks.Run();
-        await GitHubChecks.RunAsync();
-        await CommunicationChecks.RunAsync();
-        await ModelInstallChecks.RunAsync();
-        await ComfyChecks.RunAsync();
-        ConnectorChecks.Run();
-        await ClaudeApprovalChecks.RunAloneAsync();
-        await StatusChecks.RunAsync();
-        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
-        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO_KEY") is { Length: > 0 } composioKey) await ConnectorChecks.LiveComposioKeyAsync(composioKey);
-        LocalSkillChecks.Run();
-        SmartChecks.Run();
+        // The default run in two halves that can go side by side: --first-half and --second-half. Without either, both run.
+        if (!args.Contains("--second-half"))
+        {
+            WorkspaceUiChecks.Run(args.Contains("--browser-local"));
+            RunUltron();
+            VoicesChecks.Run();
+            await GitHubChecks.RunAsync();
+            await CommunicationChecks.RunAsync();
+            await ModelInstallChecks.RunAsync();
+            await ComfyChecks.RunAsync();
+            ConnectorChecks.Run();
+            await ClaudeApprovalChecks.RunAloneAsync();
+            await StatusChecks.RunAsync();
+            if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
+            if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO_KEY") is { Length: > 0 } composioKey) await ConnectorChecks.LiveComposioKeyAsync(composioKey);
+            LocalSkillChecks.Run();
+            SmartChecks.Run();
+            if (args.Contains("--first-half")) return 0;
+        }
         // The window checks above left their closed database and their settings wired into the probe; later checks use fixture models that must not be probed.
         CapabilityProbe.Store = null; CapabilityProbe.Enabled = () => false; CapabilityProbe.QuickCheck = () => false;
         await JevChecks.RunAsync();

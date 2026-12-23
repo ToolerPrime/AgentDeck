@@ -83,7 +83,7 @@ internal static class JevChecks
         Require(DeckTools.Definitions([CodeRunner.Tool]).Count == 1, "run_code is in the MCP tool list for Codex and Claude");
         string Code(string file) => System.IO.File.ReadAllText(RoutingIntentChecks.SourceFile(file));
         Require(Code("MainWindow.Runtime.cs").Contains("LocalOnly || gpuSelected ? settings with { JevRouting = false } : settings") && Code("MainWindow.Tools.cs").Contains("!Jev.Ready || DelegationChain.LocalOnlyRun.Value")
-            && Code("MainWindow.Approvals.cs").Contains("mode == Approvals.JevReview && DelegationChain.LocalOnlyRun.Value"), "A local-only chat never sends its prompt, pages or actions to Jev");
+            && Code("MainWindow.Approvals.cs").Contains("reviewer == Approvals.JevReview && DelegationChain.LocalOnlyRun.Value"), "A local-only chat never sends its prompt, pages or actions to Jev");
         Require(LocalServers.ProfileOf(LocalServers.Parse("http://127.0.0.1:8080/v1")!) == "llama.cpp server", "The 8080 profile name, part of saved model ids, is unchanged");
 #endif
     }
