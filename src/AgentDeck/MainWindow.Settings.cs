@@ -221,7 +221,7 @@ public partial class MainWindow
         restartNow.Click += (_, _) => RestartForUpdate(restartNow, new RoutedEventArgs());
 
         // Jarvis
-        var jarvisOn = new CheckBox { Content = Wrapped("Talk to Watts: say \u201CHey Watts\u201D or \u201CJarvis\u201D (or click his button), then ask for anything"), IsChecked = settings.Jarvis };
+        var jarvisOn = new CheckBox { Content = Wrapped("Talk to Watts: say \u201CHey Watts\u201D or \u201CJarvis\u201D (or click him), then ask for anything"), IsChecked = settings.Jarvis };
         var jarvisVoice = JarvisVoicePick();
         var jarvisNote = Note("He listens for his name with Windows speech recognition and speaks with a voice that runs on this PC. Only what you ask him goes to the agents, through smart routing, like a typed message. Say \u201CHey Watts, stop\u201D to cut him off or cancel a run.");
         var jarvisTest = HearVoiceButton(jarvisVoice);
@@ -236,14 +236,14 @@ public partial class MainWindow
         var jarvisServer = new TextBox { Tag = "Blank runs the voice on this PC", Text = settings.JarvisServer, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Blank runs the voice on this PC. To use a voice running on another of your PCs, type its Tailscale address, for example http://100.87.144.23:7861" };
         System.Windows.Automation.AutomationProperties.SetName(jarvisServer, "Voice server address");
         var jarvisShare = new CheckBox { Content = Wrapped($"Let my other PCs use this PC's voice over Tailscale (port {VoicePort}, tailnet only)"), IsChecked = settings.JarvisShare };
-        var godsEye = new CheckBox { Content = Wrapped($"Show the Gods Eye View globe in the HUD (runs it on this PC, port {GodsEyePort})"), IsChecked = settings.GodsEye };
+        var godsEye = new CheckBox { Content = Wrapped($"Show the Gods Eye View globe in his dashboard (runs it on this PC, port {GodsEyePort})"), IsChecked = settings.GodsEye };
         var godsEyeDir = new TextBox { Tag = "God's Eye View folder", Text = settings.GodsEyeDir.Trim() is { Length: > 0 } gd ? gd : GodsEyeDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The Gods Eye View checkout (the folder with package.json). Install it with Voice\\..\\GodsEye\\install.ps1; blank uses the default folder." };
         System.Windows.Automation.AutomationProperties.SetName(godsEyeDir, "Gods Eye View folder");
-        var godsEyeNote = Note("A Cesium 3D globe (Bilawal Sidhu, MIT) embedded in the HUD and drivable by Watts through its MCP. Run GodsEye\\install.ps1 once to fetch, build and register it; needs Node.js 24+. Full imagery needs your own Cesium ion or Google Maps key, entered in the globe's own POWER UP panel.");
-        var worldMonitor = new CheckBox { Content = Wrapped($"Show World Monitor in the HUD (runs it on this PC, port {WorldMonitorPort})"), IsChecked = settings.WorldMonitor };
+        var godsEyeNote = Note("A Cesium 3D globe (Bilawal Sidhu, MIT) embedded in the dashboard and drivable by Watts through its MCP. Run GodsEye\\install.ps1 once to fetch, build and register it; needs Node.js 24+. Full imagery needs your own Cesium ion or Google Maps key, entered in the globe's own POWER UP panel.");
+        var worldMonitor = new CheckBox { Content = Wrapped($"Show World Monitor in his dashboard (runs it on this PC, port {WorldMonitorPort})"), IsChecked = settings.WorldMonitor };
         var worldMonitorDir = new TextBox { Tag = "World Monitor folder", Text = settings.WorldMonitorDir.Trim() is { Length: > 0 } wd ? wd : WorldMonitorDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The World Monitor checkout (the folder with package.json). Install it with WorldMonitor\\install.ps1; blank uses the default folder." };
         System.Windows.Automation.AutomationProperties.SetName(worldMonitorDir, "World Monitor folder");
-        var worldMonitorNote = Note("A live global-intelligence dashboard (Elie Habib, AGPL-3.0) shown as the HUD's World panel; Watts reads its news, markets, conflict, hazard and risk data through its MCP. Run WorldMonitor\\install.ps1 once to fetch it and register the MCP; needs Node.js 24+. No key needed; a World Monitor Pro key (install.ps1 -ApiKey) adds country briefs, risk scores and search.");
+        var worldMonitorNote = Note("A live global-intelligence dashboard (Elie Habib, AGPL-3.0) shown as the dashboard's World panel; Watts reads its news, markets, conflict, hazard and risk data through its MCP. Run WorldMonitor\\install.ps1 once to fetch it and register the MCP; needs Node.js 24+. No key needed; a World Monitor Pro key (install.ps1 -ApiKey) adds country briefs, risk scores and search.");
         var engineInstall = new Button { Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         // Voice cloning: Fish Audio or Higgs Audio copy the voice in a short clip you choose; Whisper writes down what the clip says.
         var cloneClip = new TextBox { Tag = "Voice clip, 10 to 30 seconds", Text = settings.JarvisClip, Margin = new Thickness(0, 4, 0, 6), ToolTip = "A clean 10 to 30 second recording of the voice Watts should copy (wav, mp3, m4a or flac). Blank uses the voice picked above." };
@@ -605,8 +605,9 @@ public partial class MainWindow
         Group("Assistant");
         var wattsPage = Page("Watts", "\uE720", () => (jarvisOn.IsChecked == true ? "On" : "Off") + ", " + UltronSummary());
         Section(wattsPage, "Watts", jarvisOn);
+        Section(wattsPage, "On your desktop", WattsOnScreen());
         BuildUltronPage(wattsPage);
-        Section(wattsPage, "Voice and HUD", voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
+        Section(wattsPage, "Voice and dashboard", voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
             new TextBlock { Text = "Voice engine" }, jarvisEngine, enginePill, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare,
             new TextBlock { Text = "Clone a voice (optional)" }, cloneClip, cloneBrowse, new TextBlock { Text = "What the clip says" }, cloneText, cloneNote,
             new TextBlock { Text = "Gods Eye View globe (optional)" }, godsEye, godsEyeDir, godsEyeNote,

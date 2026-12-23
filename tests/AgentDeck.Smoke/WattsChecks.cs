@@ -18,14 +18,18 @@ internal static class WattsChecks
         Require(Watts.Shown("Ultron") == "Watts" && Watts.Shown(Agent.Ultron) == "Watts" && Watts.Shown("Codex") == "Codex", "The engine is shown as Watts and other names stay");
 
         var hud = Path.GetDirectoryName(RoutingIntentChecks.SourceFile("Jarvis/hud.html"))!;
-        Require(Watts.Missing(hud).Length == 0 && Watts.Missing(folder).Length == 6, "All Watts art ships with the HUD, and missing files are noticed");
+        Require(Watts.Missing(hud).Length == 0 && Watts.Missing(folder).Length == 6, "All Watts art is in the source, and missing files are noticed");
+        Art(folder, hud);
+        Shipped();
+        Film(hud);
+        Floating(folder);
 
         Pack(folder);
         Places();
     }
 
     /// <summary>
-    /// --watts-live folder [--codex-once]: the real HUD on this screen for about a minute, in an empty data folder and with the microphone off. A picture of every state, what drawing
+    /// --watts-live folder [--codex-once]: the real floating window on this screen for about a minute, in an empty data folder and with the microphone off. A picture of every state, what drawing
     /// him costs, then a decision asked for by voice command, answered in Ultron's voice with its source, and picked up from the saved checkpoint by Codex (one call, only with the flag).
     /// </summary>
     public static void Live(string shots, bool codex)
@@ -36,7 +40,7 @@ internal static class WattsChecks
         {
             var chat = new Project("orchard", "Orchard", null, "General");
             window.SetProjectsForTests(chat);
-            var hud = (JarvisPanel)window.Invoke("ShowJarvis", "Jarvis")!;
+            var hud = (WattsCompanion)window.Invoke("ShowJarvis")!;
             hud.Stay = true;
             await Task.Delay(4000);
             void Shot(string name)
@@ -54,26 +58,21 @@ internal static class WattsChecks
                 Shot(name);
                 Console.WriteLine($"PASS {kind}: Watts shows {window.Field<WattsReducer>("watts").Clip}");
             }
-            // Cost: this process and its browser processes, over five seconds each.
+            // Cost: this process over five seconds each. The floating window starts no browser process.
             async Task<double> Cpu()
             {
-                TimeSpan Used() => System.Diagnostics.Process.GetProcesses().Where(p => p.Id == Environment.ProcessId || Children().Contains(p.Id)).Aggregate(TimeSpan.Zero, (sum, p) => { try { return sum + p.TotalProcessorTime; } catch (Exception) { return sum; } });
-                var before = Used(); var clock = System.Diagnostics.Stopwatch.StartNew();
+                using var me = System.Diagnostics.Process.GetCurrentProcess();
+                var before = me.TotalProcessorTime; var clock = System.Diagnostics.Stopwatch.StartNew();
                 await Task.Delay(5000);
-                return (Used() - before).TotalSeconds / clock.Elapsed.TotalSeconds / Environment.ProcessorCount * 100;
-            }
-            HashSet<int> Children()
-            {
-                var web = (Microsoft.Web.WebView2.Wpf.WebView2)typeof(JarvisPanel).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).First(f => f.FieldType == typeof(Microsoft.Web.WebView2.Wpf.WebView2)).GetValue(hud)!;
-                return web.CoreWebView2.Environment.GetProcessInfos().Select(i => i.ProcessId).ToHashSet();
+                me.Refresh();
+                return (me.TotalProcessorTime - before).TotalSeconds / clock.Elapsed.TotalSeconds / Environment.ProcessorCount * 100;
             }
             window.WattsEvent("rest"); var idle = await Cpu();
             window.WattsEvent("working"); var busy = await Cpu();
-            var memory = System.Diagnostics.Process.GetProcesses().Where(p => Children().Contains(p.Id)).Sum(p => p.WorkingSet64) / 1048576;
-            hud.Hide(); await Task.Delay(1500); var hidden = await Cpu(); hud.Reveal();
-            Console.WriteLine($"MEASURED processor share of the whole PC: idle {idle:0.00}%, working {busy:0.00}%, hidden {hidden:0.00}%; browser processes {memory} MB");
+            hud.Hide(); await Task.Delay(500); var hidden = await Cpu(); hud.Reveal();
+            Console.WriteLine($"MEASURED processor share of the whole PC: idle {idle:0.00}%, working {busy:0.00}%, hidden {hidden:0.00}%");
             window.WattsEvent("cancel");
-            hud.Compact(true); await Task.Delay(1500); Shot("compact"); hud.Compact(false); await Task.Delay(1000);
+            hud.Look(180, orb: true, top: true, bubbles: true); await Task.Delay(500); Shot("orb"); hud.Look(180, orb: false, top: true, bubbles: true);
 
             // The demo.
             await window.LoadVoiceForCheck();
@@ -98,6 +97,120 @@ internal static class WattsChecks
             hud.Stay = false; hud.Close();
         }, show: true, limit: TimeSpan.FromMinutes(3));
         try { Directory.Delete(folder, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // the browser may still hold its profile
+    }
+
+    private static void Art(string folder, string hud)
+    {
+        var said = WattsArt.Check(hud);
+        Require(said.StartsWith("OK: 10 animations, 50 frames and 3 orbs"), "Every frame of every animation draws with a see-through background: " + said);
+        var copy = Path.Combine(folder, "art", "Watts");
+        void Fresh() { Directory.CreateDirectory(copy); foreach (var f in Directory.GetFiles(Path.Combine(hud, "Watts"))) File.Copy(f, Path.Combine(copy, Path.GetFileName(f)), true); }
+        bool Refused() { try { WattsArt.Check(Path.GetDirectoryName(copy)!); return false; } catch (InvalidDataException) { return true; } }
+        Fresh(); Require(!Refused(), "An untouched copy passes");
+        foreach (var file in new[] { "watts.png", "watts-idle.png", "watts-listening.png", "watts-thinking.png", "clips.js" })
+        {
+            Fresh(); File.Delete(Path.Combine(copy, file)); var missing = Refused();
+            Fresh(); using (var cut = File.OpenWrite(Path.Combine(copy, file))) cut.SetLength(cut.Length / 3);
+            Require(missing && Refused(), $"A missing or cut-off {file} fails the check");
+        }
+        Fresh(); File.Copy(Path.Combine(copy, "watts-idle.png"), Path.Combine(copy, "watts.png"), true);
+        Require(Refused() && WattsArt.Load(Path.GetDirectoryName(copy)!) is { Clips: null, Orbs.Count: 3, Problem: not null }, "A picture of the wrong size is refused; the orbs still work");
+        Fresh(); File.Delete(Path.Combine(copy, "watts-idle.png"));
+        Require(WattsArt.Load(Path.GetDirectoryName(copy)!) is { Clips: not null, Orbs.Count: 2, Problem: not null }, "Without an orb picture the character still works");
+    }
+
+    // The packer hides large PNGs inside the exe unless a file is marked, and nothing said so until he was gone.
+    private static void Shipped()
+    {
+        var project = RoutingIntentChecks.SourceFile("AgentDeck.csproj");
+        var loose = System.Xml.Linq.XDocument.Load(project).Descendants("Content").ToArray();
+        Require(loose.Length > 10 && loose.All(c => (string?)c.Attribute("ExcludeFromSingleFile") == "true"), "Every loose file is kept out of the single exe");
+        string Script(string name) => File.ReadAllText(Path.Combine(Path.GetDirectoryName(project)!, "..", "..", "scripts", name));
+        Require(File.ReadAllText(project).Contains("AfterTargets=\"Publish\"") && Script("install.ps1").Split("Test-Assets.ps1").Length == 3 && Script("Build-Installer.ps1").Contains("Test-Assets.ps1") && Script("Install-Desktop.ps1").Contains("Test-Assets.ps1"),
+            "A publish that lost a file fails, and every installer checks the pictures; install.ps1 before and after copying");
+    }
+
+    private static void Film(string hud)
+    {
+        var clips = WattsClips.Read(hud);
+        var film = new WattsFilm(clips);
+        int Cycle() { var ms = 0; var first = film.Frame(); do { ms += film.Wait!.Value; film.Next(); } while (film.Frame() != first); return ms; }
+        foreach (var (name, clip) in clips.Clips.Where(c => c.Value.Loop))
+        {
+            film.Play(name);
+            Require(film.Frame() == clip.Start && Cycle() == clip.Ms.Sum() && film.Frame(still: true) == clip.Start + clip.Count / 2, $"{name} runs its {clip.Count} frames and starts over; with motion off it holds one");
+        }
+        film.Play("working", "success");
+        Require(film.Showing == "success", "A one-shot plays over the current animation");
+        film.Play("thinking");
+        for (var i = 0; i < clips.Clips["success"].Count; i++) { Require(film.Showing == "success", "It is not cut short by the next state"); film.Next(); }
+        Require(film.Showing == "thinking" && film.Frame() == clips.Clips["thinking"].Start, "Then the latest state goes on");
+        film.Play("idle", "idea"); film.Play("approval");
+        Require(film.Showing == "approval", "An approval is never covered by a one-shot");
+        film.Play("error"); film.Next(); film.Next(); film.Next();
+        Require(film.Wait is null && film.Frame() == clips.Clips["error"].Start + 2, "An error holds its last frame and needs no more drawing");
+        film.Play("nonsense");
+        Require(film.Showing == "error", "An unknown state changes nothing");
+    }
+
+    private static void Floating(string folder)
+    {
+        Require(WattsCompanion.Short(" two\n words ") == "two words" && WattsCompanion.Short(string.Concat(Enumerable.Repeat("word ", 100))) is { Length: <= 220 } cut && cut.EndsWith("word\u2026"), "A bubble shows a short line");
+        TestWindow.Run(Path.Combine(folder, "floating"), async (window, store) =>
+        {
+            store.Save("watts-places", new WattsPlaces()); store.Save("watts-met", true);
+            window.Invoke("JarvisClick", window, new System.Windows.RoutedEventArgs());
+            var him = window.Field<WattsCompanion>("jarvisUi");
+            Require(him is { AllowsTransparency: true, WindowStyle: System.Windows.WindowStyle.None, ShowInTaskbar: false, ShowActivated: false, Topmost: true, Width: 180, Height: 180, Dashboard: null }
+                && him.Background is System.Windows.Media.SolidColorBrush { Color.A: 0 } && him.Content is System.Windows.Controls.Image, "The button brings up a see-through window with only his picture in it, 180 high");
+            Require(!window.Field<bool>("jarvisListening") && him.Summoned, "The button does not open the microphone");
+            if (him.Covered) { Console.WriteLine("SKIP: a full screen app is open, so he stays away; mouse checks not run"); return; }
+            var picture = (System.Windows.Controls.Image)him.Content;
+            for (var i = 0; i < 100 && picture.Source is null; i++) await Task.Delay(50);
+            Require(picture.Source is System.Windows.Media.Imaging.CroppedBitmap { PixelWidth: 384 }, "He is drawn from the animation sheet");
+            var frame = picture.Source;
+            for (var i = 0; i < 40 && picture.Source == frame; i++) await Task.Delay(50);
+            Require(picture.Source != frame, "He moves");
+
+            int talks = 0, stops = 0, expands = 0;
+            (him.Talk, him.Interrupt, him.Expand) = (() => talks++, () => stops++, () => expands++);
+            void Mouse(System.Windows.RoutedEvent kind, int count = 1)
+            {
+                var e = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = kind };
+                typeof(System.Windows.Input.MouseButtonEventArgs).GetField("_count", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(e, count);
+                him.RaiseEvent(e);
+            }
+            void Click(int count = 1) { Mouse(System.Windows.UIElement.MouseLeftButtonDownEvent, count); Mouse(System.Windows.UIElement.MouseLeftButtonUpEvent, count); }
+            Click(); await Task.Delay(600);
+            Require((talks, stops, expands) == (1, 0, 0), "One click talks");
+            Click(); Click(2); await Task.Delay(600);
+            Require((talks, stops, expands) == (1, 0, 1), "A double-click opens the dashboard and does not talk");
+            window.WattsEvent("speaking-start", detail: "t"); Click();
+            Require((talks, stops) == (1, 1), "A click while he speaks stops him at once");
+            window.WattsEvent("speaking-stop", detail: "t");
+
+            void Wheel(int notches) => him.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, 120 * notches) { RoutedEvent = System.Windows.UIElement.MouseWheelEvent });
+            Wheel(5); await Task.Delay(900);
+            Require(him.Width == 240 && store.Load("settings", new Settings()).WattsSize == 240 && store.Load("watts-places", new WattsPlaces()) is { Last: not null, At.Count: 1 }, "The wheel resizes him, and size and place are saved");
+            Wheel(100); Wheel(-3); Wheel(-100);
+            Require(him.Width == WattsCompanion.Smallest, "Size stays within its limits");
+
+            // The dashboard, with a browser that never starts.
+            var closed = 0;
+            var panel = new JarvisPanel(new TaskCompletionSource<Microsoft.Web.WebView2.Core.CoreWebView2Environment>().Task, () => { }, () => { }, _ => { }, () => { }, () => { closed++; him.Open(null); }, him.TranscriptText, _ => { });
+            him.Open(panel);
+            Require(!him.IsVisible && him.Dashboard == panel, "He steps aside while the dashboard is open, so he is drawn once");
+            him.State("Working", "x");
+            Require(!him.IsVisible, "New states do not bring him back over it");
+            panel.Close();
+            Require(closed == 1 && him.IsVisible && him.Dashboard is null, "He comes back when it closes");
+
+            him.Close(); await Task.Delay(100);
+            Require(window.Field<WattsCompanion?>("jarvisUi") is null, "Hidden, he is gone for good until called");
+            window.Invoke("JarvisClick", window, new System.Windows.RoutedEventArgs());
+            Require(window.Field<WattsCompanion>("jarvisUi").Width == WattsCompanion.Smallest, "Called again, he has his saved size");
+            window.Field<WattsCompanion>("jarvisUi").Close();
+        }, new Settings(SetupComplete: true, UpdateNotify: false, Jarvis: false), limit: TimeSpan.FromMinutes(1));
     }
 
     private static void Reducer()

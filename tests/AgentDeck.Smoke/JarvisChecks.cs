@@ -79,7 +79,7 @@ internal static class JarvisChecks
         string Repo(string path) => File.ReadAllText(Path.Combine(Path.GetDirectoryName(RoutingIntentChecks.SourceFile("AgentDeck.csproj"))!, "..", "..", path));
         Require(Repo(@"installer\AgentDeck.iss").Contains(@"publish\voices\bm_*.npy") && Repo(@"installer\AgentDeck.iss").Contains(@"publish\Jarvis\*") && Repo(@"scripts\install.ps1").Contains(@"publish\voices\bm_*.npy"),
             "Both installers ship the Kokoro voices and the HUD (without voices Jarvis went silent)");
-        Require(Source("AgentDeck.csproj").Contains(@"Jarvis\**") && Source(@"Jarvis\hud.html").Contains("postMessage") && Source("JarvisPanel.cs").Contains("agentdeck.jarvis"), "The WebGL HUD ships and is served to the Jarvis panel");
+        Require(Source("AgentDeck.csproj").Contains(@"Jarvis\**") && Source(@"Jarvis\hud.html").Contains("postMessage") && Source("JarvisPanel.cs").Contains("agentdeck.jarvis"), "The dashboard page ships and is served to its window");
         Require(Source("MainWindow.Jarvis.cs").Contains("UltronTone(await model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(borrowed)))") && MainWindow.JarvisBrief(null, false).Contains("spoken to Watts"),
             "Watts speaks with the voice and tone picked for him, and knows his name");
         Require(MainWindow.JarvisSleepWords().IsMatch("Do you just hear me whenever I talk? Stop listening") && MainWindow.JarvisSleepWords().IsMatch("go to sleep")
@@ -399,14 +399,14 @@ internal static class JarvisChecks
         var shotTaken = false;
         var poll = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         poll.Tick += (_, _) => {
-            foreach (var extra in System.Windows.Application.Current!.Windows.Cast<System.Windows.Window>().Where(w => w is not MainWindow and not JarvisPanel).ToArray()) { Console.WriteLine("live: closing first-run window " + extra.Title); extra.Close(); } if (!shotTaken && Hud() is { } h && ((JarvisPanel)h).Current == "Thinking") { Shot(h, "jarvis-thinking"); shotTaken = true; } };
+            foreach (var extra in System.Windows.Application.Current!.Windows.Cast<System.Windows.Window>().Where(w => w is not MainWindow and not WattsCompanion).ToArray()) { Console.WriteLine("live: closing first-run window " + extra.Title); extra.Close(); } if (!shotTaken && Hud() is { } h && ((WattsCompanion)h).Current == "Thinking") { Shot(h, "jarvis-thinking"); shotTaken = true; } };
         poll.Start();
         var started = DateTime.Now;
         var report = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         report.Tick += (_, _) =>
         {
             var windows = string.Join(" | ", System.Windows.Application.Current!.Windows.Cast<System.Windows.Window>().Select(w => w.GetType().Name + ":" + w.Title));
-            Console.WriteLine($"live: {(DateTime.Now - started).TotalSeconds:0}s status='{Status()}' hud={(Hud() as JarvisPanel)?.Current} windows={windows}");
+            Console.WriteLine($"live: {(DateTime.Now - started).TotalSeconds:0}s status='{Status()}' hud={(Hud() as WattsCompanion)?.Current} windows={windows}");
             if (DateTime.Now - started > TimeSpan.FromMinutes(3)) { Console.WriteLine("live: giving up, cancelling the run"); window.GetType().GetMethod("CancelTask", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [null, null]); }
         };
         report.Start();

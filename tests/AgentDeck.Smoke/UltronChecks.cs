@@ -209,14 +209,7 @@ internal static class UltronChecks
                 Check(said is not null && MainWindow.IsWake(said), "A spoken request wakes him");
                 var start = entries.Count; var clock = System.Diagnostics.Stopwatch.StartNew();
                 var answer = window.WakeAsync(MainWindow.WakeAudio(said!.Audio));
-                JarvisPanel Hud() => (JarvisPanel)typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window)!;
-                var web = (Microsoft.Web.WebView2.Wpf.WebView2?)null;
-                Pump(() => { web ??= typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window) is JarvisPanel ui ? (Microsoft.Web.WebView2.Wpf.WebView2)typeof(JarvisPanel).GetField("web", Flags)!.GetValue(ui)! : null; return answer.IsCompleted || web?.CoreWebView2 is not null && clock.Elapsed.TotalSeconds > 6; });
-                if (web?.CoreWebView2 is { } core)
-                {
-                    using var shot = File.Create(Path.Combine(folder, "hud.png")); var capture = core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, shot);
-                    Pump(() => capture.IsCompleted); Console.WriteLine("  HUD: " + shot.Name);
-                }
+                WattsCompanion Hud() => (WattsCompanion)typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window)!;
                 Pump(() => answer.IsCompleted); answer.GetAwaiter().GetResult();
                 entries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
                 foreach (var e in entries.Skip(start)) Console.WriteLine($"  [{e.Author}] {e.Text.ReplaceLineEndings(" ")}");

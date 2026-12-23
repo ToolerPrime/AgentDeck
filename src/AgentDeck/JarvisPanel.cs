@@ -11,44 +11,35 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace AgentDeck;
 
-// Jarvis's HUD: Jarvis\hud.html, a live WebGL energy core in three gyroscope rings, drawn at the screen's native resolution.
-// Watts (Jarvis\Watts, played by the same page) is the face of Jarvis; the core stays for Ultron and when the art is missing.
-// A small always-on-top panel by default; F11, the full screen button or a double-click fills the monitor. Never steals focus until clicked.
+// Watts's dashboard: Jarvis\hud.html with system readings, weather, markets, news, the globe and the command ring, and Watts in the middle.
+// Opened from the floating character (WattsCompanion), which feeds it and steps aside while it is open. Full screen first; F11 or Esc makes it a small panel.
 internal sealed class JarvisPanel : Window
 {
     private static readonly Color Night = Color.FromRgb(0x02, 0x07, 0x0A);
     private readonly WebView2 web = new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, Night.R, Night.G, Night.B) };
     private readonly Dictionary<string, object> pending = [];
-    private readonly DispatcherTimer hide = new() { Interval = TimeSpan.FromSeconds(6) };
     private readonly DispatcherTimer pulse = new() { Interval = TimeSpan.FromSeconds(1) }; // dashboard readings, full screen only
     private readonly SystemPulse readings = new();
     private readonly DispatcherTimer feeds = new() { Interval = TimeSpan.FromMinutes(2) }; // weather, stocks, news
-    private readonly DispatcherTimer cover = new() { Interval = TimeSpan.FromSeconds(2) }; // a game or full screen app
-    private bool ready, full, covered, compact;
-    private int animations;
-    internal Action<string>? Stated; internal Action? Menu, Interrupt; internal Action<string[]>? Dropped;
+    private bool ready, full;
+    internal Action? Menu, Interrupt; internal Action<string[]>? Dropped; internal Action<string>? Failed;
     internal Func<WattsPlaces>? LoadPlaces; internal Action<WattsPlaces>? SavePlaces;
-    internal bool Stay; // stays on screen between turns instead of closing
-    private readonly List<(string Who, string Text)> turns = []; // the call as turns, for Copy and Add to chat
     private Rect panel;
-    internal string Current { get; private set; } = "";
     internal bool FullScreen => full;
 
-    public JarvisPanel(Task<CoreWebView2Environment> environment, Action talk, Action mute, Action<string> run, Action settings, Action closed, Action<string>? keep = null)
+    public JarvisPanel(Task<CoreWebView2Environment> environment, Action talk, Action mute, Action<string> run, Action settings, Action closed, Func<string> transcript, Action<string> keep)
     {
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
         Width = 380; Height = 470; Title = Watts.Name; Background = new SolidColorBrush(Night);
         Content = web;
-        hide.Tick += (_, _) => { hide.Stop(); Close(); };
         pulse.Tick += async (_, _) => { pulse.Stop(); var sample = await Task.Run(readings.Sample); if (full) { Send("pulse", sample); pulse.Start(); } };
         feeds.Tick += async (_, _) => await RefreshFeedsAsync();
-        cover.Tick += (_, _) => CheckCovered();
         EventHandler moved = (_, _) => Dispatcher.BeginInvoke(Position); // a monitor went away or changed
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += moved;
         // A hidden HUD draws nothing: the page is told, on top of the browser's own visibility.
-        IsVisibleChanged += (_, _) => { Send("hidden", !IsVisible); if (IsVisible) cover.Start(); else if (!covered) cover.Stop(); };
+        IsVisibleChanged += (_, _) => Send("hidden", !IsVisible);
         StateChanged += (_, _) => Send("hidden", WindowState == WindowState.Minimized);
-        Closed += (_, _) => { gone = true; hide.Stop(); pulse.Stop(); feeds.Stop(); cover.Stop(); Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= moved; web.Dispose(); closed(); };
+        Closed += (_, _) => { gone = true; pulse.Stop(); feeds.Stop(); Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= moved; web.Dispose(); closed(); };
         SourceInitialized += (_, _) =>
         {
             var round = 2; // Windows 11 rounded corners; older Windows ignores it
@@ -66,7 +57,7 @@ internal sealed class JarvisPanel : Window
                 // The HUD embeds outside pages (map, World Monitor). Only the HUD itself may send commands, and the window never leaves it.
                 core.NavigationStarting += (_, e) => { if (!FromHud(e.Uri)) e.Cancel = true; };
                 core.NewWindowRequested += (_, e) => e.Handled = true;
-                // A crashed browser makes every later call throw: stop sending at once, then close so the next wake builds a fresh HUD.
+                // A crashed browser makes every later call throw: stop sending at once, then close, which brings the floating character back.
                 core.ProcessFailed += (_, e) =>
                 {
                     if (e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)) return;
@@ -83,8 +74,8 @@ internal sealed class JarvisPanel : Window
                         case "settings": settings(); break;
                         case "lock": LockWorkStation(); break;
                         case "talk": talk(); break;
-                        case "copy" when turns.Count > 0: Clipboard.SetText(TranscriptText()); break;
-                        case "keep" when turns.Count > 0 && keep is not null: keep(TranscriptText()); break;
+                        case "copy" when transcript() is { Length: > 0 } text: Clipboard.SetText(text); break;
+                        case "keep" when transcript() is { Length: > 0 } text: keep(text); break;
                         case "close": Close(); break;
                         case "full": ToggleFullScreen(); break;
                         case "mute": mute(); break;
@@ -100,16 +91,16 @@ internal sealed class JarvisPanel : Window
             }
             catch (Exception ex) when (ex is WebView2RuntimeNotFoundException or COMException or InvalidOperationException or ObjectDisposedException)
             {
-                Content = new TextBlock { Text = "Watts's display needs the WebView2 runtime: " + ex.Message, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(20) };
+                if (gone) return;
+                Close();
+                Failed?.Invoke("The dashboard needs the WebView2 runtime: " + ex.Message);
             }
         };
-        State("Standing by");
     }
 
     internal void ToggleFullScreen()
     {
         full = !full;
-        hide.Stop();
         if (full)
         {
             panel = new Rect(Left, Top, Width, Height);
@@ -131,32 +122,15 @@ internal sealed class JarvisPanel : Window
     // States: Listening, Thinking, Speaking, Standing by.
     public void State(string name, string? detail = null)
     {
-        hide.Stop();
-        Current = name;
         Send("state", name);
         if (name == "Listening") { Send("heard", ""); Send("said", ""); }
         if (detail is not null) Send("said", detail);
-        if (name == "Speaking" && !string.IsNullOrWhiteSpace(detail)) Turn(Watts.Name, detail);
-        if (name is "Standing by" or "Thinking") Level(0);
-        if (name != "Speaking") Stated?.Invoke(name); // speech is counted where the audio plays
-        Reveal();
     }
 
-    public void Heard(string text)
-    {
-        Send("heard", text);
-        if (!string.IsNullOrWhiteSpace(text)) Turn("You", text);
-    }
+    public void Heard(string text) => Send("heard", text);
 
-    private void Turn(string who, string text)
-    {
-        turns.Add((who, text.Trim()));
-        if (turns.Count > 40) turns.RemoveAt(0);
-        Send("turns", turns.Count);
-        hide.Interval = TimeSpan.FromSeconds(20); // time to copy or keep the call
-    }
-
-    internal string TranscriptText() => string.Join("\n", turns.Select(t => t.Who + ": " + t.Text));
+    /// <summary>How many turns the call has; Copy and Add to chat show once there is one.</summary>
+    internal void Turns(int count) => Send("turns", count);
 
     private async Task RefreshFeedsAsync()
     {
@@ -169,49 +143,16 @@ internal sealed class JarvisPanel : Window
 
     public void Asleep(bool asleep) => Send("asleep", asleep);
 
-    public void Level(double level) => Send("level", level);
-
-    public void HideSoon() { hide.Stop(); if (!full && !Stay) hide.Start(); }
-
-    private bool held;
-    internal void Hold() { held = hide.IsEnabled; hide.Stop(); }
-    internal void Release() { if (held && !gone) HideSoon(); held = false; }
-
     /// <summary>A line under the face that is not a spoken turn, such as what happened to dropped files.</summary>
-    internal void Note(string text) { Send("said", text); if (hide.IsEnabled) HideSoon(); }
+    internal void Note(string text) => Send("said", text);
 
-    internal void Animate(string clip, string? shot) => Send("watts", new { clip, shot, n = ++animations });
-
-    internal void Compact(bool on)
-    {
-        if (on != compact)
-        {
-            compact = on;
-            var (width, height) = on ? (240.0, 290.0) : (380.0, 470.0);
-            if (full) panel = new Rect(panel.Right - width, panel.Bottom - height, width, height);
-            else { Left += Width - width; Top += Height - height; Width = width; Height = height; if (IsLoaded) Position(); }
-        }
-        Send("compact", on);
-    }
+    internal void Animate(string clip, string? shot, int n) => Send("watts", new { clip, shot, n });
 
     private bool gone; // a late voice or run update must not Show() a closed window
     internal bool Gone => gone; // closed, or its browser process died
-    public void Reveal() { if (!gone && !covered && !IsVisible) Show(); }
-
-    // Out of the way while a game, a full screen app or a presentation is up, and back afterwards. Its own full screen view does not count.
-    internal void CheckCovered()
-    {
-        if (gone) return;
-        var busy = !full && SHQueryUserNotificationState(out var state) == 0 && state is 2 or 3 or 4;
-        if (busy == covered) return;
-        covered = busy;
-        if (busy) { cover.Start(); Hide(); } else Show();
-    }
-
     private void Drag()
     {
         var handle = new WindowInteropHelper(this).Handle;
-        Hold();
         ReleaseCapture(); _ = SendMessage(handle, 0xA1, 2, 0); // drag by the caption; returns when the button is let go
         var screen = System.Windows.Forms.Screen.FromHandle(handle);
         if (GetWindowRect(handle, out var at))
@@ -223,7 +164,6 @@ internal sealed class JarvisPanel : Window
             var saved = new Dictionary<string, int[]>(places.At ?? []) { [monitor.Name] = [x - monitor.X, y - monitor.Y] };
             SavePlaces?.Invoke(new(monitor.Name, saved));
         }
-        Release();
     }
 
     // In physical pixels, so monitors with different scaling need no conversion.
@@ -263,7 +203,6 @@ internal sealed class JarvisPanel : Window
     [StructLayout(LayoutKind.Sequential)] private struct Box { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Box rect);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
-    [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int state);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern bool LockWorkStation();

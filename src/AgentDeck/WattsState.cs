@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 
 namespace AgentDeck;
 
@@ -15,7 +16,7 @@ internal static class Watts
     private static readonly string[] Art = ["watts.png", "clips.js", "player.js"];
     internal static readonly string[] Orbs = ["watts-idle.png", "watts-listening.png", "watts-thinking.png"];
 
-    /// <summary>Art files missing from the HUD folder. The HUD then keeps its old look.</summary>
+    /// <summary>Art files missing from the HUD folder. He then shows as a still face and says so.</summary>
     internal static string[] Missing(string hudFolder) => Art.Concat(Orbs).Where(f => !File.Exists(Path.Combine(hudFolder, "Watts", f))).ToArray();
 
     /// <summary>Where the window goes, in physical pixels: the last monitor used if it is still there, else the first (primary) one; never off screen.</summary>
@@ -25,14 +26,75 @@ internal static class Watts
         var (x, y) = saved?.At is { } at && at.TryGetValue(monitor.Name, out var p) && p is { Length: 2 }
             ? (monitor.X + p[0], monitor.Y + p[1])
             : (monitor.X + monitor.Width - width - 16, monitor.Y + monitor.Height - height - 16);
-        return (monitor.Name, Math.Clamp(x, monitor.X, monitor.X + Math.Max(0, monitor.Width - width)), Math.Clamp(y, monitor.Y, monitor.Y + Math.Max(0, monitor.Height - height)));
+        (x, y) = Inside(x, y, width, height, monitor);
+        return (monitor.Name, x, y);
     }
+
+    internal static (int X, int Y) Inside(int x, int y, int width, int height, WattsMonitor monitor) =>
+        (Math.Clamp(x, monitor.X, monitor.X + Math.Max(0, monitor.Width - width)), Math.Clamp(y, monitor.Y, monitor.Y + Math.Max(0, monitor.Height - height)));
 
     /// <summary>A window dropped near an edge of its monitor sticks to it; one dropped outside comes back in.</summary>
     internal static (int X, int Y) Snap(int x, int y, int width, int height, WattsMonitor monitor, int near = 24)
     {
         static int Edge(int value, int low, int high, int near) => value <= low + near ? low : value >= high - near ? Math.Max(low, high) : value;
         return (Edge(x, monitor.X, monitor.X + monitor.Width - width, near), Edge(y, monitor.Y, monitor.Y + monitor.Height - height, near));
+    }
+}
+
+/// <summary>One animation: where it starts in the sheet, how long each frame stays, and whether it repeats.</summary>
+internal sealed record WattsClip(int Start, int Count, int[] Ms, bool Loop);
+
+/// <summary>Jarvis\Watts\clips.js, the one list of his animations, shared by the dashboard page and the floating window.</summary>
+internal sealed record WattsClips(string Sheet, int Width, int Height, int Columns, Dictionary<string, WattsClip> Clips)
+{
+    internal static readonly string[] Needed = ["idle", "listening", "thinking", "speaking", "working", "idea", "success", "approval", "error", "sleep"];
+    public int Frames => Clips.Values.Max(c => c.Start + c.Count);
+
+    internal static WattsClips Read(string hudFolder)
+    {
+        var text = File.ReadAllText(Path.Combine(hudFolder, "Watts", "clips.js"));
+        int from = text.IndexOf('{'), to = text.LastIndexOf('}');
+        var data = from < 0 || to < from ? null : JsonSerializer.Deserialize<WattsClips>(text.AsSpan(from, to - from + 1), JsonSerializerOptions.Web);
+        if (data is not { Sheet.Length: > 0, Width: > 0, Height: > 0, Columns: > 0, Clips: not null }
+            || Needed.Any(n => !data.Clips.TryGetValue(n, out var c) || c is not { Start: >= 0, Count: > 0, Ms: not null } || c.Ms.Length != c.Count || c.Ms.Any(ms => ms <= 0)))
+            throw new InvalidDataException("clips.js does not describe all of Watts's animations.");
+        return data;
+    }
+}
+
+/// <summary>Which frame shows, by the same rules as player.js and hud.html: a one-shot plays over the current clip once, then the latest clip goes on.</summary>
+internal sealed class WattsFilm(WattsClips clips)
+{
+    private string clip = "idle";
+    private string? shot;
+    private int at;
+    public string Showing => shot ?? clip;
+    private WattsClip Now => clips.Clips[Showing];
+
+    /// <summary>The frame in the sheet. With motion reduced: the middle one, and it stays.</summary>
+    public int Frame(bool still = false) => Now.Start + (still ? Now.Count / 2 : at);
+
+    /// <summary>How long this frame stays, in milliseconds; null when nothing more will change.</summary>
+    public int? Wait => shot is null && !Now.Loop && at == Now.Count - 1 ? null : Now.Ms[at];
+
+    public void Play(string next, string? once = null)
+    {
+        if (!clips.Clips.ContainsKey(next)) return;
+        var before = Showing;
+        clip = next;
+        if (next is "sleep" or "approval" or "error" or "listening") shot = null; // these must not be covered up
+        else if (once is not null && clips.Clips.ContainsKey(once)) { shot = once; at = 0; }
+        if (Showing != before) at = 0;
+    }
+
+    /// <summary>Ends a one-shot now, for when nobody can see it.</summary>
+    public void Cut() { if (shot is not null) { shot = null; at = 0; } }
+
+    public void Next()
+    {
+        if (at + 1 < Now.Count) at++;
+        else if (shot is not null) { shot = null; at = 0; }
+        else if (Now.Loop) at = 0;
     }
 }
 

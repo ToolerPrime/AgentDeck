@@ -39,6 +39,14 @@ public partial class App : Application
             Shutdown(0);
             return;
         }
+        if (e.Args is ["--watts-check", var checkedTo]) // scripts/Test-Assets.ps1: Watts's pictures, from this build's own folder
+        {
+            var failed = false;
+            try { System.IO.File.WriteAllText(checkedTo, WattsArt.Check(WattsArt.Folder)); }
+            catch (Exception ex) { failed = true; System.IO.File.WriteAllText(checkedTo, "ERROR " + ex.Message); }
+            Shutdown(failed ? 1 : 0);
+            return;
+        }
         // One failed click (a locked file, a busy clipboard) should say what went wrong, not close the app.
         DispatcherUnhandledException += (_, error) =>
         {

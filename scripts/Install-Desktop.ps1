@@ -26,6 +26,7 @@ $install = Join-Path $repo "artifacts/desktop/$version-$flavor"
 
 dotnet publish $project -c Release -r win-x64 --self-contained $mode -o $install
 if ($LASTEXITCODE -ne 0) { throw "AgentDeck publish failed with exit code $LASTEXITCODE." }
+& (Join-Path $PSScriptRoot 'Test-Assets.ps1') -Folder $install
 
 & (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1')
 

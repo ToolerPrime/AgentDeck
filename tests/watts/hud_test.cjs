@@ -5,18 +5,17 @@ const root = path.join(__dirname, '../../src/AgentDeck/Jarvis');
 const page = fs.readFileSync(path.join(root, 'hud.html'), 'utf8');
 const script = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>'));
 
-function load({ art = true, webgl = true, reduced = false, scripts = true } = {}) {
+function load({ art = true, reduced = false, scripts = true } = {}) {
   const sent = [], timers = new Map(), frames = new Map(), draws = [], elements = new Map(), events = {};
   let next = 1;
   const classes = () => { const set = new Set(); return { contains: (c) => set.has(c), add: (c) => set.add(c), remove: (c) => set.delete(c),
     toggle(c, on = !set.has(c)) { on ? set.add(c) : set.delete(c); return on; } }; };
-  const gl = new Proxy({}, { get: (_, k) => k === 'getShaderParameter' ? () => true : k === 'drawArrays' ? () => draws.push('gl') : () => ({}) });
   function element(id) {
     const attributes = {}, listeners = {};
-    const el = { id, classList: classes(), style: {}, dataset: {}, textContent: '', innerHTML: '', hidden: false, clientWidth: 100, clientHeight: 100, listeners,
+    const el = { id, classList: classes(), style: {}, dataset: {}, textContent: '', innerHTML: '', hidden: id === 'face', clientWidth: 100, clientHeight: 100, listeners,
       firstChild: { data: '' }, setAttribute: (k, v) => { attributes[k] = String(v); }, getAttribute: (k) => attributes[k] ?? null,
       addEventListener: (k, f) => (listeners[k] ??= []).push(f), appendChild() {}, querySelector: () => element(), querySelectorAll: () => [],
-      getContext: (kind) => kind === 'webgl' ? (webgl ? gl : null) : { clearRect() {}, drawImage: (_, x, y) => draws.push(x / 384 + 5 * y / 384), beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} } };
+      getContext: () => ({ clearRect() {}, drawImage: (_, x, y) => draws.push(x / 384 + 5 * y / 384), beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} }) };
     return el;
   }
   const get = (id) => { if (!elements.has(id)) elements.set(id, element(id)); return elements.get(id); };
@@ -29,7 +28,7 @@ function load({ art = true, webgl = true, reduced = false, scripts = true } = {}
     setTimeout: (f, ms) => { timers.set(next, { f, ms }); return next++; }, clearTimeout: (id) => timers.delete(id), setInterval: () => 0,
     requestAnimationFrame: (f) => { frames.set(next, f); return next++; }, cancelAnimationFrame: (id) => frames.delete(id),
     addEventListener: on, innerWidth: 380, innerHeight: 470, devicePixelRatio: 1,
-    Image: class { set src(v) { this.url = v; } get naturalWidth() { return 1920; } decode() { return art === true || art === 'no-orbs' && this.url === 'Watts/watts.png' ? Promise.resolve() : Promise.reject(new Error('missing')); } },
+    Image: class { set src(v) { this.url = v; } get naturalWidth() { return 1920; } decode() { return art ? Promise.resolve() : Promise.reject(new Error('missing')); } },
     chrome: { webview: { postMessage: (m) => sent.push(m), addEventListener: (k, f) => on('host', f), postMessageWithAdditionalObjects: (m, files) => sent.push(m + ':' + files.length) } } };
   box.window = box;
   vm.createContext(box);
@@ -55,8 +54,8 @@ const passed = (m) => console.log('PASS: ' + m);
 
 (async () => {
   let p = load(); await settle();
-  assert(p.has('watts') && p.clip() === 'idle' && p.frames.size === 0 && p.timers.size === 1);
-  passed('Watts loads, plays idle, and the WebGL loop is stopped');
+  assert(!p.get('watts').hidden && p.clip() === 'idle' && p.frames.size === 0 && p.timers.size === 1);
+  passed('Watts loads and plays idle');
 
   for (const clip of ['idle', 'listening', 'thinking', 'speaking', 'working', 'approval', 'error', 'sleep']) { p.watts(clip); assert.equal(p.clip(), clip); }
   for (const shot of ['idea', 'success']) { p.watts('idle', shot); assert.equal(p.clip(), shot); p.watts('working'); assert.equal(p.clip(), shot); p.run((t) => t.ms > 700); assert.equal(p.clip(), 'working'); }
@@ -64,7 +63,7 @@ const passed = (m) => console.log('PASS: ' + m);
 
   for (const latched of ['error', 'approval']) {
     p.watts(latched);
-    p.post({ state: 'Standing by' }); p.post({ level: 0.4 }); p.post({ state: 'Speaking', said: 'hello' }); p.post({ state: 'Thinking' });
+    p.post({ state: 'Standing by' }); p.post({ state: 'Speaking', said: 'hello' }); p.post({ state: 'Thinking' });
     assert.equal(p.clip(), latched);
     p.watts(latched, 'success'); assert.equal(p.clip(), latched);
     assert(p.get('alert').textContent.length > 0);
@@ -76,15 +75,15 @@ const passed = (m) => console.log('PASS: ' + m);
   assert.equal(p.clip(), 'working');
   passed('Stale, unknown and malformed messages change nothing');
 
-  p.post({ heard: 'hi' }); p.post({ said: 'there' }); p.post({ level: 0.1 });
-  assert.equal(p.get('heard').textContent, '\u201Chi\u201D'); assert.equal(p.get('said').textContent, 'there'); assert.equal(p.clip(), 'working'); assert(p.has('watts'));
+  p.post({ heard: 'hi' }); p.post({ said: 'there' });
+  assert.equal(p.get('heard').textContent, '\u201Chi\u201D'); assert.equal(p.get('said').textContent, 'there'); assert.equal(p.clip(), 'working');
   passed('Partial messages only change what they name');
 
   for (const [hide, show] of [[() => p.post({ hidden: true }), () => p.post({ hidden: false })], [() => p.visibility(true), () => p.visibility(false)]]) {
     hide();
     assert.equal(p.timers.size, 0); assert.equal(p.frames.size, 0);
     const before = p.draws.length;
-    p.watts('thinking'); p.watts('speaking', 'success'); p.post({ level: 1, state: 'Speaking' });
+    p.watts('thinking'); p.watts('speaking', 'success'); p.post({ state: 'Speaking' });
     assert.equal(p.draws.length, before); assert.equal(p.timers.size, 0); assert.equal(p.frames.size, 0);
     show();
     assert.equal(p.clip(), 'speaking'); assert(p.draws.length > before && p.timers.size === 1);
@@ -92,13 +91,6 @@ const passed = (m) => console.log('PASS: ' + m);
   }
   passed('Hidden draws no frames and runs no timers; showing it repaints the current state');
 
-
-  p.post({ compact: true });
-  assert(p.has('compact') && p.get('orb').getAttribute('src') === 'Watts/watts-thinking.png' && p.timers.size === 0 && p.frames.size === 0);
-  p.watts('listening'); assert.equal(p.get('orb').getAttribute('src'), 'Watts/watts-listening.png');
-  p.watts('approval'); assert.equal(p.get('orb').getAttribute('src'), 'Watts/watts-idle.png'); assert.equal(p.get('alert').textContent, 'Approval needed');
-  p.post({ compact: false }); assert.equal(p.clip(), 'approval');
-  passed('Compact mode shows the orb pictures without animating');
 
   p = load(); await settle();
   p.fire('talk', 'mousedown', { screenX: 10, screenY: 10 }); p.fire('talk', 'click', { detail: 1 }); p.run((t) => t.ms === 250);
@@ -115,18 +107,13 @@ const passed = (m) => console.log('PASS: ' + m);
   p.window('drop', { dataTransfer: { files: [{}, {}] } }); assert.equal(p.sent.at(-1), 'drop:2');
   passed('Click talks or interrupts, double-click expands, drag moves, right-click opens the menu, drop sends files');
 
-  p = load({ art: false }); await settle();
-  p.watts('error');
-  assert(!p.has('watts') && p.frames.size === 1);
-  p.frame(); assert(p.draws.includes('gl'));
-  p = load({ scripts: false }); await settle();
-  assert(!p.has('watts') && p.frames.size === 1);
-  p = load({ art: 'no-orbs' }); await settle(); p.post({ compact: true });
-  assert(p.has('watts') && p.clip() === 'idle');
-  passed('Missing art or scripts keep the WebGL core; missing orbs keep the character');
-
-  p = load({ webgl: false }); await settle(); p.watts('working'); assert(p.has('watts') && p.clip() === 'working' && p.frames.size === 0);
-  passed('Without WebGL, Watts still shows');
+  for (const broken of [{ art: false }, { scripts: false }]) {
+    p = load(broken); await settle(); p.watts('error');
+    assert(p.get('watts').hidden && p.get('face').hidden === false && p.frames.size === 0 && p.timers.size === 0);
+    assert.match(p.get('said').textContent, /missing or damaged/);
+  }
+  assert(!/webgl/i.test(page) && !/gl_FragColor/.test(page));
+  passed('Missing art or scripts show his still face and say so; the old visualizer is gone');
 
   p = load({ reduced: true }); await settle();
   for (const clip of ['idle', 'thinking', 'approval']) { p.watts(clip); assert.equal(p.clip(), clip); assert.equal(p.timers.size, 0); }

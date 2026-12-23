@@ -25,7 +25,7 @@ public partial class MainWindow
     private const double SpeechFloor = 0.015;
 
     private SpeechRecognitionEngine? wake;
-    private JarvisPanel? jarvisUi;
+    private WattsCompanion? jarvisUi; // the floating character; it opens the dashboard and hands it everything it is told
     private CancellationTokenSource? screenControlStop;
     private Action? stopListening;
     private bool jarvisListening, jarvisWorking, jarvisAsleep; // asleep: the wake-word mic is closed until you turn it back on
@@ -164,7 +164,7 @@ public partial class MainWindow
 
     private static string ButtonTip(bool asleep) => asleep
         ? "Watts is muted. Right-click to unmute or open settings."
-        : "Watts: click, or say \u201CHey Watts\u201D or \u201CJarvis\u201D. Right-click to stop listening or open his settings. Shift+click for full screen.";
+        : "Click to bring Watts onto your desktop, then click him to talk, or say \u201CHey Watts\u201D or \u201CJarvis\u201D. Shift+click opens his dashboard.";
 
     // Right-click: turn listening off or on, or open the settings page behind the button.
     private void JarvisRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -172,15 +172,31 @@ public partial class MainWindow
         e.Handled = true;
         var listen = new System.Windows.Controls.MenuItem { Header = jarvisAsleep ? "Listen for his name again" : "Stop listening" };
         listen.Click += (_, _) => JarvisSleep(!jarvisAsleep);
+        var dashboard = new System.Windows.Controls.MenuItem { Header = "Open dashboard" };
+        dashboard.Click += (_, _) => OpenDashboard();
         var open = new System.Windows.Controls.MenuItem { Header = "Watts settings\u2026" };
         open.Click += (_, _) => EditSettings("Watts");
-        _ = new System.Windows.Controls.ContextMenu { PlacementTarget = (UIElement)sender, Items = { listen, open }, IsOpen = true };
+        _ = new System.Windows.Controls.ContextMenu { PlacementTarget = (UIElement)sender, Items = { listen, dashboard, open }, IsOpen = true };
     }
 
     private void JarvisClick(object sender, RoutedEventArgs e)
     {
-        if (System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift)) { if (!ShowJarvis().FullScreen) jarvisUi!.ToggleFullScreen(); return; } // Shift+click: full screen
-        Wake(null);
+        if (System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift)) { OpenDashboard(); return; }
+        SummonWatts();
+    }
+
+    // The button only calls him up. The microphone opens when he is clicked or his name is said.
+    private void SummonWatts()
+    {
+        var ui = ShowJarvis();
+        ui.Summoned = true;
+        ui.Hold(); // a countdown from an earlier turn no longer counts
+        if (ui.Covered) ComposerStatus.Text = "Watts stays away while a full screen app is open, and comes back after it.";
+        else if (!store.Load("watts-met", false))
+        {
+            store.Save("watts-met", true);
+            ui.Note("Click me to talk. Drag me anywhere, scroll to resize, double-click for the dashboard, right-click for the rest.");
+        }
     }
 
     private async void StartScreenControl(object sender, RoutedEventArgs e) => await StartScreenControlAsync();
@@ -216,7 +232,7 @@ public partial class MainWindow
         StopScreenControlButton.Visibility = Visibility.Visible;
         StopVoice();
         StopVoiceControl();
-        JarvisPanel? ui = null;
+        WattsCompanion? ui = null;
         try
         {
             ui = ShowJarvis();
@@ -294,7 +310,14 @@ public partial class MainWindow
 
     internal async Task WakeAsync(byte[]? said)
     {
-        if (jarvisAsleep) { ShowJarvis().HideSoon(); ComposerStatus.Text = "Watts is muted, so the microphone stays off. Right-click his button to unmute."; return; }
+        if (jarvisAsleep)
+        {
+            var muted = ShowJarvis();
+            muted.Note("My microphone is off. Right-click me to turn it on.");
+            muted.HideSoon();
+            ComposerStatus.Text = "Watts is muted, so the microphone stays off. Right-click him or his button to unmute.";
+            return;
+        }
         if (screenControlStop is { } currentControl)
         {
             if (said is not null) // a stop said to him
@@ -428,7 +451,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task RunJarvisCommandAsync(string command, JarvisPanel ui, CancellationToken screenControl = default, bool queued = false)
+    private async Task RunJarvisCommandAsync(string command, WattsCompanion ui, CancellationToken screenControl = default, bool queued = false)
     {
         if (!queued) OpenJarvisChat(screenControl.CanBeCanceled ? "" : command);
         if (project is null) { await SayAsync("Open a chat first, and I'll take it from there."); return; }
@@ -527,7 +550,7 @@ public partial class MainWindow
     }
 
     // Records until a pause after speech (or 6 s of silence, or 30 s in all) at 16 kHz mono for Whisper.
-    private async Task<byte[]> ListenForCommandAsync(JarvisPanel ui, CancellationToken stop = default)
+    private async Task<byte[]> ListenForCommandAsync(WattsCompanion ui, CancellationToken stop = default)
     {
         var done = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var heard = new MemoryStream();
@@ -541,7 +564,6 @@ public partial class MainWindow
             var level = Rms(a.Buffer, a.BytesRecorded);
             var ms = a.BytesRecorded / 32.0;
             total += ms;
-            ui.Dispatcher.BeginInvoke(() => ui.Level(level));
             if (total < 300) { opening.Add(level); bar = SpeechThreshold(opening); return; } // room noise first, so a fan or AC doesn't count as talking
             if (level > bar) { speech = true; quiet = 0; } else quiet += ms;
             if (speech && quiet > 1100 || !speech && total > 6000 || total > 30000) input.StopRecording();
@@ -674,7 +696,7 @@ public partial class MainWindow
                 var pcm = await next!;
                 next = i + 1 < sentences.Length ? Render(sentences[i + 1]) : null;
                 if (i == 0) WattsEvent("speaking-start", detail: speech);
-                await PlayAsync(pcm, ui, stop.Token);
+                await PlayAsync(pcm, stop.Token);
             }
         }
         catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or InvalidOperationException or NAudio.MmException or ArgumentException)
@@ -716,28 +738,24 @@ public partial class MainWindow
         return output;
     }
 
-    private Task PlayAsync(byte[] pcm, JarvisPanel? ui, CancellationToken stop)
+    private Task PlayAsync(byte[] pcm, CancellationToken stop)
     {
         var done = new TaskCompletionSource();
-        var meter = new MeteringSampleProvider(new RawSourceWaveStream(pcm, 0, pcm.Length, new WaveFormat(24000, 16, 1)).ToSampleProvider()) { SamplesPerNotification = 1200 };
-        if (ui is not null) meter.StreamVolume += (_, v) => ui.Dispatcher.BeginInvoke(() => ui.Level(v.MaxSampleValues[0] * 0.5));
         var output = jarvisOut = new WaveOutEvent();
         output.PlaybackStopped += (_, _) => { output.Dispose(); done.TrySetResult(); };
         stop.Register(() => output.Stop());
-        output.Init(meter);
+        output.Init(new RawSourceWaveStream(pcm, 0, pcm.Length, new WaveFormat(24000, 16, 1)).ToSampleProvider());
         output.Play();
         return done.Task;
     }
 
     private void StopVoice() { jarvisSpeech?.Cancel(); jarvisOut?.Stop(); }
 
-    private JarvisPanel ShowJarvis()
+    private WattsCompanion ShowJarvis()
     {
-        if (jarvisUi is { Gone: true } dead) dead.Close(); // its browser crashed: Closed clears jarvisUi, so a fresh HUD is built below
-        if (jarvisUi is { IsLoaded: true }) { jarvisUi.Reveal(); return jarvisUi; }
-        jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null), () => JarvisSleep(!jarvisAsleep), JarvisMenu,
-            () => { RestoreFromTray(); EditSettings("Watts"); }, () => { StopVoice(); jarvisUi = null; },
-            text => AddEntry(new Entry("AgentDeck · Voice", "Voice call transcript:\n\n" + text, [])));
+        if (jarvisUi is { Gone: false, IsLoaded: true }) { jarvisUi.Reveal(); return jarvisUi; }
+        jarvisUi = new WattsCompanion(WattsArt.Folder);
+        jarvisUi.Closed += (_, _) => { StopVoice(); jarvisUi = null; };
         jarvisUi.Asleep(jarvisAsleep);
         WireWatts(jarvisUi);
         jarvisUi.Show();

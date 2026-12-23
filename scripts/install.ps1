@@ -3,7 +3,7 @@
 # Ollama and Hermes are opt-in: -WithOllama installs Ollama with winget; -WithHermes runs Hermes's own unpinned remote installer.
 # Provenance: refuses a dirty git tree (-AllowDirty overrides), backs up the installed program and AgentDeck's data to
 # %LOCALAPPDATA%\AgentDeck\backups\<timestamp> first, stops (never kills) if AgentDeck is running unless -CloseRunning, and
-# checks that the installed exe reports the commit it was built from.
+# checks that the installed exe reports the commit it was built from and can draw Watts from the installed files.
 param([switch]$SkipEngines, [switch]$WithOllama, [switch]$WithHermes, [switch]$AllowDirty, [switch]$CloseRunning)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -44,6 +44,8 @@ if ($running.Count -gt 0 -and -not $CloseRunning) {
 dotnet publish (Join-Path $root 'src\AgentDeck') -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o (Join-Path $root 'publish')
 if ($LASTEXITCODE -ne 0) { throw 'Build failed; the installed AgentDeck was not changed.' }
+# Before anything is closed or replaced: the published build must have Watts's pictures and draw them.
+try { & (Join-Path $PSScriptRoot 'Test-Assets.ps1') -Folder (Join-Path $root 'publish') } catch { throw "$_ The installed AgentDeck was not changed." }
 # AgentDeck's own llama.cpp runtime runs .gguf files from %LOCALAPPDATA%\AgentDeck\models without Ollama.
 if (-not $SkipEngines) { try { & (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1') } catch { Write-Warning "Local GGUF runtime not installed: $_" } }
 # -CloseRunning: ask the window to close and give it time to save, and only then stop what is left.
@@ -178,6 +180,8 @@ try {
   if ($commit -ne 'unknown' -and $installed -notlike "*+$commit*") {
     throw "The installed exe reports '$installed', which does not carry source commit $commit. The install is NOT the build you meant; roll back with the command below."
   }
+  # The installed copy too, from the installed files.
+  & (Join-Path $PSScriptRoot 'Test-Assets.ps1') -Folder $target
 } catch { Show-Rollback; throw }
 # (e) Rollback, then keep only the newest 5 backups. Only folders named like this script's own timestamp (yyyyMMdd-HHmmss) are ever removed.
 Show-Rollback

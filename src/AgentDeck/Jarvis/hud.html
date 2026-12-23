@@ -1,7 +1,6 @@
 <!doctype html>
-<!-- Jarvis HUD. Jarvis is shown as Watts, an animated sprite (Watts\clips.js, player.js, watts.png) or, in compact mode, an orb picture.
-     If the art cannot load, he gets the live WebGL energy core inside three tilted gyroscope rings.
-     AgentDeck sends {state, heard, said, level, full, pulse, feeds, watts:{clip,shot,n}, compact, hidden} as web messages, only the keys that changed;
+<!-- Watts's dashboard. He is an animated sprite (Watts\clips.js, player.js, watts.png); if that cannot load, a still picture of his face with a line saying so.
+     AgentDeck sends {state, heard, said, full, pulse, feeds, watts:{clip,shot,n}, hidden} as web messages, only the keys that changed;
      the ring sends "run:<command>", "lock" and "settings"; the page sends "talk", "interrupt", "menu", "drop", "close", "full", "drag", "copy" and "keep" back. -->
 <html lang="en">
 <head>
@@ -12,7 +11,6 @@
   :root { --ice: #22d3ee; --dim: #4f8a9c; --ink: #e8f6ff; color-scheme: dark; }
   * { box-sizing: border-box; margin: 0; }
   html, body { height: 100%; background: #000; overflow: hidden; font-family: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif; color: var(--ink); user-select: none; }
-  #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   .hud { position: fixed; inset: 0; display: grid; grid-template-rows: auto 1fr auto; pointer-events: none; }
   .top { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 0 16px; }
   .brand { font-size: 11px; letter-spacing: .32em; color: var(--dim); text-transform: uppercase; }
@@ -104,7 +102,6 @@
   .logo { display: none; align-items: center; gap: 10px; }
   .full .logo { display: flex; } .full .brand { display: none; }
   .logo > span { font-size: 13px; letter-spacing: .5em; font-weight: 600; color: #9cc7d6; }
-  .logo > .brandlogo { height: 16px; width: auto; display: block; filter: drop-shadow(0 0 6px rgba(34, 211, 238, .55)); }
   /* The badge: glowing rings that tilt and turn in 3D around a fixed name plate. */
   .badge { --c: 34, 211, 238; position: relative; width: 92px; height: 92px; perspective: 260px; flex: none; }
   .badge i { position: absolute; border-radius: 50%; transform-style: preserve-3d; }
@@ -121,12 +118,11 @@
   /* boot intro: Jarvisdesktop-style startup sweep + power-on */
   @keyframes boot-scan { 0% { transform: translateY(-7vh); opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { transform: translateY(107vh); opacity: 0; } }
   @keyframes boot-fade { from { opacity: 0; } to { opacity: 1; } }
-  @keyframes boot-core { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: scale(1); } }
   .scanline { display: none; position: fixed; left: 0; right: 0; top: 0; height: 2px; z-index: 8; pointer-events: none;
     background: linear-gradient(90deg, transparent, rgba(34, 211, 238, .95) 18%, rgba(34, 211, 238, .95) 82%, transparent);
     box-shadow: 0 0 22px 3px rgba(34, 211, 238, .6); }
   .booting .scanline { display: block; animation: boot-scan 1.5s cubic-bezier(.4, 0, .2, 1) forwards; }
-  .booting #gl { animation: boot-core 1.3s ease both; }
+  .booting #watts, .booting #face { animation: boot-fade 1.3s ease both; }
   .booting .frame { animation: boot-fade .8s ease .5s both; }
   .booting .top { animation: boot-fade .7s ease .7s both; }
   .booting .mark { animation: boot-fade .9s ease .55s both; }
@@ -207,27 +203,20 @@
   .full .said { font-size: 26px; max-width: 48ch; -webkit-line-clamp: 6; }
   #mute .slash { display: none; } #mute[aria-pressed="true"] { color: #ffc95c; } #mute[aria-pressed="true"] .slash { display: inline; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  /* Watts takes the core's place. The status line says approval, problem and asleep in words, not by color. */
-  #watts, #orb { display: none; position: fixed; left: 50%; top: calc(50% - 8vmin); transform: translate(-50%, -50%); width: min(76vmin, 60vh); height: min(76vmin, 60vh); pointer-events: none; }
-  .watts #gl, .watts .mark, html.character .brandlogo { display: none; }
-  .watts.character #watts, .watts.compact #orb { display: block; }
-  .watts.full #watts, .watts.full #orb { width: 46vmin; height: 46vmin; }
-  .watts .core-hit { width: min(70vmin, 56vh); height: min(70vmin, 56vh); margin-bottom: 8vmin; border-radius: 24px; }
-  .watts.full .core-hit { width: 44vmin; height: 44vmin; margin-bottom: 14vmin; }
-  .watts { background: radial-gradient(circle at 50% 40%, #0d1c26, #02070a 70%); }
+  /* The status line says approval, problem and asleep in words, not by color. */
+  #watts, #face { position: fixed; left: 50%; top: calc(50% - 8vmin); transform: translate(-50%, -50%); width: min(76vmin, 60vh); height: min(76vmin, 60vh); pointer-events: none; }
+  #watts[hidden], #face[hidden] { display: none; }
+  #face { width: min(40vmin, 32vh); height: min(40vmin, 32vh); }
+  .full #watts { width: 46vmin; height: 46vmin; }
+  .core-hit { width: min(70vmin, 56vh); height: min(70vmin, 56vh); margin-bottom: 8vmin; border-radius: 24px; }
+  .full .core-hit { width: 44vmin; height: 44vmin; margin-bottom: 14vmin; }
+  body { background: radial-gradient(circle at 50% 40%, #0d1c26, #02070a 70%); }
   #alert { font-size: 12px; font-weight: 600; letter-spacing: .24em; color: #ffc95c; text-transform: uppercase; min-height: 1em; }
-  body:not(.watts) #alert { display: none; }
-  .watts.compact:not(.full) .heard, .watts.compact:not(.full) .said, .watts.compact:not(.full) .hint, .watts.compact:not(.full) .brand { display: none; }
-  .watts.compact:not(.full) .text { min-height: 0; padding-bottom: 12px; }
-  .compact:not(.full) .top { justify-content: flex-end; }
-  .compact:not(.full) .state { font-size: 10px; letter-spacing: .1em; word-spacing: 0; padding-left: 8px; padding-right: 8px; white-space: nowrap; }
-  .compact:not(.full) #globe, .compact:not(.full) #copy, .compact:not(.full) #keep { display: none; }
 </style>
 </head>
 <body class="standby">
-<canvas id="gl" aria-hidden="true"></canvas>
 <canvas id="watts" role="img" aria-label="Watts"></canvas>
-<img id="orb" alt="Watts">
+<img id="face" src="Watts/watts-face.png" alt="Watts" hidden>
 <div class="scanline" aria-hidden="true"></div>
 <div class="boot" id="boot" aria-hidden="true">
   <div class="bootlog"><span>NEURAL INTERFACE</span><span>ENVIRONMENTAL SENSORS</span><span>THREAT ASSESSMENT</span><span>SECURE UPLINK</span><span>VOICE SYNTHESIS</span></div>
@@ -236,7 +225,7 @@
 <div class="hud" id="hud">
   <div class="top" id="top">
     <span class="brand">WATTS</span>
-<span class="logo" aria-label="WATTS"><span class="badge" aria-hidden="true"><i class="r1"></i><i class="r2"></i><i class="r3"></i><i class="r4"></i><b>WATTS</b></span><img class="brandlogo" src="assets/jarvis-logo.png" alt=""></span>
+<span class="logo" aria-label="WATTS"><span class="badge" aria-hidden="true"><i class="r1"></i><i class="r2"></i><i class="r3"></i><i class="r4"></i><b>WATTS</b></span></span>
     <span class="now" id="now"></span>
     <span class="tools">
       <button id="menu" type="button" aria-label="Command ring (M)" title="Command ring (M)" aria-pressed="false"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5"/></svg></button>
@@ -296,156 +285,27 @@ const host = window.chrome && chrome.webview;
 const send = (m) => host && host.postMessage(m);
 const $ = (id) => document.getElementById(id);
 
-// ---- WebGL scene -------------------------------------------------------------------------------------------
-const canvas = $("gl");
-const gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false, alpha: false });
-const vert = "attribute vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }";
-const frag = `
-precision highp float;
-uniform vec2 uRes; uniform float uTime, uLevel, uMode, uSpin;
-// uMode: 0 standing by, 1 listening, 2 thinking, 3 speaking
-
-float hash(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float noise(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
-  return mix(mix(mix(hash(i), hash(i+vec3(1,0,0)), f.x), mix(hash(i+vec3(0,1,0)), hash(i+vec3(1,1,0)), f.x), f.y),
-             mix(mix(hash(i+vec3(0,0,1)), hash(i+vec3(1,0,1)), f.x), mix(hash(i+vec3(0,1,1)), hash(i+vec3(1,1,1)), f.x), f.y), f.z); }
-float fbm(vec3 p){ float v = 0., a = .5; for (int i = 0; i < 5; i++){ v += a * noise(p); p = p * 2.03 + 11.7; a *= .5; } return v; }
-mat3 rotX(float a){ float c = cos(a), s = sin(a); return mat3(1,0,0, 0,c,-s, 0,s,c); }
-mat3 rotY(float a){ float c = cos(a), s = sin(a); return mat3(c,0,s, 0,1,0, -s,0,c); }
-mat3 rotZ(float a){ float c = cos(a), s = sin(a); return mat3(c,-s,0, s,c,0, 0,0,1); }
-float band(float x, float c, float w){ return smoothstep(w, 0., abs(x - c)); }
-
-void main(){
-  vec2 uv = (gl_FragCoord.xy - .5 * uRes) / min(uRes.x, uRes.y);
-  uv.y -= .09; // lift the scene so the words below never sit on it
-  float t = uTime;
-  vec3 ice = vec3(.30, .85, .95), deep = vec3(.0, .06, .09), hot = vec3(1.);
-  vec3 accent = mix(ice, vec3(1., .79, .36), step(1.5, uMode) * step(uMode, 2.5) * .55); // thinking warms the rings a touch
-
-  // Backdrop: deep blue falloff, a faint polar grid and a vignette.
-  float r = length(uv), ang = atan(uv.y, uv.x);
-  vec3 col = vec3(.0, .012, .02) + deep * .22 * exp(-r * 2.2);
-  col += ice * .025 * band(fract(r * 9.), .5, .02) * smoothstep(1.2, .3, r);
-  col += ice * .018 * band(fract(ang / 6.28318 * 48.), .5, .03) * smoothstep(1.1, .45, r) * smoothstep(.3, .5, r);
-
-  // Camera looking at the core.
-  vec3 ro = vec3(0., 0., 3.1), rd = normalize(vec3(uv, -1.55));
-  float lvl = clamp(uLevel, 0., 1.);
-  float R = .34 + .06 * lvl + .015 * sin(t * 1.7) + (uMode == 1. ? .03 : 0.);
-  float b = dot(ro, rd), c = dot(ro, ro) - R * R, h = b * b - c;
-  float tS = h > 0. ? -b - sqrt(h) : 1e9;
-
-  // Glow halo around the core.
-  float dmin = sqrt(max(dot(ro, ro) - b * b, 0.));
-  col += ice * (.6 + 1.6 * lvl) * exp(-max(dmin - R, 0.) * 9.) * .55;
-  col += ice * .1 * exp(-max(dmin - R, 0.) * 2.2);
-
-  // Three tilted gyroscope rings, each a segmented band orbiting at its own speed (behind the core is hidden).
-  for (int i = 0; i < 3; i++){
-    float fi = float(i);
-    mat3 m = rotY(t * (.21 + .07 * fi) * uSpin + fi * 2.1) * rotX(1.05 + fi * .52 + .12 * sin(t * .3 + fi)) * rotZ(fi * 1.3);
-    vec3 n = m * vec3(0., 0., 1.);
-    float dn = dot(rd, n);
-    if (abs(dn) < 1e-4) continue;
-    float tp = -dot(ro, n) / dn;
-    if (tp <= 0. || tp > tS) continue;
-    vec3 q = ro + rd * tp;
-    vec3 ax = m * vec3(1., 0., 0.), ay = m * vec3(0., 1., 0.);
-    float rr = length(q), a = atan(dot(q, ay), dot(q, ax));
-    float rad = .55 + fi * .13;
-    float seg = step(.18, fract(a / 6.28318 * (10. + fi * 6.) + t * (.15 + fi * .05) * uSpin * (mod(fi, 2.) * 2. - 1.)));
-    float ring = band(rr, rad, .006) * (.55 + .45 * seg) + band(rr, rad + .035, .0025) * .6;
-    float ticks = band(rr, rad - .03, .012) * step(.82, fract(a / 6.28318 * 90.)) * .7;
-    float facing = .55 + .45 * abs(dn);
-    col += accent * (ring + ticks) * facing * (1.1 + lvl);
-  }
-
-  // The core: moving plasma inside a bright rim.
-  if (h > 0.){
-    vec3 p = ro + rd * tS, nrm = normalize(p);
-    vec3 s = rotY(t * .25) * nrm;
-    float plasma = fbm(s * 3.2 + vec3(0., t * .45, t * .2)) + .55 * fbm(s * 7. - t * .6);
-    float fres = pow(1. - max(dot(nrm, -rd), 0.), 2.4);
-    float face = max(dot(nrm, -rd), 0.);
-    float e = smoothstep(.45, 1.3, plasma);
-    vec3 inside = mix(vec3(0., .12, .18), ice * 1.25, e) + hot * pow(e, 3.) * (.7 + lvl);
-    inside += hot * .55 * pow(face, 7.) * (1. + 1.5 * lvl);          // white-hot heart
-    float lat = acos(clamp(s.y, -1., 1.)), lon = atan(s.z, s.x);     // a faint holographic lattice
-    inside += ice * .35 * (band(fract(lat / 3.14159 * 9.), .5, .03) + band(fract(lon / 6.28318 * 18.), .5, .03)) * (1. - e * .6);
-    col = col * .15 + inside * (.85 + .9 * lvl) + ice * fres * 1.7;
-  }
-
-  // Flat HUD rings in screen space: a tick dial, a rotating arc, and a thin outer circle.
-  float dial = band(r, .36, .004) * step(.85, fract(ang / 6.28318 * 120.)) + band(r, .36, .0012) * .5;
-  float sweep = band(r, .39, .0028) * step(.55, fract(ang / 6.28318 * 3. - t * .12 * uSpin));
-  float thin = band(r, .415, .0011) * .55;
-  float orbit = band(r, .45, .0016) * smoothstep(.985, 1., cos(ang - t * .9 * uSpin)) * 3.;
-  col += accent * (dial + sweep + thin + orbit) * .85;
-
-  // Drifting motes.
-  for (int k = 0; k < 28; k++){
-    float fk = float(k);
-    float ar = 6.28318 * hash(vec3(fk, 1., 7.)) + t * (.05 + .1 * hash(vec3(fk, 3., 1.))) * uSpin;
-    float rk = .42 + .5 * hash(vec3(fk, 9., 2.));
-    vec2 pk = vec2(cos(ar), sin(ar)) * rk;
-    col += ice * .000035 / (dot(uv - pk, uv - pk) + .000012) * (.5 + .5 * sin(t * 2. + fk)); // never below zero, or motes punch black holes
-  }
-
-  col *= smoothstep(1.4, .4, r);                      // vignette
-  col = 1. - exp(-col * 1.4);                          // soft tone map
-  col += (hash(vec3(gl_FragCoord.xy, t)) - .5) / 255.;  // dither, so the gradients never band
-  gl_FragColor = vec4(col, 1.);
-}`;
-
-function shader(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
-let uRes, uTime, uLevel, uMode, uSpin, core = false; // core: the WebGL scene is usable
-if (gl) try {
-  const prog = gl.createProgram();
-  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vert)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, frag)); gl.linkProgram(prog); gl.useProgram(prog);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-  const U = (n) => gl.getUniformLocation(prog, n);
-  uRes = U("uRes"); uTime = U("uTime"); uLevel = U("uLevel"); uMode = U("uMode"); uSpin = U("uSpin");
-  core = true;
-} catch (e) { console.warn("WebGL core unavailable: " + e.message); }
-
-function resize(){ const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr); if (core) gl.viewport(0, 0, canvas.width, canvas.height); }
-addEventListener("resize", resize); resize();
-
 // ---- State from AgentDeck ----------------------------------------------------------------------------------
-const MODES = { "Standing by": 0, "Listening": 1, "Thinking": 2, "Speaking": 3 };
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 function runBoot(){ const el = $("bootpct"); if(!el) return; const dur = 1450, t0 = performance.now(); requestAnimationFrame(function tick(now){ const p = Math.min(1, (now - t0) / dur); el.textContent = Math.round(p * 100); if (p < 1 && document.body.classList.contains("booting")) requestAnimationFrame(tick); }); }
-let mode = 0, target = 0, level = 0, spin = 1;
 // ---- Watts --------------------------------------------------------------------------------------------------
 // AgentDeck decides the clip (WattsState.cs); the page only shows it. A one-shot (success, idea) plays over it and gives way to the latest clip.
 const CLIPS = ["idle", "listening", "thinking", "speaking", "working", "idea", "success", "approval", "error", "sleep"];
-const ORB = { listening: "listening", thinking: "thinking", working: "thinking" };
 const ALERT = { approval: "Approval needed", error: "Something went wrong", sleep: "Asleep, microphone off" };
-let player = null, orbs = false, compact = false, hostHidden = false, clip = "idle", shot = null, shotTimer = 0, seen = 0;
+let player = null, hostHidden = false, clip = "idle", shot = null, shotTimer = 0, seen = 0;
 const unseen = () => hostHidden || document.hidden;
 function render(){
-  const orb = compact && orbs, character = !orb && !!player;
-  document.body.classList.toggle("watts", orb || character);
-  document.body.classList.toggle("compact", compact);
-  document.body.classList.toggle("character", character);
-  document.documentElement.classList.toggle("character", orb || character);
   $("alert").textContent = ALERT[clip] || "";
   const hidden = unseen();
   if (hidden) { clearTimeout(shotTimer); shot = null; }
-  if (orb) { const src = "Watts/watts-" + (ORB[clip] || "idle") + ".png"; if ($("orb").getAttribute("src") !== src) $("orb").setAttribute("src", src); $("orb").setAttribute("alt", "Watts, " + (ALERT[clip] || clip)); }
   if (player) {
-    if (!character || hidden) { if (!player.still) { player.still = true; player.pause(true); } }
+    if (hidden) { if (!player.still) { player.still = true; player.pause(true); } }
     else {
       const want = shot || clip;
       if (player.state !== want) player.play(want);
       if (player.still) { player.still = false; player.pause(false); }
     }
   }
-  spinCore();
 }
 function wattsIn(w){
   if (!w || typeof w !== "object" || !CLIPS.includes(w.clip)) return;
@@ -466,24 +326,22 @@ async function loadWatts(){
     if (img.naturalWidth !== data.width * data.columns) throw new Error("wrong size");
     player = window.createWatts($("watts"), img, data);
     player.still = false;
-  } catch (e) { player = null; console.warn("Watts art unavailable, keeping the core: " + e.message); }
-  try {
-    await Promise.all(["idle", "listening", "thinking"].map((n) => { const i = new Image(); i.src = "Watts/watts-" + n + ".png"; return i.decode(); }));
-    orbs = true;
-  } catch (e) { orbs = false; }
+  } catch (e) {
+    player = null; console.warn("Watts art unavailable: " + e.message);
+    $("watts").hidden = true; $("face").hidden = false;
+    $("said").textContent = "Some of my pictures are missing or damaged. Installing AgentDeck again brings them back.";
+  }
   render();
 }
 function apply(m){
   if (!m || typeof m !== "object") return; // only the keys that changed arrive, so nothing missing is reset
-  if (typeof m.compact === "boolean") { compact = m.compact; render(); }
   if (typeof m.hidden === "boolean") { hostHidden = m.hidden; render(); }
   if (m.watts !== undefined) wattsIn(m.watts);
   if (typeof m.state === "string"){ $("globeTalkState").textContent = m.state === "Standing by" ? "TALK" : m.state.toUpperCase(); $("globeTalk").classList.toggle("live", m.state === "Listening");
-    mode = MODES[m.state] ?? 0; document.body.classList.toggle("standby", mode === 0);$("state").textContent = m.state.toUpperCase().split("").map((c) => c === " " ? "\u2003" : c).join(" "); }
+    document.body.classList.toggle("standby", m.state === "Standing by"); $("state").textContent = m.state.toUpperCase().split("").map((c) => c === " " ? "\u2003" : c).join(" "); }
   if (m.heard !== undefined) $("heard").textContent = m.heard ? "“" + m.heard + "”" : "";
   if (m.said !== undefined) $("said").textContent = m.said;
   if (m.turns !== undefined) { $("copy").hidden = $("keep").hidden = !m.turns; }
-  if (m.level !== undefined) target = Math.min(1, m.level * 6);
   if (m.full !== undefined) { const wasFull = document.body.classList.contains("full"); document.body.classList.toggle("full", !!m.full); if (m.full && !wasFull && !calm.matches) { document.body.classList.add("booting"); runBoot(); setTimeout(() => document.body.classList.remove("booting"), 2200); } if (!m.full) { document.body.classList.remove("pulsing"); toggleMenu(false); } }
   if (m.asleep !== undefined){ const b = $("mute"); b.setAttribute("aria-pressed", m.asleep ? "true" : "false");
     b.title = m.asleep ? "Not listening. Click to listen for \u201CWatts\u201D again" : "Stop listening for \u201CWatts\u201D"; b.setAttribute("aria-label", b.title); }
@@ -597,43 +455,25 @@ addEventListener("resize", () => document.body.classList.contains("menu") && lay
 
 const start = performance.now();
 let raf = 0;
-// The core only spins while it is the thing on screen: not under Watts, and not while hidden.
-function spinCore(){
-  const wanted = core && !unseen() && !document.body.classList.contains("watts");
-  if (wanted && !raf) raf = requestAnimationFrame(frame);
-  else if (!wanted && raf) { cancelAnimationFrame(raf); raf = 0; }
-}
-function frame(now){
-  level += (target - level) * 0.25; target *= 0.92;
-  const wantSpin = calm.matches ? 0.15 : mode === 2 ? 3.2 : mode === 1 ? 1.6 : 1;
-  spin += (wantSpin - spin) * 0.05;
-  gl.uniform2f(uRes, canvas.width, canvas.height);
-  gl.uniform1f(uTime, (now - start) / 1000);
-  gl.uniform1f(uLevel, level); gl.uniform1f(uMode, mode); gl.uniform1f(uSpin, spin);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-  raf = requestAnimationFrame(frame);
-}
 document.addEventListener("visibilitychange", render);
-spinCore();
 loadWatts();
 
 // ---- Controls ----------------------------------------------------------------------------------------------
 // Watts: a click talks (or interrupts him), a drag moves the window, a double-click opens the full view.
 let press = null, clickTimer = 0;
-const onWatts = () => document.body.classList.contains("watts");
-const talk = () => send(clip === "speaking" && onWatts() ? "interrupt" : "talk");
+const talk = () => send(clip === "speaking" ? "interrupt" : "talk");
 $("talk").addEventListener("mousedown", (e) => { press = e.button === 0 ? { x: e.screenX, y: e.screenY, dragged: false } : null; });
 addEventListener("mousemove", (e) => {
-  if (!press || press.dragged || !onWatts() || !(e.buttons & 1) || Math.hypot(e.screenX - press.x, e.screenY - press.y) < 5) return;
+  if (!press || press.dragged || !(e.buttons & 1) || Math.hypot(e.screenX - press.x, e.screenY - press.y) < 5) return;
   press.dragged = true; send("drag");
 });
 $("talk").addEventListener("click", (e) => {
   if (press && press.dragged) { press = null; return; }
   clearTimeout(clickTimer);
-  if (!onWatts() || e.detail === 0) talk(); // the keyboard cannot double-click
+  if (e.detail === 0) talk(); // the keyboard cannot double-click
   else if (e.detail === 1) clickTimer = setTimeout(talk, 250);
 });
-$("talk").addEventListener("dblclick", () => { if (onWatts() && !document.body.classList.contains("full")) { clearTimeout(clickTimer); send("full"); } });
+$("talk").addEventListener("dblclick", () => { if (!document.body.classList.contains("full")) { clearTimeout(clickTimer); send("full"); } });
 addEventListener("contextmenu", (e) => { if (/^(input|textarea)$/i.test(e.target.tagName)) return; e.preventDefault(); send("menu"); });
 addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => { // files become attachments in the message box; the browser never opens them
@@ -742,8 +582,8 @@ addEventListener("keydown", (e) => { if ((e.key === "g" || e.key === "G") && !/^
 $("mute").addEventListener("click", () => send("mute"));
 $("menu").addEventListener("click", () => toggleMenu());
 $("gear").addEventListener("click", () => send("settings"));
-addEventListener("dblclick", (e) => { if (e.target === canvas || e.target.id === "top" || e.target.id === "hud") send("full"); });
-addEventListener("mousedown", (e) => { if (e.button === 0 && (e.target === canvas || e.target.id === "top" || e.target.id === "hud" || e.target.classList.contains("brand"))) send("drag"); });
+addEventListener("dblclick", (e) => { if (e.target === document.body || e.target.id === "top" || e.target.id === "hud") send("full"); });
+addEventListener("mousedown", (e) => { if (e.button === 0 && (e.target === document.body || e.target.id === "top" || e.target.id === "hud" || e.target.classList.contains("brand"))) send("drag"); });
 addEventListener("keydown", (e) => {
   if (e.key === "Escape" && document.body.classList.contains("menu")) toggleMenu(false);
   else if (e.key === "Escape") send(document.body.classList.contains("full") ? "full" : "close");

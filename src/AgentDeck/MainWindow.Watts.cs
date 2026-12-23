@@ -4,7 +4,7 @@ using System.Windows.Controls.Primitives;
 
 namespace AgentDeck;
 
-// Watts in the HUD: the events that animate him, his right-click menu, files dropped on him and recorded voice lines.
+// Watts on screen: the events that animate him, what clicks on him do, his right-click menu, his dashboard, files dropped on him and recorded voice lines.
 public partial class MainWindow
 {
     private readonly WattsReducer watts = new();
@@ -13,7 +13,7 @@ public partial class MainWindow
     /// <summary>
     /// Tells Watts what is happening, from any thread. Kinds: listening, thinking, working, speaking-start, speaking-stop (detail: speech id),
     /// approval-open, approval-close (detail: approval id), error, done-verified, done-unverified, idea, sleep, wake, cancel, ack.
-    /// Nothing is drawn while the HUD is closed; the state is kept, so it shows when the HUD opens.
+    /// Nothing is drawn while he is away; the state is kept, so it shows when he comes back.
     /// </summary>
     internal void WattsEvent(string kind, string? taskId = null, string? detail = null)
     {
@@ -47,23 +47,51 @@ public partial class MainWindow
         _ => "done-unverified",
     };
 
-    // Everything the HUD needs besides what its constructor takes.
-    private void WireWatts(JarvisPanel ui)
+    private void WireWatts(WattsCompanion ui)
     {
         ui.Stated = state => WattsEvent(state switch { "Listening" => "listening", "Thinking" => "thinking", "Working" => "working", _ => "rest" }, null, null);
+        ui.Talk = () => Wake(null);
+        ui.Interrupt = InterruptWatts;
+        ui.Expand = OpenDashboard;
         ui.Menu = WattsMenu;
-        ui.Interrupt = () =>
-        {
-            StopVoice();
-            ui.State(jarvisWorking ? "Thinking" : "Standing by");
-            if (!jarvisWorking) ui.HideSoon();
-        };
         ui.Dropped = WattsDrop;
         ui.LoadPlaces = () => store.Load("watts-places", new WattsPlaces());
         ui.SavePlaces = places => store.Save("watts-places", places);
-        ui.Stay = settings.WattsStay;
-        ui.Compact(settings.WattsCompact);
+        ui.SaveSize = size => { settings = settings with { WattsSize = size }; store.Save("settings", settings); };
+        LookOfWatts(ui);
         ui.Animate(watts.Clip, null);
+    }
+
+    private void LookOfWatts(WattsCompanion ui)
+    {
+        ui.Stay = settings.WattsStay;
+        ui.Look(settings.WattsSize, settings.WattsCompact, settings.WattsTop, settings.WattsBubbles);
+    }
+
+    private void InterruptWatts()
+    {
+        StopVoice();
+        if (jarvisUi is not { Gone: false } ui) return;
+        ui.State(jarvisWorking ? "Thinking" : "Standing by");
+        if (!jarvisWorking) ui.HideSoon();
+    }
+
+    /// <summary>The full view. There is still one Watts: the character hands over to it and comes back when it closes.</summary>
+    private void OpenDashboard()
+    {
+        var ui = ShowJarvis();
+        if (ui.Dashboard is { } open) { open.Activate(); return; }
+        if (ui.Covered) return;
+        var panel = new JarvisPanel(WebEnvironment(), () => Wake(null), () => JarvisSleep(!jarvisAsleep), JarvisMenu,
+            () => { RestoreFromTray(); EditSettings("Watts"); }, () => ui.Open(null), ui.TranscriptText,
+            text => AddEntry(new Entry("AgentDeck \u00B7 Voice", "Voice call transcript:\n\n" + text, [])))
+        {
+            Menu = WattsMenu, Interrupt = InterruptWatts, Dropped = WattsDrop, Failed = ui.Note,
+            LoadPlaces = () => store.Load("watts-dashboard-places", new WattsPlaces()), SavePlaces = places => store.Save("watts-dashboard-places", places),
+        };
+        ui.Open(panel);
+        panel.Show();
+        panel.ToggleFullScreen();
     }
 
     private void StopEverything()
@@ -80,20 +108,25 @@ public partial class MainWindow
     private void WattsMenu()
     {
         if (jarvisUi is not { Gone: false } ui) return;
-        var menu = new ContextMenu { PlacementTarget = ui, Placement = PlacementMode.MousePoint };
+        System.Windows.Window view = ui.Dashboard is { } open ? open : ui;
+        var menu = new ContextMenu { PlacementTarget = view, Placement = PlacementMode.MousePoint };
         void Add(string header, Action run, bool check = false)
         {
             var item = new MenuItem { Header = header, IsChecked = check };
             item.Click += (_, _) => run();
             menu.Items.Add(item);
         }
-        void Keep(Settings next) { settings = next; store.Save("settings", settings); }
+        void Keep(Settings next) { settings = next; store.Save("settings", settings); LookOfWatts(ui); }
         Add("Talk", () => Wake(null));
         Add("Stop", StopEverything);
         Add(jarvisAsleep ? "Wake microphone" : "Sleep microphone", () => JarvisSleep(!jarvisAsleep));
+        if (ui.Dashboard is null) Add("Open dashboard", OpenDashboard); else Add("Close dashboard", () => ui.Dashboard?.Close());
         menu.Items.Add(new Separator());
-        Add(settings.WattsCompact ? "Full character" : "Compact orb", () => { Keep(settings with { WattsCompact = !settings.WattsCompact }); ui.Compact(settings.WattsCompact); });
-        Add("Keep on screen", () => { Keep(settings with { WattsStay = !settings.WattsStay }); ui.Stay = settings.WattsStay; if (!ui.Stay) ui.HideSoon(); }, settings.WattsStay);
+        Add(settings.WattsCompact ? "Full character" : "Compact orb", () => Keep(settings with { WattsCompact = !settings.WattsCompact }));
+        Add("Keep on screen", () => { Keep(settings with { WattsStay = !settings.WattsStay }); ui.Summoned = false; ui.HideSoon(); }, settings.WattsStay);
+        Add("Always on top", () => Keep(settings with { WattsTop = !settings.WattsTop }), settings.WattsTop);
+        Add("Speech bubbles", () => Keep(settings with { WattsBubbles = !settings.WattsBubbles }), settings.WattsBubbles);
+        Add("Reset size and place", () => { store.Save("watts-places", new WattsPlaces()); Keep(settings with { WattsSize = WattsCompanion.Normal }); ui.Position(); });
         Add("Also wake on just \u201CWatts\u201D", () => { Keep(settings with { WattsBareWake = !settings.WattsBareWake }); ApplyJarvis(); }, settings.WattsBareWake);
         Add("Voice pack folder\u2026", () =>
         {
@@ -108,9 +141,9 @@ public partial class MainWindow
         Add("Open chat", () => { RestoreFromTray(); OpenJarvisChat(""); });
         Add("Settings\u2026", () => { RestoreFromTray(); EditSettings("Watts"); });
         Add("Hide", ui.Close);
-        ui.Hold(); // the HUD must not close under an open menu
+        ui.Hold(); // he must not leave under an open menu
         menu.Closed += (_, _) => ui.Release();
-        ui.Activate(); // otherwise a click elsewhere does not close the menu
+        view.Activate(); // otherwise a click elsewhere does not close the menu
         menu.IsOpen = true;
     }
 
@@ -125,5 +158,32 @@ public partial class MainWindow
             : $"Attached {added} {(added == 1 ? "file" : "files")} to the message box in {project?.Name ?? "the open chat"}. Nothing was sent.";
         if (added > 0 && ComposerStatus.Text.Length == 0) ComposerStatus.Text = note;
         jarvisUi?.Note(note);
+    }
+
+    // Settings, Watts: how he looks on the desktop. Each choice counts at once, like the rest of that page.
+    private System.Windows.UIElement[] WattsOnScreen()
+    {
+        void Keep(Settings next) { settings = next; store.Save("settings", settings); if (jarvisUi is { Gone: false } ui) LookOfWatts(ui); }
+        CheckBox Box(string label, bool on, Func<Settings, bool, Settings> change)
+        {
+            var box = new CheckBox { Content = new TextBlock { Text = label, TextWrapping = System.Windows.TextWrapping.Wrap }, IsChecked = on };
+            box.Click += (_, _) => Keep(change(settings, box.IsChecked == true));
+            return box;
+        }
+        var label = new TextBlock();
+        void Label(double height) => label.Text = $"Size: {height:0}";
+        Label(settings.WattsSize);
+        var size = new Slider { Minimum = WattsCompanion.Smallest, Maximum = WattsCompanion.Largest, SmallChange = 12, LargeChange = 48, Value = settings.WattsSize, Margin = new System.Windows.Thickness(0, 4, 0, 8) };
+        System.Windows.Automation.AutomationProperties.SetName(size, "Watts's size");
+        size.ValueChanged += (_, e) => { Label(e.NewValue); Keep(settings with { WattsSize = Math.Round(e.NewValue) }); };
+        return
+        [
+            Muted("Click the Watts button to bring him up. Click him to talk or to cut him off, drag to move, scroll to resize, double-click for the dashboard, right-click for the rest."),
+            label, size,
+            Box("Keep him on screen, also after a restart", settings.WattsStay, (s, on) => s with { WattsStay = on }),
+            Box("Keep him above other windows", settings.WattsTop, (s, on) => s with { WattsTop = on }),
+            Box("Show what is said in a speech bubble", settings.WattsBubbles, (s, on) => s with { WattsBubbles = on }),
+            Box("Show the small orb instead of the character", settings.WattsCompact, (s, on) => s with { WattsCompact = on }),
+        ];
     }
 }

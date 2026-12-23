@@ -1,24 +1,38 @@
 # Watts
 
-Watts is the one assistant: one button, one voice, one settings page. Jarvis (voice and HUD) and Ultron (the engine with the tools) are what he is made of. Saved settings, chat ids and code keep those names, and both still work as names to call him by. Someone who only talked to Ultron before keeps talking, to Watts.
+Watts is the one assistant: one button, one voice, one settings page. Jarvis (voice and dashboard) and Ultron (the engine with the tools) are what he is made of. Saved settings, chat ids and code keep those names, and both still work as names to call him by. Someone who only talked to Ultron before keeps talking, to Watts.
 
 ## On screen
 
-The HUD (`Jarvis/hud.html`) plays the sprite in `Jarvis/Watts`. If the art cannot load, it shows the old WebGL core.
+`WattsCompanion` is a window with nothing in it but the character. Windows blends it by pixel: what is behind shows around his outline, and clicks on the clear parts go to the program below. He is not in the taskbar or Alt+Tab and never takes the focus.
 
+- Watts button: brings him up. It does not open the microphone. Shift+click opens the dashboard.
 - Click: talk. Click while he speaks: stop him.
-- Drag: move. He sticks to screen edges and each monitor remembers its place.
-- Double-click: full screen.
-- Right-click: Talk, Stop, microphone sleep, compact orb, keep on screen, bare "Watts", voice pack, open chat, settings, hide.
+- Double-click: dashboard.
+- Drag: move. He sticks to screen edges. Each monitor remembers its place.
+- Mouse wheel: size, 96 to 480 high, 180 to start with.
+- Right-click: talk, stop, microphone, dashboard, compact orb, keep on screen, always on top, speech bubbles, reset size and place, bare "Watts", voice pack, open chat, settings, hide.
 - Drop files on him: they are attached to the message box. Nothing is opened, run or sent.
 
-He closes between turns, as before, unless "Keep on screen" is ticked. He hides while a game, full screen app or presentation is up.
+Called up with the button, he stays until hidden. Woken by voice, he leaves when the turn is over. "Keep on screen" keeps him always, also after a restart. He goes away while a game, full screen app or presentation is up, and comes back after it. Hidden, he runs no animation timer.
+
+The animations are in `Jarvis/Watts/clips.js`, read by the window (`WattsClips`, `WattsFilm`) and by the dashboard page (`player.js`). With "Animation effects" off in Windows he holds one picture per state.
+
+## Dashboard
+
+`JarvisPanel` shows `Jarvis/hud.html` (WebView2): readings, weather, markets, news, globe, command ring. It opens full screen; F11 or Esc makes it a small panel. The browser only runs while it is open. He steps aside meanwhile, so there is one Watts, one voice and one microphone.
+
+## If his pictures are missing
+
+He shows as a still face and says that installing again brings them back. The reason is in `errors.log`. There is no other look to fall back to.
+
+The single-file packer takes a PNG over about 730 KB for a program file and hides it inside the exe. So every loose file in `AgentDeck.csproj` has `ExcludeFromSingleFile="true"`. The publish fails if one is missing, and `scripts/Test-Assets.ps1` compares the files with the source and has the built program draw every frame (`AgentDeck.exe --watts-check <report>`). `install.ps1` runs it before touching the installed copy and again on the installed files.
 
 ## Waking
 
 "Hey Watts", "OK Watts", "Jarvis", "Hey Jarvis" and "Ultron". Bare "Watts" is off by default.
 
-Windows' recognizer cannot tell "Watts" from "what's". A request that Whisper then reads as "hey, what's ..." is dropped. With bare "Watts" on, speech starting with "what's" is dropped too, after the HUD has briefly appeared.
+Windows' recognizer cannot tell "Watts" from "what's". A request that Whisper then reads as "hey, what's ..." is dropped. With bare "Watts" on, speech starting with "what's" is dropped too, after he has briefly appeared.
 
 ## Voice
 

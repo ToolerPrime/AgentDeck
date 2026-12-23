@@ -296,7 +296,7 @@ public partial class MainWindow
         voice.SelectionChanged += (_, _) => SaveSetting(settings with { JarvisVoice = JarvisVoices[Math.Max(0, voice.SelectedIndex)] });
         var hear = HearVoiceButton(voice);
         hear.Foreground = Brushes.White;
-        var more = SetupNote("Bigger voices, cloning and the HUD globe are in Settings, Watts.");
+        var more = SetupNote("Bigger voices, cloning and the dashboard globe are in Settings, Watts.");
         more.Margin = new Thickness(0, 4, 0, 0);
         list.Children.Add(on);
         list.Children.Add(new TextBlock { Text = "Voice", FontSize = 13, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 2) });

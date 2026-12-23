@@ -21,23 +21,27 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Zephyr-guide.md" LogicalName="Zephyr-guide.md" />
-    <Content Include="Blender\*.py;Blender\*.json;Blender\*.md" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Hermes\bridge.py" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Hermes\install.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Ultron\host.py;Ultron\housecarl.py;Ultron\install.ps1;Ultron\requirements.txt" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Voice\install.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Voice\higgs_server.py" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Voice\pocket_server.py" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Voice\pocket_warmup.py" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Every loose file says ExcludeFromSingleFile. Without it the packer guesses by content: it takes any PNG over about 730 KB for a program file (the letters "NG"
+         read as a section count) and hides it inside the exe, where the app cannot find it. Watts lost his pictures that way. CheckLooseFiles below fails the publish if one is missing. -->
+    <Content Include="Blender\*.py;Blender\*.json;Blender\*.md" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="Hermes\bridge.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="Hermes\install.ps1" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="Ultron\host.py;Ultron\housecarl.py;Ultron\install.ps1;Ultron\requirements.txt" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="Voice\install.ps1" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="Voice\higgs_server.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="Voice\pocket_server.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="Voice\pocket_warmup.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="Voice\voices\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <Content Include="GodsEye\install.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="WorldMonitor\install.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="WorldMonitor\mcp.mjs" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Jarvis\**" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="SecondBrain\template\**" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="GodsEye\install.ps1" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="WorldMonitor\install.ps1" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="WorldMonitor\mcp.mjs" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="Jarvis\**" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- Shown in the dashboard when the animation cannot load. -->
+    <Content Include="artwork\watts-face.png" Link="Jarvis\Watts\watts-face.png" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="SecondBrain\template\**" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <!-- Jarvis's British voices only; KokoroSharp's other 50+ voices stay out of the installer. -->
-    <Content Include="$(NuGetPackageRoot)kokorosharp\0.8.5\content\voices\bm_*.npy" Link="voices\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(NuGetPackageRoot)kokorosharp\0.8.5\content\voices\bm_*.npy" Link="voices\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="CodeMode/runtime.js" LogicalName="AgentDeck.CodeMode.js" />
@@ -98,5 +102,15 @@
     <ItemGroup>
       <Compile Include="$(StampFile)" />
     </ItemGroup>
+  </Target>
+  <!-- A publish that lost a loose file is a failed publish, not a build that starts and looks wrong. -->
+  <Target Name="CheckLooseFiles" AfterTargets="Publish">
+    <ItemGroup>
+      <LooseFile Include="@(Content)" Condition="'%(Content.ExcludeFromSingleFile)' == 'true' And '%(Content.Link)' == ''" Published="$(PublishDir)%(Content.Identity)" />
+      <LooseFile Include="@(Content)" Condition="'%(Content.ExcludeFromSingleFile)' == 'true' And '%(Content.Link)' != ''" Published="$(PublishDir)%(Content.Link)" />
+      <LooseFileLost Include="@(LooseFile)" Condition="!Exists('%(LooseFile.Published)')" />
+    </ItemGroup>
+    <Error Condition="'@(LooseFile)' == ''" Text="No loose files were found to check, so this publish cannot be trusted." />
+    <Error Condition="'@(LooseFileLost)' != ''" Text="Published without files the app needs beside the exe: @(LooseFileLost, ', ')" />
   </Target>
 </Project>

@@ -75,7 +75,9 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool TestLessons = false,
     // Watts (Jarvis's face): the small orb instead of the character, a bare "Watts" also waking him, staying on screen between turns,
     // and a folder of recorded voice lines (VoicePack).
-    bool WattsCompact = false, bool WattsBareWake = false, bool WattsStay = false, string? VoicePackDir = null);
+    bool WattsCompact = false, bool WattsBareWake = false, bool WattsStay = false, string? VoicePackDir = null,
+    // His floating window: height in screen units, above other windows, and speech bubbles.
+    double WattsSize = 180, bool WattsTop = true, bool WattsBubbles = true);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

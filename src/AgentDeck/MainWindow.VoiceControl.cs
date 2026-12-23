@@ -75,13 +75,13 @@ public partial class MainWindow
         };
     }
 
-    private async Task VoiceControlAsync(VoiceCommand command, JarvisPanel ui)
+    private async Task VoiceControlAsync(VoiceCommand command, WattsCompanion ui)
     {
         if (await VoiceReplyAsync(command, ui) is { Length: > 0 } reply) await SayAsync(reply);
     }
 
     /// <summary>Runs one spoken command and returns what to say back.</summary>
-    private async Task<string> VoiceReplyAsync(VoiceCommand command, Window? ring)
+    private async Task<string> VoiceReplyAsync(VoiceCommand command, WattsCompanion? ring)
     {
         if (settings.ComputerUse == "never") return "Computer use is off in Settings.";
         if (voiceTarget == 0 || DesktopControl.Identify(voiceTarget) is null) return "Click the window you want to control, then call me again.";
@@ -138,13 +138,13 @@ public partial class MainWindow
         return scope.Frame?.Elements ?? [];
     }
 
-    private async Task<string> ClickAsync(WorkspaceSession scope, DesktopControl.ElementRef element, Window? ring)
+    private async Task<string> ClickAsync(WorkspaceSession scope, DesktopControl.ElementRef element, WattsCompanion? ring)
     {
         HideNumbers();
-        ring?.Hide(); // the ring must not cover the control: ActAsync refuses a point that another window covers
+        ring?.StepAside(); // he must not cover the control: ActAsync refuses a point that another window covers
         try { return await scope.CallAsync("computer_action", new JsonObject { ["action"] = "click", ["element"] = element.Number, ["frame"] = scope.Frame!.Id }, scope.Stop); }
         catch (InvalidOperationException) when (scope.Stop.IsCancellationRequested) { return "Error: voice control was stopped, so nothing was clicked."; }
-        finally { (ring as JarvisPanel)?.Reveal(); }
+        finally { ring?.Reveal(); }
     }
 
     /// <summary>A click-through, never-focused layer with a number at each control's center.</summary>
