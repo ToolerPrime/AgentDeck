@@ -187,7 +187,9 @@ internal static class WattsChecks
             Require((talks, stops, expands) == (1, 0, 1), "A double-click opens the dashboard and does not talk");
             window.WattsEvent("speaking-start", detail: "t"); Click();
             Require((talks, stops) == (1, 1), "A click while he speaks stops him at once");
-            window.WattsEvent("speaking-stop", detail: "t");
+            window.WattsEvent("sleep"); Click();
+            Require((talks, stops) == (1, 2) && window.Field<WattsReducer>("watts").Clip == "sleep", "Also when he is muted and shows as asleep");
+            window.WattsEvent("wake"); window.WattsEvent("speaking-stop", detail: "t");
 
             void Wheel(int notches) => him.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, 120 * notches) { RoutedEvent = System.Windows.UIElement.MouseWheelEvent });
             Wheel(5); await Task.Delay(900);

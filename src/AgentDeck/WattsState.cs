@@ -115,8 +115,11 @@ internal sealed class WattsReducer
     private long last;
     private (string, string?, string?) previous;
 
-    public string Clip => asleep ? "sleep" : approvals.Count > 0 ? "approval" : error ? "error" : speaking > 0 || speeches.Count > 0 ? "speaking"
+    public string Clip => asleep ? "sleep" : approvals.Count > 0 ? "approval" : error ? "error" : Speaking ? "speaking"
         : listening ? "listening" : working ? "working" : thinking ? "thinking" : "idle";
+
+    /// <summary>He is talking, whatever else he shows: muted or waiting for an approval he can still read something out.</summary>
+    public bool Speaking => speaking > 0 || speeches.Count > 0;
 
     /// <summary>Applies one event and returns the one-shot clip to play over <see cref="Clip"/>, or null.</summary>
     public string? Apply(string? kind, string? taskId = null, string? detail = null, long sequence = 0)

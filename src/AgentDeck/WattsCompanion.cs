@@ -119,6 +119,7 @@ internal sealed class WattsCompanion : Window
     private NativePoint from;
 
     internal Action? Talk, Interrupt, Menu, Expand;
+    internal Func<bool>? Speaking;
     internal Action<string>? Stated;
     internal Action<string[]>? Dropped;
     internal Func<WattsPlaces>? LoadPlaces; internal Action<WattsPlaces>? SavePlaces; internal Action<double>? SaveSize;
@@ -409,7 +410,7 @@ internal sealed class WattsCompanion : Window
         e.Handled = true;
         ReleaseMouseCapture();
         if (dragged) { SavePlace(snap: true); Release(); }
-        else if (clip == "speaking") Interrupt?.Invoke(); // at once: no reason to wait for a second click
+        else if (Speaking?.Invoke() == true) Interrupt?.Invoke(); // at once: no reason to wait for a second click
         else { click.Stop(); click.Start(); }
     }
 

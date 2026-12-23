@@ -125,7 +125,6 @@
   .booting #watts, .booting #face { animation: boot-fade 1.3s ease both; }
   .booting .frame { animation: boot-fade .8s ease .5s both; }
   .booting .top { animation: boot-fade .7s ease .7s both; }
-  .booting .mark { animation: boot-fade .9s ease .55s both; }
   .booting .text { animation: boot-fade .7s ease .9s both; }
   .booting .dash { animation: boot-fade .8s ease 1s both; }
   /* boot charge overlay: CORE % climb + systems-online log */
@@ -146,12 +145,6 @@
   .hint { display: none; font-size: 11px; letter-spacing: .36em; color: var(--dim); }
   .standby .state { justify-self: center; padding: 13px 26px; border: 1px solid rgba(34, 211, 238, .45); background: rgba(0, 16, 24, .75); box-shadow: 0 0 18px rgba(0, 0, 0, .6); }
   .standby .hint { display: block; }
-  .wordmark { font-family: "Arial Black", "Segoe UI Black", sans-serif; font-weight: 900; font-style: normal; letter-spacing: .09em; }
-  .mark { display: none; position: fixed; left: 50%; top: calc(50% - 9vmin); transform: translate(-50%, -50%) scaleX(1.04); pointer-events: none; text-align: center;
-          font-size: 6.6vmin; line-height: 1; color: #f6feff; -webkit-text-stroke: .04vmin rgba(0, 8, 12, .6);
-          text-shadow: 0 .35vmin 0 rgba(0, 8, 12, .55), 0 0 14px rgba(0, 8, 12, .95), 0 0 32px rgba(34, 211, 238, .85); }
-  .mark small { display: block; margin-top: 1.4vmin; font-family: "Bahnschrift", "Segoe UI", sans-serif; font-style: normal; font-size: 1.3vmin; font-weight: 600; letter-spacing: .46em; color: var(--ice); -webkit-text-stroke: 0; text-shadow: 0 0 6px #000, 0 0 12px rgba(34, 211, 238, .4); }
-  .full .mark { display: block; }
   .big { font-size: clamp(60px, 6.4vw, 124px); font-weight: 300; line-height: 1; letter-spacing: .02em; color: var(--ink); text-shadow: 0 0 24px rgba(34, 211, 238, .35); display: flex; align-items: flex-start; }
   .big .colon { color: var(--ice); opacity: .7; } .big sup { font-size: .2em; margin: .35em 0 0 .3em; color: var(--ice); }
   .date { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(34, 211, 238, .25); font-size: 13px; letter-spacing: .32em; color: #9cc7d6; text-transform: uppercase; }
@@ -205,7 +198,7 @@
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   /* The status line says approval, problem and asleep in words, not by color. */
   #watts, #face { position: fixed; left: 50%; top: calc(50% - 8vmin); transform: translate(-50%, -50%); width: min(76vmin, 60vh); height: min(76vmin, 60vh); pointer-events: none; }
-  #watts[hidden], #face[hidden] { display: none; }
+  [hidden] { display: none !important; }
   #face { width: min(40vmin, 32vh); height: min(40vmin, 32vh); }
   .full #watts { width: 46vmin; height: 46vmin; }
   .core-hit { width: min(70vmin, 56vh); height: min(70vmin, 56vh); margin-bottom: 8vmin; border-radius: 24px; }
@@ -247,7 +240,6 @@
   </div>
 </div>
 <svg class="frame" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M20 0H380L395 10H605L620 0H980L1000 20V420L993 440V560L1000 580V980L980 1000H620L605 990H395L380 1000H20L0 980V580L7 560V440L0 420V20Z"/></svg>
-<div class="mark wordmark" aria-hidden="true">WATTS<small>YOUR DESK COMPANION</small></div>
 <div class="ring" id="ring"><svg class="spokes" id="spokes" aria-hidden="true"></svg></div>
 <button class="gear" id="gear" type="button" aria-label="Watts settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
 <section class="dash l feed wx" id="wx" aria-label="Weather"></section>

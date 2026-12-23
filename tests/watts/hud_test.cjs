@@ -112,6 +112,7 @@ const passed = (m) => console.log('PASS: ' + m);
     assert(p.get('watts').hidden && p.get('face').hidden === false && p.frames.size === 0 && p.timers.size === 0);
     assert.match(p.get('said').textContent, /missing or damaged/);
   }
+  assert(!/wordmark|class="mark/.test(page), 'nothing is written across him');
   assert(!/webgl/i.test(page) && !/gl_FragColor/.test(page));
   passed('Missing art or scripts show his still face and say so; the old visualizer is gone');
 

@@ -52,6 +52,7 @@ public partial class MainWindow
         ui.Stated = state => WattsEvent(state switch { "Listening" => "listening", "Thinking" => "thinking", "Working" => "working", _ => "rest" }, null, null);
         ui.Talk = () => Wake(null);
         ui.Interrupt = InterruptWatts;
+        ui.Speaking = () => watts.Speaking;
         ui.Expand = OpenDashboard;
         ui.Menu = WattsMenu;
         ui.Dropped = WattsDrop;
@@ -82,7 +83,7 @@ public partial class MainWindow
         var ui = ShowJarvis();
         if (ui.Dashboard is { } open) { open.Activate(); return; }
         if (ui.Covered) return;
-        var panel = new JarvisPanel(WebEnvironment(), () => Wake(null), () => JarvisSleep(!jarvisAsleep), JarvisMenu,
+        var panel = new JarvisPanel(WebEnvironment(), () => { if (watts.Speaking) InterruptWatts(); else Wake(null); }, () => JarvisSleep(!jarvisAsleep), JarvisMenu,
             () => { RestoreFromTray(); EditSettings("Watts"); }, () => ui.Open(null), ui.TranscriptText,
             text => AddEntry(new Entry("AgentDeck \u00B7 Voice", "Voice call transcript:\n\n" + text, [])))
         {
