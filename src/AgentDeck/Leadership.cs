@@ -103,7 +103,8 @@ internal static partial class Leadership
         bool Has(string? text, string word) => text is not null && Regex.IsMatch(text, @"(?<![a-z0-9])" + Regex.Escape(word) + @"(?![a-z])", RegexOptions.IgnoreCase);
         // A usable candidate wins over an unusable one with the same name, so a paused duplicate never hides a ready one.
         IEnumerable<ModelCandidate> Ordered(IEnumerable<ModelCandidate> found) => found.OrderByDescending(c => c.Usable).ThenByDescending(c => c.Parameters);
-        return Ordered(catalog.Where(c => c.Choice.Equals(alias, StringComparison.OrdinalIgnoreCase) || c.Label.Equals(alias, StringComparison.OrdinalIgnoreCase))).FirstOrDefault()
+        return Ordered(catalog.Where(c => c.Choice.Equals(name, StringComparison.OrdinalIgnoreCase))).FirstOrDefault()
+            ?? Ordered(catalog.Where(c => c.Choice.Equals(alias, StringComparison.OrdinalIgnoreCase) || c.Label.Equals(alias, StringComparison.OrdinalIgnoreCase))).FirstOrDefault()
             ?? Ordered(catalog.Where(c => c.Cloud && (Has(c.Choice, alias) || Has(c.ModelId, alias) || Has(c.Label, alias)))).FirstOrDefault()
             ?? Ordered(catalog.Where(c => !c.Cloud && (c.Choice.Contains(alias, StringComparison.OrdinalIgnoreCase) || c.Label.Contains(alias, StringComparison.OrdinalIgnoreCase)))).FirstOrDefault();
     }

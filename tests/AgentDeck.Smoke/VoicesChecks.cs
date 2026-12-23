@@ -47,7 +47,8 @@ internal static class VoicesChecks
         Check(!Needs(doIt).Browser && RoutingIntent.Parse(doIt, ["Smart routing", "Ultron", "Claude", "Codex"]) is null, "\"" + doIt + "\" is a question, not a page to open or an order to hand over");
         using var turn = JsonDocument.Parse("{\"m\":[{\"role\":\"user\",\"content\":\"U\"}],\"t\":[]}");
         Check(UltronBridge.Prompt(turn.RootElement.GetProperty("m"), turn.RootElement.GetProperty("t")).Contains("model behind Watts,"), "A subscription model is told it works for Watts");
-        Check(RoutingIntent.Parse("have watts open notepad", ["Smart routing", "Ultron", "Claude", "Codex"])?.Target == "Ultron", "A task can be handed to him by the name people see");
+        Check(RoutingIntent.Parse("/delegate watts open notepad", ["Smart routing", "Ultron", "Claude"]) is { Target: "Ultron", Task: "open notepad" } && RoutingIntent.Parse("/delegate watts open notepad", ["Ultron", "Watts"])?.Target == "Watts",
+            "A task can be handed to him by the name people see, and an agent of your own with that name comes first");
     }
 
     // The composer, router and UltronClient are real; this test program stands in for the Python worker and keeps the message it was sent.

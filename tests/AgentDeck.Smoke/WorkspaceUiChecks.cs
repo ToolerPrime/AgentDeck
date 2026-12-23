@@ -1117,12 +1117,12 @@ internal static class WorkspaceUiChecks
         edit.Invoke(window, [null]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
         var categories = (StackPanel)settingsBody.Children[0];
-        Require(panel.Visibility == Visibility.Visible && categories.Children.OfType<Button>().Count(b => b.Content is DockPanel) == 18
-            && categories.Children.OfType<TextBlock>().Select(t => t.Text).SequenceEqual(["Agents and models", "Routing", "Connections", "Privacy and control", "Jarvis and HUD", "You and this PC"]),
-            "Settings opens to six groups: fourteen pages and four connection rows");
+        Require(panel.Visibility == Visibility.Visible && categories.Children.OfType<Button>().Count(b => b.Content is DockPanel) == 17
+            && categories.Children.OfType<TextBlock>().Select(t => t.Text).SequenceEqual(["Agents and models", "Routing", "Connections", "Privacy and control", "Assistant", "You and this PC"]),
+            "Settings opens to six groups: thirteen pages and four connection rows");
         // Deep links: the moon, usage window, effort chip and Jarvis menus open their page directly.
         string Shown() => ((TextBlock)((StackPanel)((Button)settingsBody.Children.OfType<StackPanel>().Single(p => p.Visibility == Visibility.Visible).Children[0]).Content).Children[1]).Text;
-        var linked = new[] { "Going Dark", "Providers", "Routing", "Jarvis", "Devices and sharing", "Keys and logins" }.Select(page => { edit.Invoke(window, [page]); return Shown() == page; }).ToArray();
+        var linked = new[] { "Going Dark", "Providers", "Routing", "Watts", "Devices and sharing", "Keys and logins" }.Select(page => { edit.Invoke(window, [page]); return Shown() == page; }).ToArray();
         Require(linked.All(ok => ok), "Settings opens straight to a page by its title");
         {
             // With no OpenRouter key, Providers says so on a pill and offers Sign in; Disconnect only shows once a key is saved.
