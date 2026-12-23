@@ -41,6 +41,7 @@ internal static class VoicesChecks
         Check(MainWindow.JarvisBrief(feeds, true).StartsWith(MainWindow.JarvisBrief(null, false) + readings + "\nThe Gods Eye View globe", StringComparison.Ordinal) && MainWindow.JarvisBrief(null, false).Contains("spoken to Watts")
             && MainWindow.JarvisBrief(new FeedSample(null, [], [], "9:00 AM"), false) == MainWindow.JarvisBrief(null, false), "A spoken request comes with the HUD's readings, or without them when there are none");
 
+        Check(MainWindow.DisplayAuthor("Quill · Ultron / GPT · Response") == "Quill · Watts / GPT · Response", "Messages saved before the merge show his name");
         var line = MainWindow.DeckNamesHint(true);
         Check(line.Contains("Watts is its assistant") && line.Contains("Jarvis or Ultron") && line.Length <= 240 && MainWindow.DeckNamesHint(false) == "", $"Every chat is told who Watts is in about {line.Length / 4} tokens");
         const string doIt = "can jarvis or ultron do it?";

@@ -154,7 +154,7 @@ public partial class MainWindow
         store.Save("jarvis-asleep", asleep);
         if (asleep) { muteGeneration++; screenControlStop?.Cancel(); StopVoiceControl(); wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); stopListening?.Invoke(); }
         else ApplyJarvis();
-        JarvisButton.Opacity = asleep ? 0.45 : 1;
+        JarvisButton.Opacity = asleep ? 0.7 : 1;
         JarvisButton.ToolTip = ButtonTip(asleep);
         ComposerStatus.Text = asleep ? "Watts stopped listening for his name. Right-click his button to turn it back on." : "Watts is listening for his name.";
         jarvisUi?.Asleep(asleep);

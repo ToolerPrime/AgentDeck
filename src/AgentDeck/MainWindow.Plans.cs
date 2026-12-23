@@ -47,5 +47,5 @@ public partial class MainWindow
         return new Border { Tag = "work-plan", Child = body };
     }
 
-    internal static string DisplayAuthor(string author) => System.Text.RegularExpressions.Regex.Replace(author.Replace("Codex · Codex · ", "Codex · ").Replace("Claude · Claude · ", "Claude · "), @"Task [a-z0-9-]+ · ", "Task · ");
+    internal static string DisplayAuthor(string author) => System.Text.RegularExpressions.Regex.Replace(author.Replace("Ultron / ", "Watts / ").Replace("Codex · Codex · ", "Codex · ").Replace("Claude · Claude · ", "Claude · "), @"Task [a-z0-9-]+ · ", "Task · ");
 }
