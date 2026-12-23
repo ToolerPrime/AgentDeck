@@ -15,7 +15,7 @@ internal static class WattsChecks
         var old = JsonSerializer.Deserialize<Settings>("{\"Jarvis\":true,\"JarvisVoice\":\"bm_lewis\"}")!;
         Require(old is { Jarvis: true, JarvisVoice: "bm_lewis", WattsCompact: false, WattsBareWake: false, WattsStay: false, VoicePackDir: null },
             "Settings saved before Watts load unchanged, with bare \"Watts\" off");
-        Require(Watts.Shown("Jarvis") == "Watts" && Watts.Shown("Ultron") == "Ultron", "Jarvis is shown as Watts; Ultron stays Ultron");
+        Require(Watts.Shown("Ultron") == "Watts" && Watts.Shown(Agent.Ultron) == "Watts" && Watts.Shown("Codex") == "Codex", "The engine is shown as Watts and other names stay");
 
         var hud = Path.GetDirectoryName(RoutingIntentChecks.SourceFile("Jarvis/hud.html"))!;
         Require(Watts.Missing(hud).Length == 0 && Watts.Missing(folder).Length == 6, "All Watts art ships with the HUD, and missing files are noticed");
@@ -143,8 +143,8 @@ internal static class WattsChecks
             "Watts's name is dropped from the command");
         Require(MainWindow.SpokenCommand("watts in a horsepower") == "watts in a horsepower" && MainWindow.SpokenCommand("60 watts") == "60 watts" && MainWindow.SpokenCommand("Hey, what's next?") == "Hey, what's next"
             && MainWindow.SpokenCommand("Watts open my notes", bareWatts: true) == "open my notes", "The word watts in a request stays, unless bare Watts is the wake name");
-        Require(MainWindow.JarvisStopWords().IsMatch("stop, Watts") && MainWindow.JarvisSleepWords().IsMatch("mute Watts") && MainWindow.JarvisSleepWords().IsMatch("Watts, go to sleep") && MainWindow.Called("hey watts") == "Jarvis",
-            "Stop and sleep work by the new name, which is still Jarvis inside");
+        Require(MainWindow.JarvisStopWords().IsMatch("stop, Watts") && MainWindow.JarvisSleepWords().IsMatch("mute Watts") && MainWindow.JarvisSleepWords().IsMatch("Watts, go to sleep"),
+            "Stop and sleep work by his name");
 
         var english = SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault(r => r.Culture.TwoLetterISOLanguageName == "en");
         if (english is null) { Console.WriteLine("SKIP: no English Windows speech recognizer, Watts wake phrases not exercised"); return; }
@@ -154,7 +154,7 @@ internal static class WattsChecks
             using (var voice = new SpeechSynthesizer()) { voice.SetOutputToWaveFile(wav, new SpeechAudioFormatInfo(16000, AudioBitsPerSample.Sixteen, AudioChannel.Mono)); voice.Speak(words); }
             using var engine = MainWindow.WakeEngine(english, names);
             engine.SetInputToWaveFile(wav);
-            return engine.Recognize() is { } r && MainWindow.IsWake(r) && MainWindow.Called(r.Text) == "Jarvis";
+            return engine.Recognize() is { } r && MainWindow.IsWake(r);
         }
         foreach (var said in new[] { "Hey Watts", "OK Watts", "Hey Jarvis", "Jarvis" }) Require(Wakes(said, "jarvis"), $"\"{said}\" wakes him");
         foreach (var said in new[] { "60 watts", "what's next", "what time is it", "the lamp uses sixty watts" })

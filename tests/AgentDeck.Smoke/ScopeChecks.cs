@@ -44,7 +44,7 @@ internal static class ScopeChecks
             window.JarvisSleep(true);
             bool read = false;
             await window.StartScreenControlAsync(_ => { read = true; return Task.FromResult("Open Calculator"); });
-            await window.WakeAsync(null, "Ultron");
+            await window.WakeAsync(null);
             Check(!read && window.Field<Action?>("stopListening") is null && window.Field<object?>("wake") is null && store.Load("jarvis-asleep", false),
                 "MIC MUTE: both Ultron buttons leave the microphone off and mute is saved");
 
@@ -60,7 +60,7 @@ internal static class ScopeChecks
             if (NAudio.Wave.WaveInEvent.DeviceCount > 0)
             {
                 window.JarvisSleep(false);
-                var recording = window.WakeAsync(null, "Ultron");
+                var recording = window.WakeAsync(null);
                 bool opened = window.Field<Action?>("stopListening") is not null;
                 window.JarvisSleep(true);
                 await recording.WaitAsync(TimeSpan.FromSeconds(4));
@@ -231,8 +231,8 @@ internal static class ScopeChecks
                 var stop = (Button)window.FindName("StopScreenControlButton");
                 void ClickStop() => stop.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 Check(start.IsEnabled && stop.Visibility == Visibility.Collapsed, "SCREEN CONTROL: toolbar starts idle");
-                Check(MainWindow.IsScreenControlTrigger("Ultron", "Navigate the display") &&
-                    !MainWindow.IsScreenControlTrigger("Jarvis", "navigate the display"), "SCREEN CONTROL: the verbal trigger belongs to Ultron");
+                Check(MainWindow.IsScreenControlTrigger("Navigate the display") &&
+                    !MainWindow.IsScreenControlTrigger("navigate to the display settings"), "SCREEN CONTROL: only the exact words start it");
 
                 var listening = window.StartScreenControlAsync(async ct => { await Task.Delay(Timeout.Infinite, ct); return ""; });
                 Check(!start.IsEnabled && stop.IsVisible, "SCREEN CONTROL: Stop is visible while listening");

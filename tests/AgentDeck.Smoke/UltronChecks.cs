@@ -38,8 +38,7 @@ internal static class UltronChecks
         Check(!Leads("hi", o with { On = false }) && !Leads("hi", o with { Primary = false }) && !Leads("hi", o with { Python = "missing" }), "Turning Ultron or its primary role off brings the old routing back");
         Check(!Leads("hi", settings: s with { LocalPaused = true }) && !Leads("hi", settings: s with { OffModels = [o.Model] }), "Paused local models and models turned off in Settings also stop Ultron");
         var patch = new AgentProfile("a1", "Patch Smith", "Claude Sonnet");
-        Check(MainWindow.VoiceChoice("Ultron", patch) == "Ultron" && MainWindow.VoiceChoice("Jarvis", patch) is null && MainWindow.VoiceChoice("Ultron", patch with { Id = "model" }) is null
-            && MainWindow.VoiceChoice("Ultron", null) == MainWindow.SmartRouting, "What is said to Ultron goes to Ultron and his model, not to the saved agent picked under the chat");
+        Check(MainWindow.VoiceChoice(patch) is null && MainWindow.VoiceChoice(null) == MainWindow.SmartRouting, "A saved agent picked under the chat stays in charge of what is said out loud");
         Check(UltronClient.Supports(Needs("years ago. But. Has the weather today"), o), "Ultron can take a spoken weather question himself");
         Check(Leads("hi", localOnly: true) && !Leads("hi", o with { BaseUrl = "http://127.0.0.1:20128/v1" }, localOnly: true) && !Leads("hi", o with { Model = "glm:cloud" }, localOnly: true) && !Leads("hi", o with { BaseUrl = "https://api.example.com/v1" }, localOnly: true),
             "A local-only chat refuses a gateway on this PC, an Ollama cloud model and a remote endpoint");
@@ -207,9 +206,9 @@ internal static class UltronChecks
                 using (var voice = new System.Speech.Synthesis.SpeechSynthesizer()) { voice.SetOutputToWaveFile(wav, new(16000, System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono)); voice.Speak("Ultron, " + raw[1..]); }
                 using var ear = MainWindow.WakeEngine(System.Speech.Recognition.SpeechRecognitionEngine.InstalledRecognizers().First(r => r.Culture.TwoLetterISOLanguageName == "en"), "jarvis", "ultron");
                 ear.SetInputToWaveFile(wav); var said = ear.Recognize();
-                Check(said is not null && MainWindow.IsWake(said) && MainWindow.Called(said.Text) == "Ultron", "A spoken request wakes Ultron");
+                Check(said is not null && MainWindow.IsWake(said), "A spoken request wakes him");
                 var start = entries.Count; var clock = System.Diagnostics.Stopwatch.StartNew();
-                var answer = window.WakeAsync(MainWindow.WakeAudio(said!.Audio), "Ultron");
+                var answer = window.WakeAsync(MainWindow.WakeAudio(said!.Audio));
                 JarvisPanel Hud() => (JarvisPanel)typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window)!;
                 var web = (Microsoft.Web.WebView2.Wpf.WebView2?)null;
                 Pump(() => { web ??= typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window) is JarvisPanel ui ? (Microsoft.Web.WebView2.Wpf.WebView2)typeof(JarvisPanel).GetField("web", Flags)!.GetValue(ui)! : null; return answer.IsCompleted || web?.CoreWebView2 is not null && clock.Elapsed.TotalSeconds > 6; });

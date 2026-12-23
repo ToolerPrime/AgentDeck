@@ -338,7 +338,7 @@ internal static class LocalInference
         var until = DateTime.UtcNow + LeaseWait;
         while (RuntimeAttestation.InUse(pid))
         {
-            if (DateTime.UtcNow >= until) throw new InvalidOperationException("Ultron is using the local model right now. Try again when it finishes.");
+            if (DateTime.UtcNow >= until) throw new InvalidOperationException("Watts is using the local model right now. Try again when it finishes.");
             await Task.Delay(50, ct);
         }
     }

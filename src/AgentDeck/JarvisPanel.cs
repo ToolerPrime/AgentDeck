@@ -128,10 +128,6 @@ internal sealed class JarvisPanel : Window
 
     internal static bool FromHud(string? uri) => uri?.StartsWith("https://agentdeck.jarvis/", StringComparison.OrdinalIgnoreCase) == true;
 
-    private string persona = "Jarvis";
-    /// <summary>Who is talking: the name on the HUD and in the transcript, and its color (Ultron's is red).</summary>
-    public void Persona(string name) { persona = name; Title = Watts.Shown(name); Send("persona", name); }
-
     // States: Listening, Thinking, Speaking, Standing by.
     public void State(string name, string? detail = null)
     {
@@ -140,7 +136,7 @@ internal sealed class JarvisPanel : Window
         Send("state", name);
         if (name == "Listening") { Send("heard", ""); Send("said", ""); }
         if (detail is not null) Send("said", detail);
-        if (name == "Speaking" && !string.IsNullOrWhiteSpace(detail)) Turn(Watts.Shown(persona), detail);
+        if (name == "Speaking" && !string.IsNullOrWhiteSpace(detail)) Turn(Watts.Name, detail);
         if (name is "Standing by" or "Thinking") Level(0);
         if (name != "Speaking") Stated?.Invoke(name); // speech is counted where the audio plays
         Reveal();
@@ -175,7 +171,7 @@ internal sealed class JarvisPanel : Window
 
     public void Level(double level) => Send("level", level);
 
-    public void HideSoon() { hide.Stop(); if (!full && !(Stay && persona == "Jarvis")) hide.Start(); }
+    public void HideSoon() { hide.Stop(); if (!full && !Stay) hide.Start(); }
 
     private bool held;
     internal void Hold() { held = hide.IsEnabled; hide.Stop(); }

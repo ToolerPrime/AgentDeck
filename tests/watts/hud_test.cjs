@@ -92,13 +92,6 @@ const passed = (m) => console.log('PASS: ' + m);
   }
   passed('Hidden draws no frames and runs no timers; showing it repaints the current state');
 
-  p.post({ persona: 'Ultron' });
-  assert(!p.has('watts') && p.frames.size === 1 && p.timers.size === 0 && p.document.title === 'Ultron');
-  p.fire('talk', 'click', { detail: 1 }); assert.equal(p.sent.at(-1), 'talk');
-  p.post({ hidden: true }); assert.equal(p.frames.size, 0); p.post({ hidden: false }); assert.equal(p.frames.size, 1);
-  p.post({ persona: 'Jarvis' });
-  assert(p.has('watts') && p.frames.size === 0 && p.clip() === 'working' && p.document.title === 'Watts');
-  passed('Ultron keeps the core and its look; Jarvis is shown as Watts');
 
   p.post({ compact: true });
   assert(p.has('compact') && p.get('orb').getAttribute('src') === 'Watts/watts-thinking.png' && p.timers.size === 0 && p.frames.size === 0);

@@ -168,7 +168,7 @@ public partial class MainWindow
         foreach (var ultron in new[] { true, false })
         {
             var button = SetupButton("Set up");
-            var row = SetupRow(ultron ? "Ultron  \u00B7  primary agent" : "Hermes  \u00B7  optional", ultron ? UltronClient.Installed(UltronSettings) : HermesClient.Installed(HermesSettings), button, out var showReady);
+            var row = SetupRow(ultron ? "Watts  \u00B7  primary agent" : "Hermes  \u00B7  optional", ultron ? UltronClient.Installed(UltronSettings) : HermesClient.Installed(HermesSettings), button, out var showReady);
             var progress = SetupNote("");
             button.Click += async (_, _) =>
             {
@@ -177,7 +177,7 @@ public partial class MainWindow
                 try
                 {
                     var model = ultron ? (await SetUpUltronAsync(text => progress.Text = text, UltronSettings, deadline.Token)).Model : (await SetUpHermesAsync(text => progress.Text = text, null, deadline.Token)).Model;
-                    showReady(); progress.Text = (ultron ? "Ultron" : "Hermes") + " is on and uses " + model + ".";
+                    showReady(); progress.Text = (ultron ? "Watts" : "Hermes") + " is on and uses " + model + ".";
                 }
                 catch (Exception ex) { progress.Text = ShortError(ex); button.IsEnabled = ultron || !HermesClient.Installed(HermesSettings); if (!button.IsEnabled) button.Content = "Installed"; }
                 tourGate?.Invoke();
@@ -296,7 +296,7 @@ public partial class MainWindow
         voice.SelectionChanged += (_, _) => SaveSetting(settings with { JarvisVoice = JarvisVoices[Math.Max(0, voice.SelectedIndex)] });
         var hear = HearVoiceButton(voice);
         hear.Foreground = Brushes.White;
-        var more = SetupNote("Bigger voices, cloning and the HUD globe are in Settings, Jarvis.");
+        var more = SetupNote("Bigger voices, cloning and the HUD globe are in Settings, Watts.");
         more.Margin = new Thickness(0, 4, 0, 0);
         list.Children.Add(on);
         list.Children.Add(new TextBlock { Text = "Voice", FontSize = 13, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 2) });

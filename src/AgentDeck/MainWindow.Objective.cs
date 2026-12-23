@@ -199,31 +199,43 @@ public partial class MainWindow
 
                 var codeSteps = store.Load<Dictionary<string, CodeStep>>(CodeStepsKey(current.Id), []);
                 var states = new System.Collections.Concurrent.ConcurrentDictionary<string, StepState>();
+                // An agent on Auto whose plan ran out during this run: the local model that does its work from then on.
+                var standIns = new System.Collections.Concurrent.ConcurrentDictionary<string, ObjectiveProvider>();
+                var spare = WithoutProjectRules(() => RunPool(snapshot, localOnly));
+                ObjectiveProvider Seat(ObjectiveProvider p) => standIns.GetValueOrDefault(p.Name, p);
                 var options = new ObjectiveOptions(
-                    Run: (provider, step, prompt, schema, ct) =>
+                    Run: async (worker, step, prompt, schema, ct) =>
                     {
+                        var provider = Seat(worker);
                         Task<AgentResult> Step(CancellationToken stop) => RunObjectiveStepAsync(owner, current.Id, code, localOnly, provider, step, prompt + ProjectMemory.Handoff(store, family, cloud: !localOnly), schema, current.Steps, codeSteps, states, stop);
-                        return ObjectiveCallLimit(code, provider, step) is { } limit ? WithinAsync(chat, limit, Step, ct) : Step(ct);
+                        try { return await (ObjectiveCallLimit(code, provider, step) is { } limit ? WithinAsync(chat, limit, Step, ct) : Step(ct)); }
+                        catch (Exception ex) when (LimitHandoff.IsUsageLimit(ex.Message) && agentProfiles.Any(a => a.Id == worker.AgentId && Thinker.Parse(a.Thinker) is { Auto: true })
+                            && StandIn(provider, spare, snapshot, policy) is { } local)
+                        {
+                            standIns[worker.Name] = local;
+                            throw new InvalidOperationException($"{Watts.Shown(provider.Agent)}{CarriesOn}{local.Model!.Name} for the rest of this run."); // the task is tried again, now on that model
+                        }
                     },
-                    Lease: LeaseFor,
+                    Lease: (worker, ct) => LeaseFor(Seat(worker), ct),
                     // A tool task can wait on a card, so its time is kept above, by a clock a card pauses, and not by the scheduler. Text calls keep the scheduler's limit.
-                    Limit: (provider, step) => ObjectiveCallLimit(code, provider, step) is null ? null : Timeout.InfiniteTimeSpan,
-                    Bias: (provider, role) =>
+                    Limit: (provider, step) => ObjectiveCallLimit(code, Seat(provider), step) is null ? null : Timeout.InfiniteTimeSpan,
+                    Bias: (worker, role) =>
                     {
+                        var provider = Seat(worker);
                         var (executor, capability, now) = (RouteStats.Key(provider.Agent, provider.Model), SwarmCapability(role), DateTimeOffset.Now);
                         return RouteStats.Current.Rested(executor, capability, now) ? double.NegativeInfinity
-                            : (RouteStats.Current.Score(executor, capability, now) - 0.5) * 6;
+                            : (RouteStats.Current.Score(executor, capability, now) - 0.5) * 6 + (snapshot.PreferSubscriptions && provider.Agent is Agent.Codex or Agent.Claude ? PlansFirst : 0);
                     },
-                    Observed: (provider, step, error, ms, tokens) => RecordOutcome(RouteStats.Key(provider.Agent, provider.Model), SwarmCapability(step.Role),
+                    Observed: (worker, step, error, ms, tokens) => { var provider = error?.Contains(CarriesOn) == true ? worker : Seat(worker); RecordOutcome(RouteStats.Key(provider.Agent, provider.Model), SwarmCapability(step.Role),
                         error is null, error is null && (codeSteps.ContainsKey(step.Task.Id) || states.TryGetValue(step.Task.Id, out var own) && own.Files.Length > 0),
                         error is null ? FailureKind.None : states.TryGetValue(step.Task.Id, out var failed) && failed.Executor == provider.Name && failed.Failure != FailureKind.None ? failed.Failure
-                            : RouteFailure.Classify(new InvalidOperationException(error)), ms / 1000.0, tokens),
+                            : RouteFailure.Classify(new InvalidOperationException(error)), ms / 1000.0, tokens); },
                     Planner: team.Planner,
                     PlanGuidance: (code ? "Implementation tasks run in their own isolated Git worktree of the project and may change files there; " +
                         "give parallel implementation tasks separate files so their changes merge cleanly. Routine and review tasks never change the project's files. " : "") +
                         "A task that needs a web page, the project's files or a file from the web gets AgentDeck's tools for it when its objective says so plainly. " +
                         "To fetch a file, use one routine task that starts with the word Download and names the page or URL, the exact file, version and platform; it counts as done only when that file is saved and verified. Every other task has only the supplied context.",
-                    Cannot: (provider, step) => CannotDo(code, provider, step) ?? ReadOnlyBlocker(code, provider, step), Tooled: (provider, step) => ObjectiveToolNeeds(code, provider, step) is not null, Workers: team.Workers,
+                    Cannot: (provider, step) => CannotDo(code, Seat(provider), step) ?? ReadOnlyBlocker(code, Seat(provider), step), Tooled: (provider, step) => ObjectiveToolNeeds(code, Seat(provider), step) is not null, Workers: team.Workers,
                     // A code task works in its own copy of the project, which has its own record of changed files.
                     ToolsRan: id => codeSteps.ContainsKey(id) ? null : ToolUse.Text(states.TryGetValue(id, out var seen) ? seen.Ran : []), AutoContinue: plan.AutoContinue,
                     Manual: plan.Execution == "Manual",
@@ -508,8 +520,20 @@ public partial class MainWindow
     {
         // A named lead, advisor or reviewer that cannot take part stops the run before it starts: no other model takes that seat.
         var (providers, led, refusal, notes) = LeadRun(policy, RunPool(snapshot, localOnly), snapshot, localOnly, LeadershipCatalog());
-        return new(providers, null, providers.FirstOrDefault(p => p.Agent == Agent.Ultron)?.Name, led, refusal, notes);
+        return new(providers, null, PoolPlanner(providers, snapshot), led, refusal, notes);
     }
+
+    private const double PlansFirst = 10; // more than any other difference in a task's score, so a local model gets it only when no plan can take it
+    private const string CarriesOn = " has no plan use left for now; this agent carries on with ";
+
+    /// <summary>Who plans when no lead is named: with plans preferred over local models Codex, then Claude; otherwise, or when neither is available, Ultron.</summary>
+    internal static string? PoolPlanner(ObjectiveProvider[] pool, Settings snapshot) =>
+        (snapshot.PreferSubscriptions ? new[] { Agent.Codex, Agent.Claude, Agent.Ultron } : [Agent.Ultron]).Select(kind => pool.FirstOrDefault(p => p.Agent == kind)?.Name).FirstOrDefault(n => n is not null);
+
+    /// <summary>The same agent on a local model of this run's pool, or null when none may take it or it already is on one.</summary>
+    internal static ObjectiveProvider? StandIn(ObjectiveProvider worker, ObjectiveProvider[] pool, Settings snapshot, ProjectLeadership policy) =>
+        !worker.Cloud ? null : AutomaticWorker(pool.Where(p => p.Model is not null && !p.Cloud).ToArray(), snapshot, policy) is { } local
+            ? local with { AgentId = worker.AgentId, Name = worker.Name, Persona = worker.Persona, Specialty = worker.Specialty, Engine = local.Model!.Name } : null;
 
     // Resolve Auto once from the already local-only, mode and availability filtered run pool.
     // Preserve the worker identity for approvals and keep planning seats independent.
@@ -526,7 +550,7 @@ public partial class MainWindow
     }
 
     /// <summary>A project's assigned agents as this run's workers. Agents that cannot run are named with the reason. The seats a person chose
-    /// follow the same rules as any project run. With no lead chosen, Codex, Claude or Ultron plans first and the team can take over the
+    /// follow the same rules as any project run. With no lead chosen, Codex, Claude or Watts plans first and the team can take over the
     /// planning if it cannot answer. Nobody outside the team ever takes a task.</summary>
     internal RunTeam PlanTeam(string[] assigned, ProjectLeadership policy, Settings snapshot, bool localOnly, string? projectId = null)
     {
@@ -545,7 +569,7 @@ public partial class MainWindow
                 var pick = AutomaticWorker(pool, snapshot, policy);
                 if (pick is null) { notes.Add($"{a.Name} sits out this run: no allowed provider is available for Auto."); continue; }
                 p = pick with { AgentId = a.Id, Name = a.Name, Persona = a.Role };
-                notes.Add($"{a.Name} uses {pick.Name} for this run.");
+                notes.Add($"{a.Name} uses {Watts.Shown(pick.Name)} for this run.");
             }
             else if (!TryAgentProvider(a, localOnly, out p, out var why)) { notes.Add($"{a.Name} sits out this run: {why!.TrimEnd('.')}."); continue; }
             if (localOnly && LocalBlocker(p!) is { } leaves) notes.Add($"{a.Name} sits out this run: {leaves.TrimEnd('.')}.");
@@ -590,7 +614,7 @@ public partial class MainWindow
         if (policy.Lead is null && known.Where(a => LeadTitle().IsMatch(a.Name)).ToArray() is [var titled])
             notes.Add($"{titled.Name} is on this team but does not lead it. To have it plan and check the work, choose it as Lead in Mission Control.");
         notes.Add(led.Lead is { } lead && policy.Mode != LeadershipMode.Automatic ? $"{lead} leads; the project's agents do the work."
-            : auto is not null ? $"{auto.Name} plans first (no lead is named, so the team takes over if it cannot answer); the project's agents do the work."
+            : auto is not null ? $"{Watts.Shown(auto.Name)} plans first (no lead is named, so the team takes over if it cannot answer); the project's agents do the work."
             : "The project's agents plan and do the work.");
         return new([.. workers, .. seats], names, auto?.Name, led with { Workers = names }, null, notes.ToArray());
     }

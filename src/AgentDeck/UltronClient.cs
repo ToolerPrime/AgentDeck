@@ -6,12 +6,11 @@ namespace AgentDeck;
 
 /// <param name="Primary">Smart routing gives Ultron everyday work first.</param>
 /// <param name="Desktop">Ultron may use the real mouse and keyboard, one approved app at a time.</param>
-/// <param name="Talk">Saying "Ultron" wakes him, and he answers out loud.</param>
+/// <param name="Talk">Only read to carry over the choice from when Ultron had a voice of his own (MergeAssistants).</param>
 /// <param name="ReadReplies">He also reads out his answers to typed messages.</param>
-/// <param name="ForJarvis">Jarvis works with Ultron's brain and tools (never the Skyrim ones), and Ultron gets the HUD's readings. Off = both as they were.</param>
-/// <param name="JarvisReads">Jarvis reads out answers to typed messages.</param>
+/// <param name="JarvisReads">Carried over into ReadReplies, like Talk.</param>
 internal sealed record UltronOptions(bool On = false, string Source = "", string Python = "", string Model = "", string BaseUrl = UltronClient.OllamaUrl, string? Secret = null, bool Primary = true, bool Desktop = false,
-    bool Talk = false, bool ReadReplies = false, string Voice = "bm_lewis", bool ForJarvis = false, bool JarvisReads = false);
+    bool Talk = false, bool ReadReplies = false, string Voice = "bm_lewis", bool JarvisReads = false);
 
 /// <summary>
 /// Ultron (OpenUltron's assistant core) as an AgentDeck engine. Ultron/host.py runs it in one long-lived worker process and talks
@@ -77,7 +76,7 @@ internal static class UltronClient
     internal static string? ManagedBlocker(UltronOptions o) =>
         RuntimeAttestation.ForModel(o.Model) is { } live && RuntimeAttestation.IsLocal(RuntimeAttestation.Classify(live.Endpoint)) ? null
         : RuntimeAttestation.EnsureRunning is not null ? null
-        : $"{o.Model} is not running under AgentDeck's managed GGUF runtime, so Ultron cannot treat it as a model on this PC. Start it from the model list, then try again.";
+        : $"{o.Model} is not running under AgentDeck's managed GGUF runtime, so Watts cannot treat it as a model on this PC. Start it from the model list, then try again.";
 
     private static bool UsesOllama(UltronOptions o) => Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url) && url is { IsLoopback: true, Port: 11434 };
 
@@ -92,43 +91,38 @@ internal static class UltronClient
         && needs.Tier != Tier.Heavy && needs.Lead is null && !needs.CodeRun && !needs.Research;
 
     /// <summary>
-    /// The task as Ultron leads it, or null when normal routing answers. voice is who was spoken to, null for a typed message. Jarvis needs the user's switch.
+    /// The task as Ultron leads it, or null when normal routing answers. What is said out loud goes to him first even when typed messages do not.
     /// addedDesktop: the screen tools were put on a command that did not ask for the screen, so they do not count against Ultron.
     /// </summary>
-    internal static TaskNeeds? LeadNeeds(TaskNeeds needs, UltronOptions o, Settings settings, bool localOnly, string? voice, bool addedDesktop)
+    internal static TaskNeeds? LeadNeeds(TaskNeeds needs, UltronOptions o, Settings settings, bool localOnly, bool spoken, bool addedDesktop)
     {
-        if (voice == "Jarvis" && !o.ForJarvis) return null;
         if (addedDesktop) needs = needs with { Desktop = false };
-        return Leads(needs, voice is null ? o : o with { Primary = true }, settings, localOnly) ? needs : null;
+        return Leads(needs, spoken ? o with { Primary = true } : o, settings, localOnly) ? needs : null;
     }
-
-    /// <summary>Whose voice reads a finished answer to a typed message, or null for none.</summary>
-    internal static string? ReadsTyped(Agent agent, bool jarvisOn, UltronOptions o) =>
-        agent == Agent.Ultron && o.ReadReplies ? "Ultron" : jarvisOn && o.JarvisReads ? "Jarvis" : null;
 
     /// <summary>Why Ultron cannot run under the current settings, or null.</summary>
     internal static string? Blocker(UltronOptions o, Settings settings, bool localOnly) =>
-        !Installed(o) ? "Ultron is not set up yet (Settings, Ultron)."
-        : !o.On ? "Ultron is turned off (Settings, Ultron)."
+        !Installed(o) ? "Watts is not set up yet (Settings, Watts)."
+        : !o.On ? "Watts is turned off (Settings, Watts)."
         : settings.LocalPaused && OnThisPc(o) ? "Local models are paused in Settings."
         : settings.OffModels?.Contains(o.Model) == true && OnThisPc(o) ? $"{o.Model} is turned off in Settings, LLMs."
         : IsManagedGguf(o) && ManagedBlocker(o) is { } why ? why
         : OnSubscription(o) && Picks(o, settings, Tier.Standard).Length == 0 ? Subscription(o) switch
         {
-            Agent.Codex => "Codex is paused in Settings, so Ultron cannot think with GPT.",
-            Agent.Claude => "Claude is paused in Settings (or its usage-credits check is not confirmed), so Ultron cannot think with Claude.",
-            _ => "Codex and Claude are both paused in Settings (Claude also needs its usage-credits check), so Ultron has no subscription model to think with.",
+            Agent.Codex => "Codex is paused in Settings, so Watts cannot think with GPT.",
+            Agent.Claude => "Claude is paused in Settings (or its usage-credits check is not confirmed), so Watts cannot think with Claude.",
+            _ => "Codex and Claude are both paused in Settings (Claude also needs its usage-credits check), so Watts has no subscription model to think with.",
         }
-        : localOnly && !OnThisPc(o) ? "This chat is set to local models only, and Ultron is set to a model that may run off this PC. Type /routing auto to allow it."
+        : localOnly && !OnThisPc(o) ? "This chat is set to local models only, and Watts is set to a model that may run off this PC. Type /routing auto to allow it."
         : null;
 
     internal static void Validate(UltronOptions o)
     {
-        if (!Installed(o)) throw new InvalidOperationException("Set up Ultron in Settings, under Ultron.");
-        if (string.IsNullOrWhiteSpace(o.Model)) throw new InvalidOperationException("Choose a model for Ultron in Settings, under Ultron.");
+        if (!Installed(o)) throw new InvalidOperationException("Set up Watts in Settings, under Watts.");
+        if (string.IsNullOrWhiteSpace(o.Model)) throw new InvalidOperationException("Choose a model for Watts in Settings, under Watts.");
         if (IsManagedGguf(o) || OnSubscription(o)) return;
         if (!Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out var url) || url.UserInfo.Length > 0 || url.Query.Length > 0 || url.Fragment.Length > 0 || url.Scheme != "https" && !(url.Scheme == "http" && url.IsLoopback))
-            throw new InvalidOperationException("Ultron needs an HTTPS model endpoint, or HTTP on this PC.");
+            throw new InvalidOperationException("Watts needs an HTTPS model endpoint, or HTTP on this PC.");
     }
 
     /// <summary>
@@ -192,8 +186,8 @@ internal static class UltronClient
         worker = started; workerKey = key;
         var bridge = OnSubscription(o) ? (Subscription(o)?.ToString() ?? "auto").ToLowerInvariant() : null;
         await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null && bridge is null ? o.BaseUrl : "", model, api_key = managed is not null || bridge is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null, bridge }, ct);
-        using var ready = JsonDocument.Parse(await started.ReadLineAsync(ct) ?? throw await started.FailureAsync("Ultron", ct));
-        if (ready.RootElement.Str("type") != "ready") throw new InvalidOperationException("Ultron could not start: " + TextSafety.Clean(ready.RootElement.Str("message") ?? "no details"));
+        using var ready = JsonDocument.Parse(await started.ReadLineAsync(ct) ?? throw await started.FailureAsync("Watts", ct));
+        if (ready.RootElement.Str("type") != "ready") throw new InvalidOperationException("Watts could not start: " + TextSafety.Clean(ready.RootElement.Str("message") ?? "no details"));
         return started;
     }
 
@@ -259,7 +253,7 @@ internal static class UltronClient
             if (RuntimeAttestation.ForModel(o.Model) is not { } live || live.Pid != Runtime.Pid || live.StartUtc != Runtime.StartUtc)
             {
                 Pause();
-                throw new InvalidOperationException($"{o.Model} was restarted while Ultron waited, so this run cannot continue. Try again.");
+                throw new InvalidOperationException($"{o.Model} was restarted while Watts waited, so this run cannot continue. Try again.");
             }
             return null;
         }
@@ -274,7 +268,7 @@ internal static class UltronClient
         if (RuntimeAttestation.EnsureRunning is not { } ensure) throw new InvalidOperationException(ManagedBlocker(o) ?? "AgentDeck cannot start the managed GGUF runtime in this build.");
         await ensure(o.Model, ct);
         return RuntimeAttestation.ForModel(o.Model) is { } live && RuntimeAttestation.Classify(live.Endpoint) == EndpointClass.AttestedManaged ? live
-            : throw new InvalidOperationException($"{o.Model} did not start under AgentDeck's managed runtime, so Ultron will not use it. Try again.");
+            : throw new InvalidOperationException($"{o.Model} did not start under AgentDeck's managed runtime, so Watts will not use it. Try again.");
     }
 
     /// <summary>Starts the worker with these options and nothing else, so a broken install shows up in Settings and not in a chat.</summary>
@@ -296,16 +290,16 @@ internal static class UltronClient
 
     internal static async Task<AgentResult> RunAsync(string context, Action<string> delta, CancellationToken ct)
     {
-        var session = WorkspaceSession.Current.Value ?? throw new InvalidOperationException("Ultron requires an active AgentDeck task.");
-        var options = session.Ultron ?? throw new InvalidOperationException("Set up Ultron in Settings, under Ultron.");
-        var home = session.UltronHome ?? throw new InvalidOperationException("No Ultron data folder was assigned.");
+        var session = WorkspaceSession.Current.Value ?? throw new InvalidOperationException("Watts requires an active AgentDeck task.");
+        var options = session.Ultron ?? throw new InvalidOperationException("Set up Watts in Settings, under Watts.");
+        var home = session.UltronHome ?? throw new InvalidOperationException("No Watts data folder was assigned.");
         Validate(options);
         // Checked again at dispatch: the address may have changed hands since the run was planned.
-        if (DelegationChain.Current.LocalOnly && !OnThisPc(options)) throw new InvalidOperationException("This chat is set to local models only, and Ultron's model address could not be verified as running on this PC, so nothing was sent.");
+        if (DelegationChain.Current.LocalOnly && !OnThisPc(options)) throw new InvalidOperationException("This chat is set to local models only, and Watts's model address could not be verified as running on this PC, so nothing was sent.");
         await Gate.WaitAsync(ct);
         IDisposable? slot = null;
         ManagedHold? hold = null; // a managed GGUF run: the shared inference slot plus a lease, so nothing else restarts or displaces the server
-        using var bridge = OnSubscription(options) ? new UltronBridge(session.UltronPicks ?? [new UltronPick(Subscription(options) ?? Agent.Codex, [], "medium")], Path.Combine(home, "subscription"), session.UltronSpeaker) : null;
+        using var bridge = OnSubscription(options) ? new UltronBridge(session.UltronPicks ?? [new UltronPick(Subscription(options) ?? Agent.Codex, [], "medium")], Path.Combine(home, "subscription")) : null;
         var settled = false; // the worker finished its turn, so the next message can reuse it
         try
         {
@@ -318,8 +312,8 @@ internal static class UltronClient
             var process = await WorkerAsync(options, named, home, managed, ct);
             DesktopControl.MarkUltron(session);
             var background = Background(context, room);
-            if (background != context) AgentActivity.Report(ActivityKind.Connector, "Ultron · left out part of a long background to fit the model");
-            await process.SendAsync(new { type = "run", chat = session.ProjectId, context = background, prompt = session.Goal, tools = Tools(session, options.Desktop), drop = OwnBrowser, screen_only = session.ScreenControl, speaker = session.UltronSpeaker }, ct);
+            if (background != context) AgentActivity.Report(ActivityKind.Connector, "Watts · left out part of a long background to fit the model");
+            await process.SendAsync(new { type = "run", chat = session.ProjectId, context = background, prompt = session.Goal, tools = Tools(session, options.Desktop), drop = OwnBrowser, screen_only = session.ScreenControl }, ct);
             while (await process.ReadLineAsync(ct) is { } line)
             {
                 hold?.Renew();
@@ -329,7 +323,7 @@ internal static class UltronClient
                 {
                     case "text": delta(item.Str("text") ?? ""); break;
                     case "tool" when item.Str("phase") == "start":
-                        AgentActivity.Report(ActivityKind.Connector, "Ultron · " + item.Str("name"));
+                        AgentActivity.Report(ActivityKind.Connector, "Watts · " + item.Str("name"));
                         if (!item.True("read")) session.Began();
                         break;
                     case "tool": if (item.True("ok")) session.Succeeded(); break;
@@ -337,7 +331,7 @@ internal static class UltronClient
                     {
                         // The reviewer model and the agents below need the GPU that Ultron's model is holding.
                         slot?.Dispose(); slot = null; hold?.Pause();
-                        var (ok, why) = session.Approve is null ? (false, "Error: this task cannot ask for approval.") : await session.Approve(item.Str("title") ?? "Ultron", item.Str("detail") ?? "", item.True("ask"));
+                        var (ok, why) = session.Approve is null ? (false, "Error: this task cannot ask for approval.") : await session.Approve(item.Str("title") ?? "Watts", item.Str("detail") ?? "", item.True("ask"));
                         if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
                         var moved = hold is null ? null : await hold.ResumeAsync(options, ct);
                         await process.SendAsync(new { type = "reply", ok, why, endpoint = moved?.Endpoint.AbsoluteUri.TrimEnd('/'), api_key = moved?.RevealKey() }, ct);
@@ -355,7 +349,7 @@ internal static class UltronClient
                             if (name != AskAgent) text = await session.CallAsync(name, args, ct);
                             else
                             {
-                                AgentActivity.Report(ActivityKind.Connector, "Ultron · " + AskAgent);
+                                AgentActivity.Report(ActivityKind.Connector, "Watts · " + AskAgent);
                                 hold?.Yield(); // that agent's own tool calls come back over a pipe, where Mine is not set
                                 text = session.Delegate is null ? "Error: no other agent is available." : await session.Delegate(args["task"]?.ToString() ?? "", ct);
                             }
@@ -372,7 +366,7 @@ internal static class UltronClient
                         object reply;
                         try
                         {
-                            if (bridge is null) throw new InvalidOperationException("Ultron asked for a subscription model it was not set up with.");
+                            if (bridge is null) throw new InvalidOperationException("Watts asked for a subscription model it was not set up with.");
                             var (message, input, output) = await bridge.CompleteAsync(item.Get("messages"), item.Get("tools"), ct);
                             reply = new { type = "reply", message, input, output };
                         }
@@ -382,19 +376,19 @@ internal static class UltronClient
                     }
                     case "error":
                         settled = true;
-                        throw new InvalidOperationException("Ultron: " + Redact(item.Str("message") ?? "the run failed", options, hold?.Runtime));
+                        throw new InvalidOperationException("Watts: " + Redact(item.Str("message") ?? "the run failed", options, hold?.Runtime));
                     case "done":
                     {
                         settled = true;
                         var answer = TextSafety.Answer(item.Str("text") ?? "").Trim();
-                        if (answer.Length == 0) throw new InvalidOperationException("Ultron returned no answer.");
+                        if (answer.Length == 0) throw new InvalidOperationException("Watts returned no answer.");
                         if (session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !item.True("declined") && !answer.EndsWith('?'))
-                            throw new UnexecutedToolTaskException("Ultron answered without carrying out any action. No success was recorded.");
+                            throw new UnexecutedToolTaskException("Watts answered without carrying out any action. No success was recorded.");
                         return new AgentResult(Redact(answer, options, hold?.Runtime), item.Int("input"), item.Int("output"));
                     }
                 }
             }
-            throw await process.FailureAsync("Ultron", ct);
+            throw await process.FailureAsync("Watts", ct);
         }
         finally
         {

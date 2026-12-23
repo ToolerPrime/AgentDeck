@@ -247,7 +247,7 @@ public partial class MainWindow
             connectorList.Children.Add(Line("brand:" + def.Name, def.Name, null, () => ShowConnectors(this, new RoutedEventArgs()), state));
         }
         body.Children.Add(Card(connectorList));
-        body.Children.Add(Line("brand:Ultron", "Ultron, primary agent", UltronSummary(), () => ShowUltron(this, new RoutedEventArgs())));
+        body.Children.Add(Line("brand:Ultron", "Watts, primary agent", UltronSummary(), () => ShowUltron(this, new RoutedEventArgs())));
         body.Children.Add(Line("brand:Hermes", "Hermes runtime", HermesSettings.On ? "Configured · " + HermesSettings.Model : "Set up isolated agent runtime", () => ShowHermes(this, new RoutedEventArgs())));
         body.Children.Add(Line("brand:NemoClaw", "NVIDIA NemoClaw runtime", "External sandbox · No AgentDeck connection · Windows setup guide",
             () => OpenSource(new Uri("https://docs.nvidia.com/nemoclaw/v1/prerequisites"))));

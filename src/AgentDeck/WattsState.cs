@@ -2,12 +2,15 @@ using System.IO;
 
 namespace AgentDeck;
 
-// Watts is what people see and hear Jarvis as. Saved keys, chat ids and comparisons keep "Jarvis".
+// Watts is the one assistant. Jarvis (voice and HUD) and Ultron (the engine with the tools) are what he is made of: code, saved keys and chat ids keep
+// those names, people only see Watts. "Jarvis" and "Ultron" still work as names to call him by.
 // No WPF types here: the animation state and the window position rules are unit tested.
 internal static class Watts
 {
     public const string Name = "Watts";
-    public static string Shown(string who) => who == "Jarvis" ? Name : who;
+    /// <summary>An engine or a thinking model choice as people see it.</summary>
+    public static string Shown(string engine) => engine == "Ultron" ? Name : engine;
+    public static string Shown(Agent engine) => Shown(engine.ToString());
 
     private static readonly string[] Art = ["watts.png", "clips.js", "player.js"];
     internal static readonly string[] Orbs = ["watts-idle.png", "watts-listening.png", "watts-thinking.png"];

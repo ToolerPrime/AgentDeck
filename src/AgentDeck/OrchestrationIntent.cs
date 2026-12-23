@@ -42,7 +42,7 @@ internal static partial class OrchestrationIntent
     private static readonly HashSet<string> KnownWords = new(StringComparer.OrdinalIgnoreCase)
     {
         "opus", "sonnet", "haiku", "fable", "claude", "codex", "gpt", "chatgpt", "openai", "gemini", "grok", "qwen", "llama", "gemma",
-        "mistral", "deepseek", "phi", "hermes", "ultron", "droid", "ollama", "kimi", "glm", "minimax",
+        "mistral", "deepseek", "phi", "hermes", "ultron", "watts", "droid", "ollama", "kimi", "glm", "minimax",
     };
 
     private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
@@ -173,7 +173,7 @@ internal static partial class OrchestrationIntent
     private static readonly Regex TaskScopeCue = new(@"\b(?:just|only)\s+(?:for\s+)?(?:this\s+(?:task|message|request|one|time)|once)\b|\bfor\s+this\s+(?:task|message|request)\b", Ci);
     private static readonly Regex ProjectScopeCue = new(@"\b(?:project|every|each|all)\b", Ci);
     private static readonly Regex PrefixRx = new(@"^(?:ok(?:ay)?|so|well|please|now|also|and|then|but|can\s+you|could\s+you|would\s+you|will\s+you|i'?d\s+like\s+you\s+to|i\s+would\s+like\s+you\s+to|i\s+want\s+you\s+to|let'?s|go\s+ahead\s+and|from\s+now\s+on|always|by\s+default|going\s+forward|for\s+this\s+project|for\s+now|hey)\b[\s,]*", Ci);
-    private static readonly Regex AddresseeRx = new(@"^(?:hey\s+)?(?:ultron|agentdeck|felix)\s*[,:]\s*", Ci);
+    private static readonly Regex AddresseeRx = new(@"^(?:hey\s+)?(?:ultron|watts|jarvis|agentdeck|felix)\s*[,:]\s*", Ci);
     private static readonly Regex ClauseSplit = new(@"\s*;\s*|\s*,\s*(?=(?:let|have|use|keep|switch|make|finish|don't|do not|stop|pick|and|then|but|never|go|revert|put|get|ask)\b)|\s+and\s+(?=(?:use|have|let|keep|switch|make|finish|put|get|ask|don't|do not|stop|never)\b)|\s+but\s+|\s+then\s+", Ci);
     private static readonly Regex SentenceSplit = new(@"(?<=[.?!;])\s+", RegexOptions.CultureInvariant);
     private static readonly Regex PoliteRx = new(@"^(?:please\b|(?:can|could|would|will)\s+you\b|i\s+(?:want|need|would\s+like|'d\s+like)\b)", Ci);

@@ -27,14 +27,14 @@ public partial class MainWindow
         {
             var value = (string)button.Tag;
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            text.Children.Add(new TextBlock { Text = value, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = Watts.Shown(value), FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis });
             if (ModelGoodAt(value) is { Length: > 0 } good) text.Children.Add(new TextBlock { Text = good, FontSize = 11.5, Foreground = (Brush)FindResource("Muted"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) });
             var caret = new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,0 L4,4 8,0"), Stroke = (Brush)FindResource("Muted"), StrokeThickness = 1.4, VerticalAlignment = VerticalAlignment.Center,
                 StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
             DockPanel.SetDock(caret, Dock.Right);
             var logo = Brand.Badge(value, 24); logo.Margin = new Thickness(0, 0, 10, 0); DockPanel.SetDock(logo, Dock.Left);
             button.Content = new DockPanel { Children = { caret, logo, text } };
-            System.Windows.Automation.AutomationProperties.SetName(button, value + (ModelGoodAt(value) is { Length: > 0 } g ? ", good at " + g : ""));
+            System.Windows.Automation.AutomationProperties.SetName(button, Watts.Shown(value) + (ModelGoodAt(value) is { Length: > 0 } g ? ", good at " + g : ""));
         }
         Paint();
         button.Click += (_, _) =>
@@ -61,12 +61,12 @@ public partial class MainWindow
             foreach (var option in items)
             {
                 var header = new StackPanel();
-                header.Children.Add(new TextBlock { Text = option, FontSize = 13 });
+                header.Children.Add(new TextBlock { Text = Watts.Shown(option), FontSize = 13 });
                 if (ModelGoodAt(option) is { Length: > 0 } good) header.Children.Add(new TextBlock { Text = good, FontSize = 11.5, Foreground = (Brush)FindResource("Muted") });
                 var item = new MenuItem { Header = header, Icon = Brand.Badge(option, 18), IsChecked = option == (string)button.Tag };
                 item.Click += (_, _) => { button.Tag = option; Paint(); };
                 menu.Items.Add(item);
-                rows.Add((item, option + " " + ModelGoodAt(option)));
+                rows.Add((item, Watts.Shown(option) + " " + ModelGoodAt(option)));
             }
             menu.IsOpen = true;
         };

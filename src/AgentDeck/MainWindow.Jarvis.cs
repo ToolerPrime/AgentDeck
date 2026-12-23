@@ -9,7 +9,7 @@ using NAudio.Wave.SampleProviders;
 
 namespace AgentDeck;
 
-// Jarvis: say "Jarvis" or "Hey Jarvis" (or click the Jarvis button), speak a request, and it runs through smart routing like a typed
+// Watts's voice: say "Hey Watts" or "Jarvis" (or click his button), speak a request, and it runs through smart routing like a typed
 // prompt; the answer is read back in a local British voice (Kokoro). Off until turned on in Settings, Jarvis.
 // Wake word: Windows' own offline recognizer. Command: local Whisper. Voice: Kokoro on this PC. Only a spoken command leaves the PC, as a prompt.
 public partial class MainWindow
@@ -32,16 +32,22 @@ public partial class MainWindow
     private WaveOutEvent? jarvisOut;
     private CancellationTokenSource? jarvisSpeech;
     private static Task<KokoroWavSynthesizer?>? kokoro;
-    private string speaker = "Jarvis"; // who was called last: Jarvis or Ultron. They share the mic, the HUD and this code.
     private string[] wakeNames = [];
+
+    /// <summary>Jarvis and Ultron used to be two assistants with a button each. Anyone who talked to either keeps that, as Watts.</summary>
+    private void MergeAssistants()
+    {
+        var before = UltronSettings;
+        if (!before.Talk && !before.JarvisReads) return;
+        store.Save("ultron-runtime", before with { Talk = false, JarvisReads = false, ReadReplies = before.ReadReplies || before.JarvisReads });
+        if (before is { On: true, Talk: true } && !settings.Jarvis) { settings = settings with { Jarvis = true }; store.Save("settings", settings); }
+    }
 
     internal void ApplyJarvis()
     {
-        var options = UltronSettings; var ultron = options is { On: true, Talk: true };
-        if (options is { On: true, ReadReplies: true }) _ = LoadVoiceAsync(null);
-        string[] names = [.. settings.Jarvis ? settings.WattsBareWake ? new[] { "jarvis", "watts" } : ["jarvis"] : [], .. ultron ? new[] { "ultron" } : []];
+        if (UltronSettings.ReadReplies) _ = LoadVoiceAsync(null);
+        string[] names = !settings.Jarvis ? [] : settings.WattsBareWake ? ["jarvis", "ultron", "watts"] : ["jarvis", "ultron"];
         JarvisButton.Visibility = settings.Jarvis ? Visibility.Visible : Visibility.Collapsed;
-        UltronButton.Visibility = ultron ? Visibility.Visible : Visibility.Collapsed;
         System.Windows.Automation.AutomationProperties.SetName(JarvisButton, Watts.Name);
         if (!jarvisAsleep) JarvisButton.ToolTip = ButtonTip(false);
         ApplyVoiceServer();
@@ -82,9 +88,8 @@ public partial class MainWindow
             engine.SpeechRecognized += (_, e) =>
             {
                 if (!IsWake(e.Result)) return;
-                var said = WakeAudio(e.Result.Audio, screenControlStop is null ? 1.4 : 0); // "Ultron, stop" is short
-                var who = Called(e.Result.Text);
-                Dispatcher.BeginInvoke(() => { if (wake == engine && !jarvisAsleep) Wake(said, who); });
+                var said = WakeAudio(e.Result.Audio, screenControlStop is null ? 1.4 : 0); // "Watts, stop" is short
+                Dispatcher.BeginInvoke(() => { if (wake == engine && !jarvisAsleep) Wake(said); });
             };
             engine.RecognizeCompleted += (_, _) => Dispatcher.BeginInvoke(() => WakeLost(engine));
             engine.RecognizeAsync(RecognizeMode.Multiple);
@@ -95,8 +100,6 @@ public partial class MainWindow
             if (!quiet) ComposerStatus.Text = "Can't listen for a name: " + ex.Message + ". The button still works.";
         }
     }
-
-    internal static string Called(string heard) => heard.Contains("ultron", StringComparison.OrdinalIgnoreCase) ? "Ultron" : "Jarvis";
 
     internal static SpeechRecognitionEngine WakeEngine(RecognizerInfo english, params string[] called)
     {
@@ -151,10 +154,9 @@ public partial class MainWindow
         store.Save("jarvis-asleep", asleep);
         if (asleep) { muteGeneration++; screenControlStop?.Cancel(); StopVoiceControl(); wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); stopListening?.Invoke(); }
         else ApplyJarvis();
-        JarvisButton.Opacity = UltronButton.Opacity = asleep ? 0.45 : 1;
+        JarvisButton.Opacity = asleep ? 0.45 : 1;
         JarvisButton.ToolTip = ButtonTip(asleep);
-        var shown = Watts.Shown(speaker);
-        ComposerStatus.Text = asleep ? $"{shown} stopped listening for his name. Right-click his button to turn it back on." : $"{shown} is listening for his name.";
+        ComposerStatus.Text = asleep ? "Watts stopped listening for his name. Right-click his button to turn it back on." : "Watts is listening for his name.";
         jarvisUi?.Asleep(asleep);
         WattsEvent(asleep ? "sleep" : "wake");
         if (woke) PlayCue("resume");
@@ -168,11 +170,10 @@ public partial class MainWindow
     private void JarvisRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         e.Handled = true;
-        var page = sender == UltronButton ? "Ultron" : "Jarvis";
         var listen = new System.Windows.Controls.MenuItem { Header = jarvisAsleep ? "Listen for his name again" : "Stop listening" };
         listen.Click += (_, _) => JarvisSleep(!jarvisAsleep);
-        var open = new System.Windows.Controls.MenuItem { Header = Watts.Shown(page) + " settings\u2026" };
-        open.Click += (_, _) => EditSettings(page);
+        var open = new System.Windows.Controls.MenuItem { Header = "Watts settings\u2026" };
+        open.Click += (_, _) => EditSettings("Watts");
         _ = new System.Windows.Controls.ContextMenu { PlacementTarget = (UIElement)sender, Items = { listen, open }, IsOpen = true };
     }
 
@@ -182,12 +183,7 @@ public partial class MainWindow
         Wake(null);
     }
 
-    private void UltronClick(object sender, RoutedEventArgs e) => Wake(null, "Ultron");
-
-    private async void StartScreenControl(object sender, RoutedEventArgs e) => await StartScreenControlAsync(who: ScreenSpeaker);
-
-    // The button speaks to whoever was called last; without the switch it is always Ultron.
-    private string ScreenSpeaker => settings.Jarvis && speaker == "Jarvis" && UltronSettings.ForJarvis ? "Jarvis" : "Ultron";
+    private async void StartScreenControl(object sender, RoutedEventArgs e) => await StartScreenControlAsync();
 
     private void StopScreenControl(object sender, RoutedEventArgs e)
     {
@@ -196,17 +192,16 @@ public partial class MainWindow
         StopVoice();
     }
 
-    internal static bool IsScreenControlTrigger(string who, string command, bool jarvis = false) =>
-        (who == "Ultron" || jarvis && who == "Jarvis") && string.Equals(command, "navigate the display", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsScreenControlTrigger(string command) => string.Equals(command, "navigate the display", StringComparison.OrdinalIgnoreCase);
 
-    internal async Task StartScreenControlAsync(Func<CancellationToken, Task<string>>? readRequest = null, string who = "Ultron")
+    internal async Task StartScreenControlAsync(Func<CancellationToken, Task<string>>? readRequest = null)
     {
-        if (jarvisAsleep) { ComposerStatus.Text = $"{Watts.Shown(who)} is muted. Right-click his button to unmute."; return; }
+        if (jarvisAsleep) { ComposerStatus.Text = "Watts is muted. Right-click his button to unmute."; return; }
         if (screenControlStop is not null || jarvisListening || jarvisWorking) return;
         var options = UltronSettings;
         if (settings.ComputerUse == "never" || !options.Desktop)
         {
-            ComposerStatus.Text = "Enable computer use and Ultron desktop control in Settings.";
+            ComposerStatus.Text = "Turn on computer use, and mouse and keyboard for Watts, in Settings.";
             return;
         }
         if (UltronClient.Blocker(options, Effective(), LocalOnly) is { } blocked)
@@ -219,15 +214,14 @@ public partial class MainWindow
         screenControlStop = stop;
         ScreenControlButton.IsEnabled = false;
         StopScreenControlButton.Visibility = Visibility.Visible;
-        speaker = who;
         StopVoice();
         StopVoiceControl();
         JarvisPanel? ui = null;
         try
         {
             ui = ShowJarvis();
-            ui.State("Listening", $"Tell {Watts.Shown(who)} what to do on screen.");
-            ComposerStatus.Text = $"{Watts.Shown(who)} is listening for a screen request.";
+            ui.State("Listening", "Tell Watts what to do on screen.");
+            ComposerStatus.Text = "Watts is listening for a screen request.";
             string command;
             if (readRequest is not null) command = await readRequest(stop.Token);
             else
@@ -272,13 +266,13 @@ public partial class MainWindow
     }
 
     // Top of every Jarvis turn: a failure shows in the HUD and the status line instead of vanishing in a dropped task.
-    private async void Wake(byte[]? said, string who = "Jarvis")
+    private async void Wake(byte[]? said)
     {
-        try { await WakeAsync(said, who); }
+        try { await WakeAsync(said); }
         catch (Exception ex)
         {
             jarvisListening = jarvisWorking = false;
-            ComposerStatus.Text = Watts.Shown(who) + " hit a problem: " + ShortError(ex);
+            ComposerStatus.Text = "Watts hit a problem: " + ShortError(ex);
             jarvisUi?.State("Standing by", "Something went wrong. Details are in the status line.");
             WattsEvent("error");
         }
@@ -292,18 +286,18 @@ public partial class MainWindow
         catch (Exception ex)
         {
             jarvisWorking = false;
-            ComposerStatus.Text = Watts.Shown(speaker) + " hit a problem: " + ShortError(ex);
+            ComposerStatus.Text = "Watts hit a problem: " + ShortError(ex);
             ui.State("Standing by", "Something went wrong. Details are in the status line.");
             WattsEvent("error");
         }
     }
 
-    internal async Task WakeAsync(byte[]? said, string who = "Jarvis")
+    internal async Task WakeAsync(byte[]? said)
     {
-        if (jarvisAsleep) { ComposerStatus.Text = $"{Watts.Shown(who)} is muted, so the microphone stays off. Right-click his button to unmute."; return; }
+        if (jarvisAsleep) { ShowJarvis().HideSoon(); ComposerStatus.Text = "Watts is muted, so the microphone stays off. Right-click his button to unmute."; return; }
         if (screenControlStop is { } currentControl)
         {
-            if (said is not null) // a stop said to either name
+            if (said is not null) // a stop said to him
             {
                 var interrupt = SpokenCommand(await TranscribeAsync(said), settings.WattsBareWake);
                 if (ReferenceEquals(screenControlStop, currentControl))
@@ -315,7 +309,6 @@ public partial class MainWindow
             return;
         }
         if (jarvisListening) return;
-        if (!jarvisWorking) speaker = who; // a running answer keeps its voice
         StopVoice(); // talking over Jarvis interrupts him
         RememberVoiceTarget(); // before the ring shows: the window in front is the one "show numbers" means
         var ui = ShowJarvis();
@@ -333,7 +326,7 @@ public partial class MainWindow
             if (generation != muteGeneration || jarvisAsleep) return;
             if (command.Length == 0)
             {
-                if (speaker == "Jarvis" && VoicePack.Pick(settings.VoicePackDir, "wake") is not null) await SayAsync("", cue: "wake"); // finished before the mic opens
+                if (VoicePack.Pick(settings.VoicePackDir, "wake") is not null) await SayAsync("", cue: "wake"); // finished before the mic opens
                 if (generation != muteGeneration || jarvisAsleep) return;
                 ui.State("Listening");
                 Chime();
@@ -354,7 +347,7 @@ public partial class MainWindow
             return;
         }
         ui.Heard(command);
-        if (IsScreenControlTrigger(who, command, UltronSettings.ForJarvis)) { await StartScreenControlAsync(who: who); return; }
+        if (IsScreenControlTrigger(command)) { await StartScreenControlAsync(); return; }
         if (JarvisSleepWords().IsMatch(command))
         {
             JarvisSleep(true);
@@ -387,27 +380,26 @@ public partial class MainWindow
         return said.Trim(' ', ',', '.', '!', '?', '-').Trim();
     }
 
-    /// <summary>The composer choice for a spoken command, or null to keep the current one. Ultron answers for himself, on his own model, whatever saved agent the chat
-    /// is on; with Jarvis that agent stays in charge. A single model picked under the chat is kept. With nothing picked, smart routing decides (Ultron leads what is said to him).</summary>
-    internal static string? VoiceChoice(string speaker, AgentProfile? active) =>
-        active is null ? SmartRouting : speaker == "Ultron" && active.Id != "model" && active.Thinker != "Ultron" ? "Ultron" : null;
+    /// <summary>The composer choice for a spoken command, or null to keep the current one: a saved agent or a model picked under the chat stays in charge.
+    /// With nothing picked, smart routing decides.</summary>
+    internal static string? VoiceChoice(AgentProfile? active) => active is null ? SmartRouting : null;
 
     /// <summary>"this project", "this repo", "in here": the command is about the chat or project already open, so Jarvis works there.</summary>
     internal static bool MeansOpenChat(string command) => System.Text.RegularExpressions.Regex.IsMatch(command,
         @"\b(this|the current|current|my open|the open) (project|repo|repository|folder|codebase|chat|conversation|file|code|page)\b|\bin here\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-    /// <summary>"Why did we choose X" is about the open project's decisions, so it is asked there and not in the speaker's own chat. "Undo that" only right after such a change.</summary>
+    /// <summary>"Why did we choose X" is about the open project's decisions, so it is asked there and not in his own chat. "Undo that" only right after such a change.</summary>
     private bool AsksRecord(string command) => ProjectMemory.Parse(TextSafety.Clean(command)) is { } asked && (asked.Verb != "undo" || justChanged.Contains(project!.Id));
 
-    /// <summary>Spoken commands go to the speaker's own chat for today (no project folder), not into whatever project happens to be open.</summary>
+    /// <summary>Spoken commands go to his own chat for today (no project folder), not into whatever project happens to be open.</summary>
     private void OpenJarvisChat(string command)
     {
         if (preparing || activeRun is not null || project is not null && (MeansOpenChat(command) || AsksRecord(command))) return; // a busy chat queues the command where it is
-        var id = $"{speaker.ToLowerInvariant()}-{DateTime.Now:yyyyMMdd}";
+        var id = $"jarvis-{DateTime.Now:yyyyMMdd}";
         if (project?.Id == id) return;
         if (projects.FirstOrDefault(p => p.Id == id) is not { } chat)
         {
-            chat = new Project(id, $"{Watts.Shown(speaker)} · {DateTime.Now:MMM d}", null, "General");
+            chat = new Project(id, $"Watts · {DateTime.Now:MMM d}", null, "General");
             projects.Insert(0, chat);
             store.Save("projects", projects);
             RefreshSidebar();
@@ -416,7 +408,7 @@ public partial class MainWindow
     }
 
     // Spoken commands waiting on a running task. Not the typed queue: these still get the voice brief and a spoken answer.
-    private readonly List<(string Chat, string Command, string Speaker)> spokenQueue = [];
+    private readonly List<(string Chat, string Command)> spokenQueue = [];
     private async void DrainSpokenCommands()
     {
         while (spokenQueue.Count > 0)
@@ -425,12 +417,11 @@ public partial class MainWindow
                 ? -1 : spokenQueue.FindIndex(q => q.Chat == project?.Id);
             if (next < 0) { await Task.Delay(300); continue; }
             var item = spokenQueue[next];
-            speaker = item.Speaker;
             try { await RunJarvisCommandAsync(item.Command, ShowJarvis(), queued: true); }
             catch (Exception ex)
             {
                 jarvisWorking = false;
-                ComposerStatus.Text = Watts.Shown(speaker) + " hit a problem: " + ShortError(ex);
+                ComposerStatus.Text = "Watts hit a problem: " + ShortError(ex);
                 WattsEvent("error");
             }
             spokenQueue.Remove(item); // only now, so a command queued meanwhile does not start a second drain
@@ -443,7 +434,7 @@ public partial class MainWindow
         if (project is null) { await SayAsync("Open a chat first, and I'll take it from there."); return; }
         if (preparing || activeRun is not null)
         {
-            if (screenControl.CanBeCanceled) { ComposerStatus.Text = $"Finish the current {Watts.Shown(speaker)} task before starting screen control."; return; }
+            if (screenControl.CanBeCanceled) { ComposerStatus.Text = "Finish the current task before starting screen control."; return; }
             var waiting = TextSafety.Clean(command);
             if (liveObjectives.ContainsKey(project.Id)) // steering a running project applies now, as a typed message does
             {
@@ -451,7 +442,7 @@ public partial class MainWindow
                 if (steer.Stop) { await SayAsync("Applied to the running project."); return; }
                 waiting = steer.Prompt;
             }
-            spokenQueue.Add((project.Id, waiting, speaker));
+            spokenQueue.Add((project.Id, waiting));
             if (spokenQueue.Count == 1) DrainSpokenCommands();
             await SayAsync("Queued. I'll get to it after the current task.");
             return;
@@ -473,7 +464,7 @@ public partial class MainWindow
         var before = log.Count;
         var typed = Prompt.Text;
         var pick = AgentPick.SelectedItem;
-        var choice = screenControl.CanBeCanceled ? null : VoiceChoice(speaker, ActiveAgent);
+        var choice = screenControl.CanBeCanceled ? null : VoiceChoice(ActiveAgent);
         if (choice is not null) AgentPick.SelectedItem = choice;
         Attachment[] files = queued ? [.. draft] : []; // attachments added while it waited are not the spoken command's
         if (queued) draft.Clear();
@@ -503,7 +494,7 @@ public partial class MainWindow
     }
 
     /// <summary>What the agent is told for a spoken command: how to answer for the ear, the readings on the HUD, and the globe tools.</summary>
-    internal static string JarvisBrief(FeedSample? feeds, bool globe) => "This request was spoken to Jarvis, who goes by Watts, and your answer is read aloud. Answer in plain, natural spoken sentences: brief, no markdown, lists, code or clipped caveman phrasing. Use your tools to do what is asked instead of explaining how." + HudBrief(feeds, globe);
+    internal static string JarvisBrief(FeedSample? feeds, bool globe) => "This request was spoken to Watts, and your answer is read aloud. Answer in plain, natural spoken sentences: brief, no markdown, lists, code or clipped caveman phrasing. Use your tools to do what is asked instead of explaining how." + HudBrief(feeds, globe);
 
     private static string HudBrief(FeedSample? feeds, bool globe)
     {
@@ -516,13 +507,6 @@ public partial class MainWindow
         if (globe) brief += "\nThe Gods Eye View globe is in the HUD. For aircraft, ships, satellites, fires, quakes, traffic or a situation brief, use the gods-eye tools, then call show_in_gods_eye_view so the result appears on the globe.";
         return brief;
     }
-
-    /// <summary>The same for Ultron. Without the switch that shares things with Jarvis he gets no HUD readings, since he has his own weather and news tools.</summary>
-    internal const string UltronBrief = "This request was spoken to you and your answer is read aloud. Answer in one to four plain spoken sentences: no markdown, lists, links or code. Sound like Ultron: calm, dry and very sure of yourself, with a little menace in the wit. Stay useful and truthful, and never say something is done unless your tool did it.";
-
-    /// <summary>Ultron's brief with what the HUD really has: nothing is added when no reading came in.</summary>
-    internal static string UltronHudBrief(FeedSample? feeds, bool globe) =>
-        UltronBrief + HudBrief(feeds is { Weather: null, Quotes.Length: 0, News.Length: 0 } ? null : feeds, globe);
 
     // A short spoken "got it" so a long agent run never starts in silence.
     internal static string Acknowledge(string command) => QuickReplies.Ack(command);
@@ -645,34 +629,32 @@ public partial class MainWindow
 
     // Speaks sentence by sentence: the next sentence renders while this one plays, so long answers start right away.
     // show: false speaks without opening the HUD (a typed message answered out loud).
-    internal async Task SayAsync(string text, string? voice = null, string? who = null, bool show = true, string? cue = null)
+    internal async Task SayAsync(string text, string? voice = null, bool show = true, string? cue = null)
     {
         StopVoice();
-        var name = who ?? speaker;
         // A recorded line from the voice pack stands in for this one; a bad recording is spoken instead.
         byte[]? recorded = null;
-        if (cue is not null && name == "Jarvis" && VoicePack.Pick(settings.VoicePackDir, cue) is { } line)
+        if (cue is not null && VoicePack.Pick(settings.VoicePackDir, cue) is { } line)
         {
             if (line.Transcript is { Length: > 0 }) text = line.Transcript;
             recorded = Recorded(line);
         }
-        var ui = show ? ShowJarvis(name) : null;
+        var ui = show ? ShowJarvis() : null;
         ui?.State("Speaking", text);
         var stop = jarvisSpeech = new CancellationTokenSource();
         var sentences = recorded is not null ? [text] : Regex.Split(text, @"(?<=[.!?])\s+").Where(s => s.Trim().Length > 0).ToArray();
         var model = kokoro is { IsCompleted: true } ready ? await ready : null;
-        var picked = voice ?? (name == "Ultron" ? UltronSettings.Voice : settings.JarvisVoice);
+        var picked = voice ?? settings.JarvisVoice;
         if (!JarvisVoices.Contains(picked)) picked = JarvisVoices[0];
-        // Watts talks with Ultron's voice and tone; when that voice can't speak, Jarvis's own voice does.
-        var borrowed = voice is null && name == "Jarvis" && UltronSettings.Voice is var theirs && JarvisVoices.Contains(theirs) ? theirs : null;
+        // His first voice is the one picked with his tools; when it can't speak, the backup voice does.
+        var borrowed = voice is null && UltronSettings.Voice is var theirs && JarvisVoices.Contains(theirs) ? theirs : null;
         // A big voice (Fish or Higgs) when one is picked and its server answers; else Kokoro; else the Windows voice.
-        // Every voice comes out as 24 kHz 16-bit mono PCM, so another engine for one of them (an ElevenLabs voice for Ultron) is one more line here.
+        // Every voice comes out as 24 kHz 16-bit mono PCM, so another engine is one more line here.
         Task<byte[]> Render(string sentence) => recorded is not null ? Task.FromResult(recorded) : Task.Run(async () =>
         {
-            if (name == "Ultron") return UltronTone(await LocalVoice(sentence));
             if (borrowed is not null && model is not null)
                 try { return UltronTone(await model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(borrowed))); }
-                catch (Exception) { } // any Kokoro failure: fall through to Jarvis's own voice
+                catch (Exception) { } // any Kokoro failure: fall through to the backup voice
             return await ServerVoiceAsync(sentence, picked) ?? await LocalVoice(sentence);
         });
         async Task<byte[]> LocalVoice(string sentence)
@@ -697,7 +679,7 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or InvalidOperationException or NAudio.MmException or ArgumentException)
         {
-            ComposerStatus.Text = Watts.Shown(name) + " couldn't speak: " + ShortError(ex);
+            ComposerStatus.Text = "Watts couldn't speak: " + ShortError(ex);
             if (cue is null) WattsEvent("error"); // not for a voice pack line: "blocked" would fail the same way, forever
         }
         finally { WattsEvent("speaking-stop", detail: speech); }
@@ -749,15 +731,13 @@ public partial class MainWindow
 
     private void StopVoice() { jarvisSpeech?.Cancel(); jarvisOut?.Stop(); }
 
-    private JarvisPanel ShowJarvis(string? who = null)
+    private JarvisPanel ShowJarvis()
     {
-        who ??= speaker;
         if (jarvisUi is { Gone: true } dead) dead.Close(); // its browser crashed: Closed clears jarvisUi, so a fresh HUD is built below
-        if (jarvisUi is { IsLoaded: true }) { jarvisUi.Persona(who); jarvisUi.Reveal(); return jarvisUi; }
-        jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null, speaker), () => JarvisSleep(!jarvisAsleep), JarvisMenu,
-            () => { RestoreFromTray(); EditSettings("Jarvis"); }, () => { StopVoice(); jarvisUi = null; },
+        if (jarvisUi is { IsLoaded: true }) { jarvisUi.Reveal(); return jarvisUi; }
+        jarvisUi = new JarvisPanel(WebEnvironment(), () => Wake(null), () => JarvisSleep(!jarvisAsleep), JarvisMenu,
+            () => { RestoreFromTray(); EditSettings("Watts"); }, () => { StopVoice(); jarvisUi = null; },
             text => AddEntry(new Entry("AgentDeck · Voice", "Voice call transcript:\n\n" + text, [])));
-        jarvisUi.Persona(who);
         jarvisUi.Asleep(jarvisAsleep);
         WireWatts(jarvisUi);
         jarvisUi.Show();

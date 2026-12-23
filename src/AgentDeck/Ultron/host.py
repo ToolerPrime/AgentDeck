@@ -228,7 +228,6 @@ class Host:
     def __init__(self, brain, browser, config):
         self.brain, self.browser, self.config = brain, browser, config
         self.task, self.offered, self.deck = {}, [], {}
-        self.speaker = "Ultron"
         self.agreed, self.refused, self.declined, self.calls = set(), set(), False, 0
         self._run_tool = brain._run_tool
         import httpx
@@ -279,7 +278,7 @@ class Host:
     def guide(self):
         names = {t["function"]["name"] for t in self.offered}
         return (
-            f"You are {self.speaker}, the user's primary agent inside AgentDeck on their Windows PC. Do what the user asks with your tools, every step, "
+            "You are Watts, the user's primary agent inside AgentDeck on their Windows PC. Do what the user asks with your tools, every step, "
             "in order, then say briefly what happened. Never claim something was done, opened, saved or found unless a tool result says so. "
             "When no tool is needed, answer directly from what you know. Use web_search for anything current and get_weather for weather. "
             "The tools offered to you now are the ones you have. If earlier replies in this chat said a tool was missing or something could not be "
@@ -354,7 +353,7 @@ class Host:
                 return None  # unknown names get their error from skyrim()
             ok, why = self.ask(f"houseCARL: {tool.removeprefix('housecarl_').replace('_', ' ')}?", json.dumps(args.get("args") or {}, ensure_ascii=False))
             return None if ok else why
-        ask, title = False, f"Ultron: {name.replace('_', ' ')}"
+        ask, title = False, f"Watts: {name.replace('_', ' ')}"
         if name in ("open_website", "browser_open"):
             raw = str(args.get("url_or_search") or args.get("url") or "").strip()
             if name == "browser_open" or ("." in raw.split(" ")[0] and " " not in raw):
@@ -390,7 +389,7 @@ class Host:
                 if held is not None:  # upstream prepared it and waits for a spoken yes: ask on a card instead
                     detail = re.sub(r"\s*Say yes[^.]*\.?\s*$", "", held.get("say", ""))
                     ok = held["action"] in ("browser_goto", "open_url")  # refuse() has just asked about this very site
-                    ok, why = (True, "") if ok else self.ask(f"Ultron: {held['action'].replace('_', ' ')}?", detail)
+                    ok, why = (True, "") if ok else self.ask(f"Watts: {held['action'].replace('_', ' ')}?", detail)
                     result = self.brain._approved(conv, held, "yes") if ok else why
         except Exception as exc:
             result = f"Error: {exc}"
@@ -407,9 +406,6 @@ class Host:
         self.brain._FINAL.clear()
         self.deck = {t["name"]: t for t in task.get("tools") or []}
         drop = DROP | set(self.deck) | set(task.get("drop") or [])
-        self.speaker = "Jarvis" if task.get("speaker") == "Jarvis" else "Ultron"  # set on every message: both share this worker
-        if self.speaker == "Jarvis":
-            drop |= housecarl.NAMES  # Skyrim modding stays with Ultron; gated() refuses what is not offered
         upstream = [*self.brain.TOOLS, *(t for m in self.modules()[1:] for t in m.TOOLS)]
         if task.get("screen_only"):
             upstream = [t for t in upstream if t["function"]["name"] == "open_app"]

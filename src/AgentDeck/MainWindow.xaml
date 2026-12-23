@@ -14,24 +14,7 @@
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowStore" ToolTip="Store: skills, connectors and packs" AutomationProperties.Name="Store" x:Name="StoreButton"><TextBlock Text="&#xE719;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowSkills" ToolTip="Skills" AutomationProperties.Name="Skills" x:Name="SkillsButton"><TextBlock Text="&#xE781;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleGoingDark" MouseRightButtonUp="DarkRightClick" ToolTip="Going Dark is off. Click for local uncensored models, Tor and the dark theme. Right-click for its settings." AutomationProperties.Name="Going Dark" x:Name="DarkButton"><TextBlock x:Name="DarkGlyph" Text="&#xE708;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
-          <Button x:Name="JarvisButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="JarvisClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Jarvis: click, or say &#x201C;Jarvis&#x201D;. Right-click to stop listening or open his settings. Shift+click for full screen." AutomationProperties.Name="Jarvis">
-            <Grid Width="24" Height="24">
-              <Ellipse Fill="#5CE1FF" Opacity="0.18"><Ellipse.Effect><BlurEffect Radius="6"/></Ellipse.Effect></Ellipse>
-              <Ellipse Stroke="#7FE9FF" StrokeThickness="1.2" StrokeDashArray="5 2.2" Opacity="0.9" RenderTransformOrigin="0.5,0.5">
-                <Ellipse.RenderTransform><RotateTransform x:Name="JarvisSpin"/></Ellipse.RenderTransform>
-                <Ellipse.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="JarvisSpin" Storyboard.TargetProperty="Angle" From="0" To="360" Duration="0:0:8" RepeatBehavior="Forever"/></Storyboard></BeginStoryboard></EventTrigger></Ellipse.Triggers>
-              </Ellipse>
-              <Ellipse Width="16" Height="16" Stroke="#5CE1FF" StrokeThickness="0.8" Opacity="0.5"/>
-              <Ellipse Width="9" Height="9"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#7FE9FF" Offset="0.5"/><GradientStop Color="#005CE1FF" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
-            </Grid>
-          </Button>
-          <Button x:Name="UltronButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="UltronClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Ultron: click, or say &#x201C;Ultron&#x201D;. Right-click to stop listening or open his settings." AutomationProperties.Name="Talk to Ultron">
-            <Grid Width="24" Height="24">
-              <Ellipse Fill="#FF4438" Opacity="0.18"><Ellipse.Effect><BlurEffect Radius="6"/></Ellipse.Effect></Ellipse>
-              <Ellipse Stroke="#FF6A5E" StrokeThickness="1.2" StrokeDashArray="5 2.2" Opacity="0.9"/>
-              <Ellipse Width="9" Height="9"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#FF6A5E" Offset="0.5"/><GradientStop Color="#00FF4438" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse>
-            </Grid>
-          </Button>
+          <Button x:Name="JarvisButton" Visibility="Collapsed" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="JarvisClick" MouseRightButtonUp="JarvisRightClick" ToolTip="Watts" AutomationProperties.Name="Watts"><Image Source="artwork/watts-face.png" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"/></Button>
           <Button x:Name="MemoryButton" Style="{StaticResource QuietButton}" Content="RAM" Click="FreeMemoryClick" AutomationProperties.Name="Free memory" Margin="0,0,6,0"/>
           <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsage" AutomationProperties.Name="Usage limits" Margin="0,0,6,0"/>
           <Button x:Name="GpuButton" Style="{StaticResource QuietButton}" Content="GPU" Click="GpuClick" AutomationProperties.Name="Rented GPU" Margin="0,0,6,0"/>
@@ -75,7 +58,7 @@
           <TextBlock Text="AgentDeck" FontWeight="SemiBold" FontSize="21" VerticalAlignment="Center"/>
           <Button x:Name="ScreenControlButton" Content="Screen Control" Style="{StaticResource QuietButton}"
                   Margin="24,0,0,0" Padding="10,6" WindowChrome.IsHitTestVisibleInChrome="True"
-                  Click="StartScreenControl" ToolTip="Speak a screen request to Ultron, or to Jarvis if he uses Ultron&apos;s tools. Right-click to type it."
+                  Click="StartScreenControl" ToolTip="Speak a screen request to Watts. Right-click to type it."
                   AutomationProperties.Name="Screen Control">
             <Button.ContextMenu>
               <ContextMenu>

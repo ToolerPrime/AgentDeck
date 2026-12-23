@@ -30,8 +30,10 @@ public partial class MainWindow
         RefreshChips();
         BrandSidebarModels();
         StartGlobalDictation();
+        MergeAssistants();
         if (store.Load("jarvis-asleep", false)) JarvisSleep(true); // muted before the last close: stay muted
         ApplyJarvis();
+        if (settings is { Jarvis: true, WattsStay: true }) Loaded += (_, _) => ShowJarvis(); // kept on screen: there from the start
         Glass.Attach(this);
         System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock)).AddValueChanged(SettingsTitle,
             (_, _) => { if (SettingsTitle.Text != settingsSaveTitle) SettingsSave.Visibility = Visibility.Collapsed; });

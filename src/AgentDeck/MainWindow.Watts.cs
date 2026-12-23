@@ -4,7 +4,7 @@ using System.Windows.Controls.Primitives;
 
 namespace AgentDeck;
 
-// Watts, the face of Jarvis in the HUD: the events that animate him, his right-click menu, files dropped on him and recorded voice lines.
+// Watts in the HUD: the events that animate him, his right-click menu, files dropped on him and recorded voice lines.
 public partial class MainWindow
 {
     private readonly WattsReducer watts = new();
@@ -27,7 +27,7 @@ public partial class MainWindow
 
     private void PlayCue(string cue)
     {
-        if (settings.Jarvis && VoicePack.Pick(settings.VoicePackDir, cue) is not null) _ = SayAsync("", who: "Jarvis", show: false, cue: cue);
+        if (settings.Jarvis && VoicePack.Pick(settings.VoicePackDir, cue) is not null) _ = SayAsync("", show: false, cue: cue);
     }
 
     /// <summary>A recording as Kokoro-shaped PCM, or null so the line is spoken instead.</summary>
@@ -88,12 +88,12 @@ public partial class MainWindow
             menu.Items.Add(item);
         }
         void Keep(Settings next) { settings = next; store.Save("settings", settings); }
-        Add("Talk", () => Wake(null, speaker));
+        Add("Talk", () => Wake(null));
         Add("Stop", StopEverything);
         Add(jarvisAsleep ? "Wake microphone" : "Sleep microphone", () => JarvisSleep(!jarvisAsleep));
         menu.Items.Add(new Separator());
         Add(settings.WattsCompact ? "Full character" : "Compact orb", () => { Keep(settings with { WattsCompact = !settings.WattsCompact }); ui.Compact(settings.WattsCompact); });
-        Add("Keep on screen", () => { Keep(settings with { WattsStay = !settings.WattsStay }); ui.Stay = settings.WattsStay; }, settings.WattsStay);
+        Add("Keep on screen", () => { Keep(settings with { WattsStay = !settings.WattsStay }); ui.Stay = settings.WattsStay; if (!ui.Stay) ui.HideSoon(); }, settings.WattsStay);
         Add("Also wake on just \u201CWatts\u201D", () => { Keep(settings with { WattsBareWake = !settings.WattsBareWake }); ApplyJarvis(); }, settings.WattsBareWake);
         Add("Voice pack folder\u2026", () =>
         {
@@ -106,7 +106,7 @@ public partial class MainWindow
         if (settings.VoicePackDir is not null) Add("Stop using the voice pack", () => Keep(settings with { VoicePackDir = null }));
         menu.Items.Add(new Separator());
         Add("Open chat", () => { RestoreFromTray(); OpenJarvisChat(""); });
-        Add("Settings\u2026", () => { RestoreFromTray(); EditSettings("Jarvis"); });
+        Add("Settings\u2026", () => { RestoreFromTray(); EditSettings("Watts"); });
         Add("Hide", ui.Close);
         ui.Hold(); // the HUD must not close under an open menu
         menu.Closed += (_, _) => ui.Release();

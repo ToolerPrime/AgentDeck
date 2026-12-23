@@ -97,7 +97,7 @@ internal static partial class Leadership
         if (name.Length < 2) return null;
         var alias = name.ToLowerInvariant() switch
         {
-            "gpt" or "openai" or "chatgpt" => "codex", "gemini" => "gemini cli", "grok" => "grok build", "claude code" => "claude",
+            "gpt" or "openai" or "chatgpt" => "codex", "gemini" => "gemini cli", "grok" => "grok build", "claude code" => "claude", "watts" or "jarvis" => "ultron",
             var n => n,
         };
         bool Has(string? text, string word) => text is not null && Regex.IsMatch(text, @"(?<![a-z0-9])" + Regex.Escape(word) + @"(?![a-z])", RegexOptions.IgnoreCase);
@@ -283,7 +283,7 @@ internal static partial class Leadership
                 LeadershipMode.LeadDirected => $"{Name(p.Lead)} leads: it plans, checks the workers' results and writes the final answer.",
                 LeadershipMode.Advisor => $"{Name(p.Advisor)} advises at planning and final review only (at most {Math.Clamp(p.AdvisorCalls, 0, MaxAdvisorCalls)} calls per run); " +
                     (p.Lead is null ? "a cheaper model chosen by AgentDeck does the work." : $"{Name(p.Lead)} does the work."),
-                _ => "Automatic: AgentDeck (Ultron when it is on) picks the lead and the workers for each part.",
+                _ => "Automatic: AgentDeck (Watts when it is on) picks the lead and the workers for each part.",
             },
         };
         if (p.Workers is { Length: > 0 } w) parts.Add($"Preferred workers: {string.Join(", ", w.Select(Name))}.");

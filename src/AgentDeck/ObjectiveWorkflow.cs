@@ -674,7 +674,7 @@ internal sealed partial class ObjectiveWorkflow(
     private double Score(ObjectiveProvider provider, ObjectiveRole role, int contextLength)
     {
         var score = Score(provider.Agent, role, contextLength, provider.Agent == Agent.Ollama && !provider.Cloud) + (opts.Bias?.Invoke(provider, role) ?? 0);
-        if (role == ObjectiveRole.Planning && provider.Name == opts.Planner) score += 10; // Ultron plans when it is on
+        if (role == ObjectiveRole.Planning && provider.Name == opts.Planner) score += 20; // above any preference in the score
         if (role == ObjectiveRole.Review && provider.Engine is { } engine && EngineOf(run.AuthorName) is { } wrote && engine != wrote) score += 3; // a different model sees different mistakes
         // Between local models, the bigger one takes implementation and review, the smaller one routine work.
         if (provider.Model?.Parameters is > 0 and var size)

@@ -57,7 +57,7 @@ public partial class MainWindow
             var name = m.Source == "local" ? m.Name : $"{m.Name} on {m.Device}";
             list.Add(With(new(name, Agent.Ollama, m.Name, name, false, Parameters: m.Parameters), s.LocalPaused ? "Local models are paused in Settings." : null));
         }
-        if (UltronSettings.On) list.Add(With(new("Ultron", Agent.Ultron, null, "Ultron", false), RoutingBlocker("Ultron")));
+        if (UltronSettings.On) list.Add(With(new("Ultron", Agent.Ultron, null, Watts.Name, false), RoutingBlocker("Ultron")));
         if (ToolPath.Find("gemini") is not null) list.Add(With(new("Gemini CLI", Agent.Gemini, null, "Gemini CLI", true), RoutingBlocker("Gemini CLI")));
         if (ToolPath.Find("grok") is not null) list.Add(With(new("Grok Build", Agent.Grok, null, "Grok Build", true), RoutingBlocker("Grok Build")));
         // The project's own agents can lead, advise or review as themselves, not only the bare model behind them.

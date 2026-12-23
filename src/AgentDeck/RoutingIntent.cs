@@ -79,7 +79,7 @@ internal sealed record RoutingIntent(string Action, string? Target, string Task,
     {
         var name = Regex.Replace(typed.Trim().TrimEnd('.', '!', ','), @"^(?:the\s+)?", "", RegexOptions.IgnoreCase).Trim();
         if (name.Length < 2) return null;
-        var alias = name.ToLowerInvariant() switch { "gemini" => "Gemini CLI", "grok" => "Grok Build", "droid" or "factory" => "Factory droid", "gpt" or "openai" or "chatgpt" => "Codex", _ => name };
+        var alias = name.ToLowerInvariant() switch { "gemini" => "Gemini CLI", "grok" => "Grok Build", "droid" or "factory" => "Factory droid", "gpt" or "openai" or "chatgpt" => "Codex", "watts" or "jarvis" => "Ultron", _ => name };
         return choices.FirstOrDefault(c => c.Equals(alias, StringComparison.OrdinalIgnoreCase))
             ?? choices.FirstOrDefault(c => c.StartsWith(alias + " ", StringComparison.OrdinalIgnoreCase))
             ?? choices.FirstOrDefault(c => (c.StartsWith("Ollama · ") || c.StartsWith("GGUF · ")) && c.Contains(alias, StringComparison.OrdinalIgnoreCase));

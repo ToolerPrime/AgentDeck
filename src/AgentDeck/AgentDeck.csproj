@@ -42,6 +42,7 @@
   <ItemGroup>
     <EmbeddedResource Include="CodeMode/runtime.js" LogicalName="AgentDeck.CodeMode.js" />
     <Resource Include="AgentDeck.ico" />
+    <Resource Include="artwork\watts-face.png" />
     <Resource Include="artwork\codex.png" />
     <Resource Include="artwork\local-models.png" />
     <Resource Include="artwork\model-icons-local.png" />

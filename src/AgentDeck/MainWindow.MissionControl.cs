@@ -78,7 +78,7 @@ public partial class MainWindow
         var family = FamilyOf(owner.Id) ?? owner.Id;
         missionStatic!.Children.Clear();
         missionStatic.Children.Add(new TextBlock { Text = "Mission Control", FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 0, 2) });
-        missionStatic.Children.Add(MissionNote($"{Current(family).Name} · plans with Ultron when it is on, runs independent tasks at the same time, and keeps this project's memory."));
+        missionStatic.Children.Add(MissionNote($"{Current(family).Name} · plans with Watts when it is on, runs independent tasks at the same time, and keeps this project's memory."));
 
         var plan = RunSettingsFor(owner.Id);
         var execution = new ComboBox { ItemsSource = Orchestration.Executions, SelectedItem = plan.Execution, Width = 130, Margin = new Thickness(0, 0, 8, 4) };
@@ -278,7 +278,7 @@ public partial class MainWindow
         }.Where(t => TakesTools(p, t.Needs)).Select(t => t.Name)) is { Length: > 0 } some ? some : "none: this model works from text only";
         var screen = settings.ComputerUse == "never" ? "off for everyone in Settings" : a.UseComputer != true ? "off for this agent" : engine is Agent.Codex or Agent.Claude or Agent.Ollama ? "on, when a task has tools" : "set by its own switch";
         return $"""
-            Model: {(auto ? "picked when the run starts" : p?.Model?.Name ?? (engine == Agent.Ultron ? "Ultron on " + UltronFor(a).Model : p?.CloudModel ?? engine.ToString()))}
+            Model: {(auto ? "picked when the run starts" : p?.Model?.Name ?? (engine == Agent.Ultron ? "Watts on " + UltronFor(a).Model : p?.CloudModel ?? engine.ToString()))}
             Can run now: {(auto || why is null ? "yes" : "no, " + why)}
             Tools it can be given when a task needs them: {can}
             Mouse and keyboard: {screen}

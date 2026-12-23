@@ -271,8 +271,8 @@ public partial class MainWindow
             StatusPill.Watch(enginePill, "Voice engine", VoiceEngineCheck(picked.Id, installed, jarvisServer.Text.Trim()));
             engineInstall.Content = installed ? "Reinstall on this PC" : "Install on this PC";
             engineInstall.Visibility = picked.Id == "kokoro" ? Visibility.Collapsed : Visibility.Visible;
-            // Watts speaks with Ultron's voice; this list is the one used when that voice can't speak.
-            voiceLabel.Text = "Backup voice (Watts speaks with Ultron's voice)";
+            // This list is used when the voice picked above can't speak.
+            voiceLabel.Text = "Backup voice";
         }
         jarvisEngine.SelectionChanged += (_, _) => ShowEngine();
         jarvisServer.TextChanged += (_, _) => ShowEngine();
@@ -562,7 +562,6 @@ public partial class MainWindow
             new TextBlock { Text = "Default local model" }, model, findModels, llm[3], llm[4], verify, probe, localFirst,
             Fold("Ollama", "Free local models, served on this PC", OllamaCheck(), OllamaGet()),
             Fold("Local servers", "LM Studio, TensorFold, Lemonade, llama.cpp or Magnitude on this PC", LocalServersCheck(), servers, detect, serversNote));
-        BuildUltronPage(Page("Ultron", "\uE945", UltronSummary));
         // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
         BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));
 
@@ -603,8 +602,11 @@ public partial class MainWindow
         Section(Page("Run recorder", "\uE9D9", () => telemetryOff.IsChecked == true ? "Off" : "On"), "Flight logs",
             Note("AgentDeck logs each run's plan, decisions, tool names and failures on this PC so a bad run can be traced. Prompts, tool arguments and results are never recorded."), telemetryOff);
 
-        Group("Jarvis and HUD");
-        Section(Page("Jarvis", "\uE720", () => jarvisOn.IsChecked != true ? "Off" : "On"), "Voice assistant", jarvisOn, voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
+        Group("Assistant");
+        var wattsPage = Page("Watts", "\uE720", () => (jarvisOn.IsChecked == true ? "On" : "Off") + ", " + UltronSummary());
+        Section(wattsPage, "Watts", jarvisOn);
+        BuildUltronPage(wattsPage);
+        Section(wattsPage, "Voice and HUD", voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
             new TextBlock { Text = "Voice engine" }, jarvisEngine, enginePill, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare,
             new TextBlock { Text = "Clone a voice (optional)" }, cloneClip, cloneBrowse, new TextBlock { Text = "What the clip says" }, cloneText, cloneNote,
             new TextBlock { Text = "Gods Eye View globe (optional)" }, godsEye, godsEyeDir, godsEyeNote,

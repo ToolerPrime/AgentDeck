@@ -45,10 +45,10 @@ internal static class JarvisChecks
                 var wav = Path.Combine(folder, "ultron-" + Guid.NewGuid().ToString("N") + ".wav");
                 using (var voice = new SpeechSynthesizer()) { voice.SetOutputToWaveFile(wav, new SpeechAudioFormatInfo(16000, AudioBitsPerSample.Sixteen, AudioChannel.Mono)); voice.Speak(words); }
                 using var engine = MainWindow.WakeEngine(english, names); engine.SetInputToWaveFile(wav);
-                return engine.Recognize() is { } r && MainWindow.IsWake(r) ? MainWindow.Called(r.Text) : null;
+                return engine.Recognize() is { } r && MainWindow.IsWake(r) ? r.Text : null;
             }
-            Require(Who("Hey Ultron, what time is it in Tokyo right now", "jarvis", "ultron") == "Ultron" && Who("Jarvis, what time is it in Tokyo right now", "jarvis", "ultron") == "Jarvis" && Who("Ultron", "ultron") == "Ultron",
-                "Ultron and Jarvis each answer to their own name");
+            Require(Who("Hey Ultron, what time is it in Tokyo right now", "jarvis", "ultron") is not null && Who("Jarvis, what time is it in Tokyo right now", "jarvis", "ultron") is not null,
+                "Watts also answers to both of his old names");
             Require(Who("Please pass me the salt and pepper", "ultron") is null && Who("The weather is nice today in San Antonio", "jarvis", "ultron") is null, "Other speech does not wake Ultron");
             foreach (var other in new[] { "Please pass me the salt and pepper", "The weather is nice today in San Antonio", "Can you send the contract over by Friday" })
                 Require(Hear(other) is not { } r || !MainWindow.IsWake(r), $"Other speech does not wake him: \"{other}\"");
@@ -72,9 +72,9 @@ internal static class JarvisChecks
         Require(MainWindow.SpeechThreshold([0.09, 0.002, 0.08, 0.002, 0.09]) == 0.015 && MainWindow.SpeechThreshold([0.1, 0.1, 0.1, 0.1, 0.1]) == 0.06, "The chime or early talking can't set the speech level above speech");
         string Source(string file) => File.ReadAllText(RoutingIntentChecks.SourceFile(file));
         var jarvis = Source("MainWindow.Jarvis.cs");
-        Require(MainWindow.VoiceChoice("Jarvis", null) == MainWindow.SmartRouting && jarvis.Contains("VoiceChoice(speaker, ActiveAgent)") && jarvis.Contains("await SubmitAsync();"), "Spoken requests go through smart routing like a typed message");
+        Require(MainWindow.VoiceChoice(null) == MainWindow.SmartRouting && jarvis.Contains("VoiceChoice(ActiveAgent)") && jarvis.Contains("await SubmitAsync();"), "Spoken requests go through smart routing like a typed message");
         Require(Source("MainWindow.xaml").Contains("x:Name=\"JarvisButton\" Visibility=\"Collapsed\"") && Source("MainWindow.Composer.cs").Contains("ApplyJarvis();")
-            && Source("MainWindow.Settings.cs").Contains("Page(\"Jarvis\""), "Jarvis button, startup and Settings page are wired");
+            && Source("MainWindow.Settings.cs").Contains("Page(\"Watts\""), "Jarvis button, startup and Settings page are wired");
         Require(Source("AgentDeck.csproj").Contains(@"voices\bm_*.npy"), "Only Jarvis's British voices ship in the installer");
         string Repo(string path) => File.ReadAllText(Path.Combine(Path.GetDirectoryName(RoutingIntentChecks.SourceFile("AgentDeck.csproj"))!, "..", "..", path));
         Require(Repo(@"installer\AgentDeck.iss").Contains(@"publish\voices\bm_*.npy") && Repo(@"installer\AgentDeck.iss").Contains(@"publish\Jarvis\*") && Repo(@"scripts\install.ps1").Contains(@"publish\voices\bm_*.npy"),

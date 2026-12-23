@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- Jarvis HUD. Jarvis is shown as Watts, an animated sprite (Watts\clips.js, player.js, watts.png) or, in compact mode, an orb picture.
-     Ultron, and any case where the art cannot load, gets the live WebGL energy core inside three tilted gyroscope rings.
-     AgentDeck sends {state, heard, said, level, full, pulse, feeds, persona, watts:{clip,shot,n}, compact, hidden} as web messages, only the keys that changed;
+     If the art cannot load, he gets the live WebGL energy core inside three tilted gyroscope rings.
+     AgentDeck sends {state, heard, said, level, full, pulse, feeds, watts:{clip,shot,n}, compact, hidden} as web messages, only the keys that changed;
      the ring sends "run:<command>", "lock" and "settings"; the page sends "talk", "interrupt", "menu", "drop", "close", "full", "drag", "copy" and "keep" back. -->
 <html lang="en">
 <head>
@@ -10,8 +10,6 @@
 <title>Watts</title>
 <style>
   :root { --ice: #22d3ee; --dim: #4f8a9c; --ink: #e8f6ff; color-scheme: dark; }
-  html.ultron { filter: hue-rotate(172deg) saturate(1.35); } /* Ultron: the same HUD, red */
-  html.ultron .brandlogo { display: none; }
   * { box-sizing: border-box; margin: 0; }
   html, body { height: 100%; background: #000; overflow: hidden; font-family: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif; color: var(--ink); user-select: none; }
   #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
@@ -422,28 +420,17 @@ const MODES = { "Standing by": 0, "Listening": 1, "Thinking": 2, "Speaking": 3 }
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 function runBoot(){ const el = $("bootpct"); if(!el) return; const dur = 1450, t0 = performance.now(); requestAnimationFrame(function tick(now){ const p = Math.min(1, (now - t0) / dur); el.textContent = Math.round(p * 100); if (p < 1 && document.body.classList.contains("booting")) requestAnimationFrame(tick); }); }
 let mode = 0, target = 0, level = 0, spin = 1;
-let who = "Watts"; // the name shown; AgentDeck says "Jarvis" for Watts
-function persona(name){
-  const ultron = name === "Ultron", label = ultron ? "ULTRON" : "WATTS";
-  isUltron = ultron; who = name = ultron ? name : "Watts";
-  document.documentElement.classList.toggle("ultron", ultron); document.title = name;
-  document.querySelectorAll(".brand, .badge b").forEach((e) => e.textContent = label);
-  const mark = document.querySelector(".wordmark"); mark.firstChild.data = label; mark.querySelector("small").textContent = ultron ? "PRIMARY AGENT" : "YOUR DESK COMPANION";
-  [["talk", "Talk to " + name], ["close", "Close " + name + " (Esc)"], ["gear", name + " settings"]].forEach(([id, text]) => { $(id).title = text; $(id).setAttribute("aria-label", text); });
-  render();
-}
-
 // ---- Watts --------------------------------------------------------------------------------------------------
 // AgentDeck decides the clip (WattsState.cs); the page only shows it. A one-shot (success, idea) plays over it and gives way to the latest clip.
 const CLIPS = ["idle", "listening", "thinking", "speaking", "working", "idea", "success", "approval", "error", "sleep"];
 const ORB = { listening: "listening", thinking: "thinking", working: "thinking" };
 const ALERT = { approval: "Approval needed", error: "Something went wrong", sleep: "Asleep, microphone off" };
-let player = null, orbs = false, isUltron = false, compact = false, hostHidden = false, clip = "idle", shot = null, shotTimer = 0, seen = 0;
+let player = null, orbs = false, compact = false, hostHidden = false, clip = "idle", shot = null, shotTimer = 0, seen = 0;
 const unseen = () => hostHidden || document.hidden;
 function render(){
-  const orb = !isUltron && compact && orbs, character = !isUltron && !orb && !!player;
+  const orb = compact && orbs, character = !orb && !!player;
   document.body.classList.toggle("watts", orb || character);
-  document.body.classList.toggle("compact", compact && !isUltron);
+  document.body.classList.toggle("compact", compact);
   document.body.classList.toggle("character", character);
   document.documentElement.classList.toggle("character", orb || character);
   $("alert").textContent = ALERT[clip] || "";
@@ -488,7 +475,6 @@ async function loadWatts(){
 }
 function apply(m){
   if (!m || typeof m !== "object") return; // only the keys that changed arrive, so nothing missing is reset
-  if (typeof m.persona === "string") persona(m.persona);
   if (typeof m.compact === "boolean") { compact = m.compact; render(); }
   if (typeof m.hidden === "boolean") { hostHidden = m.hidden; render(); }
   if (m.watts !== undefined) wattsIn(m.watts);
@@ -500,7 +486,7 @@ function apply(m){
   if (m.level !== undefined) target = Math.min(1, m.level * 6);
   if (m.full !== undefined) { const wasFull = document.body.classList.contains("full"); document.body.classList.toggle("full", !!m.full); if (m.full && !wasFull && !calm.matches) { document.body.classList.add("booting"); runBoot(); setTimeout(() => document.body.classList.remove("booting"), 2200); } if (!m.full) { document.body.classList.remove("pulsing"); toggleMenu(false); } }
   if (m.asleep !== undefined){ const b = $("mute"); b.setAttribute("aria-pressed", m.asleep ? "true" : "false");
-    b.title = m.asleep ? "Not listening. Click to listen for \u201C" + who + "\u201D again" : "Stop listening for \u201C" + who + "\u201D"; b.setAttribute("aria-label", b.title); }
+    b.title = m.asleep ? "Not listening. Click to listen for \u201CWatts\u201D again" : "Stop listening for \u201CWatts\u201D"; b.setAttribute("aria-label", b.title); }
   if (m.pulse) dash(m.pulse);
   if (m.feeds) feedsIn(m.feeds);
   if (m.calendar) calIn(m.calendar);

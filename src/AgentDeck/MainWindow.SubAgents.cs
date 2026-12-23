@@ -90,7 +90,7 @@ public partial class MainWindow
         var localOnly = ChildrenStayLocal(chatId);
         var chain = ChildChain(chatId);
         if (name.Length == 0 && !localOnly && StrongerAgent(chain) is { } best) return (best, "");
-        if (name.Equals("ultron", StringComparison.OrdinalIgnoreCase)) return (null, "Error: Ultron works on one task at a time, so another agent cannot start it. Pick a different agent or do this part yourself.");
+        if (name.Equals("ultron", StringComparison.OrdinalIgnoreCase)) return (null, "Error: Watts works on one task at a time, so another agent cannot start it. Pick a different agent or do this part yourself.");
         if (name.Equals("hermes", StringComparison.OrdinalIgnoreCase))
         {
             var options = HermesSettings;

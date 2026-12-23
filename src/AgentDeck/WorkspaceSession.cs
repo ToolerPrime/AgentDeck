@@ -24,8 +24,6 @@ internal sealed class WorkspaceSession : IDisposable
     public string? HermesHome { get; init; }
     public UltronOptions? Ultron { get; init; }
     public string? UltronHome { get; init; }
-    /// <summary>The name Ultron's engine answers under: Jarvis when it works for him.</summary>
-    public string UltronSpeaker { get; init; } = "Ultron";
     /// <summary>For Ultron on the user's subscriptions: which provider and model to think with for this task, in order.</summary>
     public UltronPick[]? UltronPicks { get; init; }
     /// <summary>The tools this task may use when they differ from what its words asked for (Ultron's everyday kit); null means Needs decides.</summary>
