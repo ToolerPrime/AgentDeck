@@ -37,7 +37,7 @@ internal static class DesktopControl
     /// Where the last screenshot came from: its screen origin and how much it was shrunk, so its pixels map back to the screen. Id is the frame's
     /// generation (each capture gets a new one), Width and Height its size in pixels, Target the window it showed (null for the whole screen).
     /// </summary>
-    internal sealed record Frame(int Left, int Top, double Scale, long Window, int Width = 0, int Height = 0, long Id = 0, Target? Target = null, ElementRef[]? Elements = null, string? Title = null, string? Found = null);
+    internal sealed record Frame(int Left, int Top, double Scale, long Window, int Width = 0, int Height = 0, long Id = 0, Target? Target = null, ElementRef[]? Elements = null, string? Title = null);
     private static long frames;
 
     internal const int MaxSide = 1568; // vision models read up to about this many pixels on the long side
@@ -292,9 +292,25 @@ internal static class DesktopControl
         return Risky.IsMatch(field) ? $"Press {(enter ? "Enter" : "Space")} on \"{field}\"" : null; // Enter and Space press a focused button
     }
 
-    /// <summary>The finder names something even when the thing is not there (a trash can for "printer icon"), so a guess Windows cannot name is the person's call.</summary>
-    internal static string? GuessRisk(string found, string? control) =>
-        control is { Length: > 0 } && !Risky.IsMatch(found) ? null : $"Click what looks like \"{found}\" (a guess from the picture, it may be something else)";
+    // The finder names something even when the thing is not there (a trash can for "printer icon"), so a press it led to is the person's call unless the
+    // control Windows reports there is clearly the thing that was looked for. A drag is judged at both ends.
+    private static GuessedPress? GuessOf(WorkspaceSession scope, Target target, string action, ElementRef? element, Frame? frame, (int X, int Y) point, (int X, int Y) end)
+    {
+        if (action is not ("click" or "double_click" or "right_click" or "drag") || DesktopGuesses.Of(scope).Length == 0) return null;
+        var at = element is not null && frame is not null ? ToScreen(frame, element.X, element.Y) : point;
+        var press = DesktopGuesses.Check(scope, target, action, at, element is not null ? element.Name : ControlAt(at), listed: element is not null);
+        if (press is null && action == "drag") (press, at) = (DesktopGuesses.Check(scope, Identify(RootAt(end)), action, end, ControlAt(end)), end);
+        return press is null ? null : press with { Preview = Preview(target.Handle, at) };
+    }
+
+    // The screen around a point, for the approval card only; it stays in memory. Nothing when another window covers the place.
+    private static BitmapSource? Preview(long window, (int X, int Y) p)
+    {
+        const int width = 320, height = 180;
+        if (RootAt(p) != window) return null;
+        try { var picture = Grab(0, p.X - width / 2, p.Y - height / 2, width, height); picture?.Freeze(); return picture; }
+        catch (Exception ex) when (ex is COMException or ArgumentException or InvalidOperationException) { return null; }
+    }
 
     // The name of a real control at the point; a window, pane or drawing surface is not one.
     private static string? ControlAt((int X, int Y) p)
@@ -370,9 +386,10 @@ internal static class DesktopControl
         public readonly HashSet<DesktopMark> Refused = [];
         public volatile bool Halted;
         public bool Ultron;
+        public readonly CancellationTokenSource Stop = new(); // cancelled by the stop key, for work that is not input: a look at the picture
     }
     private static readonly ConditionalWeakTable<WorkspaceSession, TaskState> Tasks = [];
-    private static readonly HashSet<WorkspaceSession> Acting = [];
+    private static readonly Dictionary<WorkspaceSession, int> Acting = []; // how many actions, waits and looks each task has under way
     private static TaskState State(WorkspaceSession scope) => Tasks.GetValue(scope, _ => new TaskState());
     /// <summary>Ultron's own driver refused the always-ask apps outright, so for it they ask even with the setting off.</summary>
     internal static void MarkUltron(WorkspaceSession scope) => State(scope).Ultron = true;
@@ -381,10 +398,42 @@ internal static class DesktopControl
     internal static WorkspaceSession[] StopAll()
     {
         WorkspaceSession[] stopped;
-        lock (Acting) stopped = [.. Acting];
+        lock (Acting) stopped = [.. Acting.Keys];
         if (DesktopLease.Release() is { } holder && !stopped.Contains(holder)) stopped = [.. stopped, holder];
-        foreach (var session in stopped) State(session).Halted = true;
+        foreach (var session in stopped)
+        {
+            var state = State(session);
+            state.Halted = true;
+            state.Stop.Cancel();
+        }
         return stopped;
+    }
+
+    /// <summary>
+    /// Counts a task as using the desktop until disposed, so the stop key reaches it. A look at the picture calls it too: it can come before the task's first action
+    /// or lease. Stop is cancelled by the stop key and by the task's own Stop.
+    /// </summary>
+    internal sealed class Presence : IDisposable
+    {
+        private readonly WorkspaceSession scope;
+        private readonly CancellationTokenSource linked;
+        private bool left;
+        public Presence(WorkspaceSession scope)
+        {
+            this.scope = scope;
+            lock (Acting) Acting[scope] = Acting.GetValueOrDefault(scope) + 1;
+            linked = CancellationTokenSource.CreateLinkedTokenSource(scope.Stop, State(scope).Stop.Token);
+        }
+        public CancellationToken Stop => linked.Token;
+        /// <summary>The task ended or was stopped, so whatever a look still brings back is not used.</summary>
+        public bool Over => linked.IsCancellationRequested || Stopped(scope);
+        public void Dispose()
+        {
+            if (left) return;
+            left = true;
+            lock (Acting) if (--Acting[scope] <= 0) Acting.Remove(scope);
+            linked.Dispose();
+        }
     }
 
     /// <summary>Starts watching the person's mouse and keyboard; each call of the result is one look. Replaceable so tests can fake a person.</summary>
@@ -413,7 +462,9 @@ internal static class DesktopControl
 
     private static readonly Regex LooseChord = new(@"^(ctrl|control|alt|shift|win|windows|super|cmd|meta)( +[a-z0-9]+){1,3}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    internal static async Task<string> ActAsync(WorkspaceSession scope, JsonObject args, Func<string, Task<string?>> approveApp, Func<string, string, Task<string?>>? approveRisk = null, bool askRisky = true)
+    // approveGuess: only the person can answer it, once; no saved rule and no reviewer model. Returns null to go ahead or the refusal to report.
+    internal static async Task<string> ActAsync(WorkspaceSession scope, JsonObject args, Func<string, Task<string?>> approveApp, Func<string, string, Task<string?>>? approveRisk = null, bool askRisky = true,
+        Func<string, GuessedPress, Task<string?>>? approveGuess = null)
     {
         if (args["action"]?.ToString() == "key")
         {
@@ -424,12 +475,12 @@ internal static class DesktopControl
             args["keys"] = keys;
             args.Remove("text");
         }
-        lock (Acting) Acting.Add(scope);
-        try { return await RunAsync(scope, args, approveApp, approveRisk, askRisky); }
-        finally { lock (Acting) Acting.Remove(scope); }
+        using var here = new Presence(scope);
+        return await RunAsync(scope, args, approveApp, approveRisk, askRisky, approveGuess);
     }
 
-    private static async Task<string> RunAsync(WorkspaceSession scope, JsonObject args, Func<string, Task<string?>> approveApp, Func<string, string, Task<string?>>? approveRisk, bool askRisky)
+    private static async Task<string> RunAsync(WorkspaceSession scope, JsonObject args, Func<string, Task<string?>> approveApp, Func<string, string, Task<string?>>? approveRisk, bool askRisky,
+        Func<string, GuessedPress, Task<string?>>? approveGuess)
     {
         var action = args["action"]?.GetValue<string>() ?? "";
         double Num(string key) => Number(args, key) ?? throw new ArgumentException($"{key} is required for this action.");
@@ -509,8 +560,8 @@ internal static class DesktopControl
             return "Error: the last time, this changed nothing that could be seen, so it was not repeated. Look again with computer_screenshot or computer_elements and try another control or way.";
         if (await approveApp(app) is { } refused) return refused;
 
-        string? risk = askRisky && approveRisk is not null ? await Task.Run(() => RiskOf(action, args, element, point)
-            ?? (element is null && action is "click" or "double_click" && frame?.Found is { } found ? GuessRisk(found, ControlAt(point)) : null)) : null;
+        string? risk = askRisky && approveRisk is not null ? await Task.Run(() => RiskOf(action, args, element, point)) : null;
+        var guess = askRisky ? await Task.Run(() => GuessOf(scope, target, action, element, frame, point, end)) : null;
         if (engine)
         {
             var verdict = await Task.Run(() => DesktopRisk.Assess(Describe(action, args, element, point, exe!, target.Handle)));
@@ -522,7 +573,12 @@ internal static class DesktopControl
             risk = $"Use {action} in {app} at a point, in a window whose text was read from its picture.";
         if (risk is null && (engine || state.Ultron) && action is not ("focus" or "move" or "scroll") && DesktopRisk.MustAsk(exe!))
             risk = $"Use {action} in {app}, an app that can run or change things.";
-        if (risk is not null)
+        if (guess is not null)
+        {
+            if (approveGuess is null) return "Error: this place is a guess from the picture and only the person can approve it, and this task cannot ask them. Say what you wanted to press instead.";
+            if (await approveGuess(app, guess with { Also = risk }) is { } declined) return declined;
+        }
+        else if (risk is not null)
         {
             if (approveRisk is null) return "Error: this step needs the person's approval and this task cannot ask for it.";
             if (await approveRisk(app, risk) is { } declined) return declined;
@@ -737,6 +793,7 @@ internal static class DesktopControl
         if (until != "idle" && value.Length == 0) return "Error: value says what to wait for.";
         if (seconds is < 1 or > 30) return "Error: seconds must be 1 to 30.";
         if (Identify(window) is null) return "Error: no such window, or it is AgentDeck itself. Call computer_windows again.";
+        using var here = new Presence(scope);
         var clock = Stopwatch.StartNew();
         var (last, same) = ((Observed?)null, 0);
         while (true)

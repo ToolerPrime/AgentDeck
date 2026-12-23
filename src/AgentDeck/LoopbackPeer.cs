@@ -13,10 +13,14 @@ internal static class LoopbackPeer
     private static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool sort, int family, int tableClass, uint reserved);
 
     /// <summary>The process that owns the client end of a loopback connection, or null when it cannot be found.</summary>
-    internal static int? OwnerPid(IPEndPoint? client, IPEndPoint? server)
+    internal static int? OwnerPid(IPEndPoint? client, IPEndPoint? server) => client is null || server is null ? null : Find(4 /* connections */, (local, remote) => local == client.Port && remote == server.Port);
+
+    /// <summary>The process that listens on a local IPv4 port, or null when none does.</summary>
+    internal static int? ListenerPid(int port) => Find(3 /* listeners */, (local, _) => local == port);
+
+    private static int? Find(int ownerPidConnections, Func<int, int, bool> match)
     {
-        if (client is null || server is null) return null;
-        const int ipv4 = 2, ownerPidConnections = 4;
+        const int ipv4 = 2;
         var size = 0;
         GetExtendedTcpTable(IntPtr.Zero, ref size, false, ipv4, ownerPidConnections, 0);
         for (var attempt = 0; attempt < 3; attempt++)
@@ -30,7 +34,7 @@ internal static class LoopbackPeer
                 {
                     // MIB_TCPROW_OWNER_PID: state, local address, local port, remote address, remote port, owning pid (6 x 32-bit).
                     var row = buffer + 4 + i * 24;
-                    if (Port(Marshal.ReadInt32(row + 8)) == client.Port && Port(Marshal.ReadInt32(row + 16)) == server.Port)
+                    if (match(Port(Marshal.ReadInt32(row + 8)), Port(Marshal.ReadInt32(row + 16))))
                         return Marshal.ReadInt32(row + 20);
                 }
                 return null;

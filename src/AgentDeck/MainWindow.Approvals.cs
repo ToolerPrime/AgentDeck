@@ -23,6 +23,12 @@ internal static class Approvals
     /// <summary>Why this agent cannot take a task that writes project files (a worktree run or a team code task), or null. Those writes do not pass the tool session, so the mode is checked before the task is given.</summary>
     public static string? CodeTaskBlock(AgentProfile? agent) => Of(agent) == ReadOnly ? "is set to Read only, so it cannot change the project's files" : null;
 
+    public enum First { Allow, Deny, Review, Person }
+    /// <summary>What happens to an action before any card. personOnly: a place that was only guessed. The person's own switches still count (read only, run everything, no approvals), but no saved rule and no reviewer model can answer for them.</summary>
+    public static First Before(string mode, bool wouldAsk, bool switchedOff, bool saved, bool once = false, bool personOnly = false) =>
+        mode == ReadOnly ? First.Deny : !wouldAsk || mode == RunEverything || switchedOff || saved && !once && !personOnly ? First.Allow
+        : !personOnly && mode is AutoReview or JevReview ? First.Review : First.Person;
+
     /// <summary>What "Always allow" remembers, as one line: the exact command or file, but a whole site for browser control (its detail is the chat goal, which changes every message).</summary>
     public static string AlwaysKey(string title, string detail) =>
         title.StartsWith("Control pages on ", StringComparison.Ordinal) || title.StartsWith("Sign in on ", StringComparison.Ordinal) || title.StartsWith("Use the app ", StringComparison.Ordinal) || title.StartsWith("Download from ", StringComparison.Ordinal) ? title
@@ -109,25 +115,28 @@ public partial class MainWindow
     }
 
     /// <summary>The one gate for agent actions. wouldAsk is whether the chat's run mode asks for this action at all.</summary>
-    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk, AgentProfile? agentOverride = null, (string Label, Func<string> Allow)? also = null, bool persistent = false, bool once = false)
+    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk, AgentProfile? agentOverride = null, (string Label, Func<string> Allow)? also = null, bool persistent = false, bool once = false,
+        bool personOnly = false, ImageSource? picture = null)
     {
         var session = WorkspaceSession.Current.Value;
         var agent = agentOverride ?? agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId);
         var mode = Approvals.Of(agent);
-        if (mode == Approvals.ReadOnly) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
-        if (!wouldAsk || mode == Approvals.RunEverything || settings.BypassPermissions || WorkspaceSession.SafetyDisengaged(session, persistent)) return (true, "");
         var key = Approvals.AlwaysKey(title, detail);
         // once: this card is for this time only, so a saved rule neither skips it nor is offered.
-        if (!once && (agent?.AllowRules?.Contains(key) == true || session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key))) return (true, "");
-        string? note = null;
-        if (mode == Approvals.AutoReview)
+        var first = Approvals.Before(mode, wouldAsk, settings.BypassPermissions || WorkspaceSession.SafetyDisengaged(session, persistent),
+            agent?.AllowRules?.Contains(key) == true || session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key), once, personOnly);
+        if (first == Approvals.First.Deny) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
+        if (first == Approvals.First.Allow) return (true, "");
+        string? note = personOnly ? "Only you can answer this one, and only for this time." : null;
+        var reviewer = first == Approvals.First.Review ? mode : null;
+        if (reviewer == Approvals.AutoReview)
         {
             var (allow, reason) = await AutoReviewAsync(Approvals.ReviewPrompt(session?.Goal ?? "", title, detail, once ? null : agent?.AllowRules, agent?.BlockRules), session?.Stop ?? default);
             if (allow) { Log($"Auto review allowed {title}: {reason}"); return (true, ""); }
             note = "Auto review didn't allow this: " + reason;
         }
-        else if (mode == Approvals.JevReview && DelegationChain.LocalOnlyRun.Value) note = "This chat stays on this PC, so Jev was not asked.";
-        else if (mode == Approvals.JevReview)
+        else if (reviewer == Approvals.JevReview && DelegationChain.LocalOnlyRun.Value) note = "This chat stays on this PC, so Jev was not asked.";
+        else if (reviewer == Approvals.JevReview)
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(session?.Stop ?? default);
             limit.CancelAfter(TimeSpan.FromSeconds(8));
@@ -136,7 +145,7 @@ public partial class MainWindow
             if (allow) { Log($"Jev review allowed {title}: {verdict}"); return (true, ""); }
             note = verdict;
         }
-        return await AskInChatAsync(title, detail, note, once ? null : key, also) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
+        return await AskInChatAsync(title, detail, note, once || personOnly ? null : key, also, picture) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
     }
 
     // "Always allow" in a chat with no saved agent: remembered for that chat until AgentDeck closes. Agent chats save a rule instead.
@@ -178,7 +187,7 @@ public partial class MainWindow
     }
 
     /// <summary>Allow / Deny card inside the chat that asked, like Grok Bot's inline approvals. It stays with the chat when you switch away and back.</summary>
-    internal Task<bool> AskInChatAsync(string title, string detail, string? note = null, string? alwaysKey = null, (string Label, Func<string> Allow)? also = null)
+    internal Task<bool> AskInChatAsync(string title, string detail, string? note = null, string? alwaysKey = null, (string Label, Func<string> Allow)? also = null, ImageSource? picture = null)
     {
         var session = WorkspaceSession.Current.Value;
         if (session is null || !live.TryGetValue(session.ProjectId, out var chat))
@@ -234,6 +243,14 @@ public partial class MainWindow
             Text = detail, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = (Brush)FindResource("Text"),
             FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 6, 0, 0), Padding = new Thickness(0),
         });
+        if (picture is not null)
+        {
+            // The place itself, with a ring around it. Shown from memory only.
+            var ring = new System.Windows.Shapes.Ellipse { Width = 34, Height = 34, Stroke = (Brush)FindResource("Mint"), StrokeThickness = 3, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            var image = new Image { Source = picture, Stretch = Stretch.None };
+            System.Windows.Automation.AutomationProperties.SetName(image, "Picture of the place, with a ring where it would press");
+            words.Children.Add(new Border { BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0), Child = new Grid { Children = { image, ring } } });
+        }
         if (note is not null) words.Children.Add(new TextBlock { Text = note, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
         words.Children.Add(buttons);
         card.Child = words;

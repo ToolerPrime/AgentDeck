@@ -127,7 +127,7 @@ internal static class LocalInference
     /// <summary>True when a server that exited before it answered should be started again on a new port.</summary>
     internal static bool ShouldRetryStart(int attempt, bool exitedEarly) => exitedEarly && attempt < MaxStartRetries;
 
-    private sealed class ServerExitedException(string message) : InvalidOperationException(message);
+    internal sealed class ServerExitedException(string message) : InvalidOperationException(message);
 
     /// <summary>A running llama-server and the client that talks to it. Http carries the loopback address and the random bearer key.</summary>
     internal sealed class ManagedServer(Process process, HttpClient http, ServerKey key) : IDisposable

@@ -120,6 +120,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--desktopguard")) { DesktopGuardChecks.Run(); return 0; }
         if (args.Contains("--desktopexecutor")) { Exception? fail = null; var t = new Thread(() => { try { DesktopExecutorChecks.Run(args); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--desktopvision")) { DesktopVisionChecks.Run(); return 0; }
+        if (args.Contains("--finder")) return await FinderChecks.RunAsync(args); // approval of guessed presses, and the finder's server
         if (Array.IndexOf(args, "--desktopbench") is var bench and >= 0) { if (args.ElementAtOrDefault(bench + 1) == "fixture") DesktopBenchmark.RunFixture(); else DesktopBenchmark.Run(args.ElementAtOrDefault(bench + 1) ?? "native", args.ElementAtOrDefault(bench + 2)); return 0; }
         if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--builder")) { BuilderChecks.Run(); return 0; }

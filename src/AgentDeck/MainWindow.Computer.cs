@@ -50,14 +50,17 @@ public partial class MainWindow
             {
                 var window = Window();
                 if (window == 0) return "Error: pass a window handle from computer_windows.";
+                using var here = new DesktopControl.Presence(scope); // before the first action or lease, so the stop key reaches a look at the picture too
                 var (path, frame, width, height) = DesktopControl.Capture(shots, window);
                 var (list, refs) = await Task.Run(() => DesktopControl.ElementList(window, frame, includeText: scope.ScreenControl));
                 scope.Frame = frame with { Elements = refs };
                 if (settings.DesktopEngine) list += await DesktopSight.TextAsync(scope, window, path, frame, refs);
                 if (ScreenFinder.Installed && ScreenFinder.Phrase(args["find"]?.ToString() ?? "") is { Length: > 0 } what)
                 {
-                    list += await ScreenFinder.FindAsync(path, what, width, height, scope.Stop);
-                    scope.Frame = scope.Frame with { Found = what };
+                    var look = await ScreenFinder.FindAsync(path, what, width, height, here.Stop);
+                    if (here.Over) return "Error: this task was stopped, so what the look found was not used.";
+                    if (look.Status == FinderStatus.Found) DesktopGuesses.Add(scope, what, frame, look.Points);
+                    list += look.Text;
                 }
                 return $"Window screenshot {width}x{height} saved at {path} (frame {frame.Id}). Controls ([number], then x, y in that screenshot's pixels; pass element: number to click or set_value):\n{list}";
             }
@@ -71,7 +74,8 @@ public partial class MainWindow
                 var action = args["action"]?.GetValue<string>() ?? "";
                 DesktopControl.Pointer ??= (x, y, dpi) => Dispatcher.BeginInvoke(() => ShowPointer(x, y, dpi));
                 var result = await DesktopControl.ActAsync(scope, args, app => { if (settings.DesktopEngine) ShowDesktopActive(app); return ApproveApp(scope, app); },
-                    (app, what) => ApproveRisk(scope, app, what), askRisky: settings.ComputerUse != "always");
+                    (app, what) => ApproveRisk(scope, app, what), askRisky: settings.ComputerUse != "always",
+                    approveGuess: async (app, guess) => await ApproveAsync(guess.Title(app), guess.Detail(app), true, personOnly: true, picture: guess.Preview) is { Ok: false } no ? no.Why : null);
                 if (!result.StartsWith("Done", StringComparison.Ordinal)) return result;
                 var lines = result.Split('\n', 2); // the second line is the change receipt, which already waited for the app
                 AgentActivity.Report(ActivityKind.Browser, lines[0].TrimEnd('.'));
