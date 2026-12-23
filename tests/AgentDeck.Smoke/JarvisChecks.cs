@@ -80,6 +80,8 @@ internal static class JarvisChecks
         Require(Repo(@"installer\AgentDeck.iss").Contains(@"publish\voices\bm_*.npy") && Repo(@"installer\AgentDeck.iss").Contains(@"publish\Jarvis\*") && Repo(@"scripts\install.ps1").Contains(@"publish\voices\bm_*.npy"),
             "Both installers ship the Kokoro voices and the HUD (without voices Jarvis went silent)");
         Require(Source("AgentDeck.csproj").Contains(@"Jarvis\**") && Source(@"Jarvis\hud.html").Contains("postMessage") && Source("JarvisPanel.cs").Contains("agentdeck.jarvis"), "The WebGL HUD ships and is served to the Jarvis panel");
+        Require(Source("MainWindow.Jarvis.cs").Contains("UltronTone(await model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(borrowed)))") && MainWindow.JarvisBrief(null, false).Contains("goes by Watts"),
+            "Watts speaks with Ultron's voice and tone, and knows his name");
         Require(MainWindow.JarvisSleepWords().IsMatch("Do you just hear me whenever I talk? Stop listening") && MainWindow.JarvisSleepWords().IsMatch("go to sleep")
             && !MainWindow.JarvisSleepWords().IsMatch("what's the listening count on the podcast"), "\"Stop listening\" anywhere in a sentence closes Jarvis's mic; other talk doesn't");
         Require(new[] { "Stop", "cancel that", "stop talking please", "never mind", "stop the task", "Stop, stop", "stop what you're doing" }.All(s => MainWindow.JarvisStopWords().IsMatch(s))
@@ -151,6 +153,8 @@ internal static class JarvisChecks
             && !install.Contains("iex") && install.Contains("repo.radeon.com/rocm/windows/rocm-rel-7.2.1"), "Voice installs use pinned sources and AMD's own ROCm wheels, never a piped script");
         Require(Source("AgentDeck.csproj").Contains(@"Voice\install.ps1") && Source("AgentDeck.csproj").Contains(@"Voice\higgs_server.py")
             && Source("MainWindow.Voices.cs").Contains("HF_HUB_OFFLINE"), "Voice installer and Higgs server ship with the app; the server runs offline");
+
+        WattsChecks.Run(folder);
     }
 
     // Opt-in (--voice-live <folder>): inside a real AgentDeck window, Jarvis speaks through a voice server (a stand-in that answers like Fish/Higgs),
@@ -210,12 +214,12 @@ internal static class JarvisChecks
             }
         });
         Pump(window.LoadVoiceForCheck()); // Kokoro renders the reference clip that fixes the voice
-        Pump(window.SayAsync("Voice server online. This sentence came from the server. So did this one."));
+        Pump(window.SayAsync("Voice server online. This sentence came from the server. So did this one.", "bm_george")); // a named voice is Jarvis's own, not Watts's borrowed one
         Console.WriteLine($"voice-live: server got {requests.Count} requests: {string.Join(", ", requests)}; status '{Status()}'");
         Require(requests.Count == 3 && requests.All(r => int.Parse(r.Split('|')[1]) > 100_000) && !Status().Contains("isn't answering"),
             "Live: each sentence is spoken by the voice server, with the Kokoro reference clip that keeps one voice");
         listener.Stop(); listener.Close();
-        Pump(window.SayAsync("The server is gone, so Kokoro takes over."));
+        Pump(window.SayAsync("The server is gone, so Kokoro takes over.", "bm_george"));
         Console.WriteLine($"voice-live: after the server stopped, status '{Status()}'");
         Require(Status().Contains("isn't answering") && Status().Contains("Kokoro"), "Live: a dead voice server falls back to Kokoro and says so");
 

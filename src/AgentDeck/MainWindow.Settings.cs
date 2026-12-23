@@ -221,9 +221,9 @@ public partial class MainWindow
         restartNow.Click += (_, _) => RestartForUpdate(restartNow, new RoutedEventArgs());
 
         // Jarvis
-        var jarvisOn = new CheckBox { Content = Wrapped("Turn on Jarvis: say \u201CJarvis\u201D or \u201CHey Jarvis\u201D (or click the Jarvis button), then ask for anything"), IsChecked = settings.Jarvis };
+        var jarvisOn = new CheckBox { Content = Wrapped("Turn on Watts: say \u201CHey Watts\u201D or \u201CJarvis\u201D (or click the Watts button), then ask for anything"), IsChecked = settings.Jarvis };
         var jarvisVoice = JarvisVoicePick();
-        var jarvisNote = Note("He listens for his name with Windows speech recognition and speaks with a voice that runs on this PC. Only what you ask him goes to the agents, through smart routing, like a typed message. Say \u201CJarvis, stop\u201D to cut him off or cancel a run.");
+        var jarvisNote = Note("He listens for his name with Windows speech recognition and speaks with a voice that runs on this PC. Only what you ask him goes to the agents, through smart routing, like a typed message. Say \u201CHey Watts, stop\u201D to cut him off or cancel a run.");
         var jarvisTest = HearVoiceButton(jarvisVoice);
         // Big voices: Fish Audio or Higgs Audio, run on this PC or on another of your PCs over Tailscale.
         var engineOf = VoiceEngines.ToDictionary(v => v.Name, v => v.Id);
@@ -271,8 +271,8 @@ public partial class MainWindow
             StatusPill.Watch(enginePill, "Voice engine", VoiceEngineCheck(picked.Id, installed, jarvisServer.Text.Trim()));
             engineInstall.Content = installed ? "Reinstall on this PC" : "Install on this PC";
             engineInstall.Visibility = picked.Id == "kokoro" ? Visibility.Collapsed : Visibility.Visible;
-            // Pocket speaks its one saved clone, so the list below it is only the Kokoro voice used if the voice server is down.
-            voiceLabel.Text = picked.Id == "pocket-jarvis" ? "Backup voice (Jarvis speaks in the cloned voice)" : "Voice";
+            // Watts speaks with Ultron's voice; this list is the one used when that voice can't speak.
+            voiceLabel.Text = "Backup voice (Watts speaks with Ultron's voice)";
         }
         jarvisEngine.SelectionChanged += (_, _) => ShowEngine();
         jarvisServer.TextChanged += (_, _) => ShowEngine();
@@ -604,7 +604,7 @@ public partial class MainWindow
             Note("AgentDeck logs each run's plan, decisions, tool names and failures on this PC so a bad run can be traced. Prompts, tool arguments and results are never recorded."), telemetryOff);
 
         Group("Jarvis and HUD");
-        Section(Page("Jarvis", "\uE720", () => jarvisOn.IsChecked != true ? "Off" : engineOf[(string)jarvisEngine.SelectedItem] == "pocket-jarvis" ? "On, cloned Jarvis voice" : $"On, {jarvisVoice.SelectedItem} voice"), "Voice assistant", jarvisOn, voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
+        Section(Page("Jarvis", "\uE720", () => jarvisOn.IsChecked != true ? "Off" : "On"), "Voice assistant", jarvisOn, voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
             new TextBlock { Text = "Voice engine" }, jarvisEngine, enginePill, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare,
             new TextBlock { Text = "Clone a voice (optional)" }, cloneClip, cloneBrowse, new TextBlock { Text = "What the clip says" }, cloneText, cloneNote,
             new TextBlock { Text = "Gods Eye View globe (optional)" }, godsEye, godsEyeDir, godsEyeNote,
@@ -731,7 +731,7 @@ public partial class MainWindow
     {
         var pick = new ComboBox { ItemsSource = JarvisVoices.Select(JarvisVoiceName).ToArray(), SelectedItem = JarvisVoiceName(settings.JarvisVoice),
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
-        AutomationProperties.SetName(pick, "Jarvis voice");
+        AutomationProperties.SetName(pick, "Watts backup voice");
         return pick;
     }
 
