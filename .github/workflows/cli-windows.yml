@@ -45,3 +45,22 @@ jobs:
           name: AgentDeck-CLI-win-x64
           path: AgentDeck-CLI-win-x64.zip
           if-no-files-found: error
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AgentDeck-CLI-win-x64
+      - name: Publish versioned CLI preview separately from the desktop installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="cli-v0.1.0"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          sha256sum AgentDeck-CLI-win-x64.zip > SHA256SUMS.txt
+          gh release create "$tag" AgentDeck-CLI-win-x64.zip SHA256SUMS.txt --prerelease --latest=false --target "$GITHUB_SHA" --title "AgentDeck CLI for Windows ($tag)" --notes "Extract the ZIP, install Python 3.10+ on PATH, then run agentdeck.cmd doctor. See README.md for background worker commands. This is a separate CLI preview."
