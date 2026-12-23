@@ -499,7 +499,7 @@ public partial class MainWindow
     private static string HudBrief(FeedSample? feeds, bool globe)
     {
         var brief = "";
-        if (feeds is { } f)
+        if (feeds is { } f && (f.Weather is not null || f.Quotes.Length > 0 || f.News.Length > 0))
             brief += $"\nReadings on the HUD as of {f.AsOf}:"
                 + (f.Weather is { } w ? $" weather in {w.Place} {w.Temp}F, high {w.High}, low {w.Low}, wind {w.Wind} mph." : "")
                 + (f.Quotes.Length > 0 ? " Markets: " + string.Join(", ", f.Quotes.Select(q => $"{q.Symbol} {q.Price} ({q.Change:+0.##;-0.##}%)")) + "." : "")

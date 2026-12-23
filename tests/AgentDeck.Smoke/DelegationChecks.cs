@@ -127,7 +127,7 @@ internal static class DelegationChecks
         Check(runtime.Contains("&& !(needs.Explicit && !strict && uncensoredChats.Contains(project.Id)))") && runtime.Contains("if (Visible()) Note($\"{declinedBy} declined this request, and it was not handed on. {noStandIn}\");"),
             "A Grok chat that was handed on keeps answering, and a decline nobody could take says why");
         Check(Approvals.CodeTaskBlock(new AgentProfile("reader", "Reader", "Codex", Approvals: Approvals.ReadOnly)) is { } blocked && blocked.Contains("Read only") && Approvals.CodeTaskBlock(new AgentProfile("worker", "Worker", "Codex")) is null && Approvals.CodeTaskBlock(null) is null
-            && runtime.Contains("if (worktreeRun && !orchestrate && Approvals.CodeTaskBlock(agent) is { } readOnly)") && Source("MainWindow.Objective.cs").Contains("?? ReadOnlyBlocker(code, provider, step)"),
+            && runtime.Contains("if (worktreeRun && !orchestrate && Approvals.CodeTaskBlock(agent) is { } readOnly)") && Source("MainWindow.Objective.cs").Contains("?? ReadOnlyBlocker(code, Seat(provider), step)"),
             "A Read only agent is refused a Build or Full run and a team code task before any file is written");
         using (var earlier = new WorkspaceSession { Needs = TaskNeeds.Analyze("Download the tool from example.com", null, false), Invoke = (_, _, _) => Task.FromResult("ok") })
             Check(earlier.Checkpoint("went in circles") is var told && told.Contains("went in circles") && told.Contains("No file has been saved yet") && runtime.Contains("RunAsync(Workspace, route, handoff,"), "A fallback model is told what the earlier attempt hit");

@@ -73,7 +73,7 @@ internal static class SubAgentChecks
         (a, _) = Start(window, "a");
         Coordinator.Transport = (_, _, _, _, _) => Task.FromResult(new AgentResult("done", 1, 1));
         Check((await Ask(a, new string('x', 12001))).StartsWith("Error: task is required") && (await Ask(a, " ")).StartsWith("Error: task is required"), "An empty or too long task is refused");
-        Check((await Ask(a, "x", "ultron")).StartsWith("Error: Ultron") && (await Ask(a, "x", "nobody")).StartsWith("Error: No local model called 'nobody'"), "Ultron and an unknown agent are refused, not swapped");
+        Check((await Ask(a, "x", "ultron")).StartsWith("Error: Watts") && (await Ask(a, "x", "nobody")).StartsWith("Error: No local model called 'nobody'"), "Ultron and an unknown agent are refused, not swapped");
 
         var gate = new TaskCompletionSource<AgentResult>();
         Coordinator.Transport = (_, _, _, _, ct) => gate.Task.WaitAsync(ct);

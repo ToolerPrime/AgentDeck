@@ -131,7 +131,7 @@ internal static class UltronChecks
             Check(MainWindow.OwnUltronModel(own) == "qwen3.5:9b" && MainWindow.OwnUltronModel(plan) is null && MainWindow.OwnUltronModel(own with { Thinker = "Codex" }) is null, "Only an Ultron agent with a named local model is kept off the stronger agents");
             store.Save("ultron-runtime", o with { On = false });
             typeof(MainWindow).GetMethod("ShowUltron", Flags)!.Invoke(window, [window, new System.Windows.RoutedEventArgs()]);
-            Check(Buttons(window).Any(b => b.Content as string == "Turn Ultron on"), "The Ultron page opens in Settings");
+            Check(Buttons(window).Any(b => b.Content as string == "Turn Watts on"), "His page opens in Settings");
         }
         finally { window.Close(); }
     }

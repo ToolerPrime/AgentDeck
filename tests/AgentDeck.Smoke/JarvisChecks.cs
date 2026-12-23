@@ -80,8 +80,8 @@ internal static class JarvisChecks
         Require(Repo(@"installer\AgentDeck.iss").Contains(@"publish\voices\bm_*.npy") && Repo(@"installer\AgentDeck.iss").Contains(@"publish\Jarvis\*") && Repo(@"scripts\install.ps1").Contains(@"publish\voices\bm_*.npy"),
             "Both installers ship the Kokoro voices and the HUD (without voices Jarvis went silent)");
         Require(Source("AgentDeck.csproj").Contains(@"Jarvis\**") && Source(@"Jarvis\hud.html").Contains("postMessage") && Source("JarvisPanel.cs").Contains("agentdeck.jarvis"), "The WebGL HUD ships and is served to the Jarvis panel");
-        Require(Source("MainWindow.Jarvis.cs").Contains("UltronTone(await model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(borrowed)))") && MainWindow.JarvisBrief(null, false).Contains("goes by Watts"),
-            "Watts speaks with Ultron's voice and tone, and knows his name");
+        Require(Source("MainWindow.Jarvis.cs").Contains("UltronTone(await model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(borrowed)))") && MainWindow.JarvisBrief(null, false).Contains("spoken to Watts"),
+            "Watts speaks with the voice and tone picked for him, and knows his name");
         Require(MainWindow.JarvisSleepWords().IsMatch("Do you just hear me whenever I talk? Stop listening") && MainWindow.JarvisSleepWords().IsMatch("go to sleep")
             && !MainWindow.JarvisSleepWords().IsMatch("what's the listening count on the podcast"), "\"Stop listening\" anywhere in a sentence closes Jarvis's mic; other talk doesn't");
         Require(new[] { "Stop", "cancel that", "stop talking please", "never mind", "stop the task", "Stop, stop", "stop what you're doing" }.All(s => MainWindow.JarvisStopWords().IsMatch(s))
