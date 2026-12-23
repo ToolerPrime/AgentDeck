@@ -10,6 +10,16 @@ Open **Team** in a private project. Add existing agents or build a specialist. S
 - Team roles and assigned skills come from reusable agent templates. Team notes, lessons, decisions and member memory use separate folders keyed by project family. **Open team notes** shows the shared folder. A member can retain notes using a memory block. Hand off shared work in the task result.
 - Use a new project for a fresh context. Existing chat history remains. Files in the same working directory and authorized connectors remain accessible under normal tool permissions. Separate notes do not sandbox tools.
 
+## Who leads, and where work runs (Mission)
+
+- **Lead** and **Reviewer** list the project's own agents as well as models. A lead plans, hands out tasks and writes the answer; it takes a task itself only when no other agent of the project can. Picking an agent in the composer, or calling it "Director", does not make it the lead. The run says so.
+- The planner gets each agent's role in one line, so it can choose by specialty.
+- **Work runs**: Local and cloud, Local first, or Local only. Under Local first, cloud waits until a local attempt failed, unless you tick **Lead may give tasks to claude** (or codex). Then the lead can send a chosen task straight to that subscription, inside the cloud call limit. A model billed per call is never used this way.
+- A review by another agent on the same model is marked as a second look, not an independent review.
+- **Limits**: calls up to 2,000 and tokens up to 50,000,000 per run. **Continue** adds one more allowance to a run that ran out. **Continue by itself** does that a set number of times without asking (0 is off). Cloud calls are never extended.
+- **What each agent really gets** shows the instructions, model, tools and what was left out with its size. Skills have room for 20,000 characters, or 60,000 on Claude and Codex.
+- Every task lists the tools that really ran. "None" goes with the result to the next agent, the lead and the reviewer as unverified.
+
 ## Suggestions
 
 With suggestions on, saving a goal or sending a Smart message can offer a missing specialty. The matcher checks profile names, roles and skill folders for weapons, shields, alchemy, mod research, gaps, animation, 3D modeling, video, sound, SEO and QA. This costs no model calls and cannot verify expertise. Add a matching agent or open the builder to review the proposed role, skills and connections. The created template is reusable. Its initial memory goes into this project. Review the retained prompt and send it after building.

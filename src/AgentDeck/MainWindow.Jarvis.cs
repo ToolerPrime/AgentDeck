@@ -396,10 +396,13 @@ public partial class MainWindow
     internal static bool MeansOpenChat(string command) => System.Text.RegularExpressions.Regex.IsMatch(command,
         @"\b(this|the current|current|my open|the open) (project|repo|repository|folder|codebase|chat|conversation|file|code|page)\b|\bin here\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+    /// <summary>"Why did we choose X" is about the open project's decisions, so it is asked there and not in the speaker's own chat. "Undo that" only right after such a change.</summary>
+    private bool AsksRecord(string command) => ProjectMemory.Parse(TextSafety.Clean(command)) is { } asked && (asked.Verb != "undo" || justChanged.Contains(project!.Id));
+
     /// <summary>Spoken commands go to the speaker's own chat for today (no project folder), not into whatever project happens to be open.</summary>
     private void OpenJarvisChat(string command)
     {
-        if (preparing || activeRun is not null || project is not null && MeansOpenChat(command)) return; // a busy chat queues the command where it is
+        if (preparing || activeRun is not null || project is not null && (MeansOpenChat(command) || AsksRecord(command))) return; // a busy chat queues the command where it is
         var id = $"{speaker.ToLowerInvariant()}-{DateTime.Now:yyyyMMdd}";
         if (project?.Id == id) return;
         if (projects.FirstOrDefault(p => p.Id == id) is not { } chat)

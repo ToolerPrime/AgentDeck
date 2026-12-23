@@ -124,5 +124,18 @@ can press an icon that has no name.
 - Measured on an RX 9070 XT, 1280x800: 16 of 16 targets, about 0.3 s each once loaded, 3 GB. On the processor one look took 49 to
   85 s, so it always uses the graphics card. Left loaded next to a 12 GB model it pushed about 3 GB of that model out of video memory,
   so it is loaded for one look and stopped again (about 4 s).
-- It can be sure and wrong: of 5 things that were not on the page, 3 got a point ("the printer icon" gave the trash can). So unless
-  desktop control is set to always allowed, a press at a guess asks the person first when Windows cannot name a control there.
+- It can be sure and wrong: of 5 things that were not on the page, 3 got a point ("the printer icon" gave the trash can). So a press at
+  a guess needs one yes from the person, for that press only. Saved approvals and automatic reviewers do not count. The card shows the app,
+  the target, the action, the coordinates and a cropped picture with a ring. Only the "always allowed" desktop setting skips it.
+- Where a point came from is kept for the whole task, through new screenshots, marks and element lists, and for nearby coordinates. A real
+  control at that place clears the question only when its name matches what was looked for and is not risky (delete, pay, send).
+- The server belongs to AgentDeck: one per look, checked to be the listener on its port, and stopped on cancel, the stop key and exit. A
+  missing or wrong `mtmd.dll` is reported and the ordinary element list still comes back.
+
+## 7. Screen or browser, and what counts as done
+
+- `Surfaces` settles "on my screen", "in this open application", "on this page" and an open app's name, using what is open now. A web address
+  keeps the task in the browser. It picks among tools and never adds permission. After three failed looks in a row the agent is told to check
+  the other surface if it has it, or to ask.
+- Mouse and keyboard input is not a result. Each one reports whether AgentDeck saw a change; input with no change does not count as work,
+  and a task that ends that way is marked "Needs review". Something that always moves, like a game, looks changed whatever you press.

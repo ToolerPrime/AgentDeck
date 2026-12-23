@@ -24,6 +24,82 @@ internal static class WattsChecks
         Places();
     }
 
+    /// <summary>
+    /// --watts-live folder [--codex-once]: the real HUD on this screen for about a minute, in an empty data folder and with the microphone off. A picture of every state, what drawing
+    /// him costs, then a decision asked for by voice command, answered in Ultron's voice with its source, and picked up from the saved checkpoint by Codex (one call, only with the flag).
+    /// </summary>
+    public static void Live(string shots, bool codex)
+    {
+        Directory.CreateDirectory(shots);
+        var folder = Directory.CreateTempSubdirectory("agentdeck-watts-live-").FullName;
+        TestWindow.Run(folder, async (window, store) =>
+        {
+            var chat = new Project("orchard", "Orchard", null, "General");
+            window.SetProjectsForTests(chat);
+            var hud = (JarvisPanel)window.Invoke("ShowJarvis", "Jarvis")!;
+            hud.Stay = true;
+            await Task.Delay(4000);
+            void Shot(string name)
+            {
+                var at = hud.PointToScreen(new(0, 0));
+                var scale = System.Windows.Media.VisualTreeHelper.GetDpi(hud).DpiScaleX;
+                using var picture = new System.Drawing.Bitmap((int)(hud.ActualWidth * scale), (int)(hud.ActualHeight * scale));
+                using (var g = System.Drawing.Graphics.FromImage(picture)) g.CopyFromScreen((int)at.X, (int)at.Y, 0, 0, picture.Size);
+                picture.Save(Path.Combine(shots, name + ".png"));
+            }
+            foreach (var (kind, name) in new[] { ("rest", "idle"), ("listening", "listening"), ("thinking", "thinking"), ("working", "working"), ("approval-open", "approval"), ("approval-close", "after approval"), ("error", "error"), ("ack", "after error"), ("idea", "idea"), ("done-verified", "success"), ("sleep", "sleep"), ("wake", "awake") })
+            {
+                window.WattsEvent(kind, null, "live");
+                await Task.Delay(kind is "idea" or "done-verified" ? 500 : 1100);
+                Shot(name);
+                Console.WriteLine($"PASS {kind}: Watts shows {window.Field<WattsReducer>("watts").Clip}");
+            }
+            // Cost: this process and its browser processes, over five seconds each.
+            async Task<double> Cpu()
+            {
+                TimeSpan Used() => System.Diagnostics.Process.GetProcesses().Where(p => p.Id == Environment.ProcessId || Children().Contains(p.Id)).Aggregate(TimeSpan.Zero, (sum, p) => { try { return sum + p.TotalProcessorTime; } catch (Exception) { return sum; } });
+                var before = Used(); var clock = System.Diagnostics.Stopwatch.StartNew();
+                await Task.Delay(5000);
+                return (Used() - before).TotalSeconds / clock.Elapsed.TotalSeconds / Environment.ProcessorCount * 100;
+            }
+            HashSet<int> Children()
+            {
+                var web = (Microsoft.Web.WebView2.Wpf.WebView2)typeof(JarvisPanel).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).First(f => f.FieldType == typeof(Microsoft.Web.WebView2.Wpf.WebView2)).GetValue(hud)!;
+                return web.CoreWebView2.Environment.GetProcessInfos().Select(i => i.ProcessId).ToHashSet();
+            }
+            window.WattsEvent("rest"); var idle = await Cpu();
+            window.WattsEvent("working"); var busy = await Cpu();
+            var memory = System.Diagnostics.Process.GetProcesses().Where(p => Children().Contains(p.Id)).Sum(p => p.WorkingSet64) / 1048576;
+            hud.Hide(); await Task.Delay(1500); var hidden = await Cpu(); hud.Reveal();
+            Console.WriteLine($"MEASURED processor share of the whole PC: idle {idle:0.00}%, working {busy:0.00}%, hidden {hidden:0.00}%; browser processes {memory} MB");
+            window.WattsEvent("cancel");
+            hud.Compact(true); await Task.Delay(1500); Shot("compact"); hud.Compact(false); await Task.Delay(1000);
+
+            // The demo.
+            await window.LoadVoiceForCheck();
+            Require(window.TryProjectRecall("record a decision about storage: use SQLite because it is one file and needs no server", out _), "LIVE: a decision is recorded");
+            var log = window.Field<List<Entry>>("entries");
+            log.Add(new Entry("You", "Add a settings table to the storage", [], DateTimeOffset.Now, Id: "ask"));
+            log.Add(new Entry("Ollama", "I added the settings table. Still to do: the import screen.", [], DateTimeOffset.Now, Id: "answer"));
+            var speak = (Task)window.Invoke("RunJarvisCommandAsync", "why did we choose SQLite?", hud, CancellationToken.None, false)!;
+            await Task.Delay(1800); Shot("speaking the reason");
+            await speak;
+            var panel = (System.Windows.Controls.StackPanel)window.FindName("Conversation");
+            Require(panel.Children.OfType<System.Windows.Controls.Button>().Any(b => b.Content?.ToString() == "Go to source"), "LIVE: the spoken answer is in the chat with a button to its source, in the voice " + window.UltronSettings.Voice);
+            var saved = await (Task<ProjectCheckpoint?>)window.Invoke("SaveCheckpointAsync", chat, log, new WorkItem[0], new VerifiedDownload[0], "Ollama", "Stopped", null, "Add settings storage and an import screen")!;
+            var notes = await (Task<string>)window.Invoke("ResumeNotesAsync", chat, "continue", true)!;
+            Require(saved is not null && notes.Contains("Add settings storage"), "LIVE: the unfinished work is in the checkpoint for the next provider");
+            if (codex)
+            {
+                var ask = (string)notes + "\n" + ProjectMemory.Handoff(store, "orchard", cloud: true) + "\n\nThe user says: continue. Use no tools. In two short sentences: which storage was decided and why, and what is left to do?";
+                var reply = await Coordinator.ExecuteAsync(Agent.Codex, null, "Watts live", ask, [], null, folder, _ => { }, _ => { }, CancellationToken.None);
+                Require(reply.Text.Contains("SQLite", StringComparison.OrdinalIgnoreCase) && reply.Text.Contains("import", StringComparison.OrdinalIgnoreCase), "LIVE: Codex picked the work up from another provider: " + reply.Text.ReplaceLineEndings(" "));
+            }
+            hud.Stay = false; hud.Close();
+        }, show: true, limit: TimeSpan.FromMinutes(3));
+        try { Directory.Delete(folder, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // the browser may still hold its profile
+    }
+
     private static void Reducer()
     {
         var w = new WattsReducer();

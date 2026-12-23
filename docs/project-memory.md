@@ -31,7 +31,7 @@ These whole, one-line messages are answered from the record, with a button to th
 
 Standing instructions, then pinned items and active decisions, then items that match the request, up to 3,500 characters. A resume checkpoint adds up to about 2,400, so a turn stays within 6,000. Superseded, proposed, expired and revoked items are not sent. Items from local-only chats never go to a cloud model. Mission Control lists the memory used in the last answer, with Why, Source, Pin, Forget and Undo.
 
-Second Brain notes are not queried by AgentDeck itself. A memory item may link to a note path, which opens on request; its text is not read into a prompt.
+When the record has nothing on a "why" question and Second Brain search is on, AgentDeck looks in the wiki notes that belong to the project: the file name starts with the project's or its folder's name, or the front matter says `project: name`. It reads lines under a Decisions heading and lines that start with "Decision". The answer names the note and has a button that opens it. Nothing is copied into the project's memory, and notes of other projects are not read for this.
 
 ## Checkpoint and handoff
 

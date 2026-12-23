@@ -41,6 +41,8 @@ internal static class ContinuityChecks
             "A decision recorded in chat keeps the chat and time it came from");
         Check(window.TryProjectRecall("what did we decide about storage?", out var told) && told.Answer.Contains("use SQLite") && told.Speak.Contains("it is one file") && !told.Speak.Contains('\n') &&
             !window.TryProjectRecall("undo that", out _) && !window.TryProjectRecall("why did the build fail", out _), "Recall answers with a sentence to say, and leaves other asks alone");
+        bool Stays(string said) => (bool)window.Invoke("AsksRecord", said)!;
+        Check(Stays("why did we choose SQLite?") && Stays("record a decision about colours: green") && !Stays("undo that") && !Stays("what's on my calendar today"), "A spoken question about a decision is asked in the open project; other spoken requests keep their own chat");
         Check(window.TryProjectRecall("change the decision about storage to use Postgres", out _) && window.TryProjectRecall("undo that", out _) &&
             ProjectMemory.All(store, "main").Single(i => i.Topic == "storage" && i.Active).Text == "use SQLite", "A change made in chat can be undone right after");
         Check(window.TryProjectRecall("forget the decision about storage", out _) && ProjectMemory.All(store, "main").All(i => i.Topic != "storage" || !i.Active) &&
