@@ -2,6 +2,21 @@
 
 ## Tyler's Way (branch tylers-way)
 
+### Watts, safer desktop control and team fixes (Dec 23, 2026)
+
+Starts at `301bb99`. Details: `docs/watts.md`, `docs/project-memory.md`, `docs/project-teams.md`, and sections 6 and 7 of `docs/integration/tooling-scope-desktop.md`.
+
+- **Desktop**: a press at a place only the finder pointed to needs one yes from the person, with a cropped picture. Saved approvals and automatic reviewers cannot give it. The finder's server is started for one look, checked to be ours, and stopped on every way out.
+- **Graphics memory**: `ModelMemory` measures what each local model really takes (kept in `model-memory.json`) instead of guessing from the file size. When a model does not fit beside the reserve, the context is made smaller first, then some layers move to the processor. A model known by several names counts once in the queue.
+- **Screen or browser**: `Surfaces`. Input that changes nothing on screen is not work done.
+- **Teams**: an agent of the project can lead, advise or review. Local first with named subscriptions the lead may use, limits that can be extended, the tools that ran for every task, and a view of each agent's real instructions.
+- **Watts** is Jarvis's face and name in the HUD. Setting names, wake words and saved data keep "Jarvis". He speaks with Ultron's voice through the existing pipeline.
+- **Project memory**: decisions with reason, source and history, a checkpoint any provider can resume from, and recall from the project's own wiki notes.
+
+Checks: `--finder`, `--surfaces`, `--watts` and `node tests/watts/hud_test.cjs` are new. `--first-half` and `--second-half` split the default run so both can go at once. `--watts-live <folder> [--codex-once]` shows the real HUD for a minute with the microphone off, saves a picture of each state and measures the cost.
+
+Not checked: a real microphone with the word "Watts", hiding for a full screen game, more than one monitor, a real voice pack, and a real usage limit in the middle of a task.
+
 ### Shared desktop control (Dec 22, 2026)
 
 Off until turned on in Settings, Computer and browser. Opensky's rules in AgentDeck's own computer use: `docs/integration/opensky-integration.md`.
