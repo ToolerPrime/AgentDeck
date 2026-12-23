@@ -105,8 +105,9 @@ internal static class WattsChecks
 
     private static void Art(string folder, string hud)
     {
+        _ = Application.Current; // sets up pack: addresses, which the running app has already
         var said = WattsArt.Check(hud);
-        Require(said.StartsWith("OK: 10 animations, 50 frames and 3 orbs"), "Every frame of every animation draws with a see-through background: " + said);
+        Require(said.StartsWith("OK: 10 animations, 50 frames, 3 orbs and the toolbar face"), "Every frame of every animation draws with a see-through background: " + said);
         var copy = Path.Combine(folder, "art", "Watts");
         void Fresh() { Directory.CreateDirectory(copy); foreach (var f in Directory.GetFiles(Path.Combine(hud, "Watts"))) File.Copy(f, Path.Combine(copy, Path.GetFileName(f)), true); }
         bool Refused() { try { WattsArt.Check(Path.GetDirectoryName(copy)!); return false; } catch (InvalidDataException) { return true; } }
