@@ -54,6 +54,11 @@ public partial class MainWindow
                 var (list, refs) = await Task.Run(() => DesktopControl.ElementList(window, frame, includeText: scope.ScreenControl));
                 scope.Frame = frame with { Elements = refs };
                 if (settings.DesktopEngine) list += await DesktopSight.TextAsync(scope, window, path, frame, refs);
+                if (ScreenFinder.Installed && ScreenFinder.Phrase(args["find"]?.ToString() ?? "") is { Length: > 0 } what)
+                {
+                    list += await ScreenFinder.FindAsync(path, what, width, height, scope.Stop);
+                    scope.Frame = scope.Frame with { Found = what };
+                }
                 return $"Window screenshot {width}x{height} saved at {path} (frame {frame.Id}). Controls ([number], then x, y in that screenshot's pixels; pass element: number to click or set_value):\n{list}";
             }
             case "computer_wait" when settings.DesktopEngine:

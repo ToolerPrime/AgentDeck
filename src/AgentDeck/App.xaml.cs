@@ -125,6 +125,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         LocalInference.Shutdown(force: true);
+        ScreenFinder.Shutdown();
         store?.Dispose();
         desktopInstance?.ReleaseMutex(); desktopInstance?.Dispose();
         if (StartOnExit is { } next)

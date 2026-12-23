@@ -37,7 +37,7 @@ internal static class DesktopControl
     /// Where the last screenshot came from: its screen origin and how much it was shrunk, so its pixels map back to the screen. Id is the frame's
     /// generation (each capture gets a new one), Width and Height its size in pixels, Target the window it showed (null for the whole screen).
     /// </summary>
-    internal sealed record Frame(int Left, int Top, double Scale, long Window, int Width = 0, int Height = 0, long Id = 0, Target? Target = null, ElementRef[]? Elements = null, string? Title = null);
+    internal sealed record Frame(int Left, int Top, double Scale, long Window, int Width = 0, int Height = 0, long Id = 0, Target? Target = null, ElementRef[]? Elements = null, string? Title = null, string? Found = null);
     private static long frames;
 
     internal const int MaxSide = 1568; // vision models read up to about this many pixels on the long side
@@ -292,6 +292,21 @@ internal static class DesktopControl
         return Risky.IsMatch(field) ? $"Press {(enter ? "Enter" : "Space")} on \"{field}\"" : null; // Enter and Space press a focused button
     }
 
+    /// <summary>The finder names something even when the thing is not there (a trash can for "printer icon"), so a guess Windows cannot name is the person's call.</summary>
+    internal static string? GuessRisk(string found, string? control) =>
+        control is { Length: > 0 } && !Risky.IsMatch(found) ? null : $"Click what looks like \"{found}\" (a guess from the picture, it may be something else)";
+
+    // The name of a real control at the point; a window, pane or drawing surface is not one.
+    private static string? ControlAt((int X, int Y) p)
+    {
+        try
+        {
+            return AutomationElement.FromPoint(new Point(p.X, p.Y))?.Current is { } c && new[] { ControlType.Button, ControlType.SplitButton, ControlType.CheckBox, ControlType.RadioButton, ControlType.MenuItem,
+                ControlType.TabItem, ControlType.ListItem, ControlType.TreeItem, ControlType.DataItem, ControlType.Hyperlink, ControlType.ComboBox, ControlType.Edit }.Contains(c.ControlType) ? c.Name : null;
+        }
+        catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException) { return null; }
+    }
+
     private static string? NameAt((int X, int Y) p)
     {
         try { return AutomationElement.FromPoint(new Point(p.X, p.Y))?.Current.Name; }
@@ -494,7 +509,8 @@ internal static class DesktopControl
             return "Error: the last time, this changed nothing that could be seen, so it was not repeated. Look again with computer_screenshot or computer_elements and try another control or way.";
         if (await approveApp(app) is { } refused) return refused;
 
-        string? risk = askRisky && approveRisk is not null ? await Task.Run(() => RiskOf(action, args, element, point)) : null;
+        string? risk = askRisky && approveRisk is not null ? await Task.Run(() => RiskOf(action, args, element, point)
+            ?? (element is null && action is "click" or "double_click" && frame?.Found is { } found ? GuessRisk(found, ControlAt(point)) : null)) : null;
         if (engine)
         {
             var verdict = await Task.Run(() => DesktopRisk.Assess(Describe(action, args, element, point, exe!, target.Handle)));

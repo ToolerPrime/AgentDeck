@@ -139,6 +139,7 @@ internal static class DeckTools
         var tools = names is null ? (JsonArray)Tools.DeepClone() : new JsonArray(Tools.OfType<JsonObject>().Where(t => names.Contains(t["name"]!.GetValue<string>())).Select(t => (JsonNode)t.DeepClone()).ToArray());
         // The MCP process has no settings; computer_wait is only ever offered with DesktopEngine on.
         if (DesktopControl.Engine || names?.Contains("computer_wait") == true) DesktopSight.Describe(tools);
+        if (ScreenFinder.Installed) ScreenFinder.Describe(tools);
         return tools;
     }
 

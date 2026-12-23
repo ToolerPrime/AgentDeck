@@ -107,3 +107,22 @@ patterns). UFO (MIT, Python) was used only as a design reference for control-fir
   through UIA while another app is in front, with no mouse or keyboard input. It is not isolation: the window is still on the person's
   desktop, and the target app may react by coming to the front (the WPF fixture does when its checkbox is toggled), so the single desktop
   lease stays and agents should still not run desktop work while the person is typing.
+
+## 6. Finding unnamed things: LocateAnything-3B (optional, not shipped)
+
+`computer_elements` takes `find` (one thing, described by how it looks) when the finder is on this PC. `ScreenFinder` sends the window's
+picture to NVIDIA LocateAnything-3B and adds the point to the list as text, so a model that gets no pictures (Ultron, small local models)
+can press an icon that has no name.
+
+- Licence: the weights are for research and evaluation only (NVIDIA License). AgentDeck does not bundle, download or offer them. The
+  feature is on only when `llama-server.exe`, `model.gguf` and `mmproj.gguf` are in `%LOCALAPPDATA%\AgentDeck\runtimes\locate-anything`.
+  Remove the folder to turn it off.
+- Runtime: llama.cpp has no release with this model yet. It is the official b9691 Windows Vulkan build with `mtmd.dll` rebuilt from b9691
+  plus the C++ part of ggml-org/llama.cpp pull request 24749 (Zig 0.17.1, `x86_64-windows-gnu`). The server needs `--special`
+  (coordinates are control tokens) and `--fit off` (its one C++ call into that DLL cannot cross compilers). Drop the rebuild once the
+  pull request is in a release. Weights: `sabafallah/LocateAnything-3B-GGUF`, Q4_K_M and the bf16 projector.
+- Measured on an RX 9070 XT, 1280x800: 16 of 16 targets, about 0.3 s each once loaded, 3 GB. On the processor one look took 49 to
+  85 s, so it always uses the graphics card. Left loaded next to a 12 GB model it pushed about 3 GB of that model out of video memory,
+  so it is loaded for one look and stopped again (about 4 s).
+- It can be sure and wrong: of 5 things that were not on the page, 3 got a point ("the printer icon" gave the trash can). So unless
+  desktop control is set to always allowed, a press at a guess asks the person first when Windows cannot name a control there.

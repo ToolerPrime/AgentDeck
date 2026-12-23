@@ -17,6 +17,7 @@ internal static class DesktopVisionChecks
             Zoom(folder);
             Marks(folder);
             Ocr(folder).GetAwaiter().GetResult();
+            Finder(folder).GetAwaiter().GetResult();
             Wiring();
         }
         finally { try { Directory.Delete(folder, true); } catch (IOException) { } }
@@ -133,6 +134,29 @@ internal static class DesktopVisionChecks
         Check(DesktopZoom.Crop(png, new Int32Rect(390, 290, 40, 30)) is { Width: 10, Height: 10 }, "rounding past the edge is clipped");
         Fails(() => DesktopZoom.Crop(png, new Int32Rect(400, 0, 10, 10)), "a crop outside the picture");
         Pass("a PNG region is cropped to a new file");
+    }
+
+    private static async Task Finder(string folder)
+    {
+        Check(ScreenFinder.Parse("<ref>gear</ref><box><250><500></box><|im_end|>", 800, 600) is [(200, 300)] && ScreenFinder.Parse("<box><0><0><500><1000></box>", 800, 600) is [(200, 300)]
+            && ScreenFinder.Parse("<box><1000><1000></box>", 800, 600) is [(799, 599)], "points and boxes become picture pixels inside the picture");
+        Check(new[] { "<box>None</box>", "", "no idea", "<box><1500><20></box>", "<box><1><2><3></box>" }.All(r => ScreenFinder.Parse(r, 800, 600).Length == 0), "no place, or a damaged one, is not a point");
+        Check(ScreenFinder.Phrase(" the <box>gear\u202E\n icon ") == "the box gear icon" && ScreenFinder.Phrase(new string('x', 300)).Length == 200, "a phrase is one short line without the model's own marks");
+        Check(DesktopControl.GuessRisk("printer icon", null) is not null && DesktopControl.GuessRisk("printer icon", "") is not null && DesktopControl.GuessRisk("printer icon", "Print") is null
+            && DesktopControl.GuessRisk("send button", "Next") is not null, "a guess Windows cannot name asks first");
+        Check(DeckTools.Definitions(["computer_elements"]).ToJsonString().Contains("\"find\"") == ScreenFinder.Installed, "find is offered only when the finder is there");
+        Pass("finder replies are read, and unconfirmed guesses ask first");
+        if (!ScreenFinder.Installed) { Console.WriteLine("SKIP the finder is not on this PC"); return; }
+        var png = Picture(folder, 900, 600, dc =>
+        {
+            dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 900, 600));
+            dc.DrawRectangle(Brushes.Red, null, new Rect(100, 80, 60, 60));
+            dc.DrawEllipse(Brushes.Blue, null, new Point(700, 450), 40, 40);
+        });
+        var said = await ScreenFinder.FindAsync(png, "the blue circle", 900, 600, CancellationToken.None);
+        var at = System.Text.RegularExpressions.Regex.Match(said, @"\((\d+), (\d+)\)");
+        Check(at.Success && Math.Abs(int.Parse(at.Groups[1].Value) - 700) < 40 && Math.Abs(int.Parse(at.Groups[2].Value) - 450) < 40, "the real finder: " + said);
+        Pass("the finder on this PC found a drawn circle");
     }
 
     private static void Marks(string folder)
