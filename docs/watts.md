@@ -6,7 +6,7 @@ Watts is the one assistant: one button, one voice, one settings page. Jarvis (vo
 
 `WattsCompanion` is a window with nothing in it but the character. Windows blends it by pixel: what is behind shows around his outline, and clicks on the clear parts go to the program below. He is not in the taskbar or Alt+Tab and never takes the focus.
 
-- Watts button: shows a star on standby, sound bars while he listens and dots while he thinks or works (`watts-idle.png`, `watts-listening.png`, `watts-thinking.png`, picked by `Watts.Orb`). Click: brings him up. It does not open the microphone. Shift+click opens the dashboard.
+- Watts button: shows a star on standby, sound bars while he listens and dots while he thinks or works (`watts-idle.png`, `watts-listening.png`, `watts-thinking.png`, picked by `Watts.Orb`). The dots also show while he is muted. Click: brings him up. It does not open the microphone. Shift+click opens the dashboard.
 - Click: talk. Click while he speaks: stop him.
 - Double-click: dashboard.
 - Drag: move. He sticks to screen edges. Each monitor remembers its place.

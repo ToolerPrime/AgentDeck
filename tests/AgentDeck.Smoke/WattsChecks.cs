@@ -156,6 +156,9 @@ internal static class WattsChecks
             Require(before.Source is null && orb.Opacity == 1, $"{name} is alone and solid after the fade");
         }
         window.WattsEvent("listening"); window.WattsEvent("thinking"); window.WattsEvent("cancel");
+        window.WattsEvent("sleep"); var muted = Shows("idle"); window.WattsEvent("thinking", "typed");
+        Require(muted && Shows("thinking") && window.Field<WattsReducer>("watts").Clip == "sleep", "Muted, a typed task still shows as busy in the toolbar while he sleeps on screen");
+        window.WattsEvent("done-unverified", "typed"); Require(Shows("idle"), "And standby again when it is done"); window.WattsEvent("wake");
         await Task.Delay(500);
         Require(Shows("idle") && before.Source is null && orb.Opacity == 1, "Quick changes end on the latest state");
 

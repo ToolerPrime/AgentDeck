@@ -51,7 +51,7 @@ public partial class MainWindow
     /// <summary>The round picture for what he is doing. A new one fades in over the old one, so the button is never empty.</summary>
     private void ShowOrb()
     {
-        if (orbs is null || orbs[Watts.Orb(watts.Clip)] is var next && ReferenceEquals(JarvisOrb.Source, next)) return;
+        if (orbs is null || orbs[Watts.Orb(watts.Button)] is var next && ReferenceEquals(JarvisOrb.Source, next)) return;
         JarvisOrbBefore.Source = JarvisOrb.Source;
         JarvisOrb.Source = next;
         if (JarvisOrbBefore.Source is null || !SystemParameters.ClientAreaAnimation) { JarvisOrbBefore.Source = null; return; }

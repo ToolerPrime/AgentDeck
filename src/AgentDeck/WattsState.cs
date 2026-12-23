@@ -121,6 +121,9 @@ internal sealed class WattsReducer
     public string Clip => asleep ? "sleep" : approvals.Count > 0 ? "approval" : error ? "error" : Speaking ? "speaking"
         : listening ? "listening" : working ? "working" : thinking ? "thinking" : "idle";
 
+    /// <summary>For the toolbar: muted, he sleeps on screen, but the button still shows that typed work is going on.</summary>
+    public string Button => asleep && (working || thinking) ? "working" : Clip;
+
     /// <summary>He is talking, whatever else he shows: muted or waiting for an approval he can still read something out.</summary>
     public bool Speaking => speaking > 0 || speeches.Count > 0;
 
