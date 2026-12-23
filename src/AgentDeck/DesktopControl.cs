@@ -63,7 +63,7 @@ internal static class DesktopControl
 
     internal static string AppName(int pid)
     {
-        try { using var p = Process.GetProcessById(pid); return p.MainModule?.FileVersionInfo.FileDescription is { Length: > 0 } d ? d : p.ProcessName; }
+        try { using var p = Process.GetProcessById(pid); return p.MainModule?.FileVersionInfo.FileDescription is { } d && !string.IsNullOrWhiteSpace(d) ? d.Trim() : p.ProcessName; }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return "app " + pid; }
     }
 
