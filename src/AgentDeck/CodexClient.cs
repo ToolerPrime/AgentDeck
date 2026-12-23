@@ -26,14 +26,14 @@ internal sealed class CodexClient : IDisposable
         Directory.CreateDirectory(workspace);
         process = new ProviderProcess("codex", workspace,
             ["app-server", "--listen", "stdio://", .. Isolation, "-c", McpConfig(UserServers.Value, connector, useTools),
-             "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "force_login_method='chatgpt'"]);
+             "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "forced_login_method='chatgpt'"]);
     }
 
     internal static string McpConfig(IEnumerable<string> names, (string Id, string Url)? connector = null, bool useTools = true)
     {
         if (!useTools)
             return "mcp_servers={ " + string.Join(", ", names.Select(name => $"{JsonSerializer.Serialize(name)} = {{ enabled = false }}")) + " }";
-        var managed = (BrowserTool.IncludeConnectors ? Connectors.CodexIds : []).Append(DeckTools.Server).Concat(BrowserTool.AttachChrome ? [BrowserTool.Server] : Array.Empty<string>()).ToHashSet();
+        var managed = (BrowserTool.CodexConnectors ? Connectors.CodexIds : []).Append(DeckTools.Server).Concat(BrowserTool.AttachChrome ? [BrowserTool.Server] : Array.Empty<string>()).ToHashSet();
         if (BrowserTool.Globe is not null) managed.Add("gods-eye"); // named by BrowserTool.CodexConfig; the person's own entry must not also be switched off
         var extra = connector is { } c && !managed.Contains(c.Id) ? $", {JsonSerializer.Serialize(c.Id)} = {{ url = {JsonSerializer.Serialize(c.Url)}, enabled = true, startup_timeout_sec = 30 }}" : "";
         if (connector is { } candidate) managed.Add(candidate.Id);
@@ -128,7 +128,6 @@ internal sealed class CodexClient : IDisposable
     // Set per run by Smart routing; null keeps the old fixed medium effort.
     public static readonly AsyncLocal<string?> Effort = new();
     public static readonly AsyncLocal<string?> Model = new(); // the model picked in the composer; null lets Codex choose
-    public static string? Fallback; // set once Codex's own default turned out unsupported for this sign-in
     internal static bool IsUnsupportedModel(string message) => message.Contains("model is not supported", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The models this Codex sign-in offers, from the app-server's model/list.</summary>
@@ -150,7 +149,7 @@ internal sealed class CodexClient : IDisposable
         var limits = await GetLimitsAsync(ct);
         if (!limits.CanRun && !((imageRun || PlanFirst) && PlanHasRoom(limits.Windows)))
             throw new InvalidOperationException(limits.Display);
-        var started = await RequestAsync("thread/start", (Model.Value ?? Fallback) is { } model
+        var started = await RequestAsync("thread/start", Model.Value is { } model
             ? new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only", model }
             : (object)new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only" }, ct);
         var id = started.Get("thread").Str("id") ?? throw new InvalidOperationException("Codex did not return a thread ID.");
@@ -179,6 +178,9 @@ internal sealed class CodexClient : IDisposable
                 continue;
             switch (message.Str("method"))
             {
+                case "turn/plan/updated":
+                    WorkChecklist.Updates.Value?.Invoke(WorkChecklist.Parse(p.Get("plan")));
+                    break;
                 case "item/agentMessage/delta":
                     if (p.Str("delta") is string chunk)
                     {
@@ -189,12 +191,23 @@ internal sealed class CodexClient : IDisposable
                     }
                     break;
                 case "item/started":
+                    var starting = p.Get("item");
+                    if (starting.Str("type") == "mcpToolCall" && starting.Str("server") is { } server && server != DeckTools.Server)
+                        ToolProgress.Current.Value?.Invoke(ToolProgress.Connector(server, starting.Str("tool") ?? "", starting.Get("arguments")));
+                    else if (starting.Str("type") == "webSearch") ToolProgress.Current.Value?.Invoke(new("Browser", "Searching the web"));
                     if (p.Get("item") is { } begun && begun.Str("type") == "commandExecution")
                         ActivityFeed.Current.Value?.Invoke(new ActivityItem(begun.Str("id") ?? "", TextSafety.Clean(begun.Str("command") ?? ""), null, null, false));
                     break;
                 case "item/completed":
                     var item = p.Get("item");
                     AgentActivity.FromCodex(item);
+                    if (item.Str("type") == "mcpToolCall" && item.Str("server") is { } source && source != DeckTools.Server &&
+                        item.Str("status") is "completed" or "failed")
+                    {
+                        var service = ToolProgress.Connector(source, item.Str("tool") ?? "", item.Get("arguments"));
+                        WorkChecklist.ConnectorFinished.Value?.Invoke(service.Brand, item.Str("status") == "completed" &&
+                            !item.Get("result").True("isError") && item.Get("error").ValueKind is JsonValueKind.Undefined or JsonValueKind.Null);
+                    }
                     if (item.Str("type") == "commandExecution")
                         ActivityFeed.Current.Value?.Invoke(new ActivityItem(item.Str("id") ?? "", TextSafety.Clean(item.Str("command") ?? ""),
                             TextSafety.Clean((item.Str("aggregatedOutput") ?? "")[..Math.Min((item.Str("aggregatedOutput") ?? "").Length, 6000)]), item.Int("exitCode"), true));

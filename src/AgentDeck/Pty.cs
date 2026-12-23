@@ -23,6 +23,17 @@ internal sealed class Pty : IDisposable
         return pty;
     }
 
+    /// <summary>The shell's environment block: AgentDeck's own variables without the connector keys it holds for the MCP clients (AGENTDECK_MCP_*),
+    /// so no command an agent runs in the terminal can print one. Windows wants name=value pairs sorted by name, each ended by NUL, then one more NUL.</summary>
+    internal static string EnvironmentBlock()
+    {
+        var variables = Environment.GetEnvironmentVariables();
+        var block = new System.Text.StringBuilder();
+        foreach (var name in variables.Keys.OfType<string>().Where(k => !k.StartsWith("AGENTDECK_MCP_", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.OrdinalIgnoreCase))
+            block.Append(name).Append('=').Append(variables[name]).Append('\0');
+        return block.Append('\0').ToString();
+    }
+
     private void Open(string commandLine, string folder, short columns, short rows)
     {
         if (!CreatePipe(out var inRead, out var inWrite, nint.Zero, 0) || !CreatePipe(out var outRead, out var outWrite, nint.Zero, 0))
@@ -34,15 +45,17 @@ internal sealed class Pty : IDisposable
         var size = nint.Zero;
         InitializeProcThreadAttributeList(nint.Zero, 1, 0, ref size);
         var attributes = Marshal.AllocHGlobal(size);
+        var environment = nint.Zero;
         try
         {
+            environment = Marshal.StringToHGlobalUni(EnvironmentBlock());
             if (!InitializeProcThreadAttributeList(attributes, 1, 0, ref size) ||
                 !UpdateProcThreadAttribute(attributes, 0, 0x00020016, console, nint.Size, nint.Zero, nint.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             var startup = new StartupInfoEx { Attributes = attributes };
             startup.Info.cb = Marshal.SizeOf<StartupInfoEx>();
             // Works from a process with no console, such as the desktop app. A console host (the smoke tests) hands its own console to the child instead.
-            if (!CreateProcessW(null, commandLine, nint.Zero, nint.Zero, false, 0x00080000 | 0x00000400, nint.Zero, folder, ref startup, out var info))
+            if (!CreateProcessW(null, commandLine, nint.Zero, nint.Zero, false, 0x00080000 | 0x00000400, environment, folder, ref startup, out var info))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             CloseHandle(info.hThread);
             process = info.hProcess;
@@ -54,6 +67,7 @@ internal sealed class Pty : IDisposable
         {
             DeleteProcThreadAttributeList(attributes);
             Marshal.FreeHGlobal(attributes);
+            Marshal.FreeHGlobal(environment);
         }
 
         var reader = new FileStream(outRead, FileAccess.Read, 4096);

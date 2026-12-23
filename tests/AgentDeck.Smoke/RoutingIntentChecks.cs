@@ -100,13 +100,13 @@ internal static class RoutingIntentChecks
         var nested = System.Text.Json.Nodes.JsonNode.Parse("""{"results":[{"response":{"data":{"items":[{"summary":"A"}]}}},{"response":{"data":{"items":[{"summary":"B"},{"summary":"C"}]}}}]}""");
         Check(JarvisCalendar.Items(nested).Count() == 3, "The Jarvis calendar merges events from every connected Google account");
         var runtime = File.ReadAllText(SourceFile("MainWindow.Runtime.cs"));
-        Check(runtime.Contains("LooksLikeRefusal") && runtime.Contains("needs with { Explicit = true }") && runtime.Contains("ModelCatalog.Minor().IsMatch(prompt)"),
+        Check(runtime.Contains("LooksLikeRefusal") && runtime.Contains("Routing() with { Explicit = true }") && runtime.Contains("ModelCatalog.Minor().IsMatch(prompt)"),
             "A cloud model's refusal is handed to the best local uncensored model, except the minors hard stop, which is never re-routed");
         Check(CodexClient.IsUnsupportedModel("The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.") && !CodexClient.IsUnsupportedModel("You have hit your usage limit")
             && runtime.Contains("uncensoredChats.Add(project.Id)") && Coordinator.IsSafeguardBlock("API Error: Opus 5's safeguards flagged this message") && !Coordinator.IsSafeguardBlock("file not found"),
             "A Codex default the sign-in can't run falls to a listed model, and a chat handed to the uncensored model stays on it");
         var cloud = File.ReadAllText(SourceFile("MainWindow.Cloud.cs"));
-        Check(cloud.Contains("StopIdleRentalsAsync") && cloud.Contains("\"gpu-idle-minutes\", 15") && cloud.Contains("activeRun is not null || teamWorkerBusy || objectivesRunning > 0") && cloud.Contains("PreviewKeyDown += (_, _) => lastActive"),
+        Check(cloud.Contains("StopIdleRentalsAsync") && cloud.Contains("\"gpu-idle-minutes\", 15") && cloud.Contains("live.Count > 0 || teamWorkerBusy || objectivesRunning > 0") && cloud.Contains("PreviewKeyDown += (_, _) => lastActive"),
             "A rented GPU stops itself after 15 idle minutes by default, never while a chat, routine, worker or objective is running");
         var reply = File.ReadAllText(SourceFile("MainWindow.xaml.cs"));
         Check(reply.Contains("BlockUIContainer(CopyBox(") && reply.Contains("if (inlined.Contains(i)) continue;") && reply.Contains("Clipboard.SetText(body)")

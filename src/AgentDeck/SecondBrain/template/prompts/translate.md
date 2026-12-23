@@ -23,7 +23,7 @@ You are the translate job for this second brain. Goal: nothing sits in `/raw`. F
 
 ## After the batch
 
-1. Update `wiki/index.md`: one line per note, grouped by category, format `- [Title](category/file.md): one-line summary`. Add new notes, fix changed summaries, remove redirected notes. Keep it tight; it is the first thing every session reads.
+1. Update `wiki/index.md`: one line per note, grouped by category, format `- [Title](category/file.md): one-line summary`. Add new notes, fix changed summaries, remove redirected notes. Keep it short so targeted lookups stay useful.
 2. Append to `wiki/_log.md`: date and time, model, files processed (raw file to notes created or updated), files left in `/raw`, conflicts or anything needing me.
 
 Do not commit or push.

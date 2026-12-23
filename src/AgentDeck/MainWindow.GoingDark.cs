@@ -8,7 +8,7 @@ namespace AgentDeck;
 // Going Dark: applies the switch (local-only routing and the uncensored model come from IsLocalOnly and Runtime's Explicit check).
 public partial class MainWindow
 {
-    private (bool On, bool Tor, string Vpn) darkApplied;
+    private (bool On, string Tor, string Vpn) darkApplied = (false, "", ""); // Tor: the mode and folder in use, empty when off
     private Process? torProcess;
     private bool? torVerified;
 
@@ -22,7 +22,7 @@ public partial class MainWindow
         // Swapping to or from the Tor profile closes the browser tabs; a closing WebView takes focus with it and Windows hands it to another app.
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Dispatcher.BeginInvoke(() => Activate(), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        ComposerStatus.Text = settings.GoingDark ? GoingDark.Summary + " Pick Claude, Codex or Grok in the agent menu to send one chat to the cloud." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
+        ComposerStatus.Text = settings.GoingDark ? GoingDark.Summary + " Use GPU Manager to approve a paired GPU for this chat." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
     }
 
     private void DarkRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -35,26 +35,71 @@ public partial class MainWindow
     {
         var on = settings.GoingDark;
         DarkGlyph.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, on ? "Mint" : "Text");
-        DarkButton.ToolTip = (on ? "Going Dark is on: local uncensored models, Tor and the dark theme. Click to turn it off." : "Going Dark is off. Click for local uncensored models, Tor and the dark theme.") + " Right-click for its settings.";
+        DarkButton.ToolTip = (on ? "Going Dark is on: private models, Tor and the dark theme. Click to turn it off." : "Going Dark is off. Click for local uncensored models, Tor and the dark theme.") + " Right-click for its settings.";
         AutomationProperties.SetItemStatus(DarkButton, on ? "On" : "Off");
     }
 
-    /// <summary>
-    /// Going Dark with Claude, Codex, Grok or another cloud engine picked in the agent menu: that pick runs in the cloud, with connectors and
-    /// cloud tools, and is not forced uncensored. Smart routing and local models stay local and uncensored. Kept in a field so background calls
-    /// (MCP, delegation) never read the WPF dropdown off its thread.
-    /// </summary>
-    private bool darkCloudPick;
-
-    /// <summary>Chats whose current message needs a connected app in Going Dark: that one run goes to Claude or Codex (cleared when it ends).</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> connectorCloud = new(); // read off the UI thread by tool calls
+    // Callbacks originating outside the request ExecutionContext inherit only
+    // this deny guard, never the approval. A toggle mid-run cannot unseal them.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> darkRuns = new();
 
     private void UpdateDarkCloudPick()
     {
-        var was = darkCloudPick;
-        darkCloudPick = settings.GoingDark && ActiveAgent is { } a && Thinker.Parse(a.Thinker) is { Cloud: true };
-        if (darkCloudPick && !was) ComposerStatus.Text = $"Going Dark: {AgentPick.SelectedItem} runs in the cloud, so this chat's messages leave this PC. Pick Smart routing to stay local.";
+        if (settings.GoingDark && ActiveAgent is { } agent && Thinker.Parse(agent.Thinker) is { Cloud: true })
+            ComposerStatus.Text = $"{agent.Name} uses a cloud model. Choose a private model or turn off Going Dark.";
     }
+
+    private bool ConfirmDarkTurn(GoingDark.Turn turn, Project chat, string? thinker, bool apps)
+    {
+        if (!GoingDark.Turn.Dark(settings.GoingDark) || GoingDark.Turn.Cloud(chat.Id)) return true;
+        var selected = Thinker.Parse(thinker);
+        var remote = selected?.Cloud == true || thinker == "Hermes" && !HermesClient.OnThisPc(HermesSettings)
+            || thinker == "Ultron" && !UltronClient.OnThisPc(UltronSettings);
+        var named = selected?.Model is { } model ? roster.Models.FirstOrDefault(m => m.Name == model || m.Label == model || m.Id == model) : null;
+        if (remote || apps || named is { Source: "local" } && !GoingDark.OnPc(named))
+        {
+            ComposerStatus.Text = "Going Dark blocks hosted inference and unsupported app requests. Select a private model or switch modes.";
+            return false;
+        }
+        var device = named is { Source: not "local" } && !remote ? named.Source : PreferredDevice();
+        var pinned = named is { Source: not "local" };
+        var grant = privateDevices.GetValueOrDefault(chat.Id);
+        if (!pinned && (named != null || thinker is "Hermes" or "Ultron")) return true;
+        if (!pinned && grant != null) device = grant.Id;
+        if (device.Length == 0 || device == "local") return true;
+        if (!pinned && grant == null && !settings.GoingDarkAllowRental)
+        {
+            ComposerStatus.Text = "Going Dark needs GPU approval. Open GPU Manager and approve this chat, or choose This computer.";
+            return false;
+        }
+        var node = computeNodes.FirstOrDefault(n => n.On && n.Id == device);
+        if (node == null || !PrivateRouting.Trustable(node) || !roster.Models.Any(m => m.Source == device) ||
+            (grant?.Id == device && grant != node))
+        {
+            ComposerStatus.Text = "Selected GPU unavailable or changed. Reconnect in GPU Manager. No local substitute was loaded.";
+            return false;
+        }
+        if (GoingDark.Turn.Device(chat.Id) == device) return true;
+        if (ChatLocalOnly(chat.Id) || LeadershipFor(chat.Id).Local == LocalPolicy.Strict || DelegationChain.Current.LocalOnly ||
+            routineRunning || silentPrompt || jarvisWorking || project?.Id != chat.Id || GoingDark.Turn.Owner != chat.Id)
+        {
+            ComposerStatus.Text = "This request must stay on this PC. Choose a local model without connected apps.";
+            return false;
+        }
+        if (grant != node && DeckBox.Show(this,
+            $"Use {node.Name} for this request only? Prompts, history, attachments, instructions and tool results may leave this PC. Provider charges may apply.",
+            "Going Dark | Allow once?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            ComposerStatus.Text = "GPU access declined. Nothing was sent.";
+            return false;
+        }
+        if (!settings.GoingDark || project?.Id != chat.Id || !computeNodes.Contains(node)) return false;
+        turn.Approve(chat.Id, ChatLocalOnly(chat.Id) || LeadershipFor(chat.Id).Local == LocalPolicy.Strict, device, node);
+        return GoingDark.Turn.Device(chat.Id) == device;
+    }
+
+    // Explicit consent belongs to this chat and the exact paired endpoint for this app session.
+    private readonly Dictionary<string, ComputeNode> privateDevices = new();
 
     internal void ApplyGoingDark()
     {
@@ -62,11 +107,12 @@ public partial class MainWindow
         UpdateDarkCloudPick();
         FlightRecorder.Off = settings.TelemetryOff;
         BrowserTool.Enabled = settings.BrowserAccess && !settings.GoingDark; // the person's own Chrome stays out of Going Dark
-        (bool On, bool Tor, string Vpn) now = (settings.GoingDark, GoingDark.BrowserTor(settings), settings.GoingDark ? settings.VpnClient : "");
+        (bool On, string Tor, string Vpn) now = (settings.GoingDark, GoingDark.BrowserTor(settings) ? settings.TorMode + "|" + settings.TorDir : "", settings.GoingDark ? settings.VpnClient : "");
         var was = darkApplied;
         darkApplied = now;
-        if (was.Tor != now.Tor) SwitchBrowserTor(now.Tor);
+        if (was.Tor != now.Tor) SwitchBrowserTor(now.Tor.Length > 0);
         if (now.Vpn.Length > 0 && now.Vpn != was.Vpn && !GoingDark.VpnUp()) StartVpn(now.Vpn);
+        LeaveHiddenChat();
         if (was.On != now.On)
         {
             RefreshSidebar(); // hidden chats come and go
@@ -84,6 +130,7 @@ public partial class MainWindow
         {
             if (settings.TorDir.Length == 0 && await GoingDark.InstallTorAsync(dir, text => Dispatcher.Invoke(() => ComposerStatus.Text = "Going Dark: " + text), CancellationToken.None))
                 Log("Going Dark: installed the Tor Expert Bundle 16.0.4 (SHA-256 checked) in " + dir);
+            if (!GoingDark.BrowserTor(settings) || torProcess is { HasExited: false }) return; // switched off, or already started, while the install ran
             torProcess = GoingDark.StartTor(dir);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or System.Net.Http.HttpRequestException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
@@ -98,16 +145,17 @@ public partial class MainWindow
     {
         while (BrowserTabCount > 0) CloseBrowserTab(0);
         torVerified = null;
-        if (on)
-        {
-            if (GoingDark.TorPort(settings) == GoingDark.TorDaemonPort && torProcess is not { HasExited: false }) { _ = StartTorDaemonAsync(); return; }
-            _ = CheckTorAsync();
-            return;
-        }
-        try { if (torProcess is { HasExited: false }) torProcess.Kill(); }
+        // The port or folder may have changed, so the old proxy settings and tor.exe go in both directions.
+        try { if (torProcess is { HasExited: false }) { torProcess.Kill(); torProcess.WaitForExit(2000); } }
         catch (InvalidOperationException) { }
         torProcess = null;
         torEnvironment = null;
+        if (on)
+        {
+            if (GoingDark.TorPort(settings) == GoingDark.TorDaemonPort) { _ = StartTorDaemonAsync(); return; }
+            _ = CheckTorAsync();
+            return;
+        }
         _ = ClearTorProfileAsync();
     }
 

@@ -12,7 +12,7 @@ namespace AgentDeck;
 /// sends the AgentDeck browser through Tor and starts the user's VPN. It never relaxes the minors stop and never bypasses bot checks.</summary>
 internal static partial class GoingDark
 {
-    internal const string Summary = "Going Dark: local uncensored models only, hidden chats shown, browser through Tor, VPN enforced.";
+    internal const string Summary = "Going Dark: private model routing, hidden chats shown, browser through Tor, VPN enforced.";
     internal const string Guidance = "Not done for you (set these yourself if you want them): DNS over HTTPS in Windows or the router, random Wi-Fi hardware addresses, " +
         "BitLocker, and a WireGuard tunnel with AllowedIPs = 0.0.0.0/0 for a system-wide kill switch. AgentDeck's own kill switch only stops AgentDeck's network tools.";
     internal const string Theme = "GitHub Dark";
@@ -32,6 +32,52 @@ internal static partial class GoingDark
     internal static bool Uncensored(Settings s, bool chatUncensored, string prompt) => (s.GoingDark || chatUncensored) && !ModelCatalog.Minor().IsMatch(prompt);
 
     internal static bool LocalOnly(Settings s, bool chatLocalOnly) => s.GoingDark || chatLocalOnly;
+
+    // Async continuations inherit the same revocable grant. A nested submission
+    // gets a fresh scope, even if it runs in the same chat as a live parent.
+    internal sealed class Turn : IDisposable
+    {
+        private static readonly AsyncLocal<Turn?> current = new();
+        private readonly Turn? previous = current.Value;
+        private readonly string owner;
+        private readonly bool startedDark;
+        private volatile bool ended;
+        private bool cloud;
+        private string? device;
+        internal static ComputeNode? ApprovedNode => current.Value is { ended: false } turn ? turn.approvedNode : null;
+        private ComputeNode? approvedNode;
+
+        internal Turn(string id, bool dark)
+        {
+            owner = id;
+            startedDark = dark;
+            current.Value = this;
+        }
+
+        internal static string? Owner => current.Value?.owner;
+        internal static bool Dark(bool enabled) => enabled || current.Value?.startedDark == true;
+        internal static bool Cloud(string id) => current.Value is { ended: false, cloud: true } t && t.owner == id;
+        internal static string? Device(string id) => current.Value is { ended: false } t && t.owner == id ? t.device : null;
+        internal static bool Local(string id, bool enabled, bool strict) => strict || (Dark(enabled) && !Cloud(id));
+
+        internal void Approve(string id, bool strict, string? rental = null, ComputeNode? node = null)
+        {
+            if (ended || current.Value != this || !startedDark || id != owner || strict) return;
+            cloud = rental is null;
+            device = rental;
+            approvedNode = node;
+        }
+
+        public void Dispose()
+        {
+            ended = true;
+            if (current.Value == this) current.Value = previous;
+        }
+    }
+
+    internal static bool OnPc(LocalModel model) => model.Source == "local" &&
+        (model.GgufPath is not null || (model.Server is { } server ? server.Base.IsLoopback
+            : OllamaClient.Address.IsLoopback && !RuntimeAttestation.RemoteModelName(model.Name)));
 
     /// <summary>"auto" (the default): Tor Browser's port when it is running, otherwise AgentDeck's own tor.exe (installed on first use).</summary>
     internal static int TorPort(Settings s, Func<bool>? torBrowserUp = null) => s.TorMode switch
@@ -73,7 +119,7 @@ internal static partial class GoingDark
     internal static bool BrowserTor(Settings s) => s.GoingDark && s.GoingDarkTor;
 
     /// <summary>With the browser on Tor, tools that would fetch the web directly (and show this PC's real address) point to the Tor browser instead.</summary>
-    internal static string? TorBypass(Settings s, string tool) => BrowserTor(s) && tool is "web_search" or "web_read" or "download_file"
+    internal static string? TorBypass(Settings s, string tool) => BrowserTor(s) && DeckTools.IsOpenWorld(tool) && !tool.StartsWith("browser_", StringComparison.Ordinal) && tool is not ("image_generate" or "video_generate" or "terminal_run")
         ? $"Going Dark: {tool} would skip Tor. Use browser_open (it searches DuckDuckGo's onion and loads pages through Tor){(tool == "download_file" ? " and browser_download" : "")}." : null;
 
     /// <summary>The installed VPN client's launcher and arguments (ArgumentList, never a command string). Null when unknown or not installed.</summary>
@@ -129,7 +175,7 @@ internal static partial class GoingDark
         Directory.CreateDirectory(data);
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in new[] { "--SocksPort", $"127.0.0.1:{TorDaemonPort}", "--DataDirectory", data, "--ClientOnly", "1" }) start.ArgumentList.Add(arg);
-        return Process.Start(start);
+        return ProcessJob.Start(start);
     }
 
     // Tor Expert Bundle 16.0.4, Windows x86_64, from dist.torproject.org; SHA-256 from sha256sums-signed-build.txt (2026-12-19).

@@ -45,8 +45,8 @@ internal static class StatusChecks
         Require(await LiveCheck.ObsidianAsync("obs", new Answer(HttpStatusCode.OK, """{"status":"OK","authenticated":true}""")) is { State: ConnState.Connected }
             && await LiveCheck.ObsidianAsync("obs", new Answer(HttpStatusCode.OK, """{"status":"OK","authenticated":false}""")) is { Text: "Key not accepted" }
             && await LiveCheck.ObsidianAsync("obs", new Answer(HttpStatusCode.OK, unreachable: true)) is { State: ConnState.Failed, Text: "Obsidian not open" }
-            && await LiveCheck.ObsidianAsync(null) is { State: ConnState.NotConnected, Text: "Needs key" },
-            "Obsidian reads Connected, key not accepted, Obsidian not open, or needs key");
+            && await LiveCheck.ObsidianAsync(null) is { State: ConnState.NotConnected, Text: "Optional plugin off" },
+            "Obsidian reads Connected, key not accepted, Obsidian not open, or optional plugin off");
 
         var cached = 0;
         Task<ConnStatus> Count() { cached++; return Task.FromResult(new ConnStatus(ConnState.Connected, "Connected")); }
@@ -65,15 +65,18 @@ internal static class StatusChecks
             "Startup probe: nothing on 8181 marks it checked and down, not still checking");
         Connectors.BrainUp = false; Connectors.BrainChecked = false;
 
-        // Per-row save: Obsidian ticked with no key keeps what it had and says the step; AgentPhone's key and Orgo's toggle still save.
+        // Per-row save: Obsidian ticked with no key stays off without prompting; AgentPhone's key and Orgo's toggle still save.
         var obsidian = Connectors.All.Single(c => c.Id == "obsidian");
         var orgo = Connectors.All.Single(c => c.Id == "orgo");
         var phone = Connectors.All.Single(c => c.Id == "agentphone");
         List<ConnectorState> saved = [new("obsidian", false, null), new("orgo", false, null, SignedIn: true, OAuthProviders: ["Codex"])];
         var (next, problems) = MainWindow.PlanConnectorSave(saved, [(obsidian, true, ""), (orgo, true, ""), (phone, true, "ap_test")]);
         Require(next.Count == 3 && next[0] == saved[0] && next[1] is { Id: "orgo", On: true, SignedIn: true } && next[2] is { Id: "agentphone", On: true, Secret: not null }
-            && problems.Keys.SequenceEqual(["obsidian"]) && problems["obsidian"] == "Paste the Local REST API key to turn Obsidian on.",
-            "Connectors save each row on its own: an unfinished Obsidian row shows its step and the others still save");
+            && problems.Count == 0,
+            "An empty optional Obsidian row stays off without blocking other connectors");
+        var (configured, _) = MainWindow.PlanConnectorSave([], [(obsidian, true, "fixture")]);
+        var (preserved, _) = MainWindow.PlanConnectorSave(configured, [(obsidian, true, "")]);
+        Require(preserved.Single() is { On: true, Secret: not null } && preserved[0] == configured[0], "An opted-in REST connection keeps its key");
         var (_, signInProblem) = MainWindow.PlanConnectorSave([], [(orgo, true, "")]);
         Require(signInProblem["orgo"].StartsWith("Press Connect Codex or Connect Claude", StringComparison.Ordinal), "A sign-in connector's step names the Connect buttons");
 

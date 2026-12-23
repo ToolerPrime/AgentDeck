@@ -51,6 +51,21 @@ internal static class ProbeChecks
             catch (InvalidOperationException ex) { Check(RouteFailure.Classify(ex) == FailureKind.MissingTool, "SCRIPTED: with probing on, a build that failed stops before its tool task and routing treats it as missing tools: " + ex.Message); }
         }
         finally { CapabilityProbe.Enabled = () => false; }
+        var future = model with { Name = "future-model", Source = "rental-test" };
+        var attempts = 0;
+        var test = Script(q => { attempts++; return q.Contains("n set to 7") ? Call(7) : Say("ZEBRA-41"); });
+        CapabilityProbe.QuickCheck = () => new Settings().VerifyToolCalls;
+        try
+        {
+            await CapabilityProbe.EnsureToolsAsync(future, test, default);
+            await CapabilityProbe.EnsureToolsAsync(future, test, default);
+            Check(attempts == 2 && CapabilityProbe.Cached(future)?.ToolsWork == true, "New paired model proves function and result once");
+            await CapabilityProbe.EnsureToolsAsync(future with { Digest = "changed" }, test, default);
+            Check(attempts == 4, "New model digest gets its own check");
+            await CapabilityProbe.EnsureToolsAsync(future with { Source = "local" }, test, default);
+            Check(attempts == 6, "Local and rental checks are separate");
+        }
+        finally { CapabilityProbe.QuickCheck = () => false; }
         var calls = 0;
         await CapabilityProbe.EnsureToolsAsync(model with { Digest = "sha256:other" }, (_, _, _, _) => { calls++; throw new InvalidOperationException("must not run"); }, default);
         Check(calls == 0 && !new Settings().ProbeLocalModels, "SCRIPTED: probing is off by default and then costs no model call");

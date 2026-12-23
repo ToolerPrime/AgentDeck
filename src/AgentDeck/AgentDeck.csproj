@@ -20,6 +20,8 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Zephyr-guide.md" LogicalName="Zephyr-guide.md" />
+    <Content Include="Blender\*.py;Blender\*.json;Blender\*.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\bridge.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\install.ps1" CopyToOutputDirectory="PreserveNewest" />
@@ -38,6 +40,7 @@
     <Content Include="$(NuGetPackageRoot)kokorosharp\0.8.5\content\voices\bm_*.npy" Link="voices\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="CodeMode/runtime.js" LogicalName="AgentDeck.CodeMode.js" />
     <Resource Include="AgentDeck.ico" />
     <Resource Include="artwork\codex.png" />
     <Resource Include="artwork\local-models.png" />

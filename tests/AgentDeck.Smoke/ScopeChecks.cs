@@ -292,7 +292,7 @@ internal static class ScopeChecks
             using (var mine = Session(ToolTarget.PersonalBrowser, false))
             {
                 WorkspaceSession.Current.Value = mine;
-                Check(Chrome() && !Raw() && BrowserTool.CodexConfig.Contains("--autoConnect"), "SCRIPTED: only a task that asked for the person's own Chrome, with the Chrome switch on, attaches to it (Chrome asks per connection)");
+                Check(Chrome() && !Raw() && BrowserTool.CodexConfig.Contains("--browser-proxy"), "SCRIPTED: only a task that asked for the person's own Chrome, with the Chrome switch on, attaches to it (Chrome asks per connection)");
                 BrowserTool.Enabled = false;
                 Check(!Chrome(), "SCRIPTED: with the Chrome switch off even that task gets no DevTools server");
                 BrowserTool.Enabled = true;
@@ -464,6 +464,11 @@ internal static class ScopeChecks
                 "Risky approvals: Send, Place order, Delete, a drag and Shift+Delete each ask first");
             Check(Risk("click", "Agree") is null && Risk("click", "Sign in") is null && Risk("click", "Search") is null && Risk("key", keys: "ctrl+s") is null && Risk("right_click", "Delete") is null,
                 "Risky approvals: Agree, Sign in, Search, Ctrl+S and opening a context menu do not ask");
+            string? Focused(string action, string input, string focused) => DesktopControl.RiskOf(action, new JsonObject { [action == "key" ? "keys" : "text"] = input }, null, default, focused);
+            Check(new[] { "control+enter", "shift+ctrl+enter", "Return + Ctrl", "s+alt", "shift+del" }.All(k => Focused("key", k, "") is not null)
+                && Focused("key", "enter", "Send") is not null && Focused("key", "space", "Place order") is not null && Focused("type", "hi\r", "Message") is not null
+                && Focused("key", "space", "Message") is null && Focused("key", "enter", "Search") is null && Focused("key", "shift+enter", "Message") is null && Focused("type", "hi", "Message") is null,
+                "Risky approvals: key aliases, modifier order, Enter or Space on a focused Send or order button and a typed carriage return ask; ordinary keys do not");
             var risks = 0;
             before = Agree(a);
             var quiet = await DesktopControl.ActAsync(one, Args("click", Number(frame, "Agree")), Approve(), (_, _) => { risks++; return Task.FromResult<string?>(null); });

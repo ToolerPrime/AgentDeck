@@ -9,8 +9,10 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     // Folders AgentDeck installs updates or runs programs from stay out of an agent's reach: one approved card would let it run anything.
+    // BypassPermissions is the person's own switch in the effort menu: it would turn off every approval card after this one.
     // Going Dark is the person's own switch in Settings: an agent never turns it on (it changes routing and capture) or reads the tunnel path.
-    private static readonly string[] HiddenSettings = ["SetupComplete", "UpdateFolder", "GodsEyeDir", "WorldMonitorDir", "GoingDark", "GoingDarkTor", "TorMode", "TorDir", "VpnClient", "WireguardConf", "GoingDarkAllowRental", "TelemetryOff"];
+    // OwnBrowser is the person's own pick of which signed-in browser agents attach to, and OwnBrowserFirst of whether browser tasks go there by default.
+    private static readonly string[] HiddenSettings = ["SetupComplete", "UpdateFolder", "GodsEyeDir", "WorldMonitorDir", "GoingDark", "GoingDarkTor", "TorMode", "TorDir", "VpnClient", "WireguardConf", "GoingDarkAllowRental", "TelemetryOff", "AllowPaidApiAuto", "BypassPermissions", "OwnBrowser", "OwnBrowserFirst"];
 
     internal static Dictionary<string, string[]> SettingChoices() => new()
     {
@@ -29,7 +31,7 @@ public partial class MainWindow
         ("ClaudeCreditsOff", "false") => "This lets AgentDeck spend paid Claude credits.",
         ("ComputerUse", "always") => "Agents will use any app on this PC without asking.",
         ("BrowserControl", "true") => "Agents will click and type on any site in the Browser tab without asking.",
-        ("BrowserAccess", "true") => "Agents can connect to your own Chrome.",
+        ("BrowserAccess", "true") => "Agents can connect to your own browser.",
         ("PermissionMode", "full") => "Agents will make changes without asking first.",
         ("JevScreen", "false") => "Web pages and files will no longer be screened for hidden instructions.",
         _ => null,
@@ -124,6 +126,7 @@ public partial class MainWindow
         if (done.Length == 0) return "No change: that setting already has that value.";
         settings = next!;
         store.Save("settings", settings);
+        if (done.StartsWith(nameof(Settings.PermissionMode), StringComparison.Ordinal)) RunMode.SelectedItem = settings.PermissionMode; // the composer's chip is what normal chats read
         LocalServers.Urls = settings.LocalServers ?? [];
         ApplyJarvis();
         FollowBrainSwitch();

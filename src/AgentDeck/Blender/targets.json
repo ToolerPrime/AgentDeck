@@ -1,0 +1,5 @@
+{
+  "reference": "reference.jpg",
+  "annotation": "Manual image landmarks at 1000px width: grille shell x=460..624, y=286..463; bumper x=363..721. Near-front perspective, approximate ratios; not a factory specification.",
+  "targets": {"grille_width_ratio": {"value": 0.4581, "tolerance": 0.025}, "grille_height_ratio": {"value": 0.4944, "tolerance": 0.035}}
+}

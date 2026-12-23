@@ -1,12 +1,36 @@
 using System.IO;
 using AgentDeck;
 
-return await ProviderChecks.StandInAsync(args) ?? await RunAsync(args);
+var exitCode = await ProviderChecks.StandInAsync(args) ?? FakeDevTools.StandIn(args) ?? await RunAsync(args);
+TestWindow.Stop();
+return exitCode;
+
+// Agents working together: model fit, the own browser choice, plan cards, ask_user, agent messages and sub-agents. No live model.
+static async Task RunTeamwork()
+{
+    ModelFitChecks.Run();
+    OwnBrowserChecks.Run();
+    await ManagedBrowserChecks.RunAsync();
+    PlanCardChecks.Run();
+    await AskUserChecks.RunAsync();
+    await AgentToolsChecks.RunAsync();
+    await SubAgentChecks.RunAsync();
+}
 
 static async Task<int> RunAsync(string[] args)
 {
     try
     {
+        if (args.Contains("--private-gpu"))
+        {
+            PrivateRoutingChecks.Run(Require);
+            ComputeChecks.RentalSearchChecks();
+            using var gpuDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            await ComputeChecks.RentedVastChecks(Require, gpuDeadline.Token);
+            CapabilityChecks.Run();
+            return 0;
+        }
+        if (args.Contains("--agent-chats")) { AgentChatChecks.Run(); return 0; }
         // Live check against this PC: static init order once left Ollama with no address and nothing else caught it.
         if (args.Contains("--discover")) { var watch = System.Diagnostics.Stopwatch.StartNew(); try { using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25)); foreach (var m in await LocalInference.DiscoverAsync(limit.Token)) Console.WriteLine(m.Name); } catch (Exception ex) { Console.WriteLine("FAILED: " + ex); } Console.WriteLine($"{watch.ElapsedMilliseconds} ms"); return 0; }
         if (Array.IndexOf(args, "--gguf") is var ggufIndex && ggufIndex >= 0)
@@ -42,12 +66,45 @@ static async Task<int> RunAsync(string[] args)
         }
         if (Array.IndexOf(args, "--comfy") is var at and >= 0) { await ComfyChecks.RunAsync(args.ElementAtOrDefault(at + 1)?.Split(',')); return 0; }
         if (args.Contains("--github")) { await GitHubChecks.RunAsync(); await ModelInstallChecks.RunAsync(); return 0; }
+        if (args is ["--live-tools", var engine, var localName, var testCase])
+        {
+            LiveToolChecks.Run(engine, localName, testCase);
+            return 0;
+        }
+        if (args.Contains("--dictation-check"))
+        {
+            using var fixtureAudio = new MemoryStream();
+            using (var voice = new System.Speech.Synthesis.SpeechSynthesizer())
+            {
+                voice.SetOutputToAudioStream(fixtureAudio, new System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,
+                    System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono));
+                voice.Speak("Show numbers on the screen.");
+            }
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                var transcript = await Task.Run(() => MainWindow.Transcribe(fixtureAudio.ToArray()));
+                Require(transcript.Contains("numbers", StringComparison.OrdinalIgnoreCase), $"Whisper pass {pass + 1} recognized the fixture in {elapsed.ElapsedMilliseconds} ms");
+            }
+            return 0;
+        }
+        if (Array.IndexOf(args, "--vault-skills") is var vi && vi >= 0)
+        {
+            var vaultSkills = CapabilityRegistry.VaultSkills(args[vi + 1]);
+            foreach (var group in vaultSkills.GroupBy(s => s.Compatibility)) Console.WriteLine($"{group.Key}: {group.Count()}");
+            foreach (var vaultSkill in vaultSkills.Where(s => s.Portable)) _ = CapabilityRegistry.Instructions(vaultSkill);
+            foreach (var vaultSkill in vaultSkills.Where(s => AutoSkills.DefaultNames.Contains(s.Name) || s.Name is "compr-content" or "seo-audit" || s.Name.Contains("video")))
+                Console.WriteLine($"{vaultSkill.Name}: {vaultSkill.Compatibility}");
+            Require(vaultSkills.Length > 0 && vaultSkills.Any(s => s.Portable), "Vault skills read and portable instructions validated");
+            return 0;
+        }
         if (args.Contains("--routing"))
         {
             CapabilityChecks.Run();
             await AdaptiveRoutingChecks.RunAsync();
             await LocalServerChecks.RunAsync();
             GgufRuntimeChecks.Run();
+            PrivateRoutingChecks.Run(Require);
             await GeneralWorkspaceChecks.RunAsync();
             await ComputeChecks.RunAsync();
             return 0;
@@ -56,10 +113,18 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--voice-live") is var vl and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.VoiceLive(args[vl + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (Array.IndexOf(args, "--jarvis-live") is var j and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.Live(args[j + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--ultron")) { RunUltron(); return 0; }
+        if (args.Contains("--voices")) { VoicesChecks.Run(); return 0; }
         if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
+        if (args.Contains("--builder")) { BuilderChecks.Run(); return 0; }
+        if (args.Contains("--builder-live")) { await BuilderChecks.Live(); return 0; }
+        if (args.Contains("--tray")) { TrayChecks.Run(); return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
         if (args.Contains("--browser-live")) { ReleaseBrowserChecks.Run(); return 0; }
+        if (args.Contains("--reference")) { await ReferenceChecks.RunAsync(includeLive: false); return 0; }
+        if (args.Contains("--rea-video")) { await ReferenceChecks.RunAsync(); return 0; }
+        if (args.Contains("--checklist")) { RecoveryChecks.ChecklistChecks(); return 0; }
+        if (args.Contains("--codemode")) { await JevChecks.RunAsync(); return 0; }
         if (args.Contains("--all")) return await SuiteRunner.RunAsync(args);
         if (args.Contains("--suites")) { SuiteRunnerChecks.Run(); LiveBenchChecks.Run(); return 0; }
         if (args.Contains("--probe-checks")) { await ProbeChecks.RunAsync(); return 0; }
@@ -68,13 +133,16 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--config")) { ConfigEditChecks.Run(); return 0; }
         if (args.Contains("--websearch")) { await WebSearchChecks.RunAsync(); return 0; }
         if (args.Contains("--actions")) { await ActionLedgerChecks.RunAsync(); return 0; }
+        if (args.Contains("--claude-approval")) { ClaudeApprovalChecks.Run(); return 0; }
         if (args.Contains("--scope")) { await ScopeChecks.RunAsync(args); return 0; }
         if (args.Contains("--voicecontrol")) { VoiceControlChecks.Run(); return 0; }
         if (args.Contains("--artifacts")) { await ArtifactChecks.RunAsync(); return 0; }
         if (args.Contains("--recovery")) { await RecoveryChecks.RunAsync(); return 0; }
         if (args.Contains("--providers")) { ProviderChecks.Run(); return 0; }
         if (args.Contains("--assets")) { await AssetChecks.RunAsync(); return 0; }
+        if (args.Contains("--project-team")) { ProjectWorkerChecks.Run(); ProjectTeamChecks.Run(); return 0; }
         if (args.Contains("--team")) { TeamRoutingChecks.Run(); return 0; }
+        if (args.Contains("--teamwork")) { await RunTeamwork(); return 0; }
         if (args.Contains("--build-info")) { BuildInfoChecks.Run(); return 0; }
         if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
         if (args.Contains("--memory")) { await MemoryChecks.RunAsync(); return 0; }
@@ -87,6 +155,8 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--runtime")) { RuntimePlanChecks.Run(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
         if (args.Contains("--attest")) { AttestationChecks.Run(); return 0; }
+        if (args.Contains("--lessons")) { await LessonChecks.RunAsync(); return 0; }
+        if (Array.IndexOf(args, "--lesson-live") is var ll and >= 0) { await LessonChecks.LiveAsync(args[ll + 1], args[ll + 2]); return 0; }
         if (args.Contains("--arena")) { await ArenaChecks.RunAsync(); return 0; }
         if (Array.IndexOf(args, "--arena-live") is var al and >= 0) { var arenaOk = await ArenaChecks.LiveAsync(args[al + 1]); return args.Contains("--strict") && !arenaOk ? 1 : 0; }
         if (args.Contains("--swarm")) { using var swarmLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await SchedulerChecks.RunAsync(swarmLimit.Token); await OrchestrationChecks.RunAsync(swarmLimit.Token); return 0; }
@@ -126,16 +196,20 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--leadership")) { using var leadLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await LeadershipChecks.RunAsync(leadLimit.Token); return 0; }
         WorkspaceUiChecks.Run(args.Contains("--browser-local"));
         RunUltron();
+        VoicesChecks.Run();
         await GitHubChecks.RunAsync();
         await CommunicationChecks.RunAsync();
         await ModelInstallChecks.RunAsync();
         await ComfyChecks.RunAsync();
         ConnectorChecks.Run();
+        await ClaudeApprovalChecks.RunAloneAsync();
         await StatusChecks.RunAsync();
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO_KEY") is { Length: > 0 } composioKey) await ConnectorChecks.LiveComposioKeyAsync(composioKey);
         LocalSkillChecks.Run();
         SmartChecks.Run();
+        // The window checks above left their closed database and their settings wired into the probe; later checks use fixture models that must not be probed.
+        CapabilityProbe.Store = null; CapabilityProbe.Enabled = () => false; CapabilityProbe.QuickCheck = () => false;
         await JevChecks.RunAsync();
         await GovernorChecks.RunAsync();
         await MemoryChecks.RunAsync();
@@ -150,6 +224,8 @@ static async Task<int> RunAsync(string[] args)
         VaultChecks.Run();
         KeyChecks.Run();
         BrowserControlChecks.Run();
+        // In a process of its own: a WebView2 never starts here once the window checks above ended the thread that owned the app.
+        Require(await SuiteRunner.RunAsync(["--only", "teamwork"]) == 0, "Agents working together: the --teamwork suite passes");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
         var ct = timeout.Token;
         var directory = Path.Combine(Path.GetTempPath(), "AgentDeck-smoke", Guid.NewGuid().ToString("N"));
@@ -176,6 +252,15 @@ static async Task<int> RunAsync(string[] args)
         await File.WriteAllTextAsync(Path.Combine(skill, "SKILL.md"), "---\nname: sample\ndescription: Example portable skill.\n---\nUse a compact answer.\n", ct);
         Directory.CreateDirectory(Path.Combine(repo, ".claude", "skills", "invalid"));
         await File.WriteAllTextAsync(Path.Combine(repo, ".claude", "skills", "invalid", "SKILL.md"), "Invalid", ct);
+        var longSkill = Path.Combine(repo, ".claude", "skills", "long-form");
+        Directory.CreateDirectory(Path.Combine(longSkill, "references"));
+        var longPath = Path.Combine(longSkill, "SKILL.md");
+        var header = "---\nname: long-form\ndescription: Full instructions\n---\n";
+        await File.WriteAllTextAsync(longPath, header + new string('x', 18000) + "END_OF_SKILL", ct);
+        var adapted = CapabilityRegistry.VaultSkills(repo).Single(s => s.Name == "long-form");
+        Require(adapted.Compatibility == "Instructions only" && CapabilityRegistry.Instructions(adapted).EndsWith("END_OF_SKILL"), "Long vault instructions keep their last line without granting scripts");
+        await File.WriteAllTextAsync(longPath, header + new string('x', CapabilityRegistry.InstructionChars + 1), ct);
+        Require(!CapabilityRegistry.VaultSkills(repo).Single(s => s.Name == "long-form").Portable, "Over-budget skills are reported, not truncated");
         var skills = CapabilityRegistry.Discover(repo);
         Require(skills.Any(s => s.Ecosystem.EndsWith(" user") && s.Kind == "Skill"), "Installed skills discovered");
         Require(skills.Any(s => s.Name == "invalid" && s.Compatibility == "Unsupported"), "Invalid skill identified");
@@ -257,8 +342,10 @@ static async Task<int> RunAsync(string[] args)
         var failed = TaskGraph.Set(graph, "a", "Failed");
         Require(failed.Single(t => t.Id == "c").Status == "Blocked" && TaskGraph.Next(failed)!.Id == "d", "Failure blocks dependents only");
         Require(TaskGraph.Next(TaskGraph.Set(graph, "a", "Done"))!.Id == "b", "Dependency release after completion");
-        try { TaskGraph.Validate([T("a", "b"), T("b", "a")]); Require(false, "Cycle rejected"); }
-        catch (InvalidOperationException) { Require(true, "Cycle rejected"); }
+        var cycleRejected = false;
+        try { TaskGraph.Validate([T("a", "b"), T("b", "a")]); }
+        catch (InvalidOperationException) { cycleRejected = true; }
+        Require(cycleRejected, "Cycle rejected");
         var recovered = TaskGraph.Recover(new WorkPlan("r", "p", worktree, null, TaskGraph.Set(graph, "a", "Running"), DateTimeOffset.Now));
         Require(recovered.Tasks[0].Status == "Interrupted" && recovered.Tasks[1].Status == "Blocked" && TaskGraph.Next(recovered.Tasks) is { Id: "d" },
             "Restart marks running task interrupted and blocks its dependents");
@@ -396,7 +483,7 @@ static async Task<int> RunAsync(string[] args)
     }
     catch (Exception ex)
     {
-        Console.Error.WriteLine(TextSafety.Clean(ex.Message));
+        Console.Error.WriteLine(TextSafety.Clean(ex.ToString())); // with the stack: a bare message does not say which check failed
         return 1;
     }
 }

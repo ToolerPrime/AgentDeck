@@ -22,6 +22,7 @@ public partial class MainWindow
         var (active, history) = (RouteStats.Current.Policy, RouteStats.Current.Items.ToArray());
         _ = Task.Run(() => PolicyGate.Evaluate(active, history, DateTimeOffset.Now))
             .ContinueWith(t => { if (t.IsCompletedSuccessfully) Dispatcher.InvokeAsync(() => Judge(active, t.Result)); }, TaskScheduler.Default);
+        foreach (var chat in store.Load(LocalOnlyKey, Array.Empty<string>())) localOnlyChats.Add(chat); // chats kept on local models stay so after a restart
         LocalInference.ExtraFolders = store.Load("model-folders", Array.Empty<string>());
         LocalServers.Urls = settings.LocalServers ?? [];
         ComposerStatus.Cursor = Cursors.Hand;
@@ -50,9 +51,9 @@ public partial class MainWindow
         catch (InvalidOperationException) { } // a busy database leaves the active policy as it was
     }
 
-    private void RecordOutcome(string executor, string capability, bool completed, bool verified, FailureKind failure, double seconds, int? tokens)
+    private void RecordOutcome(string executor, string capability, bool completed, bool verified, FailureKind failure, double seconds, int? tokens, string? work = null)
     {
-        var outcome = new RouteOutcome(DateTimeOffset.Now, executor, capability, completed, verified, failure, seconds, tokens);
+        var outcome = new RouteOutcome(DateTimeOffset.Now, executor, capability, completed, verified, failure, seconds, tokens, work);
         RouteStats.Current.Add(outcome);
         try { store.Append("route-outcome", outcome); }
         catch (InvalidOperationException) { } // the record is a nicety; a busy database must not fail the run
@@ -186,7 +187,7 @@ public partial class MainWindow
     private const string ThumbDown = "M17,13 V3 H20 V13 Z M17,13 L13,21 A2,2 0 0 1 10,19 L11,15 H5 A2,2 0 0 1 3,12.5 L5,5 A2,2 0 0 1 7,3 H17";
 
     /// <summary>A thumbs up counts as a verified success for that model and kind of task; a thumbs down as a failure it is blamed for.
-    /// Smart routing reads both from the same track record, so the next task of that kind leans toward what you liked.</summary>
+    /// Local and API model picks read both from the track record; the Codex or Claude choice for a chat does not.</summary>
     private void RateRoute(string route, int rating, string? why)
     {
         var parts = route.Split('|');
@@ -194,8 +195,10 @@ public partial class MainWindow
         RecordOutcome(parts[0], parts[1], rating > 0, rating > 0, rating > 0 ? FailureKind.None : FailureKind.Unknown, 0, null);
         try { store.Append("route-feedback", new { At = DateTimeOffset.Now, Executor = parts[0], Capability = parts[1], Rating = rating, Why = why }); }
         catch (InvalidOperationException) { }
-        if (!string.IsNullOrWhiteSpace(why)) Learn("```field-guide\n- User feedback on a " + parts[1] + " answer: " + why.Trim() + "\n```");
-        ComposerStatus.Text = rating > 0 ? "Thanks. Smart routing will lean toward this model for " + parts[1] + " tasks." : "Noted. Smart routing will try another model for " + parts[1] + " tasks.";
+        if (!string.IsNullOrWhiteSpace(why)) Learn("```field-guide\n- User feedback on a " + parts[1] + " answer: " + why.Trim() + "\n```", fromUser: true);
+        ComposerStatus.Text = Enum.TryParse<Agent>(parts[0], out _) // a plan agent: chat routing balances usage, not ratings
+            ? (rating > 0 ? "Thanks." : "Noted.") + " Rating saved for " + parts[1] + " tasks. To switch models, pick one in the composer."
+            : rating > 0 ? "Thanks. Smart routing will lean toward this model for " + parts[1] + " tasks." : "Noted. Smart routing will try another model for " + parts[1] + " tasks.";
     }
 
     /// <summary>Null when the box is closed; empty when sent with no reason.</summary>

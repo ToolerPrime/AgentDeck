@@ -87,9 +87,11 @@ public partial class MainWindow
                 return "Numbers hidden.";
             case VoiceKind.ShowNumbers:
             {
-                var refs = await ListControlsAsync(VoiceScope());
+                var scope = VoiceScope();
+                var refs = await ListControlsAsync(scope);
+                if (scope != voiceScope || scope.Stop.IsCancellationRequested) return "";
                 if (refs.Length == 0) return "That window has no controls I can number. An agent can still work from a screenshot.";
-                ShowNumbers(voiceScope!.Frame!, refs);
+                ShowNumbers(scope.Frame!, refs);
                 return $"I've numbered {refs.Length} controls. Say click and a number.";
             }
             case VoiceKind.Click:
@@ -97,6 +99,7 @@ public partial class MainWindow
                 var scope = VoiceScope();
                 if (scope.Frame?.Elements?.FirstOrDefault(e => e.Number == command.Number) is not { } element) return $"There's no control {command.Number}. Say show numbers first.";
                 var result = await ClickAsync(scope, element, ring);
+                if (scope != voiceScope || scope.Stop.IsCancellationRequested) return "";
                 if (!result.StartsWith("Done", StringComparison.Ordinal)) return Spoken(result.Replace("Error: ", ""));
                 // Only a control that its name and type pick out alone can be found again; otherwise a repeat could press its twin.
                 if (element.Name.Length > 0 && scope.Frame!.Elements!.Count(e => e.Name == element.Name && e.Type == element.Type) == 1) { voiceSteps.Add(new(element.Name, element.Type)); return "Done."; }
@@ -111,6 +114,7 @@ public partial class MainWindow
                 {
                     if (scope.Stop.IsCancellationRequested) return ""; // "stop" already answered
                     var (match, why) = VoiceControl.Find(workflow.Steps[i], await ListControlsAsync(scope));
+                    if (scope != voiceScope || scope.Stop.IsCancellationRequested) return "";
                     if (match is null) return $"I stopped at step {i + 1}: {why}";
                     var result = await ClickAsync(scope, match, ring);
                     if (!result.StartsWith("Done", StringComparison.Ordinal)) return $"I stopped at step {i + 1}. " + Spoken(result.Replace("Error: ", ""));

@@ -18,14 +18,15 @@ internal sealed record ObjectiveRun(string Id, string Context, ObjectiveStep[] S
     // Leadership for this run: who leads, advises and verifies, which provider families the user stopped, and bounded counters.
     LeadershipMode Leading = LeadershipMode.Automatic, string? Lead = null, string? Advisor = null, string? Reviewer = null,
     string[]? Stopped = null, int PlanVersion = 0, int AdvisorCalls = 0, int Pivots = 0,
-    string[]? LeadNotes = null); // "taskId: text" from a lead or advisor pivot; shown to that task's worker as model guidance, never as the user's words
+    string[]? LeadNotes = null, // "taskId: text" from a lead or advisor pivot; shown to that task's worker as model guidance, never as the user's words
+    string? Draft = null); // the answer the reviewer rejected, for the correction pass
 // CloudModel: the exact model a cloud harness is asked for ("claude-opus-5-5"), or null for the harness default.
 // AgentId: the saved agent this worker is, so its own approval mode and rules apply to the tools it uses.
 internal sealed record ObjectiveProvider(Agent Agent, string Name, LocalModel? Model = null, string? CloudModel = null, string? Persona = null, string? AgentId = null)
 {
     // Subscription and paid CLIs; local models, Ultron and Hermes on this PC do not count against the cloud budget.
-    // Hermes with an exact model is that model on xAI's API, so it is a cloud Grok call.
-    public bool Cloud => Agent is Agent.Codex or Agent.Claude or Agent.Gemini or Agent.Grok or Agent.Droid || Agent == Agent.Hermes && CloudModel is not null;
+    // Hermes with an exact model is that model on xAI's API, so it is a cloud Grok call. A metered API model is one too.
+    public bool Cloud => Model is not null && UsagePreference.PaidApi(Model) || Agent is Agent.Codex or Agent.Claude or Agent.Gemini or Agent.Grok or Agent.Droid || Agent == Agent.Hermes && CloudModel is not null;
     public string Family => Agent == Agent.Hermes && CloudModel is not null ? "grok" : Leadership.FamilyOf(Agent);
 }
 /// <summary>The project's leadership policy mapped onto this run's provider names (see Leadership.cs). Names that are not
@@ -58,6 +59,7 @@ internal sealed partial class ObjectiveWorkflow(
     internal const int MaxReportedTokens = 100_000;
     internal const int MaxConcurrency = 8;
     private const int MaxAttempts = 3;
+    private const int ResultLength = 24_000, EvidenceLength = 16_000, HandoffLength = 6_000; // characters; the last two are shared by the tasks in one prompt
     internal const int MaxPivots = 2; // a lead or advisor may re-route a blocked task at most twice per run
     private readonly ObjectiveOptions opts = options ?? new();
     private readonly HashSet<string> unavailable = [];
@@ -97,7 +99,13 @@ internal sealed partial class ObjectiveWorkflow(
                     Leading = run.Leading == LeadershipMode.Advisor && run.Advisor != value ? LeadershipMode.Advisor : LeadershipMode.LeadDirected,
                 };
             case "advisor" when !string.IsNullOrEmpty(value):
-                return run with { Advisor = value, Lead = run.Lead == value ? null : run.Lead, Leading = LeadershipMode.Advisor };
+                return run with { Advisor = value, Lead = run.Lead == value ? null : run.Lead, Reviewer = run.Reviewer == value ? null : run.Reviewer, Leading = LeadershipMode.Advisor };
+            case "reviewer" when !string.IsNullOrEmpty(value) && value == run.Advisor && value != run.Lead:
+                return run with
+                {
+                    Reviewer = value, Advisor = null,
+                    Leading = run.Leading != LeadershipMode.Advisor ? run.Leading : run.Lead is null ? LeadershipMode.Automatic : LeadershipMode.LeadDirected,
+                };
             case "reviewer" when string.IsNullOrEmpty(value) || value != run.Lead:
                 return run with { Reviewer = string.IsNullOrEmpty(value) ? null : value };
             case "reviewer":
@@ -202,11 +210,14 @@ internal sealed partial class ObjectiveWorkflow(
         "required":["accepted","feedback"],"additionalProperties":false}
         """);
 
+    /// <summary>Whether a saved run has work left: tasks to do, or finished tasks whose write-up or review failed.</summary>
+    internal static bool Resumable(ObjectiveRun run) => run.Status is not ("Completed" or "Needs correction") &&
+        (run.Status is not ("Failed" or "Partial") || run.Steps.Any(s => s.Task.Status == "Pending") ||
+            run.Status == "Failed" && run.Steps.Any(s => s.Task.Status == "Done"));
+
     public async Task<ObjectiveRun> RunAsync(ObjectiveRun checkpoint, CancellationToken ct)
     {
-        if (checkpoint.Status is "Completed" or "Needs correction" ||
-            checkpoint.Status is "Failed" or "Partial" && !checkpoint.Steps.Any(s => s.Task.Status == "Pending"))
-            return checkpoint;
+        if (!Resumable(checkpoint)) return checkpoint;
         if (string.IsNullOrWhiteSpace(checkpoint.Context) || checkpoint.Context.Length > 20000)
             throw new InvalidOperationException("An objective needs 1â€“20,000 characters including supplied context.");
         if (concurrency is < 1 or > MaxConcurrency)
@@ -255,7 +266,9 @@ internal sealed partial class ObjectiveWorkflow(
         }
         catch (InvalidOperationException ex)
         {
-            Checkpoint(run with { Status = "Failed", Feedback = Bound(ex.Message, 1000) });
+            // An answer that is already written only lacks its review. A requested correction keeps the reviewer's words for the resumed run.
+            Checkpoint(run with { Status = run.Answer is null ? "Failed" : "Needs independent review",
+                Feedback = Bound(run.CorrectionRequested && run.Feedback is { } asked ? $"{Bound(asked, 700)}\nNot finished: {ex.Message}" : ex.Message, 1000) });
         }
         return run;
     }
@@ -337,6 +350,9 @@ internal sealed partial class ObjectiveWorkflow(
         // Work-conserving: the moment a step finishes, its slot takes the next ready step, instead of waiting for the
         // slowest step of a wave. A step goes to the best provider that is not already working; if all are busy it waits.
         var jobs = new Dictionary<Task<(ObjectiveStep Step, ObjectiveProvider Provider, Outcome Outcome)>, ObjectiveProvider>();
+        // Two calls stay back for the write-up and its review once there is work to write up.
+        bool Spent() => run.ReportedTokens >= opts.MaxTokens ||
+            run.Calls >= opts.MaxCalls - (jobs.Count > 0 || run.Steps.Any(s => s.Task.Status == "Done") ? 2 : 0);
         pivoted.UnionWith(run.Steps.Where(s => s.Task.Status == "Failed").Select(s => s.Task.Id)); // failures from before a resume were already judged
         try
         {
@@ -354,7 +370,7 @@ internal sealed partial class ObjectiveWorkflow(
                     id => tasks.Any(t => t.Id == id && t.Status == "Done"))).ToArray();
                 foreach (var step in ready)
                 {
-                    if (jobs.Count >= concurrency || run.Calls >= opts.MaxCalls || run.ReportedTokens >= opts.MaxTokens)
+                    if (jobs.Count >= concurrency || Spent())
                         break;
                     var decision = Decide(step.Role, step.TriedNames ?? [], run.Context.Length + step.Task.Objective.Length, step.Pinned, step.Proposed, task: true, step: step);
                     var ranked = decision.Ranked.Select(v => providers.First(p => p.Name == v.Id)).ToArray();
@@ -366,7 +382,7 @@ internal sealed partial class ObjectiveWorkflow(
                     }
                     if (ranked.FirstOrDefault(p => !jobs.ContainsValue(p)) is not { } provider) continue;
                     var dependencies = string.Join("\n\n", run.Steps.Where(s => step.Task.DependsOn.Contains(s.Task.Id))
-                        .Select(s => $"Handoff from {s.Task.Id} ({s.Assigned ?? s.Provider?.ToString()}):\n{Bound(s.Task.Result ?? "", 900)}"));
+                        .Select(s => $"Handoff from {s.Task.Id} ({s.Assigned ?? s.Provider?.ToString()}):\n{Bound(s.Task.Result ?? "", Share(HandoffLength, step.Task.DependsOn.Length, 900))}"));
                     var notes = run.Notes is { Length: > 0 } added
                         ? "\nInstructions the user added during the run (follow them):\n" + string.Join("\n", added.Select(n => "- " + n)) : "";
                     var advice = (run.LeadNotes ?? []).Where(n => n.StartsWith(step.Task.Id + ": ", StringComparison.Ordinal)).Select(n => n[(step.Task.Id.Length + 2)..]).ToArray();
@@ -381,14 +397,16 @@ internal sealed partial class ObjectiveWorkflow(
                         Project objective and context:
                         {run.Context}
                         {notes}
+                        {dependencies}
                         Task: {step.Task.Title}
                         {step.Task.Objective}
                         Acceptance criteria: {step.Task.Acceptance}
-                        {dependencies}
                         """;
                     if (step.Task.Result is { Length: > 0 } failure)
                         prompt += $"\nPrevious attempt feedback: {Bound(failure, 500)}";
                     var running = step with { Attempts = step.Attempts + 1, Provider = provider.Agent, Assigned = provider.Name, Started = DateTimeOffset.Now, Finished = null };
+                    if (run.Answer is not null) // written before this task ran, so it is out of date
+                        Checkpoint(run with { Answer = null, Author = null, AuthorName = null, Feedback = null, CorrectionRequested = false });
                     SetStep(running, "Running");
                     Reserve(provider, step.Task.Id, step.Role, ct, decision.Chosen == provider.Name ? decision : Busy(decision, provider.Name, jobs.Values.Select(j => j.Name)));
                     var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -398,6 +416,11 @@ internal sealed partial class ObjectiveWorkflow(
                 if (jobs.Count == 0)
                 {
                     if (ready.Length == 0) return;
+                    if (Spent() && run.Steps.Any(s => s.Task.Status == "Done"))
+                    {
+                        Note("Budget", $"No more tasks started at {run.Calls}/{opts.MaxCalls} calls and {run.ReportedTokens:N0}/{opts.MaxTokens:N0} tokens. Raise the limits in Mission Control and resume to finish the rest.");
+                        return;
+                    }
                     CheckBudget(ct);
                     continue;
                 }
@@ -425,7 +448,7 @@ internal sealed partial class ObjectiveWorkflow(
                 var tokens = (outcome.Result?.InputTokens ?? 0) + (outcome.Result?.OutputTokens ?? 0);
                 opts.Observed?.Invoke(provider2, current, outcome.Result is { Text.Length: > 0 } ? null : outcome.Error ?? "Empty response.", outcome.ElapsedMs, tokens);
                 if (outcome.Result is { } output && !string.IsNullOrWhiteSpace(output.Text))
-                    SetStep(current with { Finished = DateTimeOffset.Now }, "Done", Bound(output.Text, 3200));
+                    SetStep(current with { Finished = DateTimeOffset.Now }, "Done", Bound(output.Text, ResultLength));
                 else
                 {
                     var tried = (current.TriedNames ?? []).Append(provider2.Name).ToArray();
@@ -457,7 +480,7 @@ internal sealed partial class ObjectiveWorkflow(
     private async Task SynthesizeAndReviewAsync(CancellationToken ct)
     {
         var evidence = string.Join("\n\n", run.Steps.Select(s => s.Task.Status == "Done"
-            ? $"Task {s.Task.Id} ({s.Assigned ?? s.Provider?.ToString()}): {Bound(s.Task.Result!, 1200)}"
+            ? $"Task {s.Task.Id} ({s.Assigned ?? s.Provider?.ToString()}): {Bound(s.Task.Result!, Share(EvidenceLength, run.Steps.Length, 1200))}"
             : $"Task {s.Task.Id} did not finish ({s.Task.Status}): {Bound(s.Task.Result ?? "", 300)}. Say what is missing because of it."));
         var prompt = $"Objective:\n{run.Context}\n\nTask evidence:\n{evidence}";
         for (var revision = run.CorrectionRequested ? 1 : 0; revision <= 1; revision++)
@@ -467,8 +490,10 @@ internal sealed partial class ObjectiveWorkflow(
             {
                 var lead = LeadPin is { } pin ? $"You lead this project. Check each worker's result against its acceptance criteria before relying on it. " : "";
                 var answer = await QueryAsync(ObjectiveRole.Synthesis, revision == 0 ? "Synthesis" : "Correction",
-                    $"{lead}Produce the final text deliverable. Base claims about work done on the supplied evidence.\n{prompt}\n\nReview feedback: {run.Feedback}",
-                    null, text => string.IsNullOrWhiteSpace(text) ? throw new JsonException("Empty answer.") : Bound(text, 4800), ct, pinned: LeadPin, exclude: NotAdvisorOrReviewer);
+                    $"{lead}Produce the final text deliverable. Base claims about work done on the supplied evidence.\n{prompt}\n\n" +
+                    (revision == 1 && run.Draft is { } draft ? $"Rejected draft (keep what is right and fix what the feedback names):\n{draft}\n\n" : "") +
+                    $"Review feedback: {(revision == 0 ? "" : run.Feedback)}",
+                    null, text => string.IsNullOrWhiteSpace(text) ? throw new JsonException("Empty answer.") : Bound(text, ResultLength), ct, pinned: LeadPin, exclude: NotAdvisorOrReviewer);
                 Checkpoint(run with { Answer = answer.Value, Author = answer.Provider.Agent, AuthorName = answer.Provider.Name });
             }
             // Verifier: the reviewer the user named, else the advisor (within its budget), else the best other model. Never the author.
@@ -516,7 +541,7 @@ internal sealed partial class ObjectiveWorkflow(
                 Checkpoint(run with { Status = "Needs correction", Feedback = Bound(verdict.Feedback, 1000) });
                 return;
             }
-            Checkpoint(run with { Answer = null, CorrectionRequested = true, Feedback = Bound(verdict.Feedback, 1000) });
+            Checkpoint(run with { Answer = null, Draft = run.Answer, CorrectionRequested = true, Feedback =Bound(verdict.Feedback, 1000) });
         }
     }
 
@@ -556,11 +581,16 @@ internal sealed partial class ObjectiveWorkflow(
         object? schema, Func<string, T> parse, CancellationToken ct, Func<ObjectiveProvider, string?>? exclude = null, string? pinned = null, bool advisor = false)
     {
         var decision = Decide(role, [], prompt.Length, pinned, exclude: exclude);
+        var ranked = decision.Ranked.Select(v => providers.First(p => p.Name == v.Id)).ToArray();
         string? last = null;
-        foreach (var provider in decision.Ranked.Select(v => providers.First(p => p.Name == v.Id)).Take(MaxAttempts))
+        var ask = prompt;
+        // Other providers first, then the same ones again (a single model, a named lead). The advisor is never re-asked: its call budget is small.
+        for (var i = 0; ranked.Length > 0 && i < (advisor ? Math.Min(ranked.Length, MaxAttempts) : MaxAttempts); i++)
         {
+            var provider = ranked[i % ranked.Length];
+            if (unavailable.Contains(provider.Name) || i >= ranked.Length && provider.Cloud && run.CloudCalls >= opts.MaxCloudCalls) continue;
             Reserve(provider, stage, role, ct, decision, advisor);
-            var outcome = await InvokeAsync(provider, null, prompt, schema, ct);
+            var outcome = await InvokeAsync(provider, null, ask, schema, ct);
             if (outcome.Result is { } result)
             {
                 try
@@ -573,6 +603,7 @@ internal sealed partial class ObjectiveWorkflow(
                 {
                     Observe(stage, provider, outcome with { Error = Bound(ex.Message, 500) });
                     last = Bound(ex.Message, 200);
+                    ask = $"{prompt}\n\nYour previous reply could not be used: {last}\nReply again in the required format.";
                     continue;
                 }
             }
@@ -608,12 +639,15 @@ internal sealed partial class ObjectiveWorkflow(
             opts.MaxCloudCalls == 0 ? "local only" : "cloud call budget spent", local, escalated,
             task ? opts.Leadership?.Workers : null, task ? proposed : null,
             task && role == ObjectiveRole.Routine && run.Leading == LeadershipMode.LeadDirected && run.Lead is { } lead ? [lead] : null);
-        return RoutingAuthority.Decide(role.ToString(), providers.Select(p => new RouteOption(p.Name, p.Family, p.Cloud, Score(p, role, contextLength), Order: (int)p.Agent)), rules);
+        var decision = RoutingAuthority.Decide(role.ToString(), providers.Select(p => new RouteOption(p.Name, p.Family, p.Cloud, Score(p, role, contextLength), Order: (int)p.Agent)), rules);
+        // Every eligible provider already failed this task once: retry while attempts remain (a single-provider setup).
+        return decision.Ranked.Length == 0 && pinned is null && tried.Length > 0 && step is { Attempts: < MaxAttempts }
+            ? Decide(role, [], contextLength, pinned, proposed, task, exclude, step) : decision;
     }
 
     private double Score(ObjectiveProvider provider, ObjectiveRole role, int contextLength)
     {
-        var score = Score(provider.Agent, role, contextLength) + (opts.Bias?.Invoke(provider, role) ?? 0);
+        var score = Score(provider.Agent, role, contextLength, provider.Agent == Agent.Ollama && !provider.Cloud) + (opts.Bias?.Invoke(provider, role) ?? 0);
         if (role == ObjectiveRole.Planning && provider.Name == opts.Planner) score += 10; // Ultron plans when it is on
         // Between local models, the bigger one takes implementation and review, the smaller one routine work.
         if (provider.Model?.Parameters is > 0 and var size)
@@ -621,7 +655,7 @@ internal sealed partial class ObjectiveWorkflow(
         return score;
     }
 
-    private double Score(Agent agent, ObjectiveRole role, int contextLength)
+    private double Score(Agent agent, ObjectiveRole role, int contextLength, bool local)
     {
         var preferred = role switch
         {
@@ -636,10 +670,10 @@ internal sealed partial class ObjectiveWorkflow(
                 e.Detail == "Succeeded" && e.ElapsedMs is > 0).TakeLast(12).ToArray();
         if (latencies.Length >= 3)
             score -= Math.Min(2, latencies.Average(e => e.ElapsedMs!.Value) / 30000);
-        if (agent == preferred) score += 4;
+        if (agent == preferred && (local || agent != Agent.Ollama)) score += 4; // a metered API model earns no local preference
         if (agent == Agent.Codex && role is ObjectiveRole.Planning or ObjectiveRole.Review or ObjectiveRole.Synthesis) score += 2;
         if (agent == Agent.Ollama && contextLength > 14000) score -= 5;
-        if (agent == Agent.Ollama && mode is "Local-first" or "Subscription-saving") score += mode == "Local-first" ? 7 : 4;
+        if (local && mode is "Local-first" or "Subscription-saving") score += mode == "Local-first" ? 7 : 4;
         if (agent == Agent.Ollama && mode == "Quality-first") score -= 3;
         if (agent == Agent.Codex && mode == "Favor GPT" || agent == Agent.Claude && mode == "Favor Claude") score += 2;
         return score;
@@ -663,7 +697,7 @@ internal sealed partial class ObjectiveWorkflow(
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return new Outcome(null, "Provider timed out.", elapsed.ElapsedMilliseconds, true);
+            return new Outcome(null, "Provider timed out.", elapsed.ElapsedMilliseconds, false); // one slow step is retried, it does not bench the provider for the run
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
         {
@@ -800,6 +834,8 @@ internal sealed partial class ObjectiveWorkflow(
     private static string Bound(string text, int length)
     {
         text = TextSafety.Clean(text);
-        return text[..Math.Min(length, text.Length)];
+        return text.Length <= length ? text : text[..length] + " [truncated]";
     }
+
+    private static int Share(int total, int parts, int least) => Math.Max(least, total / Math.Max(1, parts));
 }

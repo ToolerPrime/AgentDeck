@@ -18,13 +18,14 @@ public partial class MainWindow
         if (settings.ClaudePaused || !force && DateTimeOffset.Now - claudeLimitsTried < TimeSpan.FromMinutes(1)) return;
         claudeLimitsTried = DateTimeOffset.Now;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        if (!await ClaudeClient.ReadPlanUsageAsync(timeout.Token)) return;
+        if (!await ClaudeClient.ReadPlanUsageAsync(timeout.Token) || closed) return;
         claudeLimitsRead = DateTimeOffset.Now;
         RenderUsage();
     }
 
     private void ToggleUsage(object sender, RoutedEventArgs e)
     {
+        CompactMailToggle.IsChecked = store.Load("compact-gmail", true);
         RenderUsage();
         // The composer ring opens the same limits window (5-hour and weekly bars) above itself; the header button drops it below.
         var ring = sender == UsageRing;
@@ -60,6 +61,26 @@ public partial class MainWindow
         e.Handled = true;
     }
 
+    private void SaveUsagePreference(object sender, RoutedEventArgs e)
+    {
+        SaveSetting(sender == UsageAllowPaidApi
+            ? settings with { AllowPaidApiAuto = UsageAllowPaidApi.IsChecked == true }
+            : settings with { PreferSubscriptions = UsagePreferSubscriptions.IsChecked == true });
+        RenderUsagePreferences();
+    }
+
+    private void RenderUsagePreferences()
+    {
+        UsagePreferSubscriptions.IsChecked = settings.PreferSubscriptions;
+        UsageAllowPaidApi.IsChecked = settings.AllowPaidApiAuto;
+        var active = UsagePreference.Apply(settings, LocalOnly, DarkRental);
+        var plans = settings.PreferSubscriptions && !active.PreferSubscriptions
+            ? "This chat or mode overrides the plan preference. " : "Plan limits still apply. ";
+        UsagePreferenceNote.Text = plans + (active.AllowPaidApiAuto
+            ? "Auto can spend API credits. "
+            : "Auto skips paid API models. ") + "Explicit picks, CLI accounts and connected services can still incur charges.";
+    }
+
     private void RenderUsage()
     {
         if (!claudeLimitsLoaded)
@@ -78,6 +99,7 @@ public partial class MainWindow
         UpdateRing(new[] { codexMax, claudeWindows.Max(x => x.UsedPercent) }.Max());
         UsageButton.Content = codexMax is double m ? $"Usage · Codex {m:0}%" : "Usage";
 
+        RenderUsagePreferences();
         UsageRows.Children.Clear();
         AddSection(Agent.Claude, settings.ClaudePaused ? "Claude · Paused" : "Claude", claudeWindows,
             "No limit data yet. AgentDeck reads Claude's 5-hour and weekly limits with your Claude Code sign-in.");

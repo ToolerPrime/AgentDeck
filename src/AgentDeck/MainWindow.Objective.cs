@@ -9,9 +9,11 @@ public partial class MainWindow
     private static string ObjectiveKey(string projectId) => $"objective:{projectId}";
     private static string CodeStepsKey(string runId) => $"objective-code:{runId}";
     private static string RunLeadershipKey(string runId) => $"objective-lead:{runId}";
+    private static string RunModeKey(string runId) => $"objective-mode:{runId}";
 
-    /// <summary>A swarm implementation task's isolated worktree and the commit it left there.</summary>
-    internal sealed record CodeStep(string Worktree, string? Commit, string[] Changed);
+    /// <summary>A swarm implementation task's isolated worktree and the commit it left there. Integrated: already put up for review,
+    /// and kept only so a task that starts after a resume can still build on it.</summary>
+    internal sealed record CodeStep(string Worktree, string? Commit, string[] Changed, bool Integrated = false);
 
     private readonly Dictionary<string, ObjectiveWorkflow> liveObjectives = [];
     private readonly Dictionary<string, CancellationTokenSource> objectiveStops = [];
@@ -35,8 +37,8 @@ public partial class MainWindow
     }
 
     // The chat's own local-only switch, or a project set to run on local models only.
-    internal bool IsLocalOnly(string id) => GoingDark.LocalOnly(settings with { GoingDark = settings.GoingDark && !darkCloudPick && !connectorCloud.ContainsKey(id) }, ChatLocalOnly(id));
-    internal bool ChatLocalOnly(string id) => localOnlyChats.Contains(id) || RunSettingsFor(id).Execution == "Local only";
+    internal bool IsLocalOnly(string id) => GoingDark.Turn.Local(id, settings.GoingDark || darkRuns.ContainsKey(id), id.Length > 0 && ChatLocalOnly(id));
+    internal bool ChatLocalOnly(string id) => localOnlyChats.Contains(id) || RunSettingsFor(id).Execution == "Local only" || RoutingRules(id)?.Local == LocalPolicy.Strict;
 
     private async void ResumeObjective(object sender, RoutedEventArgs e)
     {
@@ -54,6 +56,11 @@ public partial class MainWindow
         ObjectiveChanged?.Invoke(projectId, changed);
     }
 
+    /// <summary>Whether an instruction added now can reach a task: a run is executing, or the saved one still has work left.
+    /// A finished run takes none, and the next request starts a new run without it.</summary>
+    internal bool TakesInstruction(string projectId) => liveObjectives.ContainsKey(projectId) ||
+        store.Load<ObjectiveRun?>(ObjectiveKey(projectId), null) is { } saved && ObjectiveWorkflow.Resumable(saved);
+
     internal void PauseObjective(string projectId)
     {
         if (objectiveStops.TryGetValue(projectId, out var stop)) stop.Cancel();
@@ -61,14 +68,26 @@ public partial class MainWindow
 
     private int objectivesRunning; // a rented GPU is not idle while one runs
 
-    private async Task RunObjectiveAsync(Project owner, string? context)
+    /// <summary>Starts a team run (context is the request) or resumes the saved one (context is null). mode is the mode the chat settled on
+    /// for this request; without it a new run works it out from the mode chip and the request text.</summary>
+    private async Task RunObjectiveAsync(Project owner, string? context, string? mode = null)
     {
+        using var turn = context is not null && GoingDark.Turn.Owner == owner.Id ? null : new GoingDark.Turn(owner.Id, settings.GoingDark);
         objectivesRunning++;
-        try { await RunObjectiveCoreAsync(owner, context); }
+        try { await RunObjectiveCoreAsync(owner, context, mode); }
         finally { objectivesRunning--; }
     }
 
-    private async Task RunObjectiveCoreAsync(Project owner, string? context)
+    /// <summary>Whether a team run's implementation tasks edit copies of the project: only in a Git folder, and never in Ask, which answers without edits.</summary>
+    internal static bool TeamEdits(string? mode, string? root) =>
+        mode != "Ask" && root is not null && (Directory.Exists(Path.Combine(root, ".git")) || File.Exists(Path.Combine(root, ".git")));
+
+    /// <summary>The mode a team task's tools act in: the one its run started in, so a mode chosen later for another chat cannot make a running
+    /// team stop asking. Turning the mode down still counts at once. A run saved before the mode was kept has none and follows the chip.</summary>
+    internal static string TeamMode(string? started, string now, string? root) =>
+        ChatMode(started is null || started == "Full" && now != "Full" ? now : started, root);
+
+    private async Task RunObjectiveCoreAsync(Project owner, string? context, string? mode)
     {
         string key = ObjectiveKey(owner.Id);
         try
@@ -77,8 +96,7 @@ public partial class MainWindow
             using var lease = new FileStream(Path.Combine(data, $"objective-{owner.Id}.lock"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
             var previous = store.Load<ObjectiveRun?>(key, null);
-            if (context is null && (previous is null || previous.Status is "Completed" or "Needs correction" ||
-                previous.Status is "Failed" or "Partial" && !previous.Steps.Any(s => s.Task.Status == "Pending")))
+            if (context is null && (previous is null || !ObjectiveWorkflow.Resumable(previous)))
             {
                 ComposerStatus.Text = "There is no resumable objective for this project.";
                 return;
@@ -95,11 +113,13 @@ public partial class MainWindow
                 !(policy.Changed is { } changed && previous.Events.FirstOrDefault()?.At is { } began && changed > began))
                 policy = atStart;
             var localOnly = IsLocalOnly(owner.Id) || policy.Local == LocalPolicy.Strict;
-            var snapshot = Effective(); // local-only and over-limit providers count as paused here too
+            var snapshot = WithoutProjectRules(() => Effective()); // local-only and over-limit providers count as paused here too; the plan below applies the project's own rules
             var ultron = UltronSettings;
             // A project with assigned agents is an orchestration chat: those agents are the only workers. Otherwise the scheduler draws
             // its pool from the roster. Who leads, advises and reviews follows one set of rules for both (LeadRun).
-            var team = owner.Agents is { Length: > 0 } assigned ? PlanTeam(assigned, policy, snapshot, localOnly) : PlanPool(policy, snapshot, localOnly);
+            var assigned = ProjectRoster(owner);
+            var team = WithoutProjectRules(() => assigned.Length > 0 || TeamScoped(owner.Id)
+                ? PlanTeam(assigned, policy, snapshot, localOnly, owner.Id) : PlanPool(policy, snapshot, localOnly));
             if (team.Refusal is { } refusal)
             {
                 foreach (var line in team.Notes) Note(line);
@@ -120,21 +140,24 @@ public partial class MainWindow
             foreach (var line in leadNotes) Note(line);
 
             var family = FamilyOf(owner.Id) ?? owner.Id;
-            if (context is not null)
-            {
-                var memory = ProjectMemory.Context(store, family, context);
-                context = context.Length + memory.Length <= 20000 ? context + memory : context;
-            }
+            // BuildContext already included the family goal and project memory. Resume keeps the original snapshot.
             var current = context is null ? previous! : new ObjectiveRun(Guid.NewGuid().ToString("N"), context, [], []);
             if (context is not null) store.Save(RunLeadershipKey(current.Id), policy);
             if (context is not null && previous is not null)
                 store.Save($"objective-run:{previous.Id}", previous);
-            var code = owner.Root is { } folder && (Directory.Exists(Path.Combine(folder, ".git")) || File.Exists(Path.Combine(folder, ".git")));
+            // The chat's mode is read once and kept with the run, so Resume and Approve plan act as the run began. Full with no folder, or for a
+            // request that changes no files, is Ask, as in a normal chat. A run saved before modes were kept has none: it edits and asks as it did.
+            var runMode = context is null ? store.Load<string?>(RunModeKey(current.Id), null)
+                : mode ?? ChatMode(settings.PermissionMode, owner.Root, TaskNeeds.Analyze(Prompt.Text, Goal?.EndGoal ?? TaskNeeds.PreviousTask(entries), false).Edits);
+            if (context is not null) store.Save(RunModeKey(current.Id), runMode);
+            var code = TeamEdits(runMode, owner.Root);
             // One download or browser task may take 30 minutes (RunLimit), so the run around it needs longer. Calls, tokens and cloud calls are capped separately.
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(90));
+            using var cancellation = new CancellationTokenSource();
             objectiveStops[owner.Id] = cancellation;
-            BeginRun(owner, entries, cancellation, true);
+            var chat = BeginRun(owner, entries, cancellation, true);
+            using var runClock = new CardClock(chat, cancellation, TimeSpan.FromMinutes(90)); // a card that waits on the person does not use up the run
             if (localOnly) DelegationChain.LocalOnlyRun.Value = true; // a local-only leadership policy counts like a local-only chat
+            DelegationChain.StoppedRun.Value = policy.Stopped; // a one-run "without Claude" is already used up above, so BeginRun cannot see it
             ProjectsList.IsEnabled = false;
             try
             {
@@ -176,9 +199,14 @@ public partial class MainWindow
                 var codeSteps = store.Load<Dictionary<string, CodeStep>>(CodeStepsKey(current.Id), []);
                 var states = new System.Collections.Concurrent.ConcurrentDictionary<string, StepState>();
                 var options = new ObjectiveOptions(
-                    Run: (provider, step, prompt, schema, ct) => RunObjectiveStepAsync(owner, current.Id, code, localOnly, provider, step, prompt, schema, codeSteps, states, ct),
+                    Run: (provider, step, prompt, schema, ct) =>
+                    {
+                        Task<AgentResult> Step(CancellationToken stop) => RunObjectiveStepAsync(owner, current.Id, code, localOnly, provider, step, prompt, schema, current.Steps, codeSteps, states, stop);
+                        return ObjectiveCallLimit(code, provider, step) is { } limit ? WithinAsync(chat, limit, Step, ct) : Step(ct);
+                    },
                     Lease: LeaseFor,
-                    Limit: (provider, step) => ObjectiveCallLimit(code, provider, step),
+                    // A tool task can wait on a card, so its time is kept above, by a clock a card pauses, and not by the scheduler. Text calls keep the scheduler's limit.
+                    Limit: (provider, step) => ObjectiveCallLimit(code, provider, step) is null ? null : Timeout.InfiniteTimeSpan,
                     Bias: (provider, role) =>
                     {
                         var (executor, capability, now) = (RouteStats.Key(provider.Agent, provider.Model), SwarmCapability(role), DateTimeOffset.Now);
@@ -194,7 +222,7 @@ public partial class MainWindow
                         "give parallel implementation tasks separate files so their changes merge cleanly. Routine and review tasks never change the project's files. " : "") +
                         "A task that needs a web page, the project's files or a file from the web gets AgentDeck's tools for it when its objective says so plainly. " +
                         "To fetch a file, use one routine task that starts with the word Download and names the page or URL, the exact file, version and platform; it counts as done only when that file is saved and verified. Every other task has only the supplied context.",
-                    Cannot: (provider, step) => CannotDo(code, provider, step), Tooled: (provider, step) => ObjectiveToolNeeds(code, provider, step) is not null, Workers: team.Workers,
+                    Cannot: (provider, step) => CannotDo(code, provider, step) ?? ReadOnlyBlocker(code, provider, step), Tooled: (provider, step) => ObjectiveToolNeeds(code, provider, step) is not null, Workers: team.Workers,
                     Manual: plan.Execution == "Manual",
                     MaxCalls: plan.MaxCalls, MaxTokens: plan.MaxTokens, MaxCloudCalls: localOnly ? 0 : plan.MaxCloudCalls,
                     Leadership: leadership,
@@ -213,20 +241,22 @@ public partial class MainWindow
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
                 finally { liveObjectives.Remove(owner.Id); liveProviderNames.Remove(owner.Id); }
                 Record(current.Id, FlightEvent.Cost(current.Calls, current.ReportedTokens, current.CloudCalls, (long)(DateTimeOffset.Now - started).TotalMilliseconds));
-                Record(current.Id, FlightEvent.Result($"{current.Status} · plan v{current.PlanVersion} · {DescribeRunLeadership(current, policy)}"));
 
                 if (current.Status is "Completed" or "Partial" or "Needs independent review" or "Needs correction")
                 {
                     foreach (var step in current.Steps.Where(s => s.Task.Status == "Done"))
-                        ProjectMemory.Add(store, family, "finding", $"{step.Task.Title}: {step.Task.Result![..Math.Min(600, step.Task.Result!.Length)]}", step.Assigned ?? "agent", step.Task.Id);
-                    if (current.Answer is { } answer) ProjectMemory.Add(store, family, "artifact", answer[..Math.Min(1500, answer.Length)], current.AuthorName ?? "agent");
+                        if (LessonBlocks().Replace(step.Task.Result ?? "", "").Trim() is { Length: > 0 } found) // LearnFromRun saves the lesson blocks as their own entries
+                            ProjectMemory.Add(store, family, "finding", $"{step.Task.Title}: {found[..Math.Min(600, found.Length)]}", step.Assigned ?? "agent", step.Task.Id, localOnly);
+                    if (current.Answer is { } answer) ProjectMemory.Add(store, family, "artifact", answer[..Math.Min(1500, answer.Length)], current.AuthorName ?? "agent", local: localOnly); // a local-only run's results stay out of cloud prompts
+                    LearnFromRun(current, owner.Id, localOnly);
                 }
                 if (code && current.Status is not ("Interrupted" or "Running" or "Planning" or "Awaiting approval"))
-                    await IntegrateCodeStepsAsync(owner, current, codeSteps, family);
+                    if (await IntegrateCodeStepsAsync(owner, current, codeSteps, family) is { } problem) Save(NotIntegrated(current, problem));
+                Record(current.Id, FlightEvent.Result($"{current.Status} · plan v{current.PlanVersion} · {DescribeRunLeadership(current, policy)}"));
 
                 var status = $"{current.Status} · {current.Calls} calls ({current.CloudCalls} cloud) · {current.ReportedTokens:N0} reported tokens";
                 var details = string.Join("\n", current.Steps.Select(s =>
-                    $"{s.Task.Id} · {s.Task.Status} · {s.Assigned ?? s.Provider?.ToString()}\n{s.Task.Result}"));
+                    $"{s.Task.Id} · {s.Task.Status} · {s.Assigned ?? s.Provider?.ToString()}\n{(s.Task.Result is { Length: > 3200 } full ? full[..3200] + " [truncated, the full result is in Mission Control]" : s.Task.Result)}"));
                 var summary = string.Join("\n\n", new[] { status, current.Answer, current.Feedback, details }
                     .Where(part => !string.IsNullOrWhiteSpace(part)));
                 AddEntry(new Entry("AgentDeck · Orchestrate", summary, []));
@@ -240,6 +270,23 @@ public partial class MainWindow
             }
         }
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); }
+    }
+
+    /// <summary>The field-guide, decision, finding and issue blocks in a run's finished tasks and its answer, each once.</summary>
+    internal static string[] RunLessons(ObjectiveRun run) => run.Steps.Where(s => s.Task.Status == "Done").Select(s => s.Task.Result ?? "").Append(run.Answer ?? "")
+        .SelectMany(text => LessonBlocks().Matches(text).Select(m => m.Value)).Distinct().ToArray();
+
+    /// <summary>Saves a run's lessons and decisions the way a normal chat reply does. The blocks already saved for this run are kept,
+    /// so an answer that repeats a task's block, or a resumed run, adds nothing twice.</summary>
+    private void LearnFromRun(ObjectiveRun run, string projectId, bool localOnly)
+    {
+        var key = $"objective-learned:{run.Id}";
+        var saved = store.Load<string[]>(key, []);
+        var fresh = RunLessons(run).Except(saved).ToArray();
+        if (fresh.Length == 0) return;
+        try { Learn(string.Join("\n", fresh), projectId, localOnly); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"Orchestrate lessons not saved: {ShortError(ex)}"); return; }
+        store.Save(key, saved.Concat(fresh).ToArray());
     }
 
     internal static string SwarmCapability(ObjectiveRole role) => "swarm-" + role.ToString().ToLowerInvariant();
@@ -268,7 +315,7 @@ public partial class MainWindow
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, WorkspaceSession> stepSessions = []; // sessions of team tasks, found by the tool bridge of Codex, Claude and Hermes
 
     private async Task<AgentResult> RunObjectiveStepAsync(Project owner, string runId, bool code, bool localOnly, ObjectiveProvider provider, ObjectiveStep? step,
-        string prompt, object? schema, Dictionary<string, CodeStep> codeSteps, System.Collections.Concurrent.ConcurrentDictionary<string, StepState> states, CancellationToken ct)
+        string prompt, object? schema, ObjectiveStep[] steps, Dictionary<string, CodeStep> codeSteps, System.Collections.Concurrent.ConcurrentDictionary<string, StepState> states, CancellationToken ct)
     {
         // The last look before anything is sent: settings can change while a run waits, and a local address can be a gateway to the cloud.
         if (localOnly && LocalBlocker(provider) is { } leaves) throw new InvalidOperationException(leaves);
@@ -276,13 +323,15 @@ public partial class MainWindow
         // A named cloud model ("Claude Opus 5.5") runs as exactly that model; the harness default otherwise. Flows only to this call.
         if (provider.Agent == Agent.Claude) ClaudeClient.Model.Value = provider.CloudModel;
         else if (provider.Agent == Agent.Codex) CodexClient.Model.Value = provider.CloudModel;
-        var ask = provider.Persona is { Length: > 0 } persona ? $"You are {provider.Name}, a specialist agent on this project. {persona}\n\n{prompt}" : prompt;
-        if (code && step is { Role: ObjectiveRole.Implementation } && StepNeeds(code, step) is null)
-            return await RunCodeStepAsync(owner, runId, provider, step, ask, codeSteps, ct);
+        // The worker's identity stays apart from the task text, so a local code task can shorten the task without cutting the identity.
+        var intro = provider.Persona is { Length: > 0 } persona ? $"You are {provider.Name}, a specialist agent on this project. {persona}\n\n" : "";
+        var ask = prompt;
+        // A code task runs inside the same session as any other text call, so its model starts with no connectors, no Chrome and no AgentDeck tools.
+        var codeStep = code && step is { Role: ObjectiveRole.Implementation } && StepNeeds(code, step) is null;
         var stage = step is null ? "Objective" : $"Objective · {step.Task.Id}";
         var state = step is null ? new StepState() : states.GetOrAdd(step.Task.Id, _ => new());
         using var tools = ObjectiveToolSession(owner, code, provider, step, schema, step is null ? "Follow the instructions in the supplied context exactly and return only what they ask for."
-            : $"{step.Task.Title}\n{step.Task.Objective}\nAcceptance criteria: {step.Task.Acceptance}", ct);
+            : $"{step.Task.Title}\n{step.Task.Objective}\nAcceptance criteria: {step.Task.Acceptance}", ct, store.Load<string?>(RunModeKey(runId), null), localOnly); // the mode this run started in
         if (tools is not null)
         {
             // Saved and checked by an earlier attempt at this same task, and still on disk unchanged; a file deleted or changed since is owed again.
@@ -294,20 +343,48 @@ public partial class MainWindow
             state.Last = tools;
             WorkspaceSession.Current.Value = tools; // AsyncLocal: flows only to this call
             stepSessions[tools.Id] = tools;
-            if (provider.Agent == Agent.Codex) CodexClient.McpApproval.Value = (request, ict) => Dispatcher.InvokeAsync(() => CodexMcpApproval(tools, request, ict)).Task;
+            if (provider.Agent == Agent.Codex && tools.Offers) // a text call has nothing to approve or ask, and keeps the approval policy it had without a session
+            {
+                CodexClient.McpApproval.Value = (request, ict) => Dispatcher.InvokeAsync(() => CodexMcpApproval(tools, request, ict)).Task.Unwrap();
+                CodexClient.UserInput.Value = (request, ict) => Dispatcher.InvokeAsync(() => CodexUserInput(tools, request, ict)).Task;
+            }
         }
         try
         {
-            var result = await Coordinator.ExecuteAsync(provider.Agent, provider.Model, stage, ask, [], schema, Workspace, _ => { }, RecordAssignment, ct);
+            // The scheduler never gives a Read only agent a code task (Cannot); this is the last look before files are written and the validation command runs.
+            if (codeStep && ReadOnlyBlocker(code, provider, step!) is { } readOnly) throw new InvalidOperationException($"{provider.Name} {readOnly}.");
+            // A long profile must not push a text task past a small local model's window: keep its start, as a code task does.
+            if (!codeStep && provider.Model is { Source: "local" } small && LocalCodePrompt(intro, "") is { LeftOut: { } dropped } cut &&
+                (intro.Length + ask.Length) / 4 is var tokens && tokens > OllamaClient.PlannedContext(small, tokens) - 3072)
+            {
+                intro = cut.Text;
+                Log($"{stage} · {provider.Name} is a local model with limited room, so it works without {dropped}.");
+            }
+            var result = codeStep ? await RunCodeStepAsync(owner, runId, provider, step!, intro, ask, steps, codeSteps, ct)
+                : await Coordinator.ExecuteAsync(provider.Agent, provider.Model, stage, intro + ask, [], schema, Workspace, _ => { }, RecordAssignment, ct);
             // Each task proves its own download. A page that was read, or a file another task saved, is not this task's file.
             if (step is not null && OwesDownload(code, step) && tools?.DownloadMissing != false)
                 throw new DownloadVerificationException($"No file was downloaded and verified in this task{(tools is { Downloads.Length: > 0 } ? " (missing: " + string.Join(", ", tools.MissingArtifacts.Select(m => m.ToString())) + ")" : "")}, so it is not done. {provider.Name} answered: {result.Text[..Math.Min(300, result.Text.Length)]}");
+            if (schema is null && provider.AgentId != null && MemoryBlocks().IsMatch(result.Text))
+            {
+                var shared = MemoryBlocks().Replace(result.Text, "").Trim();
+                if (shared.Length == 0) throw new InvalidOperationException("The worker returned only private memory and no task result.");
+                if (agentProfiles.FirstOrDefault(a => a.Id == provider.AgentId) is { } member)
+                    try
+                    {
+                        // A saved project team keeps its own notes. An agent put on a chat without one keeps its own MEMORY.md, as in its chats.
+                        if (TeamScoped(owner.Id)) RememberTeam(member, result.Text, owner.Id);
+                        else Remember(member, result.Text);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"{stage} · Memory not saved: {ShortError(ex)}"); } // a locked notes file must not lose the task result
+                result = result with { Text = shared };
+            }
             return result;
         }
         catch (Exception ex)
         {
             (state.Failure, state.Executor) = (RouteFailure.Classify(ex), provider.Name);
-            if (ex is StalledException && tools is not null) state.Handoff = tools.Checkpoint(RouteFailure.Label(FailureKind.Stalled));
+            if (ex is StalledException && tools is not null && !codeStep) state.Handoff = tools.Checkpoint(RouteFailure.Label(FailureKind.Stalled)); // a code task's retry starts from a clean copy, with nothing to continue
             throw;
         }
         finally
@@ -319,12 +396,13 @@ public partial class MainWindow
     /// <summary>The tool session for one team task, or null when the call works from text alone. Only a task gets tools: planning, review
     /// and synthesis write text. Needs come from the task itself, because the prompt around it repeats the whole objective and the agent's
     /// role. Each session has its own browser tab. Hermes and Ultron only run inside a session, so theirs exists for text calls too, with no tools in it. A local model gets the same
-    /// empty session: without one its chat falls back to the browser-only loop, which would let a planning or review call act.</summary>
-    internal WorkspaceSession? ObjectiveToolSession(Project owner, bool code, ObjectiveProvider provider, ObjectiveStep? step, object? schema, string goal, CancellationToken ct)
+    /// empty session: without one its chat falls back to the browser-only loop, which would let a planning or review call act.
+    /// Codex and Claude get it too: with no session they start with every connector, the person's Chrome when that switch is on, and all of AgentDeck's own tools.</summary>
+    internal WorkspaceSession? ObjectiveToolSession(Project owner, bool code, ObjectiveProvider provider, ObjectiveStep? step, object? schema, string goal, CancellationToken ct, string? runMode = null, bool localOnly = false)
     {
         if (WorkspaceSession.Current.Value is not null) return null;
         var needs = schema is null ? ObjectiveToolNeeds(code, provider, step) : null;
-        if (needs is null && provider.Agent is not (Agent.Hermes or Agent.Ultron or Agent.Ollama)) return null;
+        if (needs is null && provider.Agent is not (Agent.Hermes or Agent.Ultron or Agent.Ollama or Agent.Codex or Agent.Claude)) return null;
         var text = needs is null;
         var agent = agentProfiles.FirstOrDefault(a => a.Id == provider.AgentId);
         var settings = Effective();
@@ -332,9 +410,9 @@ public partial class MainWindow
         WorkspaceSession session = null!;
         session = new WorkspaceSession
         {
-            ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = agent?.Connections, Goal = goal,
-            Needs = needs ?? TextOnly, ToolNeeds = WithComputer(code, agent, settings.ComputerUse, provider.Agent, needs), Permission = settings.PermissionMode, CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
-            Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(agent?.Id, owner.Id + (step is null ? "" : ":" + step.Task.Id)) : null,
+            LocalOnly = localOnly, ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = IsLocalOnly(owner.Id) && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Goal = goal,
+            Needs = needs ?? TextOnly, ToolNeeds = WithComputer(code, agent, settings.ComputerUse, provider.Agent, needs), Permission = TeamMode(runMode, settings.PermissionMode, owner.Root), CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
+            Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(ScopedAgentId(agent?.Id, owner.Id), owner.Id + (step is null ? "" : ":" + step.Task.Id)) : null,
             Ultron = ultron, UltronHome = ultron is null ? null : UltronHome, UltronPicks = ultron is null ? null : UltronClient.Picks(ultron, settings, (needs ?? TextOnly).Tier),
             Approve = text ? (_, _, _) => Task.FromResult((false, "Error: this step only writes text, so it may not act.")) : (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session, title, detail, ask)).Task.Unwrap(),
             Invoke = (name, args, ict) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session, ict)).Task.Unwrap(),
@@ -390,13 +468,13 @@ public partial class MainWindow
     internal static string? CannotDo(bool code, ObjectiveProvider provider, ObjectiveStep step) =>
         OwesDownload(code, step) && ObjectiveToolNeeds(code, provider, step) is null ? "has no tools here to download a file" : null;
 
-    /// <summary>A tool task gets the time a normal chat gives the same work, because downloads and approval cards count against it.</summary>
+    /// <summary>A tool task gets the time a normal chat gives the same work, because downloads count against it. Time spent waiting on a card does not.</summary>
     internal static TimeSpan? ObjectiveCallLimit(bool code, ObjectiveProvider provider, ObjectiveStep? step) =>
         ObjectiveToolNeeds(code, provider, step) is { } needs ? RunLimit(false, needs) : null;
 
     /// <summary>Why a call to this provider could leave this PC, or null when it stays here. Looks at the endpoint behind the name, not the name.</summary>
     internal string? LocalBlocker(ObjectiveProvider p) =>
-        p.Cloud || p.Model is { Source: not "local" } ? $"{p.Name} runs off this PC and this project is local only."
+        p.Cloud || p.Model is { } model && !GoingDark.OnPc(model) ? $"{p.Name} runs off this PC and this project is local only."
         : p.Agent == Agent.Ultron ? UltronClient.Blocker(UltronSettings, Effective(), true)
         : p.Agent == Agent.Hermes ? HermesClient.Blocker(HermesSettings, Effective(), true) : null;
 
@@ -417,26 +495,59 @@ public partial class MainWindow
         return new(providers, null, providers.FirstOrDefault(p => p.Agent == Agent.Ultron)?.Name, led, refusal, notes);
     }
 
+    // Resolve Auto once from the already local-only, mode and availability filtered run pool.
+    // Preserve the worker identity for approvals and keep planning seats independent.
+    internal static ObjectiveProvider? AutomaticWorker(ObjectiveProvider[] pool, Settings snapshot, ProjectLeadership policy)
+    {
+        var preferLocal = policy.Local == LocalPolicy.Prefer || snapshot.Mode is "Local-first" or "Subscription-saving";
+        return pool.Where(p => !policy.Stops(p.Family) && ModeAllows(snapshot, p.Agent) &&
+                (p.Model is not { } m || (snapshot.AllowPaidApiAuto || !UsagePreference.PaidApi(m)) &&
+                 CapabilityRouter.Exclusion(m, snapshot, TextOnly) == null &&
+                 (m.Source != "local" || ModelCatalog.RentalGb(m.Name) == 0)))
+            .OrderByDescending(p => preferLocal && p.Model is { } m && GoingDark.OnPc(m))
+            .ThenByDescending(p => p.Model?.Loaded == true && !snapshot.PreferSubscriptions)
+            .FirstOrDefault();
+    }
+
     /// <summary>A project's assigned agents as this run's workers. Agents that cannot run are named with the reason. The seats a person chose
     /// follow the same rules as any project run. With no lead chosen, Codex, Claude or Ultron plans first and the team can take over the
     /// planning if it cannot answer. Nobody outside the team ever takes a task.</summary>
-    internal RunTeam PlanTeam(string[] assigned, ProjectLeadership policy, Settings snapshot, bool localOnly)
+    internal RunTeam PlanTeam(string[] assigned, ProjectLeadership policy, Settings snapshot, bool localOnly, string? projectId = null)
     {
         RunTeam Refuse(string why, IEnumerable<string> notes) => new([], null, null, new(), why, notes.ToArray());
         var notes = new List<string>();
         var known = assigned.Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)).OfType<AgentProfile>().ToArray();
         if (known.Length == 0) return Refuse("Not sent: the agents assigned to this project no longer exist. Right-click the chat and choose Agents in this chat to assign others.", notes);
         if (known.Length < assigned.Length) notes.Add($"{assigned.Length - known.Length} of this project's {assigned.Length} assigned agents no longer exist and take no part.");
+        var pool = RunPool(snapshot, localOnly);
         var workers = new List<ObjectiveProvider>();
         foreach (var a in known)
-            if (!TryAgentProvider(a, localOnly, out var p, out var why)) notes.Add($"{a.Name} sits out this run: {why!.TrimEnd('.')}.");
-            else if (localOnly && LocalBlocker(p!) is { } leaves) notes.Add($"{a.Name} sits out this run: {leaves.TrimEnd('.')}.");
+        {
+            ObjectiveProvider? p;
+            if (!a.Archived && Thinker.Parse(a.Thinker) is { Auto: true })
+            {
+                var pick = AutomaticWorker(pool, snapshot, policy);
+                if (pick is null) { notes.Add($"{a.Name} sits out this run: no allowed provider is available for Auto."); continue; }
+                p = pick with { AgentId = a.Id, Name = a.Name, Persona = a.Role };
+                notes.Add($"{a.Name} uses {pick.Name} for this run.");
+            }
+            else if (!TryAgentProvider(a, localOnly, out p, out var why)) { notes.Add($"{a.Name} sits out this run: {why!.TrimEnd('.')}."); continue; }
+            if (localOnly && LocalBlocker(p!) is { } leaves) notes.Add($"{a.Name} sits out this run: {leaves.TrimEnd('.')}.");
             else if (policy.Stops(p!.Family)) notes.Add($"{a.Name} sits out this run: you stopped {p.Family} for this project.");
             else if (!ModeAllows(snapshot, p.Agent)) notes.Add($"{a.Name} sits out this run: the {snapshot.Mode} setting leaves it out.");
-            else workers.Add(p);
+            else
+            {
+                var leftOut = new List<string>();
+                if (projectId != null && TeamScoped(projectId)) workers.Add(p with { Persona = TeamPersona(a, projectId, leftOut) });
+                // An agent put on a chat without a saved team is itself, as in its own chats: soul, memory, notes and library files.
+                // Its skills follow under the team's size rule (whole or not at all), so they are left out of the profile and added once here.
+                else workers.Add(p with { Persona = AgentPrelude(a with { Skills = null }, projectId) + TeamSkills(a, leftOut) });
+                if (leftOut.Count > 0) notes.Add($"{a.Name} works without these (skills too long together, changed or missing, or the end of a long soul): {string.Join(", ", leftOut)}.");
+            }
+        }
         if (workers.Count == 0) return Refuse("Not sent: none of this project's agents can run right now. Check Settings, or assign agents whose models are available.", notes);
 
-        var (seated, led, refusal, seatNotes) = LeadRun(policy with { Workers = null }, RunPool(snapshot, localOnly), snapshot, localOnly, LeadershipCatalog());
+        var (seated, led, refusal, seatNotes) = LeadRun(policy with { Workers = null }, pool, snapshot, localOnly, LeadershipCatalog());
         if (refusal is not null) return Refuse(refusal, notes);
         notes.AddRange(seatNotes);
         if (policy.Workers is { Length: > 0 }) notes.Add("This project's assigned agents do the work, so the preferred-worker setting is not used.");
@@ -464,22 +575,61 @@ public partial class MainWindow
         "required":["summary","files"],"additionalProperties":false}
         """).RootElement.Clone();
 
-    /// <summary>One implementation task in its own worktree. A local model with tools edits through the sandbox itself; other agents
+    /// <summary>The commits of every finished task this one builds on, directly or through another task, in the order they are integrated.</summary>
+    internal static (string Id, string Commit)[] EarlierCommits(ObjectiveStep[] steps, ObjectiveStep step, IReadOnlyDictionary<string, CodeStep> codeSteps)
+    {
+        var needed = new HashSet<string>();
+        void Need(string id)
+        {
+            if (!needed.Add(id)) return;
+            foreach (var before in steps.Where(s => s.Task.Id == id).SelectMany(s => s.Task.DependsOn)) Need(before);
+        }
+        foreach (var id in step.Task.DependsOn) Need(id);
+        return steps.Where(s => needed.Contains(s.Task.Id) && codeSteps.TryGetValue(s.Task.Id, out var c) && c.Commit is not null)
+            .OrderBy(s => s.Finished).Select(s => (s.Task.Id, codeSteps[s.Task.Id].Commit!)).ToArray();
+    }
+
+    /// <summary>The prompt of a code task for a local model. The worker's identity and the task text each get their own room, so a long task
+    /// cannot cut the identity out of the middle. An identity that is too long keeps its start (soul and notes come before skills) and tells
+    /// the model the rest was left out; the task text keeps its start and its end. LeftOut names what was shortened, for the activity log.</summary>
+    internal static (string Text, string? LeftOut) LocalCodePrompt(string intro, string task)
+    {
+        const int room = 6000;
+        var (longIntro, longTask) = (intro.Length > room, task.Length > room);
+        if (longIntro)
+        {
+            var line = intro.LastIndexOf('\n', room - 1); // end on a whole line
+            intro = intro[..(line > 0 ? line : room)] + "\n[The rest of your profile did not fit and was left out.]\n\n";
+        }
+        if (longTask) task = task[..2500] + "\n[…]\n" + task[^3400..];
+        return (intro + task, longIntro && longTask ? "the end of its profile and the middle of the task text" : longIntro ? "the end of its profile" : longTask ? "the middle of the task text" : null);
+    }
+
+    /// <summary>One implementation task in its own worktree, on top of the code of the tasks it depends on. A local model with tools edits through the sandbox itself; other agents
     /// stay read-only and return whole files, which the same sandbox writes (so its path, build-file and size rules still apply).</summary>
-    private async Task<AgentResult> RunCodeStepAsync(Project owner, string runId, ObjectiveProvider provider, ObjectiveStep step, string prompt,
-        Dictionary<string, CodeStep> codeSteps, CancellationToken ct)
+    private async Task<AgentResult> RunCodeStepAsync(Project owner, string runId, ObjectiveProvider provider, ObjectiveStep step, string intro, string prompt,
+        ObjectiveStep[] steps, Dictionary<string, CodeStep> codeSteps, CancellationToken ct)
     {
         var root = owner.Root!;
         if (codeSteps.Remove(step.Task.Id, out var stale)) await GitWorkspace.TryRemoveAsync(root, stale.Worktree, WorktreeStorage); // a retry starts clean
         var worktree = await GitWorkspace.CreateAtHeadAsync(root, await GitWorkspace.HeadCommitAsync(root, ct), WorktreeStorage, ct);
         try
         {
+            foreach (var (id, earlier) in EarlierCommits(steps, step, codeSteps))
+                try { await GitWorkspace.CherryPickAsync(worktree, WorktreeStorage, earlier, ct); }
+                // Integration leaves the same commit out for the same reason, so the task goes on without it and is told.
+                catch (InvalidOperationException) { prompt += $"\nThe code changes of {id} conflicted with another task's and are not in this copy of the project."; }
             var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
             AgentResult result;
             if (provider.Model is { } model && LocalWorker.Supports(model))
-                result = await LocalWorker.RunAsync(model, box, step.Task with { Objective = prompt.Length <= 6000 ? prompt : prompt[..2500] + "\n[…]\n" + prompt[^3400..] }, [], line => Log($"{step.Task.Id} · {line}"), ct);
+            {
+                var (objective, leftOut) = LocalCodePrompt(intro, prompt);
+                if (leftOut is not null) Log($"{step.Task.Id} · {provider.Name} is a local model with limited room, so it works without {leftOut}.");
+                result = await LocalWorker.RunAsync(model, box, step.Task with { Objective = objective }, [], line => Log($"{step.Task.Id} · {line}"), ct);
+            }
             else
             {
+                prompt = intro + prompt;
                 var mentioned = box.List("").Split('\n').Select(l => l.Trim()).Where(f => f.Length > 0 &&
                         (prompt.Contains(f, StringComparison.OrdinalIgnoreCase) || prompt.Contains(Path.GetFileName(f), StringComparison.OrdinalIgnoreCase)))
                     .Take(4).Select(f => { try { return $"--- {f}\n{box.Read(f)}"; } catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or InvalidOperationException) { return ""; } });
@@ -517,15 +667,17 @@ public partial class MainWindow
     }
 
     /// <summary>Applies each finished task's commit one at a time in a fresh worktree, so no task overwrites another; a conflicting
-    /// task is left out and reported. The project's validation command runs on the combined result before the user reviews it.</summary>
-    private async Task IntegrateCodeStepsAsync(Project owner, ObjectiveRun run, Dictionary<string, CodeStep> codeSteps, string family)
+    /// task is left out and reported. The project's validation command runs on the combined result before the user reviews it.
+    /// Returns why the combined change is not good, or null.</summary>
+    private async Task<string?> IntegrateCodeStepsAsync(Project owner, ObjectiveRun run, Dictionary<string, CodeStep> codeSteps, string family)
     {
         var root = owner.Root!;
         var finished = run.Steps.Where(s => s.Task.Status == "Done" && codeSteps.TryGetValue(s.Task.Id, out var c) && c.Commit is not null)
             .OrderBy(s => s.Finished).ToArray();
         try
         {
-            if (finished.Length == 0) return;
+            if (finished.All(s => codeSteps[s.Task.Id].Integrated)) return null; // no code, or none since the last review card
+            var problems = new List<string>();
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(20));
             var head = await GitWorkspace.HeadCommitAsync(root, timeout.Token);
             var integration = await GitWorkspace.CreateAtHeadAsync(root, head, WorktreeStorage, timeout.Token);
@@ -548,6 +700,7 @@ public partial class MainWindow
                 }
             }
             var report = new System.Text.StringBuilder($"Integrated {applied.Count} of {finished.Length} code tasks: {string.Join(", ", applied)}");
+            if (conflicts.Count > 0) problems.Add($"{conflicts.Count} of {finished.Length} code tasks conflicted and were left out.");
             if (conflicts.Count > 0) report.Append("\nLeft out after a conflict:\n- " + string.Join("\n- ", conflicts));
             if (applied.Count > 0)
             {
@@ -555,6 +708,7 @@ public partial class MainWindow
                 if (box.Validation is not null)
                 {
                     var (exit, output) = await box.ValidateAsync(timeout.Token);
+                    if (exit != 0) problems.Add($"Validation of the combined changes exited {exit}.");
                     report.Append($"\n\nValidation `{box.Validation}` exited {exit}\n{output[^Math.Min(1500, output.Length)..]}");
                 }
                 else report.Append("\n\nNo validation command is set for this project, so the combined changes were not tested. Set one in the project tools.");
@@ -569,21 +723,39 @@ public partial class MainWindow
                 await GitWorkspace.TryRemoveAsync(root, integration, WorktreeStorage);
                 AddEntry(new Entry("AgentDeck · Swarm changes", report.ToString(), []));
             }
+            foreach (var step in finished) codeSteps[step.Task.Id] = codeSteps[step.Task.Id] with { Integrated = true };
+            return problems.Count == 0 ? null : string.Join(" ", problems);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { AddEntry(new Entry("AgentDeck · Swarm changes", "Integration failed: " + ShortError(ex), [])); }
+        catch (Exception ex) // the only cancellation here is this method's own time limit
+        {
+            var failure = "Integration failed: " + ShortError(ex);
+            AddEntry(new Entry("AgentDeck · Swarm changes", failure, []));
+            return failure;
+        }
         finally
         {
             foreach (var item in codeSteps.Values) await GitWorkspace.TryRemoveAsync(root, item.Worktree, WorktreeStorage);
-            store.Save(CodeStepsKey(run.Id), new Dictionary<string, CodeStep>());
+            store.Save(CodeStepsKey(run.Id), KeptCodeSteps(run, codeSteps));
         }
     }
+
+    /// <summary>What is kept of a run's code tasks once their worktrees are removed. A run with work left (stopped on its budget, say) keeps
+    /// each task's commit, so a task that starts after Resume still builds on the code it depends on. A finished run keeps nothing.</summary>
+    internal static Dictionary<string, CodeStep> KeptCodeSteps(ObjectiveRun run, Dictionary<string, CodeStep> codeSteps) =>
+        ObjectiveWorkflow.Resumable(run) ? codeSteps : new Dictionary<string, CodeStep>();
+
+    /// <summary>The review inside the run saw only text, so code that did not combine or validate overrides its verdict. A partial or failed run keeps its status, so it can still be resumed.</summary>
+    internal static ObjectiveRun NotIntegrated(ObjectiveRun run, string problem) => run with
+    {
+        Status = run.Status is "Partial" or "Failed" ? run.Status : "Needs correction", Feedback = $"{problem} {run.Feedback}".TrimEnd()
+    };
 
     // Gemini CLI and Grok Build join when installed: read-only, one-shot agents that suit research and drafting steps.
     // Several local models can join: the chosen one first, then the largest others, each a slot of its own.
     internal static (ObjectiveProvider[] Providers, LocalModel? Model) SelectObjectiveProviders(Settings settings, Roster roster, bool gemini = false, bool grok = false, bool ultron = false)
     {
         var chosen = settings.LocalModel ?? "qwen3.5:9b";
-        var locals = settings.LocalPaused ? [] : roster.Models.Where(m => m.Completion && !m.Name.Contains("embed", StringComparison.OrdinalIgnoreCase))
+        var locals = settings.LocalPaused ? [] : UsagePreference.ForAuto(settings, roster).Models.Where(m => m.Completion && !m.Name.Contains("embed", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(m => m.Id == chosen || m.Name == chosen).ThenByDescending(m => m.Parameters).Take(3).ToArray();
         var model = locals.FirstOrDefault(m => m.Id == chosen || m.Name == chosen) ?? locals.FirstOrDefault();
         var providers = new List<ObjectiveProvider>();

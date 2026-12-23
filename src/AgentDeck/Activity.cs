@@ -18,6 +18,8 @@ internal static class AgentActivity
     // Codex app-server item/completed payloads.
     public static void FromCodex(JsonElement item)
     {
+        // Anything that is not plain conversation counts, so an item type added later is never read as "no tool ran".
+        if (item.Str("type") is not ("userMessage" or "hookPrompt" or "agentMessage" or "plan" or "reasoning" or "contextCompaction")) WorkspaceSession.Current.Value?.NativeCall();
         switch (item.Str("type"))
         {
             case "mcpToolCall" when item.Str("server") is { } server:
@@ -39,9 +41,30 @@ internal static class AgentActivity
         if (message.Str("type") != "assistant" || message.Get("message").Get("content") is not { ValueKind: JsonValueKind.Array } blocks) return;
         foreach (var block in blocks.EnumerateArray())
         {
-            if (block.Str("type") != "tool_use" || block.Str("name") is not { } name || !name.StartsWith("mcp__")) continue;
+            if (block.Str("type") != "tool_use" || block.Str("name") is not { } name) continue;
+            if (name == "TodoWrite")
+            {
+                WorkChecklist.Updates.Value?.Invoke(WorkChecklist.Parse(block.Get("input").Get("todos")));
+                continue;
+            }
+            WorkspaceSession.Current.Value?.NativeCall();
+            if (!name.StartsWith("mcp__"))
+            {
+                ToolProgress.Current.Value?.Invoke(name switch
+                {
+                    "Bash" => ToolProgress.Command(block.Get("input").Str("command") ?? ""),
+                    "Read" => new("Files", "Reading a file"),
+                    "Edit" or "Write" => new("Files", "Updating files"),
+                    "Glob" or "Grep" => new("Files", "Searching files"),
+                    "WebSearch" or "WebFetch" => new("Browser", "Checking the web"),
+                    "Task" or "Agent" => new("Agent", "Delegating work"),
+                    _ => new("Tools", "Using a tool")
+                });
+                continue;
+            }
             var server = name.Split("__")[1];
             if (server == DeckTools.Server || server == BrowserTool.Server) continue; // AgentDeck reports its own tools when they run
+            ToolProgress.Current.Value?.Invoke(ToolProgress.Connector(server, name.Split("__", 3).Last(), block.Get("input")));
             Report(ActivityKind.Connector, server);
         }
     }

@@ -10,6 +10,36 @@ internal static class LocalSkillChecks
     {
         var root = Path.Combine(Path.GetTempPath(), "AgentDeck-local-skills", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
+        var student = new LocalModel("example:4b", ["completion"]) { Digest = "local-version-a" };
+        var candidate = new SkillDistill(student, "Draft a short project summary", "Outcome: moved ahead. Next steps: contact the team.",
+            "project summary", "Describe the decision first, then add a short action list.", ["Outcome:", "Next steps:"]);
+        bool Blocked(Action action)
+        {
+            try { action(); return false; }
+            catch (InvalidOperationException) { return true; }
+        }
+        var result = "Outcome: approved. Next steps: launch.";
+        Require(Blocked(() => (candidate with { Checks = ["Absent"] }).Validate()) &&
+            Blocked(() => (candidate with { Procedure = candidate.Reference }).Validate()) &&
+            Blocked(() => (candidate with { Student = student with { Source = "remote" } }).Validate()),
+            "Distillation requires reference-valid evidence and a local student without a copied answer");
+        Require(Blocked(() => candidate.Accept([result, result], [true, true], root)) &&
+            Blocked(() => candidate.Accept([result, result, "Outcome:"], [true, true, true], root)) &&
+            Blocked(() => candidate.Accept([result, result, result], [true, false, true], root)),
+            "Distillation blocks missing, failed and unreviewed trials");
+        var installed = candidate.Accept([result, result, result], [true, true, true], root);
+        Require(!File.ReadAllText(installed).Contains(candidate.Reference) &&
+            !SkillDistill.WithSkill(candidate.Prompt, candidate.Procedure).Contains(candidate.Reference),
+            "Student trial and installed skill omit reference output");
+        if (OllamaClient.Address.IsLoopback)
+        {
+            Require(LocalSkills.Augment(candidate.Prompt, root, student).Contains(candidate.Procedure) &&
+                !LocalSkills.Augment(candidate.Prompt, root, student with { Digest = "changed" }).Contains(candidate.Procedure) &&
+                !LocalSkills.Augment("Other task\n\nFile notes:\nproject summary", root, student).Contains(candidate.Procedure),
+                "Distilled procedure matches its approved local model build and request only");
+            File.AppendAllText(installed, "Edited.");
+            Require(!LocalSkills.Augment(candidate.Prompt, root, student).Contains(candidate.Procedure), "Changed distilled skill is ignored");
+        }
         var definitions = new List<object>();
         Add("qwen-review", ["review"], "Report a concrete defect with an exact source quote.");
         Add("qwen-python", ["python"], "Prefer standard-library Python and explicit exceptions.");
@@ -20,6 +50,11 @@ internal static class LocalSkillChecks
         Require(LocalSkills.Select("Return exactly OK", root).Length == 0, "Unrelated exact-output task gets no skill context");
         Require(LocalSkills.Select("Explain this\n\nFile notes.txt:\nreview python design", root).Length == 0,
             "Attached source does not choose unrelated skills");
+        var built = "Use the supplied context.\r\n```question\r\n{}\r\n```\r\n" + new string('x', 3000) + "\r\nCurrent user request:\nReview this Python function\r\n\nAttached document notes.md:\ndesign\r\n";
+        Require(LocalSkills.Select(built, root).Select(x => x.Name).ToHashSet().SetEquals(["qwen-review", "qwen-python"]),
+            "Skills match the request inside a built chat context, not AgentDeck's own text or attachments");
+        Require(LocalSkills.Select("You are Quill. Role: design\n\nObjective:\nReview this Python function\n\nAcceptance criteria:\nDone", root).Select(x => x.Name).ToHashSet().SetEquals(["qwen-review", "qwen-python"]),
+            "A delegated worker's skills follow its task, not the agent's profile in front of it");
         var augmented = LocalSkills.Augment("Review this Python function; output only JSON", root);
         Require(augmented.Contains("output only JSON") && augmented.Contains("exact source quote") && augmented.Contains("requested output format"),
             "Selected guidance preserves task and output constraints");

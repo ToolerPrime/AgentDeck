@@ -8,8 +8,10 @@ namespace AgentDeck;
 /// <param name="Desktop">Ultron may use the real mouse and keyboard, one approved app at a time.</param>
 /// <param name="Talk">Saying "Ultron" wakes him, and he answers out loud.</param>
 /// <param name="ReadReplies">He also reads out his answers to typed messages.</param>
+/// <param name="ForJarvis">Jarvis works with Ultron's brain and tools (never the Skyrim ones), and Ultron gets the HUD's readings. Off = both as they were.</param>
+/// <param name="JarvisReads">Jarvis reads out answers to typed messages.</param>
 internal sealed record UltronOptions(bool On = false, string Source = "", string Python = "", string Model = "", string BaseUrl = UltronClient.OllamaUrl, string? Secret = null, bool Primary = true, bool Desktop = false,
-    bool Talk = false, bool ReadReplies = false, string Voice = "bm_lewis");
+    bool Talk = false, bool ReadReplies = false, string Voice = "bm_lewis", bool ForJarvis = false, bool JarvisReads = false);
 
 /// <summary>
 /// Ultron (OpenUltron's assistant core) as an AgentDeck engine. Ultron/host.py runs it in one long-lived worker process and talks
@@ -81,13 +83,28 @@ internal static class UltronClient
 
     /// <summary>What Ultron can do at all. Repository edits, images, PDFs, connected apps and other computers stay with the agents built for them.</summary>
     internal static bool Supports(TaskNeeds needs, UltronOptions o) =>
-        !needs.Edits && !needs.Pdf && !needs.Explicit && !needs.Connector && !needs.GitHub && !needs.Globe && needs.NoExecutor is null && needs.Target == ToolTarget.Embedded
+        !needs.Edits && !needs.Pdf && !needs.Explicit && !needs.Connector && !needs.GitHub && !needs.Globe && needs.NoExecutor is null && needs.Target != ToolTarget.RemoteComputer
         && (needs.Desktop ? o.Desktop || needs.AppOnly : !needs.Vision);
 
     /// <summary>Whether Smart routing gives Ultron this task first. Hard, long or specialist work goes to the capability router instead.</summary>
     internal static bool Leads(TaskNeeds needs, UltronOptions o, Settings settings, bool localOnly) =>
         o is { On: true, Primary: true } && Supports(needs, o) && Blocker(o, settings, localOnly) is null
         && needs.Tier != Tier.Heavy && needs.Lead is null && !needs.CodeRun && !needs.Research;
+
+    /// <summary>
+    /// The task as Ultron leads it, or null when normal routing answers. voice is who was spoken to, null for a typed message. Jarvis needs the user's switch.
+    /// addedDesktop: the screen tools were put on a command that did not ask for the screen, so they do not count against Ultron.
+    /// </summary>
+    internal static TaskNeeds? LeadNeeds(TaskNeeds needs, UltronOptions o, Settings settings, bool localOnly, string? voice, bool addedDesktop)
+    {
+        if (voice == "Jarvis" && !o.ForJarvis) return null;
+        if (addedDesktop) needs = needs with { Desktop = false };
+        return Leads(needs, voice is null ? o : o with { Primary = true }, settings, localOnly) ? needs : null;
+    }
+
+    /// <summary>Whose voice reads a finished answer to a typed message, or null for none.</summary>
+    internal static string? ReadsTyped(Agent agent, bool jarvisOn, UltronOptions o) =>
+        agent == Agent.Ultron && o.ReadReplies ? "Ultron" : jarvisOn && o.JarvisReads ? "Jarvis" : null;
 
     /// <summary>Why Ultron cannot run under the current settings, or null.</summary>
     internal static string? Blocker(UltronOptions o, Settings settings, bool localOnly) =>
@@ -118,12 +135,32 @@ internal static class UltronClient
     /// Ultron is the user's everyday agent: whatever the words looked like, it may browse in AgentDeck's Browser tab, download and use the
     /// terminal. Each of those still passes WorkspaceSession.CallAsync and asks the user where AgentDeck always asks.
     /// </summary>
-    internal static TaskNeeds Kit(TaskNeeds needs) => needs with { Browser = true, Download = true, Terminal = true, Settings = true };
+    internal static TaskNeeds Kit(TaskNeeds needs) => needs with { Browser = true, Download = true, Terminal = true, Settings = true, Team = true };
 
-    /// <summary>AgentDeck tools Ultron gets for this task. Websites open in AgentDeck's own Browser tab; Ultron's desktop control replaces AgentDeck's computer use.</summary>
-    internal static string[] DeckNames(WorkspaceSession session) => session.Allowed.Where(n => session.ScreenControl || !n.StartsWith("computer_", StringComparison.Ordinal)).ToArray();
+    /// <summary>AgentDeck tools Ultron gets for this task. Websites open in AgentDeck's own Browser tab; Ultron's desktop control replaces AgentDeck's computer use.
+    /// No browser_screenshot: host.py passes only text back, so the picture would never reach the model.</summary>
+    internal static string[] DeckNames(WorkspaceSession session) => session.Allowed.Where(n => n != "browser_screenshot" && (session.ScreenControl || !n.StartsWith("computer_", StringComparison.Ordinal))).ToArray();
     /// <summary>Ultron's own tools that would open a separate Edge window or the default browser instead of AgentDeck's Browser tab.</summary>
     internal static readonly string[] OwnBrowser = ["browser_open", "browser_read", "browser_click", "browser_type", "browser_key", "browser_devtools", "open_website"];
+
+    /// <summary>The sentence a saved agent's prelude ends on: its soul, memory and skills all come before it.</summary>
+    private const string PreludeEnd = "To remember something for future chats, add one ```memory block";
+    /// <summary>The same for a member of a project team (TeamPersona).</summary>
+    internal const string TeamPreludeEnd = "To retain a fact for yourself in this project, use a fenced memory block.";
+
+    /// <summary>
+    /// The background cut to the model's real context (room is in characters, about a quarter of the context in tokens). A saved
+    /// agent's prelude stays whole while it leaves a quarter of the room for the newest messages; otherwise the middle goes.
+    /// </summary>
+    internal static string Background(string context, int room)
+    {
+        if (room <= 0 || context.Length <= room) return context;
+        var head = room / 4; // AgentDeck puts the summary and newest messages near the end
+        var mark = context.IndexOf(PreludeEnd, StringComparison.Ordinal);
+        if (mark < 0) mark = context.IndexOf(TeamPreludeEnd, StringComparison.Ordinal);
+        if (mark >= 0 && context.IndexOf('\n', mark) is var end and >= 0) head = Math.Clamp(end + 1, head, room - room / 4);
+        return context[..head] + "\n[...]\n" + context[^(room - head)..];
+    }
 
     private static JsonArray Tools(WorkspaceSession session)
     {
@@ -153,13 +190,13 @@ internal static class UltronClient
             WorkerEnvironment(managed), withoutConnectorSecrets: true, killTree: false);
         worker = started; workerKey = key;
         var bridge = OnSubscription(o) ? (Subscription(o)?.ToString() ?? "auto").ToLowerInvariant() : null;
-        await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null && bridge is null ? o.BaseUrl : "", model, api_key = managed is not null || bridge is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null, bridge, context_tokens = ContextFor(managed) }, ct);
+        await started.SendAsync(new { type = "init", source = o.Source, home, endpoint = managed is null && bridge is null ? o.BaseUrl : "", model, api_key = managed is not null || bridge is not null || o.Secret is null ? null : Connectors.Unprotect(o.Secret), ollama = UsesOllama(o), desktop = o.Desktop, managed = managed is not null, bridge }, ct);
         using var ready = JsonDocument.Parse(await started.ReadLineAsync(ct) ?? throw await started.FailureAsync("Ultron", ct));
         if (ready.RootElement.Str("type") != "ready") throw new InvalidOperationException("Ultron could not start: " + TextSafety.Clean(ready.RootElement.Str("message") ?? "no details"));
         return started;
     }
 
-    /// <summary>The managed runtime's address and key reach the worker through its environment only: never argv, the init message, prompts or logs.</summary>
+    /// <summary>The managed runtime's address and key reach the worker through its environment, or its private stdin pipe when the server restarted mid-run: never argv, the init message, prompts or logs.</summary>
     private static Dictionary<string, string> WorkerEnvironment(RuntimeAttestation? managed)
     {
         var env = new Dictionary<string, string> { ["PYTHONDONTWRITEBYTECODE"] = "1", ["GMAIL_ADDRESS"] = "", ["GMAIL_APP_PASSWORD"] = "" };
@@ -173,7 +210,8 @@ internal static class UltronClient
     /// <summary>
     /// Everything a managed-GGUF Ultron run holds: the one local inference slot (the same one a GGUF chat takes, so Ollama and other models wait
     /// instead of killing or displacing the server) and a lease on the attested runtime. The slot is released while Ultron waits for an approval or
-    /// a tool, because those need the GPU or other local models (a second take of the slot by this process would wait forever); the lease stays.
+    /// a tool, because those need the GPU or other local models (a second take of the slot by this process would wait forever). The lease stays until
+    /// one of them really needs the GPU (a local render, another local model): then this run gives it up and ResumeAsync starts the server again.
     /// </summary>
     internal sealed class ManagedHold : IDisposable
     {
@@ -183,6 +221,9 @@ internal static class UltronClient
         private RuntimeAttestation.Lease? lease;
         public RuntimeAttestation Runtime { get; private set; } = null!;
         public bool HoldsSlot => slot is not null;
+        private static readonly AsyncLocal<ManagedHold?> mine = new();
+        /// <summary>The hold of the Ultron run this code works for, set in RunAsync. It flows into that run's tools and approvals and no other chat's.</summary>
+        internal static ManagedHold? Mine { get => mine.Value; set => mine.Value = value; }
 
         public static async Task<ManagedHold> AcquireAsync(UltronOptions o, CancellationToken ct)
         {
@@ -199,15 +240,27 @@ internal static class UltronClient
 
         public void Pause() { var held = slot; slot = null; held?.Dispose(); }
 
-        /// <summary>Takes the slot again and checks the same server process still runs; a restarted one has a new key and a half-finished run cannot move to it.</summary>
-        public async Task ResumeAsync(UltronOptions o, CancellationToken ct)
+        /// <summary>Lets this run's own tool or approval take the GPU. Only while paused: a generating Ultron keeps its server.</summary>
+        public void Yield() { if (slot is null) Interlocked.Exchange(ref lease, null)?.Dispose(); }
+
+        /// <summary>Takes the slot again. After Yield the server is started again if it was stopped, and the new runtime is returned so the worker can move to it.
+        /// Otherwise checks the same server process still runs, and returns null.</summary>
+        public async Task<RuntimeAttestation?> ResumeAsync(UltronOptions o, CancellationToken ct)
         {
             slot = await Slot(ct);
+            if (lease is null)
+            {
+                var before = Runtime;
+                try { Runtime = await ManagedAsync(o, ct); lease = RuntimeAttestation.Acquire(Runtime); }
+                catch { Pause(); throw; }
+                return ReferenceEquals(before, Runtime) ? null : Runtime;
+            }
             if (RuntimeAttestation.ForModel(o.Model) is not { } live || live.Pid != Runtime.Pid || live.StartUtc != Runtime.StartUtc)
             {
                 Pause();
                 throw new InvalidOperationException($"{o.Model} was restarted while Ultron waited, so this run cannot continue. Try again.");
             }
+            return null;
         }
 
         public void Renew() => lease?.Renew();
@@ -251,16 +304,19 @@ internal static class UltronClient
         await Gate.WaitAsync(ct);
         IDisposable? slot = null;
         ManagedHold? hold = null; // a managed GGUF run: the shared inference slot plus a lease, so nothing else restarts or displaces the server
-        using var bridge = OnSubscription(options) ? new UltronBridge(session.UltronPicks ?? [new UltronPick(Subscription(options) ?? Agent.Codex, [], "medium")], Path.Combine(home, "subscription")) : null;
+        using var bridge = OnSubscription(options) ? new UltronBridge(session.UltronPicks ?? [new UltronPick(Subscription(options) ?? Agent.Codex, [], "medium")], Path.Combine(home, "subscription"), session.UltronSpeaker) : null;
         var settled = false; // the worker finished its turn, so the next message can reuse it
         try
         {
             var ollama = UsesOllama(options);
             if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
             if (IsManagedGguf(options)) hold = await ManagedHold.AcquireAsync(options, ct);
+            ManagedHold.Mine = hold;
             var managed = hold?.Runtime;
             var process = await WorkerAsync(options, ollama ? await OllamaClient.PrepareContextModelAsync(options.Model, "ultron", ContextTokens, ct) : managed?.ModelName ?? options.Model, home, managed, ct);
-            await process.SendAsync(new { type = "run", chat = session.ProjectId, context, prompt = session.Goal, tools = Tools(session), drop = OwnBrowser, screen_only = session.ScreenControl }, ct);
+            var background = Background(context, ContextFor(managed));
+            if (background != context) AgentActivity.Report(ActivityKind.Connector, "Ultron · left out part of a long background to fit the model");
+            await process.SendAsync(new { type = "run", chat = session.ProjectId, context = background, prompt = session.Goal, tools = Tools(session), drop = OwnBrowser, screen_only = session.ScreenControl, speaker = session.UltronSpeaker }, ct);
             while (await process.ReadLineAsync(ct) is { } line)
             {
                 hold?.Renew();
@@ -280,8 +336,8 @@ internal static class UltronClient
                         slot?.Dispose(); slot = null; hold?.Pause();
                         var (ok, why) = session.Approve is null ? (false, "Error: this task cannot ask for approval.") : await session.Approve(item.Str("title") ?? "Ultron", item.Str("detail") ?? "", item.True("ask"));
                         if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
-                        if (hold is not null) await hold.ResumeAsync(options, ct);
-                        await process.SendAsync(new { type = "reply", ok, why }, ct);
+                        var moved = hold is null ? null : await hold.ResumeAsync(options, ct);
+                        await process.SendAsync(new { type = "reply", ok, why, endpoint = moved?.Endpoint.AbsoluteUri.TrimEnd('/'), api_key = moved?.RevealKey() }, ct);
                         break;
                     }
                     case "call":
@@ -292,17 +348,19 @@ internal static class UltronClient
                         {
                             var args = JsonNode.Parse(item.Get("args").GetRawText()) as JsonObject ?? [];
                             var name = item.Str("name") ?? "";
+                            if (name == "agent_start") hold?.Yield(); // as for ask_agent below
                             if (name != AskAgent) text = await session.CallAsync(name, args, ct);
                             else
                             {
                                 AgentActivity.Report(ActivityKind.Connector, "Ultron · " + AskAgent);
+                                hold?.Yield(); // that agent's own tool calls come back over a pipe, where Mine is not set
                                 text = session.Delegate is null ? "Error: no other agent is available." : await session.Delegate(args["task"]?.ToString() ?? "", ct);
                             }
                         }
                         catch (Exception ex) when (ex is InvalidOperationException or JsonException or UnauthorizedAccessException or ArgumentException or IOException) { text = "Error: " + TextSafety.Clean(ex.Message); }
                         if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
-                        if (hold is not null) await hold.ResumeAsync(options, ct);
-                        await process.SendAsync(new { type = "reply", text = text.Length > 14000 ? text[..14000] + "\n[truncated]" : text }, ct);
+                        var moved = hold is null ? null : await hold.ResumeAsync(options, ct);
+                        await process.SendAsync(new { type = "reply", text = text.Length > 14000 ? text[..14000] + "\n[truncated]" : text, endpoint = moved?.Endpoint.AbsoluteUri.TrimEnd('/'), api_key = moved?.RevealKey() }, ct);
                         break;
                     }
                     case "complete":
@@ -321,7 +379,7 @@ internal static class UltronClient
                     }
                     case "error":
                         settled = true;
-                        throw new InvalidOperationException("Ultron: " + Redact(item.Str("message") ?? "the run failed", options, managed));
+                        throw new InvalidOperationException("Ultron: " + Redact(item.Str("message") ?? "the run failed", options, hold?.Runtime));
                     case "done":
                     {
                         settled = true;
@@ -329,7 +387,7 @@ internal static class UltronClient
                         if (answer.Length == 0) throw new InvalidOperationException("Ultron returned no answer.");
                         if (session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !item.True("declined") && !answer.EndsWith('?'))
                             throw new UnexecutedToolTaskException("Ultron answered without carrying out any action. No success was recorded.");
-                        return new AgentResult(Redact(answer, options, managed), item.Int("input"), item.Int("output"));
+                        return new AgentResult(Redact(answer, options, hold?.Runtime), item.Int("input"), item.Int("output"));
                     }
                 }
             }

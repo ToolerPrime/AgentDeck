@@ -103,19 +103,31 @@ public partial class MainWindow
         missionStatic.Children.Add(new WrapPanel { Children = { MissionNote("Max calls"), calls, MissionNote("Max tokens"), tokens, MissionNote("Max cloud calls"), cloud, Small("Save", SaveLimits) } });
         missionStatic.Children.Add(saved);
         missionStatic.Children.Add(MissionNote("Automatic: one agent for simple requests, a swarm for requests with several independent parts. Local only keeps every call on this PC. Manual waits for you to approve the plan."));
+        if (TeamScoped(owner.Id)) missionStatic.Children.Add(MissionNote("This project has a saved team, so Single agent does not apply here: the team takes every request."));
+        else if (ProjectRoster(owner).Length > 0) missionStatic.Children.Add(MissionNote("With agents assigned to this project, Single agent sends each request to the first assigned agent alone."));
 
         var instruction = new TextBox { MinWidth = 220, Margin = new Thickness(0, 0, 8, 4), AcceptsReturn = false };
         var standing = new CheckBox { Content = "Keep for future runs", Margin = new Thickness(0, 4, 8, 4), Foreground = Res("Muted") };
+        var added = MissionNote("");
         missionStatic.Children.Add(Heading("Add an instruction"));
         missionStatic.Children.Add(new WrapPanel { Children = { instruction, standing, Small("Add", () =>
         {
             var text = instruction.Text.Trim();
             if (text.Length == 0) return;
-            ControlObjective(owner.Id, new ObjectiveControl("note", Value: text)); // reaches tasks that start after it
-            if (standing.IsChecked == true) ProjectMemory.Add(store, family, "instruction", text, "You");
+            var reaches = TakesInstruction(owner.Id);
+            if (!reaches && standing.IsChecked != true)
+            {
+                // Nothing would read it: a finished run takes no more instructions and the next request starts a new run. The text stays in the box.
+                added.Text = "Not added: no run is active or waiting to resume. Tick Keep for future runs to save it for the next one.";
+                return;
+            }
+            if (reaches) ControlObjective(owner.Id, new ObjectiveControl("note", Value: text)); // reaches tasks that start after it
+            if (standing.IsChecked == true) ProjectMemory.Add(store, family, "instruction", text, "You", local: ChatLocalOnly(owner.Id)); // typed for a local-only chat: kept out of cloud prompts like its other memory
+            added.Text = reaches ? "" : "Saved for future runs.";
             instruction.Clear();
             RefreshMission(dynamicOnly: true);
         }) } });
+        missionStatic.Children.Add(added);
 
         missionProviders = SelectObjectiveProviders(Effective(), FittingRoster(), !IsLocalOnly(owner.Id) && ToolPath.Find("gemini") is not null,
             !IsLocalOnly(owner.Id) && ToolPath.Find("grok") is not null, UltronSettings.On).Providers.Select(p => p.Name).ToArray();
@@ -141,7 +153,7 @@ public partial class MainWindow
             panel.Children.Add(MissionNote($"{run.Calls}/{plan.MaxCalls} calls · {run.CloudCalls}/{plan.MaxCloudCalls} cloud calls · {run.ReportedTokens:N0}/{plan.MaxTokens:N0} reported tokens" +
                 " · subscriptions and local models have no per-call price, so usage is counted in calls and tokens"));
             var resumable = !live && (run.Status is "Interrupted" or "Running" or "Planning" or "Awaiting approval" ||
-                run.Status is "Failed" or "Partial" && run.Steps.Any(s => s.Task.Status == "Pending"));
+                run.Status is "Failed" or "Partial" or "Needs independent review" && ObjectiveWorkflow.Resumable(run));
             var actions = new WrapPanel();
             if (live) actions.Children.Add(Small("Pause", () => PauseObjective(owner.Id)));
             if (run.Status == "Awaiting approval" && !run.Approved) actions.Children.Add(Small("Approve plan", () => { ControlObjective(owner.Id, new("approve")); _ = RunObjectiveAsync(owner, null); }));

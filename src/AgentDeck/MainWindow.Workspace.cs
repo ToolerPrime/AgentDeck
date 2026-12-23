@@ -30,19 +30,31 @@ public partial class MainWindow
     private void InitWorkspace()
     {
         Motion.Install();
-        ((FrameworkElement)Content).SizeChanged += (_, e) => FitWorkspace(e.NewSize.Width);
-        ConversationScroll.SizeChanged += (_, e) => ResizeChat(e.NewSize.Width);
+        ((FrameworkElement)Content).SizeChanged += (_, e) => { if (e.WidthChanged) FitWorkspace(e.NewSize.Width); };
+        ConversationScroll.SizeChanged += (_, e) => { if (e.WidthChanged) ResizeChat(e.NewSize.Width); };
+        ConversationScroll.ScrollChanged += (_, e) =>
+        {
+            if (e.OriginalSource != ConversationScroll || (e.ViewportWidthChange == 0 && e.ViewportHeightChange == 0)) return;
+            var previousEnd = e.ExtentHeight - e.ExtentHeightChange - (e.ViewportHeight - e.ViewportHeightChange);
+            if (previousEnd > 0 && previousEnd - (e.VerticalOffset - e.VerticalChange) <= 2 && !Motion.Gliding(ConversationScroll))
+                ConversationScroll.ScrollToEnd();
+        };
         PreviewGotKeyboardFocus += (_, e) => { if (e.NewFocus is TextBox box) lastText = box; };
         PreviewKeyDown += WorkspaceKeys;
         var toolsStop = new CancellationTokenSource();
         Closed += (_, _) => toolsStop.Cancel();
-        taskToolPipe = DeckTools.Host((name, args, session) => Dispatcher.InvokeAsync(() => SessionTool(name, args, session)).Task.Unwrap(), toolsStop.Token);
+        taskToolPipe = DeckTools.Host((name, args, session) => Dispatcher.InvokeAsync(() => SessionTool(name, args, session)).Task.Unwrap(), toolsStop.Token,
+            (call, session, gone) => Dispatcher.InvokeAsync(() => ClaudeMcpApproval(call, session, gone)).Task.Unwrap());
         // Projects keep at least ~3 rows; tools, agents and models scroll below them.
-        ProjectsPanel.SizeChanged += (_, _) => SizeSidebar();
+        ProjectsPanel.SizeChanged += (_, e) =>
+        {
+            if (e.HeightChanged) SizeSidebar();
+            if (e.WidthChanged) FitWorkspace(((FrameworkElement)Content).ActualWidth);
+        };
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
         Closed += (_, _) =>
         {
-            routineClock.Stop(); syncTimer?.Stop(); teamTimer?.Stop(); thinkingClock?.Stop();
+            routineClock.Stop(); syncTimer?.Stop(); teamTimer?.Stop(); thinkingClock?.Stop(); gpuClock?.Stop(); idleGpuClock?.Stop(); cloudTimer?.Stop(); memoryClock?.Stop(); missionTimer?.Stop();
             CompositionTarget.Rendering -= TypeTick;
             typing.Clear(); tickOn = false;
             changeGeneration++; diffGeneration++;
@@ -67,8 +79,8 @@ public partial class MainWindow
         ConversationContent.MaxWidth = Math.Max(80, (width - 28) * 0.94 / scale);
         ComposerPanel.MaxWidth = Math.Max(80, width);
         Prompt.FontSize = ChatSize * scale;
-        ThinkingLabel.MaxWidth = Math.Max(60, ConversationContent.MaxWidth - 100);
-        bubbleMax = Math.Min(1000, Math.Max(80, ConversationContent.MaxWidth * (width < 500 ? 1 : 0.8)));
+        ThinkingLabel.MaxWidth = Math.Max(60, ConversationContent.MaxWidth - 142);
+        bubbleMax = Math.Min(1000, Math.Max(80, Math.Max(Math.Min(ConversationContent.MaxWidth, 440), ConversationContent.MaxWidth * 0.8)));
         foreach (var attachment in DraftAttachments.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Where(b => b.Tag is Attachment))
             attachment.MaxWidth = Math.Min(280, BubbleText);
         foreach (var row in Conversation.Children.OfType<Panel>())
@@ -76,11 +88,18 @@ public partial class MainWindow
                 foreach (var bubble in line.Children.OfType<Border>())
                     if (bubble.Tag is TextBox content)
                     {
-                        bubble.MaxWidth = bubbleMax;
+                        bubble.MaxWidth = bubble.Padding.Left == 0 ? ReplyWidth : bubbleMax;
                         if (content.Parent is Panel card)
                             foreach (var attachments in card.Children.OfType<WrapPanel>())
                                 foreach (var button in attachments.Children.OfType<Button>()) button.MaxWidth = Math.Min(280, BubbleText);
-                        ShowWhenText(content);
+                        // Only change constraints. Remeasuring each message or reading the entire rich
+                        // document on every pixel of a drag blocks the UI thread on long conversations.
+                        if (content.Tag is RichTextBox { Visibility: Visibility.Visible } rich)
+                        {
+                            if (bubble.Padding.Left == 0) rich.Width = Math.Max(40, ReplyWidth - 4);
+                            else rich.MaxWidth = BubbleText;
+                        }
+                        else content.MaxWidth = BubbleText;
                     }
     }
 
@@ -90,10 +109,13 @@ public partial class MainWindow
         var compact = true; // one slim header: the menu and the rest sit behind icons
         CompactMenu.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         UsageButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; // the composer ring remains available
-        var left = ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0;
-        MonitorColumn.MaxWidth = Math.Max(300, width - left - 340);
-        if (MonitorPanel.Visibility == Visibility.Visible && MonitorColumn.Width.Value > MonitorColumn.MaxWidth)
-            MonitorColumn.Width = new GridLength(MonitorColumn.MaxWidth);
+        // Keep the preferred pixel widths intact. A temporary constraint (restore, snap,
+        // moving to a smaller display) must not overwrite a splitter choice.
+        var available = width - 330 - 2 * 5; // chat minimum and splitters
+        ProjectsColumn.MaxWidth = Math.Max(ProjectsMinimumWidth, available - (MonitorPanel.Visibility == Visibility.Visible ? 300 : 0));
+        var left = ProjectsPanel.Visibility == Visibility.Visible
+            ? Math.Clamp(ProjectsColumn.Width.Value, ProjectsColumn.MinWidth, ProjectsColumn.MaxWidth) : 0;
+        MonitorColumn.MaxWidth = Math.Max(300, available - left);
     }
 
     private void OpenCompactMenu(object sender, RoutedEventArgs e)
@@ -205,7 +227,7 @@ public partial class MainWindow
             ToggleMonitor(this, new RoutedEventArgs());
         // Files, Changes, Browser and Terminal take over about 60% of the space beside the sidebar (chat keeps at least 340);
         // switching back to Activity returns the panel to its narrow width.
-        var room = ((FrameworkElement)Content).ActualWidth - (ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0);
+        var room = ((FrameworkElement)Content).ActualWidth - ProjectsColumn.ActualWidth;
         if (name != "Activity") { activityWidth ??= MonitorColumn.Width.Value; MonitorColumn.Width = new GridLength(Math.Max(MonitorColumn.Width.Value, room > 860 ? Math.Clamp(room * 0.6, 520, room - 340) : 520)); }
         else if (name == "Activity" && activityWidth is { } narrow) { MonitorColumn.Width = new GridLength(narrow); activityWidth = null; }
         FitWorkspace(((FrameworkElement)Content).ActualWidth);
@@ -215,15 +237,32 @@ public partial class MainWindow
         if (name == "Browser" && browserWindow is { } popped) { popped.WindowState = WindowState.Normal; popped.Activate(); name = tool = "Activity"; ActivityView.Visibility = Visibility.Visible; }
         if (animate) Motion.Fade(name == "Activity" ? ActivityView : tools[name]);
         UpdateLayout();
+        MarkToolTab(name, animate);
+        RefreshTool();
+    }
+
+    private bool tabLayoutPending;
+    private void FitToolTabs(object sender, SizeChangedEventArgs e)
+    {
+        var columns = e.NewSize.Width >= 450 ? 6 : 3;
+        if (ToolTabs.Columns != columns) ToolTabs.Columns = columns;
+        if (tabLayoutPending) return;
+        tabLayoutPending = true;
+        Dispatcher.BeginInvoke(() => { tabLayoutPending = false; MarkToolTab(tool, false); }, System.Windows.Threading.DispatcherPriority.Render);
+    }
+
+    private void MarkToolTab(string name, bool animate)
+    {
         foreach (var tab in ToolTabs.Children.OfType<Button>())
         {
             var selected = (string)tab.Tag == name;
             tab.Foreground = (Brush)FindResource(selected ? "Text" : "Muted");
             if (!selected) continue;
-            var x = tab.TranslatePoint(new Point(0, 0), ToolTabs).X;
+            var origin = tab.TranslatePoint(new Point(0, 0), ToolTabs);
+            ToolIndicatorMove.Y = origin.Y + tab.ActualHeight - ToolTabs.ActualHeight;
+            var x = origin.X;
             Motion.Slide(ToolIndicatorMove, ToolIndicator, x + 10, Math.Max(0, tab.ActualWidth - 20), animate);
         }
-        RefreshTool();
     }
 
     private void RefreshTool()
@@ -398,11 +437,11 @@ public partial class MainWindow
             {
                 var command = Arg("command");
                 var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
-                if (await ApproveAsync("Run in the Terminal?", command, permission is "Ask" or "Plan") is { Ok: false } no) return no.Why;
-                // Runs in AgentDeck's own terminal without switching panels; the Terminal tab and Activity show it when you look.
-                Log("Agent ran in Terminal: " + command);
+                if (await ApproveAsync("Run in the Terminal?", command, Approvals.AsksIn(permission)) is { Ok: false } no) return no.Why;
+                // Runs in AgentDeck's own terminal without switching panels; the Terminal tab shows the command when you look.
+                Log("Agent ran a command in the Terminal"); // never the command itself: the log is a file, and a command can hold a path, a name or a key
                 var root = WorkspaceSession.Current.Value?.Root ?? Root;
-                return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)));
+                return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)), ct);
             }
             case "terminal_read":
                 var all = TerminalText;
@@ -455,7 +494,7 @@ public partial class MainWindow
                     if (task is { Active: false }) return false; // a slow site started the file after its task had ended
                     if (unreviewed || TrustedSite(from, settings.TrustedDownloadSites)) { Log(unreviewed ? "Download saved without review, as asked for this task" : "Download from a trusted site saved without asking"); return true; }
                     WorkspaceSession.Current.Value = task;
-                    return (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan", also: from.Length == 0 ? null : ("Always allow from " + from, () => TrustDownloads(from)))).Ok;
+                    return (await ApproveAsync("Save this file?", question, Approvals.AsksIn(permission), also: from.Length == 0 ? null : ("Always allow from " + from, () => TrustDownloads(from)))).Ok;
                 }
                 var sub = args["folder"]?.GetValue<string>() ?? "";
                 if (sub.Length > 0 && !AssetRequest.SafeFolder(sub)) return "Error: folder must be a plain folder name inside the download folder.";
@@ -491,21 +530,40 @@ public partial class MainWindow
             {
                 // Your own request asking for the browser is the permission; only saved-password sign-in still asks.
                 // Consent is per site, like Grok Bot's page consent: a script on a new site asks again.
-                var web = await AgentBrowser();
+                var tab = await AgentTabAsync();
+                var web = tab.Web;
                 if (WorkspaceSession.Current.Value is { } scope)
                 {
                     var site = SiteOf(web.Source?.ToString());
-                    var wouldAsk = !scope.ApprovedSites.Contains(site) && !settings.BrowserControl && !(name is "browser_run_js" or "browser_click" or "browser_type" && scope.Needs.Browser);
-                    if (await ApproveAsync(name == "browser_sign_in" ? $"Sign in on {site} with a saved login?" : $"Control pages on {site}?", scope.Goal, wouldAsk) is { Ok: false } no) return no.Why;
-                    scope.ApprovedSites.Add(site);
+                    // Sign-in has its own consent: clicking around a site earlier is not a yes to typing its saved password.
+                    var signIn = name == "browser_sign_in";
+                    var consent = signIn ? "signin:" + site : site;
+                    var wouldAsk = !scope.ApprovedSites.Contains(consent) && (signIn || !settings.BrowserControl && !scope.Needs.Browser);
+                    if (await ApproveAsync(signIn ? $"Sign in on {site} with a saved login?" : $"Control pages on {site}?", scope.Goal, wouldAsk) is { Ok: false } no) return no.Why;
+                    scope.ApprovedSites.Add(consent);
                 }
                 if (name == "browser_click") return await BrowserClickAsync(RefArg(args["ref"]), args["text"]?.GetValue<string>(),
                     args["x"] is { } x && args["y"] is { } y ? (x.GetValue<double>(), y.GetValue<double>()) : null);
                 if (name == "browser_type") return await BrowserTypeAsync(RefArg(args["ref"]), args["field"]?.GetValue<string>(), Arg("text"), args["submit"]?.GetValue<bool>() == true);
                 if (name == "browser_sign_in")
-                    return await SignInAsync(web, Arg("label"), Arg("field"), args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
+                {
+                    var secret = Arg("field") is "password" or "code";
+                    if (secret && FillRefusal(tab) is { } unsafePage) return unsafePage;
+                    var typed = tab.SecretTyped;
+                    if (secret) tab.SecretTyped = tab.EverSecret = true; // before the fill, so no script gets in between
+                    var told = await SignInAsync(web, Arg("label"), Arg("field"), args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } },
+                        code => RememberCode(tab, WorkspaceSession.Current.Value, code));
+                    // With a reason in the error nothing was typed; without one the page went away mid-fill, so the guard stays.
+                    if (secret) tab.SecretTyped = typed || !told.StartsWith("Error: ", StringComparison.Ordinal) || told == "Error: .";
+                    return told;
+                }
+                // A script could read the password or code out of its box and return it encoded, past the scrub.
+                if (TabGroup(tab).Any(t => t.SecretTyped))
+                    return "Error: page scripts are off while this page has had a password or one-time code typed into it. Use browser_click on its sign-in, verify or continue button; they work again on the next page. To go on without signing in, load the page again with browser_open.";
                 Log("Agent ran a script in the Browser");
-                return await RunPageScriptAsync(web.CoreWebView2, Arg("script"));
+                MarkScripted(tab);
+                try { return await RunPageScriptAsync(web.CoreWebView2, Arg("script")); }
+                finally { MarkScripted(tab); } // the page may have changed while the script was on its way
             }
             case "computer_windows" or "computer_screenshot" or "computer_elements" or "computer_action":
                 return await ComputerToolAsync(name, args);
@@ -530,36 +588,89 @@ public partial class MainWindow
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Host.Length > 0 ? (uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host).ToLowerInvariant() : "this page";
 
     /// <summary>browser_sign_in: AgentDeck reads the page's host itself (the model cannot claim a site), resolves the saved value, and types it. The reply never holds the value.</summary>
-    internal static async Task<string> SignInAsync(WebView2 web, string label, string field, string? selector, IReadOnlyList<VaultEntry> entries, Action<VaultAudit> audit)
+    internal static async Task<string> SignInAsync(WebView2 web, string label, string field, string? selector, IReadOnlyList<VaultEntry> entries, Action<VaultAudit> audit, Action<string>? remember = null)
     {
         if (field is not ("username" or "password" or "code")) return "Error: field must be username, password or code.";
         if (!System.Text.RegularExpressions.Regex.IsMatch(label, "^[A-Za-z0-9 _-]{1,40}$")) return $"Error: no saved login named '{label}'.";
         var host = web.Source is { Scheme: "http" or "https" } page ? page.IdnHost : null;
         string value;
         try { value = Vault.Resolve($"{{{{vault:{label}.{field}}}}}", entries, host, audit); }
-        catch (InvalidOperationException ex) { return "Error: " + ex.Message.Replace("in Chrome", "in the Browser tab"); }
+        catch (InvalidOperationException ex) { return "Error: " + ex.Message.Replace("in " + BrowserTool.Own.Name, "in the Browser tab"); }
+        if (field == "code") remember?.Invoke(value); // before it is typed, so no reply can carry it
         var result = System.Text.Json.JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync(Vault.FillScript(selector, field, value, host!)));
         return result == "ok" ? $"Filled the {(field == "code" ? "2FA code" : field)} for {label} on {host}." : "Error: " + result + ".";
     }
 
     // Runs in the visible terminal; output is teed to a temp file so the agent gets exactly that command's output.
-    internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout)
+    internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout, CancellationToken ct = default)
+    {
+        // Chats take turns: the time limit starts when the shell is this command's, so its Ctrl+C cannot hit another chat's command.
+        await terminalGate.WaitAsync(ct);
+        try { return await RunInSharedShellAsync(command, timeout, ct); }
+        finally { terminalGate.Release(); }
+    }
+
+    private readonly SemaphoreSlim terminalGate = new(1, 1);
+
+    /// <summary>The line typed into the shared shell for an agent's command. The command travels encoded, so a trailing comment or an open quote cannot
+    /// swallow the done marker, and a parse error lands in the catch. Failure follows the result, not stderr: Windows PowerShell sets $? to false when a
+    /// program writes to stderr (git push, npm warnings) even if it exits with code 0, so that alone is not a failure. A nonzero exit code, a failing
+    /// cmdlet and an exception still are. Stderr lines reach the output as plain text, not as error records.</summary>
+    internal static string TerminalLine(string command, string id, string file)
+    {
+        var failed = "AGENTDECK-FAILED-" + id;
+        var script = Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            $"{command}\nif (!$? -and !($LASTEXITCODE -eq 0 -and \"$($Error[0].FullyQualifiedErrorId)\" -like 'NativeCommandError*')) {{ '{failed}' }}"));
+        return $"& {{ try {{ & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{script}')))) }} catch {{ '{failed}'; $_.Exception.Message }} }} *>&1 | " +
+            "ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord] -and $_.FullyQualifiedErrorId -like 'NativeCommandError*') { $_.Exception.Message } else { $_ } } | " +
+            $"Tee-Object -FilePath '{file.Replace("'", "''")}'; 'AGENTDECK-DONE-' + '{id}'";
+    }
+
+    /// <summary>What terminal_run answers from a finished command's output. Long output keeps its end, where a build or a test prints its result, and
+    /// the first line says how much of the start is missing, so the end is never read as the whole output.</summary>
+    internal static string TerminalResult(string output, string id)
+    {
+        static string Tail(string text, int max) => text.Length <= max ? text
+            : $"[Cut: this is the last {max:N0} of {text.Length:N0} characters. The start is missing, with any error it held. To see it, run the command again with less output or send the output to a file and read that.]\n" + text[^max..];
+        var failed = "AGENTDECK-FAILED-" + id;
+        if (!output.Contains(failed, StringComparison.Ordinal)) return output.Length == 0 ? "(no output)" : Tail(output, 30_000);
+        return "Error: terminal command failed. " + Tail(output.Replace(failed, "").Trim(), 29_500);
+    }
+
+    private async Task<string> RunInSharedShellAsync(string command, TimeSpan timeout, CancellationToken ct)
     {
         var id = Guid.NewGuid().ToString("N")[..8];
         var file = Path.Combine(Path.GetTempPath(), $"agentdeck-{id}.txt");
-        RunTerminal($"& {{ {command} }} *>&1 | Tee-Object -FilePath '{file}'; 'AGENTDECK-DONE-' + '{id}'");
+        TerminalWrite("> " + command);
+        RunTerminal(TerminalLine(command, id, file));
+        var shell = pty;
         var until = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < until)
         {
+            // The command closed the shell (exit, or a crash): its done marker will never print, so say so now and not after the whole wait.
+            if (!ReferenceEquals(pty, shell) && !TerminalText.Contains("AGENTDECK-DONE-" + id))
+            {
+                try { File.Delete(file); } catch (IOException) { }
+                return "Error: the shell closed before the command finished (it ran exit or crashed). The next terminal_run opens a new shell.";
+            }
             if (TerminalText.Contains("AGENTDECK-DONE-" + id))
             {
                 var output = File.Exists(file) ? File.ReadAllText(file).Trim() : "";
                 try { File.Delete(file); } catch (IOException) { }
-                return output.Length == 0 ? "(no output)" : output.Length > 30_000 ? output[^30_000..] : output;
+                return TerminalResult(output, id);
             }
-            await Task.Delay(150).ConfigureAwait(false); // polls a thread-safe log, so it never needs the UI thread
+            try { await Task.Delay(150, ct).ConfigureAwait(false); } // polls a thread-safe log, so it never needs the UI thread
+            catch (OperationCanceledException)
+            {
+                shell?.Write("\x03"); // Stop ends the command too, and frees the shell for other chats
+                try { File.Delete(file); } catch (IOException) { }
+                throw;
+            }
         }
-        return $"Error: the command was still running after {timeout.TotalSeconds:0}s. Call terminal_read later for its output.";
+        // One shell serves every chat: a command left running would swallow whatever the next one types. Stop it and free the shell.
+        shell?.Write("\x03");
+        try { File.Delete(file); } catch (IOException) { }
+        return $"Error: the command was still running after {timeout.TotalSeconds:0}s, so it was stopped (Ctrl+C). terminal_read shows what it printed. Start a program that should keep running, like a dev server, with Start-Process so it does not hold the shell.";
     }
     private Microsoft.Web.WebView2.Wpf.WebView2? terminalWeb;
     private Pty? pty;
@@ -665,9 +776,15 @@ public partial class MainWindow
                 terminalLog.Append(Escapes().Replace(text, ""));
                 if (terminalLog.Length > 200_000) terminalLog.Remove(0, 50_000);
             }
-            Dispatcher.InvokeAsync(() => { if (terminalReady) PostToTerminal(bytes); else terminalPending.Add(bytes); });
+            Dispatcher.InvokeAsync(() => ShowInTerminal(bytes));
         };
-        started.Exited += () => { if (ReferenceEquals(pty, started)) TerminalWrite("[shell exited. Click Restart to open a new one.]"); };
+        started.Exited += () => Dispatcher.InvokeAsync(() =>
+        {
+            if (!ReferenceEquals(pty, started)) return;
+            TerminalWrite("[shell exited. The next command opens a new one.]");
+            pty = null; // a dead shell swallows every later command: the next RunTerminal starts a fresh one
+            started.Dispose();
+        });
         pty = started;
         TerminalWrite($"PowerShell in {terminalRoot}");
     }
@@ -684,27 +801,43 @@ public partial class MainWindow
     {
         lock (terminalLog) terminalLog.AppendLine(line);
         var bytes = Encoding.UTF8.GetBytes("\r\n\u001b[2m" + line + "\u001b[0m\r\n");
-        Dispatcher.InvokeAsync(() => { if (terminalReady) PostToTerminal(bytes); else terminalPending.Add(bytes); });
+        Dispatcher.InvokeAsync(() => ShowInTerminal(bytes));
     }
 
-    // Agent replies arrive in bursts. They are revealed at a steady pace that eases toward the newest text (never in jumps), snaps to word ends,
-    // and repaints at most about 30 times a second so long answers stay smooth.
+    // Until the page is up output waits here, newest kept: a shell with no terminal view open would otherwise pile up without limit.
+    private void ShowInTerminal(byte[] bytes)
+    {
+        if (terminalReady) { PostToTerminal(bytes); return; }
+        terminalPending.Add(bytes);
+        while (terminalPending.Count > 1 && terminalPending.Sum(c => c.Length) > 200_000) terminalPending.RemoveAt(0);
+    }
+
+    // Coalesce token bursts. Catching up with the network is not the same as receiving
+    // a final answer. Only the provider's final event builds interactive content.
     private void Type(TextBox box, string text)
     {
-        if (!Motion.On)
-        {
-            ShowAnswer(box, text);
-            ShowWhenText(box);
-            FollowEnd();
-            return;
-        }
         if (!typing.TryGetValue(box, out var reveal)) typing[box] = reveal = new Reveal();
+        if (!text.StartsWith(reveal.Target, StringComparison.Ordinal)) reveal.Drawn = -1;
         reveal.Target = text;
         reveal.Shown = Math.Min(reveal.Shown, text.Length);
-        if (typing.Count == 1 && !tickOn) { tickOn = true; lastTick = System.Diagnostics.Stopwatch.GetTimestamp(); CompositionTarget.Rendering += TypeTick; }
+        if (!tickOn) { tickOn = true; lastTick = System.Diagnostics.Stopwatch.GetTimestamp(); CompositionTarget.Rendering += TypeTick; }
+    }
+
+    private void FinishAnswer(TextBox box, string text)
+    {
+        typing.Remove(box);
+        StopIdleTyping();
+        ShowAnswer(box, text);
+        ShowWhenText(box);
+        if (box.IsLoaded) FollowEnd();
     }
 
     private bool tickOn;
+
+    private void StopIdleTyping()
+    {
+        if (tickOn && typing.Values.All(r => r.Drawn == r.Target.Length)) { CompositionTarget.Rendering -= TypeTick; tickOn = false; }
+    }
 
     private void TypeTick(object? sender, EventArgs e)
     {
@@ -714,25 +847,27 @@ public partial class MainWindow
         var painted = false;
         foreach (var (box, reveal) in typing.ToArray())
         {
-            var gap = reveal.Target.Length - reveal.Shown;
-            reveal.Shown = Math.Min(reveal.Target.Length, reveal.Shown + Math.Max(70, gap * 5) * dt);
+            var target = reveal.Target;
+            var gap = target.Length - reveal.Shown;
+            reveal.Shown = Motion.On ? Math.Min(target.Length, reveal.Shown + Math.Max(90, gap * 7) * dt) : target.Length;
             var whole = (int)reveal.Shown;
-            var finished = whole >= reveal.Target.Length;
-            if (!finished)
-                while (whole > 0 && whole < reveal.Target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(reveal.Target[whole - 1])) whole++;
-            var due = (now - reveal.Painted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 50;
-            if (whole != reveal.Drawn && (due || finished))
+            if (Motion.On)
+                while (whole > 0 && whole < target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(target[whole - 1])) whole++;
+            if (whole > 0 && whole < target.Length && char.IsHighSurrogate(target[whole - 1])) whole--;
+            var due = (now - reveal.Painted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= (whole > 4000 ? 120 : 60);
+            if (whole != reveal.Drawn && due)
             {
-                ShowAnswer(box, reveal.Target[..Math.Min(whole, reveal.Target.Length)], finished ? null : reveal);
+                ShowAnswer(box, target[..whole], reveal);
                 ShowWhenText(box);
                 reveal.Drawn = whole;
                 reveal.Painted = now;
-                painted = true;
+                painted |= box.IsLoaded;
             }
-            if (finished) typing.Remove(box);
+            // Keep the cursor between token bursts so a pause never restarts the whole paragraph.
+            if (reveal.Drawn == target.Length && reveal.Target == target) reveal.Shown = target.Length;
         }
         if (painted) FollowEnd();
-        if (typing.Count == 0) { CompositionTarget.Rendering -= TypeTick; tickOn = false; }
+        StopIdleTyping();
     }
 
     // Keep following new output only while the reader is already at the bottom.

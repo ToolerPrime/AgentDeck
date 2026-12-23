@@ -105,10 +105,13 @@ internal static class FeatureChecks
         begin.Invoke(window, [fork, forkEntries, new CancellationTokenSource(), false]);
         Check(Active() is not null && list.IsEnabled && fork.Working == Visibility.Visible, "A running chat shows Working and leaves the chat list usable");
         prompt.Text = "also add a FAQ";
+        var tray = (List<Attachment>)typeof(MainWindow).GetField("draft", Flags)!.GetValue(window)!;
+        var brief = new Attachment("faq.txt", "C:/x/faq.txt", 10, 0, 0);
+        tray.Add(brief);
         ((Task)typeof(MainWindow).GetMethod("SubmitAsync", Flags)!.Invoke(window, null)!).GetAwaiter().GetResult();
-        var queued = (List<(string Chat, string Text)>)typeof(MainWindow).GetField("queuedMessages", Flags)!.GetValue(window)!;
-        Check(queued.SequenceEqual([(fork.Id, "also add a FAQ")]) && prompt.Text.Length == 0 && ((TextBlock)window.FindName("ComposerStatus")).Text.StartsWith("Queued"),
-            "Enter while the agent works queues the message for that chat instead of dropping it");
+        var queued = (List<(string Chat, string Text, Attachment[] Files)>)typeof(MainWindow).GetField("queuedMessages", Flags)!.GetValue(window)!;
+        Check(queued.Count == 1 && queued[0].Chat == fork.Id && queued[0].Text == "also add a FAQ" && queued[0].Files.SequenceEqual([brief]) && tray.Count == 0 && prompt.Text.Length == 0 && ((TextBlock)window.FindName("ComposerStatus")).Text.StartsWith("Queued"),
+            "Enter while the agent works queues the message and its files for that chat instead of dropping it");
         queued.Clear();
         list.SelectedItem = projects.Single(p => p.Id == "loose");
         Check(Active() is null && ((Button)window.FindName("RunButton")).IsEnabled && !((Button)window.FindName("CancelButton")).IsEnabled,
@@ -161,7 +164,9 @@ internal static class FeatureChecks
         Check(qwenOptions.Any(o => o.Label == "qwen3:8b" && o.Unavailable is null && o.Tags.Contains("Tools")) && qwenOptions.Any(o => o.Label == open.Name && o.Tags.Contains("Uncensored"))
             && qwenOptions.Any(o => o.Label == "qwen3:32b" && o.Unavailable!.StartsWith("not installed")), "The Qwen model list shows installed models with tags and greys out missing ones with the pull command");
         Check(window.ModelOptions("Claude").All(o => o.Unavailable is { Length: > 0 }) && window.ModelOptions("Claude").Any(o => o.Label == "Opus 5.5"), "Claude models stay visible but greyed out, with the reason, when Claude cannot run");
-        Check(window.LlmProviders().Take(6).SequenceEqual(ModelCatalog.Providers) && window.LlmProviders().Contains("Llama"), "The LLM picker lists ChatGPT, Claude, Gemini, Grok, Qwen, DeepSeek, then other installed families");
+        Check(window.LlmProviders().Take(8).SequenceEqual(new[] { "ChatGPT", "Claude", "Gemini", "Grok", "Qwen", "DeepSeek", "NVIDIA", "Mistral" }) && window.LlmProviders().Contains("Llama"), "The LLM picker lists ChatGPT, Claude, Gemini, Grok, Qwen, DeepSeek, NVIDIA, Mistral, then other installed families");
+        Check(window.ModelOptions("NVIDIA").Any(o => o.Label == "nemotron-3-nano:4b") &&
+            window.ModelOptions("Mistral").Any(o => o.Label == "mistral-5-nano:latest" && o.Unavailable?.StartsWith("Rental only") == true), "NVIDIA offers small Nemotron while large Mistral requires rental");
         window.PickProvider("Qwen");
         var modelChip = (Button)window.FindName("ModelChip");
         Check((window.FindName("AgentPick") as ComboBox)?.SelectedItem as string == "Ollama · " + open.Name || (window.FindName("AgentPick") as ComboBox)?.SelectedItem as string == "Ollama · qwen3:8b", "Picking an LLM selects one of its usable models");
@@ -177,9 +182,19 @@ internal static class FeatureChecks
         page.AddText("Quarterly revenue was 42 million dollars across all regions.", 12, new UglyToad.PdfPig.Core.PdfPoint(25, 700), builder.AddStandard14Font(UglyToad.PdfPig.Fonts.Standard14Fonts.Standard14Font.Helvetica));
         File.WriteAllBytes(pdf, builder.Build());
         var build = typeof(MainWindow).GetMethod("BuildContext", Flags)!;
-        var context = (string)build.Invoke(window, ["@Launch notes what is in this PDF?", new List<Attachment> { new("brief.pdf", pdf, new FileInfo(pdf).Length, 0, 0) }])!;
+        var context = (string)build.Invoke(window, ["@Launch notes what is in this PDF?", new List<Attachment> { new("brief.pdf", pdf, new FileInfo(pdf).Length, 0, 0) }, 26000])!;
         Check(context.Contains("Quarterly revenue was 42 million"), "A dropped PDF is read into the message, so any model can answer about it");
         Check(context.Contains("Mentioned chat @Launch notes") && context.Contains("Launch date is March 3"), "@ a chat brings its latest messages along");
+        window.HideProject("notes", true);
+        Check(!((string)build.Invoke(window, ["@Launch notes when is it?", new List<Attachment>(), 26000])!).Contains("March 3"), "@ never brings a hidden chat's messages into another chat");
+        var guide = Path.Combine(window.Library, "FIELD_GUIDE.md");
+        var savedGuide = File.Exists(guide) ? File.ReadAllText(guide) : null;
+        File.WriteAllLines(guide, Enumerable.Range(1, 60).Select(i => $"- lesson {i} " + new string('g', 280)).Prepend("# Field guide"));
+        store.Save("summary:main", string.Join("\n", Enumerable.Repeat("- You: " + new string('s', 200), 28)));
+        typeof(MainWindow).GetField("entries", Flags)!.SetValue(window, Enumerable.Range(1, 40).Select(i => new Entry("You", $"note {i}. " + new string('x', 1500), [])).ToList());
+        var crowded = (string)build.Invoke(window, ["What is next?", new List<Attachment>(), 26000])!;
+        Check(crowded.Length <= 26000 && crowded.Contains("What is next?") && crowded.Contains("note 40."), $"A long chat with a full field guide still sends: background is trimmed to fit ({crowded.Length:N0} characters)");
+        if (savedGuide is null) File.Delete(guide); else File.WriteAllText(guide, savedGuide);
         window.Close();
     }
 
@@ -244,6 +259,10 @@ internal static class FeatureChecks
         var window = new MainWindow(store, folder);
         var bar = (Window)typeof(MainWindow).GetMethod("BuildQuickChat", Flags)!.Invoke(window, [])!;
         Check(bar.Topmost && !bar.ShowInTaskbar && MainWindow.QuickChatKey(0x0312, 0x4448) && !MainWindow.QuickChatKey(0x0312, 0x4447), "Quick chat builds as a floating bar on its own hotkey, apart from dictation");
+        var popup = (StackPanel)((Border)bar.Content).Child;
+        var buttons = ((DockPanel)popup.Children[1]).Children.OfType<StackPanel>().Single().Children.OfType<Button>().ToArray();
+        Check(buttons.Length == 2 && buttons[0].IsEnabled && !buttons[1].IsEnabled &&
+            System.Windows.Automation.AutomationProperties.GetName(buttons[0]) == "Start voice typing", "Quick chat has a labeled microphone and disables empty send");
         bar.Close();
         DocumentViewerChecks(folder);
         var voice = new JarvisPanel(new TaskCompletionSource<Microsoft.Web.WebView2.Core.CoreWebView2Environment>().Task, () => { }, () => { }, _ => { }, () => { }, () => { }, _ => { });
@@ -257,8 +276,36 @@ internal static class FeatureChecks
         var said = (string)typeof(MainWindow).GetMethod("SpeakToFile", Flags)!.Invoke(window, ["Testing the voice tool."])!;
         var wav = JsonDocument.Parse(said).RootElement.GetProperty("path").GetString()!;
         Check(File.Exists(wav) && new FileInfo(wav).Length > 10000, "The speech tool writes a real WAV file");
+        var draftBox = new TextBox { Text = "Keep this" };
+        var sendQuick = new Button();
+        var pendingVoice = new TaskCompletionSource<string>();
+        var stops = 0;
+        var quick = new QuickVoice(draftBox, new Button(), sendQuick, new TextBlock(), () => true,
+            () => { stops++; return new byte[7200]; }, _ => pendingVoice.Task);
+        await quick.ToggleAsync();
+        Check(quick.Recording && !sendQuick.IsEnabled, "Dictation blocks sending before review");
+        quick.Cancel();
+        Check(stops == 1 && !quick.Recording && sendQuick.IsEnabled, "Closing the popup releases its microphone");
+        await quick.ToggleAsync();
+        var late = quick.ToggleAsync();
+        quick.Cancel();
+        pendingVoice.SetResult("discard this");
+        await late;
+        Check(draftBox.Text == "Keep this", "Late transcription cannot change a reopened draft");
+        if (File.Exists(MainWindow.VoiceModel))
+        {
+            var micButton = new Button();
+            var liveDraft = new TextBox { Text = "Initial" };
+            var liveSend = new Button();
+            var quickSpeech = new QuickVoice(liveDraft, micButton, liveSend, new TextBlock(), () => true,
+                () => MainWindow.ClipPcm(wav, 16000), MainWindow.Transcribe);
+            micButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await quickSpeech.ToggleAsync();
+            Check(liveDraft.Text.StartsWith("Initial ") && liveDraft.Text.Contains("voice", StringComparison.OrdinalIgnoreCase) && liveSend.IsEnabled,
+                "Local Whisper inserts spoken words in the popup for review with no Jarvis session");
+        }
         await window.TranscribeAttachments([new Attachment("note.wav", wav, new FileInfo(wav).Length, 0, 0)], CancellationToken.None);
-        var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["what does it say?", new List<Attachment> { new("note.wav", wav, new FileInfo(wav).Length, 0, 0) }])!;
+        var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["what does it say?", new List<Attachment> { new("note.wav", wav, new FileInfo(wav).Length, 0, 0) }, 26000])!;
         Check(context.Contains("Attached audio note.wav") && (!File.Exists(MainWindow.VoiceModel) || context.Contains("voice", StringComparison.OrdinalIgnoreCase)),
             "Dropped audio is transcribed on this PC and sent as text (when the speech model is installed)");
         window.Close();
@@ -296,6 +343,17 @@ internal static class FeatureChecks
         await StoreCatalog.InstallSkillAsync(skill, roots, CancellationToken.None, new System.Net.Http.HttpClient(new ZipStub(Zip(("SKILL.md", "---\nname: good\n---\nhi"), ("scripts/run.py", "print(1)")))));
         Check(roots.All(r => File.Exists(Path.Combine(r, "good-skill", "SKILL.md")) && File.Exists(Path.Combine(r, "good-skill", "scripts", "run.py"))),
             "A Store skill installs into every agent's skill folder");
+        async Task<bool> Installs(string id)
+        {
+            try { await StoreCatalog.InstallSkillAsync(skill with { Id = id }, roots, CancellationToken.None, new System.Net.Http.HttpClient(new ZipStub(Zip(("SKILL.md", "from the store"))))); return true; }
+            catch (InvalidOperationException) { return false; }
+        }
+        var own = Path.Combine(roots[1], "my-seo", "SKILL.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(own)!);
+        File.WriteAllText(own, "mine");
+        Check(!await Installs("someone/my-seo") && File.ReadAllText(own) == "mine" && !Directory.Exists(Path.Combine(roots[0], "my-seo"))
+            && !await Installs("other/good-skill") && await Installs("someone/good-skill"),
+            "A Store install never replaces your own skill or another publisher's, and can still reinstall its own");
         foreach (var (bad, why) in new[] { (Zip(("SKILL.md", "x"), ("../escape.txt", "x")), "a path outside its folder"), (Zip(("readme.md", "x")), "no SKILL.md") })
         {
             string? error = null;
@@ -336,8 +394,17 @@ internal static class FeatureChecks
         TaskNeeds N(string p) => TaskNeeds.Analyze(p, null, false);
         Check(N("generate a video of a house tour") is { NoExecutor: "video generation" } or { VideoGeneration: true }, "Without a video app, video requests still say what to connect (or render on this PC's ComfyUI)");
         Connectors.Apply([new ConnectorState("runway", true, null, "https://mcp.runwayml.com/mcp", null, false, "Runway")]);
-        var video = N("generate a video of a house tour");
-        Connectors.Apply([]);
+        var localReady = VideoGeneration.LocalReady;
+        TaskNeeds video;
+        try
+        {
+            VideoGeneration.LocalReady = () => true;
+            Check(N("generate a video of a house tour") is { VideoGeneration: true, Connector: false }, "Local ComfyUI wins over an idle Runway connection");
+            Check(N("generate a video of a house tour using Runway").Connector, "Explicit Runway still uses its connector");
+            VideoGeneration.LocalReady = () => false;
+            video = N("generate a video of a house tour");
+        }
+        finally { VideoGeneration.LocalReady = localReady; Connectors.Apply([]); }
         Check(video.NoExecutor is null && video.Connector, "Once Runway is connected from the Store, video requests route to an agent that can use it");
         var mesh = N("which model should handle downloading the installer?");
         Check(mesh.Mesh && WorkspaceSession.Names(mesh, null).Contains("mesh_find_best_agent"), "Routing questions get the read-only mesh tools");
@@ -589,7 +656,7 @@ internal static class FeatureChecks
             var video = Media.Import(clip, folder); var frame = await Media.ThumbnailAsync(video);
             Check(video.IsVideo && !video.IsImage && frame is not null && video.Detail.Contains("transcribed"), "Video attachment shows a decoded real frame and says its speech is transcribed");
             drafts.Add(video);
-            var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["What is attached?", new List<Attachment> { video }])!;
+            var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["What is attached?", new List<Attachment> { video }, 26000])!;
             Check(context.Contains("Attached video") && !context.Contains("ftyp"), "Videos go to the model as a transcript, never as binary data, and do not block chat");
             if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_VIDEO") is not null)
             {
@@ -678,8 +745,8 @@ internal static class FeatureChecks
         setup.Invoke(window, ["Call you Searchlight"]);
         Check(window.ActiveAgent is { Name: "Searchlight", Onboarding: true, Role: "" }, "A name-only onboarding reply asks for the agent's role next");
         setup.Invoke(window, ["My SEO and AEO agent for evidence-based search optimization"]);
-        // Setup now picks a concrete stack from the role, so the saved thinker is whatever fits this PC: it only has to be one AgentDeck can route.
-        Check(window.ActiveAgent is { Onboarding: false, Skills.Length: >= 4 } ready && Thinker.Parse(ready.Thinker) is not null && window.AgentKnowledge(ready).Contains("Use routine_create"), "Conversational agent setup saves the role, a routable model choice and actual baseline instructions");
+        var suggested = window.RecommendAgentStack("My SEO and AEO agent for evidence-based search optimization");
+        Check(window.ActiveAgent is { Onboarding: false, Skills.Length: >= 4 } ready && Thinker.Parse(ready.Thinker) is not null && ready.Thinker == suggested.Thinker && ready.Worker == suggested.Worker && window.AgentKnowledge(ready).Contains("Use routine_create"), "Conversational setup saves the recommended stack and baseline instructions");
         window.EditAgent(window.ActiveAgent);
         var importedNote = Path.Combine(folder, "agent-role-note.md"); File.WriteAllText(importedNote, "Remember to cite search evidence.");
         Check((bool)typeof(MainWindow).GetMethod("ImportAgentDrop", Flags)!.Invoke(window, [new[] { importedNote }])!, "Markdown drops are handled by the open agent editor");

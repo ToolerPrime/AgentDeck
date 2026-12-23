@@ -18,6 +18,7 @@ internal static partial class StoreIcons
     // First match wins, so specific words come before general ones. Slugs are Simple Icons names (cdn.simpleicons.org serves them in brand color).
     private static readonly (string Word, string Slug)[] Brands =
     [
+        ("nvidia|nemotron|nemo.?claw", "nvidia"),
         ("nano.?banana", "googlegemini"), ("gemini", "googlegemini"), ("google.?maps", "googlemaps"), ("google.?calendar|gcal", "googlecalendar"), ("google.?drive|gdrive", "googledrive"),
         ("google.?sheets", "googlesheets"), ("google.?docs", "googledocs"), ("gmail", "gmail"), ("youtube", "youtube"), ("google", "google"),
         ("slack", "slack"), ("discord", "discord"), ("telegram", "telegram"), ("whatsapp", "whatsapp"), ("tiktok", "tiktok"), ("instagram", "instagram"), ("reddit", "reddit"),

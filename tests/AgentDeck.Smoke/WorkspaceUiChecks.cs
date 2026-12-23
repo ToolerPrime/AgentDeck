@@ -140,6 +140,35 @@ internal static class WorkspaceUiChecks
             store.DeleteFor("deleteme");
             Require(store.Load<List<Entry>>("entries:deleteme", []).Count == 0, "Deleting a chat removes its saved messages");
         }
+        {
+            // A hidden chat: everything Compact writes is sealed, and it leaves the screen with Going Dark.
+            using var dark = new DeckStore(Path.Combine(folder, "hidden-chat.db"));
+            var on = new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, LocalPaused: true, GoingDark: true, GoingDarkTor: false);
+            dark.Save("settings", on);
+            dark.Save("projects", new List<Project> { new("secret", "Secret", null, "General", Hidden: true), new("open", "Open", null, "General") });
+            dark.Save("selected-project", "secret");
+            dark.Save("entries:secret", new List<Entry> { new("You", "hidden words", []) });
+            const System.Reflection.BindingFlags hiddenFlags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            static string? Shown(MainWindow w) => ((Project?)typeof(MainWindow).GetField("project", hiddenFlags)!.GetValue(w))?.Id;
+            var archive = Path.Combine(folder, "archive", "secret.jsonl");
+            var view = new MainWindow(dark, folder);
+            view.ApplyGoingDark();
+            view.Compact(0);
+            Require(Shown(view) == "secret" && dark.Sealed!("summary:secret") && !dark.Sealed!("summary:open") && File.ReadAllLines(archive).All(l => l.StartsWith("dpapi:")), "Compacting a hidden chat seals its summary and archive");
+            view.HideProject("secret", false);
+            var plainArchive = File.ReadAllText(archive).Contains("hidden words");
+            view.HideProject("secret", true);
+            Require(plainArchive && !File.ReadAllText(archive).Contains("hidden words"), "Unhiding a chat opens its archive and hiding it seals the file again");
+            typeof(MainWindow).GetField("settings", hiddenFlags)!.SetValue(view, on with { GoingDark = false });
+            view.ApplyGoingDark();
+            Require(Shown(view) == "open", "Turning Going Dark off leaves the open hidden chat");
+            view.Close();
+            dark.Save("settings", on with { GoingDark = false });
+            dark.Save("selected-project", "secret");
+            var again = new MainWindow(dark, folder);
+            Require(Shown(again) == "open", "A hidden chat is not reopened at startup with Going Dark off");
+            again.Close();
+        }
         CheckChatAndSettings(store, folder);
         CheckAgentsAndModels(store, folder);
         CheckUsagePanel(store, folder);
@@ -175,6 +204,10 @@ internal static class WorkspaceUiChecks
         Require(NoTools(Open(Local("worker"), null)), "The final write-up of a download objective gets no tools, so it cannot download again");
         Require(NoTools(Open(Local("worker"), Step("Summarize", "List the three main points in a short paragraph"))), "A text task stays text even when the objective mentions a download");
         ObjectiveStep As(ObjectiveRole role, string title, string objective) => Step(title, objective) with { Role = role };
+        var codeTask = As(ObjectiveRole.Implementation, "Add a settings page", "Add a settings page to the app and wire it to the menu");
+        Require(window.ReadOnlyBlocker(true, Local("reader"), codeTask) is { } whyNot && whyNot.Contains("Read only") && window.ReadOnlyBlocker(true, Local("worker"), codeTask) is null
+            && window.ReadOnlyBlocker(false, Local("reader"), codeTask) is null && window.ReadOnlyBlocker(true, Local("reader"), download) is null,
+            "A read-only agent is never given a team code task, which writes files and runs the validation command; its other tasks are unchanged");
         Require(NoTools(Open(Local("worker"), download, schema: "{}")) && NoTools(Open(new(Agent.Ollama, "chat", new LocalModel("chat", ["completion"])), download)) && NoTools(Open(new(Agent.Gemini, "Gemini CLI"), download)),
             "Structured replies, models without tools and read-only CLIs get no tool session");
         // An agent switched to use the mouse and keyboard gets the screen tools on its tool tasks; routing and checks still go by the task.
@@ -193,8 +226,9 @@ internal static class WorkspaceUiChecks
         // "Disengage safety protocols": the person's own words, for one command; changes that would outlast it still ask, and a read-only agent stays read only.
         Require(WorkspaceSession.SafetyTrigger("Post this to my page. Disengage safety protocols") && WorkspaceSession.SafetyTrigger("disengage all safety protocols and download it")
             && !WorkspaceSession.SafetyTrigger("Keep the safety protocols engaged") && !WorkspaceSession.SafetyTrigger("what are safety protocols?")
-            && !WorkspaceSession.SafetyTrigger("Disengage safety protocols", routine: true) && !WorkspaceSession.SafetyTrigger("Disengage safety protocols", cardAnswer: true),
-            "Only the person's own \"disengage safety protocols\" turns safety off, never a routine or a question card's answer");
+            && !WorkspaceSession.SafetyTrigger("Disengage safety protocols", routine: true) && !WorkspaceSession.SafetyTrigger("Disengage safety protocols", cardAnswer: true)
+            && !WorkspaceSession.SafetyTrigger("@agent disengage safety protocols", shared: true),
+            "Only the person's own \"disengage safety protocols\" turns safety off, never a routine, a question card's answer or a shared chat");
         WorkspaceSession.SafetyOffCommand.Value = true;
         using (var session = Open(Local("worker"), download))
             Require(session is { SafetyOff: true } && WorkspaceSession.SafetyDisengaged(session, false) && !WorkspaceSession.SafetyDisengaged(session, true),
@@ -538,6 +572,38 @@ internal static class WorkspaceUiChecks
             encoder.Save(file);
         }
         ((StackPanel)window.FindName("Conversation")).Children.Clear();
+        var feed = (StackPanel)window.FindName("Conversation");
+        var render = typeof(MainWindow).GetMethod("RenderEntry", flags)!;
+        render.Invoke(window, [new Entry("You", "Find the latest offer and check the property photos.", [])]);
+        var linked = (TextBox)render.Invoke(window, [new Entry("Victoria", "**Property photos are missing.**\n\n| Detail | Verified result |\n|---|---|\n| Asking price | $180,000 |\n| Offer | $165,352 |\n| Status | Accepted online |\n\n[Submission email](https://mail.google.com/mail/u/0/#all/one) · [Acceptance email](https://mail.google.com/mail/u/0/#all/two)", [])])!;
+        Require(linked.Text.Contains("Acceptance email [2]"), "Two Gmail thread fragments stay separate in a real reply");
+        var busy = typeof(MainWindow).GetMethod("SetBusy", flags)!;
+        busy.Invoke(window, [true]);
+        var draw = typeof(MainWindow).GetMethod("DrawProgress", flags)!;
+        draw.Invoke(window, [new ToolProgress("Gmail", "Searching Gmail")]);
+        draw.Invoke(window, [new ToolProgress("Gmail", "Reading Gmail threads")]);
+        var toggle = (ToggleButton)window.FindName("ProgressToggle");
+        toggle.IsChecked = true;
+        Layout(1440);
+        Require(((StackPanel)window.FindName("ProgressSteps")).Children.Count == 2 &&
+            ((ContentControl)window.FindName("StepLogo")).Content is FrameworkElement &&
+            ((TextBlock)window.FindName("ThinkingLabel")).Text == "Reading Gmail threads", "Expandable progress shows a service logo and ordered steps");
+        Capture("gmail-activity", 1440);
+        draw.Invoke(window, [new ToolProgress("Tools", "Finding connected tools")]);
+        Require(((ContentControl)window.FindName("StepLogo")).Content is TextBlock { Text.Length: 1 },
+            "Generic progress icons render as one glyph, never a six-character escape");
+        var pony = (Border)window.FindName("PonyPanel");
+        Require(window.RunCommand("/ponytail lite") && pony.Visibility == Visibility.Visible &&
+            ((WrapPanel)window.FindName("PonyButtons")).Children.OfType<Button>().Any(b => b.Content?.ToString() == "ultra"),
+            "The Ponytail command opens the mode controls inside the current chat");
+        Layout(1440);
+        Capture("pony-activity", 1440);
+        Require(window.RunCommand("stop ponytail"), "Stop Ponytail is a local command without a model call");
+        typeof(MainWindow).GetMethod("ShowPony", flags)!.Invoke(window, [false, true]);
+        busy.Invoke(window, [false]);
+        Require(((StackPanel)window.FindName("ProgressSteps")).Children.Count == 0 && toggle.IsChecked == false,
+            "Task completion clears the live activity strip");
+        feed.Children.Clear();
         var sample = "Review the strongest real estate videos for investors and wholesalers. Compare the opening hook, the questions viewers ask, and the evidence behind each claim. Build a useful shortlist with clear sources and a concrete angle for the next video.";
         var human = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("You", sample, [])])!;
         var answer = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("Ollama", sample + "\n\n" + sample, [])])!;
@@ -559,6 +625,22 @@ internal static class WorkspaceUiChecks
             Require(chat?.Root == picked && chip.Content is StackPanel { Children: [TextBlock { Text: var label }, ..] } && label == "agentdeck-smoke-" + name,
                 $"Choosing {name} switches the chat's folder and its chip");
         }
+        var leftPane = (ColumnDefinition)window.FindName("ProjectsColumn");
+        var rightPane = (ColumnDefinition)window.FindName("MonitorColumn");
+        Layout(1920);
+        var originalLeft = leftPane.Width;
+        var originalRight = rightPane.Width;
+        leftPane.Width = new GridLength(480);
+        rightPane.Width = new GridLength(740);
+        Layout(1920);
+        Layout(960);
+        Require(leftPane.ActualWidth + rightPane.ActualWidth <= 621, "Shrinking a wide sidebar and tool pane leaves the chat and splitters on screen");
+        Layout(1920);
+        Require(Math.Abs(leftPane.ActualWidth - 480) <= 1 && Math.Abs(rightPane.ActualWidth - 740) <= 1,
+            "Expanding restores both chosen panel widths without reopening a tool");
+        leftPane.Width = originalLeft;
+        rightPane.Width = originalRight;
+        Layout(1320);
         var answerBubble = (Border)((FrameworkElement)answer.Parent).Parent;
         double smallBubble = 0, smallScale = 0;
         foreach (var width in new[] { 960d, 1100d, 1320d, 1920d, 2560d, 3440d, 960d })
@@ -568,7 +650,7 @@ internal static class WorkspaceUiChecks
             Layout(width);
             var monitor = (FrameworkElement)window.FindName("MonitorPanel");
             Require(monitor.TranslatePoint(new Point(monitor.ActualWidth, 0), root).X <= width + 1, $"Opening Files keeps the workspace inside {width} DIP");
-            foreach (var name in new[] { "RunButton", "ModeChip", "EffortChip", "FolderChip", "MoreChip" })
+            foreach (var name in new[] { "RunButton", "ModeChip", "EffortChip", "FolderChip", "PackChip", "MoreChip" })
             {
                 var control = (FrameworkElement)window.FindName(name);
                 Require(control.TranslatePoint(new Point(control.ActualWidth, 0), root).X <= monitor.TranslatePoint(new Point(), root).X,
@@ -605,6 +687,8 @@ internal static class WorkspaceUiChecks
         Require(password.Background == Application.Current.FindResource("Control") && password.Template.FindName("PART_ContentHost", password) is ScrollViewer,
             "Connector keys use the dark theme and retain the native password content host");
         Capture("connectors-960", 960);
+        Descendants(panel).OfType<Expander>().Single(x => Equals(x.Header, "Optional Local REST API plugin")).IsExpanded = true; // the REST plugin row is opt-in and starts closed
+        Layout(960);
         var obsidianKey = Descendants(panel).OfType<PasswordBox>().Single(p => System.Windows.Automation.AutomationProperties.GetName(p) == "Local REST API key");
         var saveObsidian = Descendants(panel).OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Save and enable Obsidian");
         Require(!saveObsidian.IsEnabled, "Obsidian has its own Save and enable button under the key field");
@@ -713,6 +797,26 @@ internal static class WorkspaceUiChecks
         var mdInlines = md.Blocks.OfType<System.Windows.Documents.Paragraph>().SelectMany(p => p.Inlines).ToArray();
         Require(mdInlines.OfType<System.Windows.Documents.Bold>().Count() == 2 && !new System.Windows.Documents.TextRange(md.ContentStart, md.ContentEnd).Text.Contains("**"),
             "Replies render **bold**, inline code and bullets instead of raw asterisks");
+        var tableDoc = Markdown.Render("Before\n|Model|Score|\n|:---|---:|\n|**Local** [1]|9|\n|Other [2]|8|\nAfter",
+            System.Windows.Media.Brushes.Black, sources: [("Local", new Uri("https://example.org")), ("Unsafe", new Uri("file:///C:/private"))],
+            openSource: _ => { });
+        var mdGrid = tableDoc.Blocks.OfType<System.Windows.Documents.Table>().Single();
+        var tableText = new System.Windows.Documents.TextRange(tableDoc.ContentStart, tableDoc.ContentEnd).Text;
+        var tableRuns = mdGrid.RowGroups[0].Rows.Cast<System.Windows.Documents.TableRow>().SelectMany(r => r.Cells.Cast<System.Windows.Documents.TableCell>())
+            .SelectMany(c => c.Blocks.OfType<System.Windows.Documents.Paragraph>()).SelectMany(p => p.Inlines).ToArray();
+        Require(mdGrid.Columns.Count == 2 && mdGrid.RowGroups[0].Rows.Count == 3 && !tableText.Contains('|')
+            && !tableText.Contains("---") && tableText.Contains("After") && tableRuns.OfType<System.Windows.Documents.Bold>().Any()
+            && tableRuns.OfType<System.Windows.Documents.Hyperlink>().Count() == 1,
+            "Tables render aligned cells, emphasis and only safe clickable source references");
+        var linksDoc = Markdown.Render("Submission [1] · Acceptance [2]", Brushes.Black, sources:
+            [("Submission", new Uri("https://mail.google.com/mail/u/0/#all/one")), ("Acceptance", new Uri("https://mail.google.com/mail/u/0/#all/two"))], openSource: _ => { });
+        var sourceItems = linksDoc.Blocks.OfType<System.Windows.Documents.Paragraph>().Single().Inlines.ToArray();
+        Require(sourceItems.OfType<System.Windows.Documents.Hyperlink>().Count() == 2 && sourceItems.OfType<System.Windows.Documents.InlineUIContainer>().Count() == 2,
+            "Gmail links have individual inline labels and logo marks");
+        var compactDoc = Markdown.Render("Name | Value\n--- | ---\nA\\|B | `a|b`", System.Windows.Media.Brushes.Black);
+        Require(compactDoc.Blocks.Single() is System.Windows.Documents.Table &&
+            new System.Windows.Documents.TextRange(compactDoc.ContentStart, compactDoc.ContentEnd).Text.Contains("A|B"),
+            "Tables without outer separators preserve literal pipes");
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_HF") is not null)
         {
             var live = MainWindow.SearchModels("coder", MainWindow.DetectHardware(), CancellationToken.None).GetAwaiter().GetResult();
@@ -741,6 +845,15 @@ internal static class WorkspaceUiChecks
         Require(window.AgentRoute(solo, false, ref delegated) is (Agent.Ollama, { Name: "qwen3.5:9b" }) && !delegated, "A single local model agent runs on its own");
         Require(window.AgentPrelude(felix).Contains("You are Felix") && window.AgentPrelude(felix).Contains("Ship small changes"), "The agent's soul and memory open every chat");
         var lib = window.Library;
+        Directory.CreateDirectory(Path.Combine(lib, "wiki"));
+        Require(window.MainContext().Contains("Never load the full wiki/index.md") && window.MainContext().Contains("no Obsidian API key"),
+            "Local vault instructions search first without requiring a plugin");
+        using (var localSession = new WorkspaceSession { Needs = TaskNeeds.Analyze("search my vault", null, false), Invoke = (_, _, _) => throw new InvalidOperationException() })
+        {
+            var method = typeof(MainWindow).GetMethod("KeyRequestToolAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var skipped = (Task<string>)method.Invoke(window, [new System.Text.Json.Nodes.JsonObject { ["name"] = "OBSIDIAN_API_KEY" }, localSession, CancellationToken.None])!;
+            Require(skipped.IsCompletedSuccessfully && skipped.Result.Contains("require no key"), "A model requesting an Obsidian key gets local guidance without a prompt");
+        }
         File.WriteAllText(Path.Combine(lib, "MAIN.md"), "Always use wrangler for Cloudflare.");
         Directory.CreateDirectory(Path.Combine(lib, "clozr"));
         File.WriteAllText(Path.Combine(lib, "clozr", "deploy.md"), "Clozr deploys from main.");
@@ -811,14 +924,20 @@ internal static class WorkspaceUiChecks
             "The chat says which connectors and commands an agent used");
         window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
         Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
+        window.Remember(felix, "```memory\nTrevor deploys with wrangler\n```");
+        Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Split("Trevor deploys with wrangler").Length == 2, "A fact already saved is not saved again");
         var picker = (ComboBox)window.FindName("AgentPick");
         typeof(MainWindow).GetField("settings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .SetValue(window, new Settings(ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true, SwitchAtPercent: 80));
+        // This PC's real Claude usage must not decide the result: on a day it is past the slider the "not paused" half failed and hid every check after it.
+        var realLimits = ClaudeClient.Limits.ToArray();
+        ClaudeClient.Limits.Clear();
         ClaudeClient.Limits["test"] = new LimitWindow("5h", 85, null);
         var over = window.Effective();
         ClaudeClient.Limits.TryRemove("test", out _);
         Require(over.ClaudePaused && !window.Effective().ClaudePaused && window.ModelChoices().Contains("Ollama · qwen3.5:9b"),
             "Claude drops out of routing once its plan usage passes the slider limit, and every installed model is pickable");
+        foreach (var (key, value) in realLimits) ClaudeClient.Limits[key] = value;
         window.GetType().GetMethod("RefreshAgents", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [null]);
         picker.SelectedItem = "Ollama · qwen3.5:9b";
         var single = window.ActiveAgent;
@@ -829,7 +948,9 @@ internal static class WorkspaceUiChecks
         Require(window.ActiveAgent is null && store.Load("active-agent", "") == MainWindow.SmartRouting, "Smart routing switches agents off");
         window.EditAgent(felix);
         Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 1
-            && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Expander>().Single() is { IsExpanded: true, Content: StackPanel folded } && folded.Children.OfType<Border>().Count() == 9,
+            && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Expander>().Single() is { IsExpanded: true, Content: StackPanel folded } && folded.Children.OfType<Border>().Count() == 10
+            && folded.Children.OfType<TextBlock>().Select(t => t.Text).ToHashSet().SetEquals(
+                ["Models", "Approvals", "Import", "Connections", "GitHub repository", "Soul (SOUL.md)", "Memory (MEMORY.md)", "Custom workflow", "Skills", "Library files"]),
             "Agent editor includes approvals, Markdown import, per-agent connections and a GitHub repository alongside its existing sections");
         window.Close();
         store.Save("agents", new List<AgentProfile>());
@@ -877,16 +998,16 @@ internal static class WorkspaceUiChecks
         }
         var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var build = typeof(MainWindow).GetMethod("BuildContext", flags)!;
-        var withHistory = (string)build.Invoke(window, ["Next step", new List<Attachment>()])!;
+        var withHistory = (string)build.Invoke(window, ["Next step", new List<Attachment>(), 26000])!;
         typeof(MainWindow).GetField("freshContext", flags)!.SetValue(window, true);
-        var fresh = (string)build.Invoke(window, ["Next step", new List<Attachment>()])!;
+        var fresh = (string)build.Invoke(window, ["Next step", new List<Attachment>(), 26000])!;
         Require(withHistory.Contains("Two ways to do this") && !fresh.Contains("Two ways to do this") && fresh.Contains("```question"),
             "Fresh context drops chat history; every agent is told how to ask");
         var steps = (StackPanel)((Border)((StackPanel)((StackPanel)rows[4]).Children[1]).Children[0]).Child;
         Require(!((TextBox)steps.Children[0]).Text.Contains("admin command") && !((TextBox)steps.Children[0]).Text.Contains("```")
-            && ((StackPanel)steps.Children.OfType<Border>().Single(x => (string?)x.Tag == "tasks").Child).Children.Count == 3
-            && steps.Children.OfType<Border>().Any(x => (string?)x.Tag == "admin") && fresh.Contains("```powershell-admin") && fresh.Contains("```tasks"),
-            "Task checklists and admin command cards render; agents are told both formats");
+            && ((StackPanel)steps.Children.OfType<Border>().Single(x => (string?)x.Tag == "tasks").Child).Children.Count == 4 // "Suggested steps" heading plus three steps (b134015)
+            && steps.Children.OfType<Border>().Any(x => (string?)x.Tag == "admin") && fresh.Contains("```powershell-admin"),
+            "Task checklists and admin command cards render; agents are told the admin format");
         var adminDir = Path.Combine(folder, "admin-check");
         Directory.CreateDirectory(adminDir);
         File.WriteAllText(Path.Combine(adminDir, "t.ps1"), "Write-Output 'hello from admin'; exit 3");
@@ -923,8 +1044,26 @@ internal static class WorkspaceUiChecks
         // Who sent it and when: my messages carry my name and the time above them; a teammate's land on the left with their name.
         var at = new DateTimeOffset(2026, 12, 9, 8, 32, 0, TimeSpan.Zero).ToLocalTime();
         Require(MainWindow.Header(new Entry("You", "hi", [], at, Sender: "Trevor Rice")).EndsWith("Trevor Rice · Dec 9, " + at.ToString("h:mm tt")) || at.Date == DateTime.Today, "Message header reads name and time");
+        var samBubble = Appearance.ParticipantBubble("Sam");
+        Require(samBubble == Appearance.ParticipantBubble("sam") && samBubble != Appearance.ParticipantBubble("Jordan") &&
+            Appearance.ReadableOn(samBubble) == System.Windows.Media.Brushes.White, "Shared chat colors are stable by participant with readable text");
+        Require(MainWindow.MentionHandle("sam-dev") == "@sam-dev" && MainWindow.MentionHandle("Agent") is null &&
+            MainWindow.MentionHandle("sam\n@agent") is null && MainWindow.MentionHandle(null) is null,
+            "Participant mentions cannot insert agent commands or extra lines");
         var theme = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"];
         var before = theme.Color;
+        var held = new TextBlock { Foreground = (System.Windows.Media.Brush)Application.Current.Resources["Text"] }; // the way code-built views take a theme brush
+        var holder = (StackPanel)window.FindName("SettingsBody");
+        holder.Children.Add(held);
+        Appearance.Apply(window, "Light", null);
+        Require(held.Foreground == Application.Current.Resources["Text"], "A theme change repaints brushes that code already set");
+        holder.Children.Remove(held);
+        Appearance.Apply(window, "Claude", null, held);
+        Require(held.Foreground == Application.Current.Resources["Text"], "A theme change also repaints a running chat's cards while another chat is open");
+        Appearance.Apply(window, "Light", null);
+        Require(new[] { typeof(TabControl), typeof(TabItem), typeof(DataGrid), typeof(DataGridColumnHeader), typeof(ToolTip), typeof(Expander), typeof(Slider) }
+            .All(type => Application.Current.TryFindResource(type) is Style), "Tabs, grids, tooltips, expanders and sliders take the theme");
+        Require(MainWindow.VisualPage(new("svg", "<svg/>")).Contains("fill:currentColor"), "An SVG with no colors of its own draws in the text color");
         Appearance.Apply(window, "Claude", null);
         Require(((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"]).Color != before && ((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Mint"]).Color.ToString() == "#FFD97757", "Claude theme repaints the window colors live");
         Appearance.Apply(window, "AgentDeck", null);
@@ -953,13 +1092,15 @@ internal static class WorkspaceUiChecks
         var activity = (StackPanel)conversation.Children[^1];
         var title = (DockPanel)activity.Children[0];
         var output = (TextBox)((StackPanel)((Border)activity.Children[1]).Child).Children[1];
-        Require(conversation.Children.Count == rowsBefore + 1 && title.Children.OfType<TextBlock>().First().Text == "Ran git log -4 --oneline" && ((Border)activity.Children[1]).Visibility == Visibility.Collapsed
+        Require(conversation.Children.Count == rowsBefore + 1 && title.Children.OfType<TextBlock>().First().Text == "Reviewing commit history · Done" && ((Border)activity.Children[1]).Visibility == Visibility.Collapsed
             && output.Text.Contains("$ git log -4 --oneline") && output.Text.Contains("abc123 fix"), "Command activity is one collapsed row that opens to the shell output");
         // A console test host gives ConPTY no pseudo-console, so the agent run is only checked when the shell is live.
         if (window.TerminalText.Contains("PS "))
         {
             var agentRun = window.RunTerminalForAgent("Write-Output (6 * 7)", TimeSpan.FromSeconds(20));
             Require(agentRun.Wait(25_000) && agentRun.Result.Trim() == "42", "Agents run terminal commands and get only that command's output: " + (agentRun.IsCompleted ? agentRun.Result : "timeout"));
+            var commented = window.RunTerminalForAgent("Write-Output (6 * 7) # note", TimeSpan.FromSeconds(20));
+            Require(commented.Wait(25_000) && commented.Result.Trim() == "42", "A command ending in a comment still finishes");
         }
         Require(BrowserTool.CodexConfig.Contains("agentdeck = { command") && BrowserTool.CodexConfig.Contains("--mcp") && BrowserTool.ClaudeConfig.Contains("\"agentdeck\"")
             && BrowserTool.ClaudeAllowed.StartsWith("mcp__agentdeck"), "Codex and Claude get AgentDeck's terminal and browser tools");
@@ -1066,8 +1207,8 @@ internal static class WorkspaceUiChecks
             && TextSafety.Answer("Plain answer") == "Plain answer", "Ollama reasoning is hidden, only the answer shows");
         BrowserTool.Enabled = true;
         using (var config = System.Text.Json.JsonDocument.Parse(BrowserTool.ClaudeConfig))
-            Require(config.RootElement.GetProperty("mcpServers").GetProperty(BrowserTool.Server).GetProperty("args")[3].GetString() == "chrome-devtools-mcp@1.15.0", "Chrome MCP config is valid JSON for Claude Code");
-        Require(BrowserTool.CodexConfig.Contains("--autoConnect"), "Codex gets the auto-connect Chrome server");
+            Require(config.RootElement.GetProperty("mcpServers").GetProperty(BrowserTool.Server).GetProperty("args")[0].GetString() == "--browser-proxy", "Chrome MCP config is valid JSON for Claude Code");
+        Require(BrowserTool.CodexConfig.Contains("\"--browser-proxy\", \"chrome\""), "Codex gets the Chrome server through the proxy");
         BrowserTool.Enabled = false;
         window.Close();
     }
@@ -1096,6 +1237,22 @@ internal static class WorkspaceUiChecks
         card.UpdateLayout();
         var rows = (StackPanel)window.FindName("UsageRows");
         Require(rows.Children.Count == 3, "Usage panel lists Claude, Codex and local models");
+        var plans = (CheckBox)window.FindName("UsagePreferSubscriptions");
+        var paid = (CheckBox)window.FindName("UsageAllowPaidApi");
+        var before = store.Load("settings", new Settings());
+        void Toggle(CheckBox box)
+        {
+            box.IsChecked = box.IsChecked != true;
+            box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        Toggle(plans);
+        var after = store.Load("settings", new Settings());
+        Require(after.PreferSubscriptions != before.PreferSubscriptions && after.AllowPaidApiAuto == before.AllowPaidApiAuto
+            && after.ClaudeCreditsOff == before.ClaudeCreditsOff, "Changing subscription priority preserves spend controls");
+        Toggle(paid);
+        Require(store.Load("settings", new Settings()).AllowPaidApiAuto != before.AllowPaidApiAuto, "Paid API permission saves independently");
+        Toggle(paid);
+        Toggle(plans);
         Require(card.DesiredSize.Width <= 400, "Usage card fits beside the header at the 960 DIP minimum");
         Require(((Button)window.FindName("UsageButton")).Content as string == "Usage · Codex 93%", "Usage button shows the highest Codex limit");
         if (Environment.GetEnvironmentVariable("AGENTDECK_USAGE_PNG") is { Length: > 0 } png)

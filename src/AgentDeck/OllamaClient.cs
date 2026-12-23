@@ -14,8 +14,13 @@ internal sealed record LocalModel(string Name, string[] Capabilities, string? Fa
     public string? GgufPath { get; init; }
     /// <summary>Ollama's content digest for this tag; a new digest means a different build of the model.</summary>
     public string? Digest { get; init; }
+    internal int ResidentContext { get; init; }
+    internal long ResidentVram { get; init; }
+    internal long SampledAt { get; init; }
     /// <summary>Set for a model served by an OpenAI-compatible server on this PC (LocalServers).</summary>
     public OpenAiServer? Server { get; init; }
+    /// <summary>List price of a paid API model in USD per million tokens, blended 3 input to 1 output. Null when unknown.</summary>
+    public double? UsdPerMillion { get; init; }
     /// <summary>False for the plain GGUF runtime and local servers, which have no Ollama tool calling or model management.</summary>
     public bool ViaOllama => GgufPath is null && Server is null;
     public string Label => Source == "local" ? Name : Name + " @ " + Device;
@@ -54,7 +59,7 @@ internal static class OllamaClient
     {
         if (startTried || ToolPath.Find("ollama") is not { } exe) return;
         startTried = true;
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "serve") { CreateNoWindow = true, UseShellExecute = false }); }
+        try { ProcessJob.Start(new System.Diagnostics.ProcessStartInfo(exe, "serve") { CreateNoWindow = true, UseShellExecute = false }); }
         catch (System.ComponentModel.Win32Exception) { return; }
         for (var i = 0; i < 20; i++)
         {
@@ -136,6 +141,7 @@ internal static class OllamaClient
             var names = Unloadable(loaded.Get("models").Items().Select(m => m.Str("name")).OfType<string>(), shared, Owned.Keys);
             foreach (var name in names)
                 (await Http.PostAsJsonAsync("api/generate", new { model = name, keep_alive = 0 }, timeout.Token)).Dispose();
+            lock (contextLock) warm = default;
             return names;
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException) { return []; }
@@ -183,16 +189,28 @@ internal static class OllamaClient
     /// <summary>A copy of the model with a fixed context size (shares the weights), for engines that use Ollama's OpenAI endpoint, where a request cannot set it.</summary>
     internal static async Task<string> PrepareContextModelAsync(string model, string engine, int tokens, CancellationToken ct)
     {
+        if (ModelCatalog.RentalGb(model) > 0) throw new InvalidOperationException("Choose a rented GPU for this model.");
         using var response = await Http.PostAsJsonAsync("api/show", new { model }, ct); response.EnsureSuccessStatusCode();
         var data = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
         var context = data.Get("model_info").ValueKind == JsonValueKind.Object ? data.Get("model_info").EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var n) ? n : 0).DefaultIfEmpty().Max() : 0;
         if (context < tokens) throw new InvalidOperationException($"This model does not advertise the {tokens / 1000}K context that {char.ToUpperInvariant(engine[0]) + engine[1..]} needs. Choose a compatible model.");
-        var alias = $"agentdeck-{engine}-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(model))).ToLowerInvariant()[..16] + $":{tokens / 1000}k";
+        var alias = AliasPrefix(model, engine) + $"{tokens / 1000}k";
         using var created = await Http.PostAsJsonAsync("api/create", new { model = alias, from = model, parameters = new { num_ctx = tokens }, stream = false }, ct);
         created.EnsureSuccessStatusCode();
         var result = await created.Content.ReadFromJsonAsync<JsonElement>(ct);
         if (result.Str("status") != "success") throw new InvalidOperationException("Ollama did not confirm the model configuration: " + TextSafety.Clean(result.Str("error") ?? "unknown result"));
         return alias;
+    }
+    private static string AliasPrefix(string model, string engine) =>
+        $"agentdeck-{engine}-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(model))).ToLowerInvariant()[..16] + ":";
+
+    /// <summary>Hermes and Ultron run a model through AgentDeck's own alias of it (same weights), so a loaded alias is that model in memory.</summary>
+    internal static bool HeldByAlias(string model, string[] loaded)
+    {
+        string hermes = AliasPrefix(model, "hermes"), ultron = AliasPrefix(model, "ultron");
+        if (!loaded.Any(n => n.StartsWith(hermes, StringComparison.Ordinal) || n.StartsWith(ultron, StringComparison.Ordinal))) return false;
+        Owned.TryAdd(model, 0); // the model now reads as loaded, so a direct chat would not claim it and an unload would skip it
+        return true;
     }
     internal static async Task VerifyHermesContextAsync(string model, CancellationToken ct)
     {
@@ -210,8 +228,9 @@ internal static class OllamaClient
             await StartIfInstalledAsync(ct);
             list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct);
         }
-        var loaded = new HashSet<string>();
-        try { foreach (var item in (await Http.GetFromJsonAsync<JsonElement>("api/ps", ct)).Get("models").Items()) if (item.Str("name") is { } n) loaded.Add(n); }
+        var loaded = new Dictionary<string, (long Bytes, int Context)>();
+        try { foreach (var item in (await Http.GetFromJsonAsync<JsonElement>("api/ps", ct)).Get("models").Items()) if (item.Str("name") is { } n) loaded[n] =
+            (item.Get("size_vram") is { ValueKind: JsonValueKind.Number } size && size.TryGetInt64(out var used) ? used : 0, item.Int("context_length") ?? 0); }
         catch (HttpRequestException) { }
         var result = new List<LocalModel>();
         foreach (var model in list.Get("models").Items())
@@ -230,7 +249,7 @@ internal static class OllamaClient
             var context = info.ValueKind == JsonValueKind.Object ? info.EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.TryGetInt32(out var size) ? size : 0).DefaultIfEmpty(0).Max() : 0;
             var number = System.Text.RegularExpressions.Regex.Match(metadata.Get("details").Str("parameter_size") ?? "", @"([\d.]+)\s*([BM])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             var parameters = number.Success && double.TryParse(number.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var count) ? count / (number.Groups[2].Value.Equals("M", StringComparison.OrdinalIgnoreCase) ? 1000 : 1) : 0;
-            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.Contains(name)) { Digest = model.Str("digest") });
+            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.ContainsKey(name)) { Digest = model.Str("digest"), ResidentVram = loaded.GetValueOrDefault(name).Bytes, ResidentContext = loaded.GetValueOrDefault(name).Context, SampledAt = Environment.TickCount64 });
         }
         return result.ToArray();
     }
@@ -247,13 +266,14 @@ internal static class OllamaClient
 
     // Ollama drops an idle model after 5 minutes, and reloading the 8B chat model took 29 s of every reply after a pause.
     // ReleaseGpuAsync still frees the card at once when an image or video job needs it.
-    internal const string KeepAlive = "30m";
+    internal const string KeepAlive = "2m"; // Retain short follow-ups, then release local memory.
 
     // Small local models at low temperature can fall into a loop ("What now? You say: nothing." 300 times, 2026-12-12).
     // A mild penalty breaks most loops; LoopStart below stops the rest.
     private const double RepeatPenalty = 1.15;
 
-    /// <summary>Where a reply started looping: the same block (8 to 400 characters) at the end, 4 times in a row. -1 when it isn't.</summary>
+    /// <summary>Where a reply started looping: the same block (8 to 400 characters) at the end, 4 times in a row and 400 characters
+    /// or more in all, so a few identical table rows or code lines are not a loop. -1 when it isn't.</summary>
     internal static int LoopStart(string text)
     {
         for (var size = 8; size <= 400 && size * 4 <= text.Length; size++)
@@ -261,7 +281,7 @@ internal static class OllamaClient
             var block = text.AsSpan(text.Length - size);
             var copies = 1;
             while ((copies + 1) * size <= text.Length && text.AsSpan(text.Length - (copies + 1) * size, size).SequenceEqual(block)) copies++;
-            if (copies >= 4) return text.Length - (copies - 1) * size; // keep one copy
+            if (copies >= 4 && copies * size >= 400) return text.Length - (copies - 1) * size; // keep one copy
         }
         return -1;
     }
@@ -270,14 +290,20 @@ internal static class OllamaClient
     public static async Task<(JsonElement Message, int? Input, int? Output)> ChatAsync(LocalModel model, IEnumerable<object> messages,
         object[] tools, CancellationToken ct)
     {
+        if (model.Source == "local" && ModelCatalog.RentalGb(model.Name) > 0) throw new InvalidOperationException("Choose a rented GPU for this model.");
         var content = messages.ToArray();
         using var remote = ComputeDevices.Client(model);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
         if (remote is null && !model.Loaded) Owned.TryAdd(model.Name, 0); // already resident when last listed: another app loaded it, so it is not ours to unload
+        if (slot is not null) await MeasureContextAsync(model, ct);
+        var estimated = EstimateTokens(content, tools);
+        var window = PlannedContext(model, estimated);
+        if (model.Source == "local" && estimated > window - 1024)
+            throw new InvalidOperationException("This tool call exceeds the local context budget. Shorten the input or use a larger-context model.");
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
-            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = PlannedContext(model), num_predict = 4096 }
+            options = new { temperature = 0.1, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096 }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException("Ollama: " + TextSafety.Clean(MainWindow.Cap(await response.Content.ReadAsStringAsync(ct), 400)), null, response.StatusCode);
@@ -290,26 +316,107 @@ internal static class OllamaClient
         return (body.Get("message").Clone(), body.Int("prompt_eval_count"), body.Int("eval_count"));
     }
 
-    // One stable num_ctx per model for the life of the process. Ollama reloads the whole model whenever num_ctx changes, so a size that
-    // follows the message length reloaded it on every step of a tool task and often spilled a small model onto the CPU. This picks once a
-    // window that fits the model in free VRAM, so the model loads once and stays on the GPU. History is trimmed to fit (LocalWorkspace).
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> plannedContext = new();
-    internal static int PlannedContext(LocalModel model) => plannedContext.GetOrAdd(model.Name, _ => PlanContext(model));
+    // Chat and tools share a warm window. Only grow it for a longer request, then
+    // reassess free VRAM after Ollama's two-minute idle expiry or a model change.
+    private static readonly object contextLock = new();
+    private static (string Id, string? Digest, long Bytes, int Tokens, long At, int Ceiling, int Window) warm;
 
-    private static int PlanContext(LocalModel model)
+    internal static double? TestFreeVram; // scripted test models must not get a window sized by whatever this PC's GPU is doing
+    internal static double FreeVram()
     {
-        var cap = model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192;
-        double freeVramGb = -1;
-        try { freeVramGb = HardwareSampler.Vram().Free; } catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { }
-        if (freeVramGb <= 0) return Math.Min(cap, 16384); // unknown GPU: a safe stable window that never grows
-        // ponytail: flat 160 KB/token fp16 KV estimate (covers up to ~8B); refine from GGUF heads only if it ever mis-sizes.
-        var weightsGb = model.Bytes > 0 ? model.Bytes / 1073741824d : 4;
-        var kvBudgetGb = freeVramGb * 0.9 - weightsGb - 0.4;
-        if (kvBudgetGb <= 0.5) return Math.Min(cap, 8192); // weights nearly fill VRAM: smallest stable window
-        var fits = (int)(kvBudgetGb * 1073741824d / 163840d);
-        var ctx = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Max(8192, Math.Min(fits, 32768)));
-        if (ctx > fits && ctx > 8192) ctx /= 2; // round-up overshot the real fit; step down
-        return Math.Clamp(Math.Min(ctx, cap), 8192, 65536);
+        if (TestFreeVram is { } fixedFree) return fixedFree;
+        try { return HardwareSampler.Vram().Free; }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { return -1; }
+    }
+
+    internal static int NextWindow(int tokens, int current, int ceiling) =>
+        current > 0 && tokens <= current - 1024 ? current : Math.Min(ceiling, ContextSize(tokens, ceiling));
+
+    // Call under contextLock.
+    private static bool WarmFor(LocalModel model, long now) => warm.Id == model.Id && warm.Digest == model.Digest && warm.Bytes == model.Bytes &&
+        warm.Tokens == model.ContextTokens && now - warm.At < 120000;
+
+    private static bool Measured(LocalModel model)
+    {
+        if (TestFreeVram is not null) return true;
+        lock (contextLock) return WarmFor(model, Environment.TickCount64);
+    }
+
+    /// <summary>Sizes the window for a caller that plans before its chat call takes the slot (the tool loop). Never call it while holding the slot.</summary>
+    internal static async Task PrepareContextAsync(LocalModel model, CancellationToken ct)
+    {
+        if (Measured(model)) return;
+        using var slot = await AcquireInferenceSlotAsync(ct);
+        await MeasureContextAsync(model, ct);
+    }
+
+    // Runs inside the slot, after the other runtime was unloaded, so its memory reads as free. Ollama not answering leaves the estimate to PlannedContext.
+    private static async Task MeasureContextAsync(LocalModel model, CancellationToken ct)
+    {
+        if (Measured(model)) return;
+        JsonElement loaded;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(1.5));
+            loaded = await Http.GetFromJsonAsync<JsonElement>("api/ps", timeout.Token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is (HttpRequestException or JsonException or OperationCanceledException or NotSupportedException)) { return; }
+        var (ceiling, window) = LiveContext(model, loaded, FreeVram());
+        lock (contextLock) warm = (model.Id, model.Digest, model.Bytes, model.ContextTokens, Environment.TickCount64, ceiling, window);
+    }
+
+    /// <summary>The ceiling and current window from a live api/ps reading. Memory Ollama's models hold counts as free: this model reuses its own, and Ollama evicts the others to load it.</summary>
+    internal static (int Ceiling, int Window) LiveContext(LocalModel model, JsonElement loaded, double freeVramGb)
+    {
+        double held = 0; var context = 0; var onGpu = false;
+        foreach (var item in loaded.Get("models").Items())
+        {
+            if (item.Get("size_vram") is { ValueKind: JsonValueKind.Number } size && size.TryGetInt64(out var bytes)) held += bytes / 1073741824d;
+            if (string.Equals(item.Str("name"), model.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                context = item.Int("context_length") ?? 0;
+                onGpu = item.Get("size") is { ValueKind: JsonValueKind.Number } all && all.TryGetInt64(out var total) && total > 0 &&
+                    item.Get("size_vram") is { ValueKind: JsonValueKind.Number } gpu && gpu.TryGetInt64(out var used) && used >= total;
+            }
+        }
+        var ceiling = ContextCeiling(model with { Loaded = false }, freeVramGb < 0 ? freeVramGb : freeVramGb + held); // Loaded off: its memory is already in held
+        // A window already running fully on the GPU fits, whatever the estimate says.
+        if (onGpu) ceiling = Math.Max(ceiling, Math.Min(context, model.ContextTokens > 0 ? Math.Min(model.ContextTokens, 32768) : 8192));
+        return (ceiling, context <= ceiling ? context : 0);
+    }
+
+    internal static int PlannedContext(LocalModel model, int tokens = 0)
+    {
+        if (model.Source != "local") return Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
+        lock (contextLock)
+        {
+            var now = Environment.TickCount64;
+            if (!WarmFor(model, now))
+            {
+                var ceiling = ContextCeiling(model, FreeVram());
+                var resident = model.Loaded && now - model.SampledAt < 10000 ? model.ResidentContext : 0;
+                if (model.Bytes > 0 && model.ResidentVram >= model.Bytes) ceiling = Math.Max(ceiling, Math.Min(resident, model.ContextTokens > 0 ? Math.Min(model.ContextTokens, 32768) : 8192)); // same rule as LiveContext
+                var existing = resident > 0 && resident <= ceiling ? resident : 0;
+                warm = (model.Id, model.Digest, model.Bytes, model.ContextTokens, now, ceiling, existing);
+            }
+            warm.At = now;
+            return warm.Window = NextWindow(tokens, warm.Window, warm.Ceiling);
+        }
+    }
+
+    internal static int ContextCeiling(LocalModel model, double freeVramGb)
+    {
+        var cap = model.ContextTokens > 0 ? Math.Min(model.ContextTokens, 32768) : 8192;
+        if (freeVramGb < 0) return Math.Min(cap, 8192);
+        var weights = model.Bytes > 0 ? model.Bytes / 1073741824d : 4;
+        // Conservative 160 KiB/token estimate. Admission still belongs to the hardware governor.
+        // A fresh Ollama snapshot already includes this model's resident weights in used VRAM.
+        var resident = model.Loaded && Environment.TickCount64 - model.SampledAt < 10000
+            ? Math.Clamp(model.ResidentVram / 1073741824d, 0, weights) : 0;
+        var budget = (freeVramGb + resident) * 0.9 - weights - 0.4;
+        var fits = (int)Math.Clamp(budget * 1073741824d / 163840d, 2048, 32768);
+        return Math.Min(cap, 1 << System.Numerics.BitOperations.Log2((uint)fits));
     }
 
     /// <summary>The context to ask Ollama for, in steps of 8K, 16K, 32K, 64K. Ollama reloads the whole model whenever num_ctx changes, so a size that follows the message length reloads it on every step of a tool task.</summary>
@@ -328,9 +435,24 @@ internal static class OllamaClient
     public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images,
         Action<string> delta, CancellationToken ct, object? schema = null, bool includeLocalSkills = true)
     {
+        if (model.Source == "local" && ModelCatalog.RentalGb(model.Name) > 0) throw new InvalidOperationException("Choose a rented GPU for this model.");
         if (!model.Completion || (images.Length > 0 && !model.Vision))
             throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
-        if (includeLocalSkills) prompt = LocalSkills.Augment(prompt);
+        // Taken before the window is planned: it unloads the other runtime, whose memory this model then gets.
+        using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
+        if (slot is not null) await MeasureContextAsync(model, ct);
+        if (includeLocalSkills)
+        {
+            var augmented = LocalSkills.Augment(prompt, student: model);
+            // Extra inferred guidance alone must never force a reload or displace the actual request.
+            if (model.Source != "local" || (augmented.Length + 3) / 4 + images.Length * 2048 + 16 <= PlannedContext(model) - 1024)
+                prompt = augmented;
+        }
+        var estimated = (prompt.Length + 3) / 4 + images.Length * 2048 + 16;
+        // A remote machine keeps the tool loop's window (ChatAsync) unless the prompt needs more: a new num_ctx reloads the model.
+        var window = model.Source == "local" ? PlannedContext(model, estimated) : Math.Max(PlannedContext(model), ContextSize(estimated, model.ContextTokens));
+        if (model.Source == "local" && estimated > window - 1024)
+            throw new InvalidOperationException("This task reached the selected model's context budget. Shorten the request or select a larger-context model.");
         var encoded = new List<string>();
         foreach (var image in images)
             encoded.Add(Convert.ToBase64String(await File.ReadAllBytesAsync(image.Path, ct)));
@@ -339,11 +461,10 @@ internal static class OllamaClient
             Content = JsonContent.Create(new
             {
                 model = model.Name, stream = true, keep_alive = KeepAlive, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
-                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = ContextSize((prompt.Length + 3) / 4, model.ContextTokens), num_predict = 4096 }
+                options = new { temperature = 0.2, repeat_penalty = RepeatPenalty, repeat_last_n = 256, num_ctx = window, num_predict = 4096 }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         using var remote = ComputeDevices.Client(model);
-        using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
         if (remote is null && !model.Loaded) Owned.TryAdd(model.Name, 0); // already resident when last listed: another app loaded it, so it is not ours to unload
         using var response = await (remote ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         // Ollama says why in the body (a full GPU, a missing model); the router needs that to pick the next route.

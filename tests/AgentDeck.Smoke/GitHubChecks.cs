@@ -4,7 +4,7 @@ using System.IO;
 internal static class GitHubChecks
 {
     private static void Check(bool pass, string text) { if (!pass) throw new InvalidOperationException(text); Console.WriteLine("PASS: " + text); }
-    private static async Task Git(string folder, params string[] args)
+    internal static async Task Git(string folder, params string[] args)
     {
         using var process = new ProviderProcess("git", folder, args); await process.ReadAllAsync(CancellationToken.None);
         if (await process.ExitAsync(CancellationToken.None) != 0) throw await process.FailureAsync("GitHub fixture", CancellationToken.None);

@@ -16,6 +16,8 @@ public partial class MainWindow
 {
     internal static readonly (string Name, string What)[] Commands =
     [
+        ("/ponytail", "Ponytail coding mode for this chat · off, lite, full, ultra"),
+        ("/distill", "Teach a local Ollama model from a good text reply and compare three trials"),
         ("/compact", "Summarize older messages to save context"),
         ("/clear", "Start fresh: the next message ignores earlier ones"),
         ("/fork", "Copy this chat into a new session and keep going there"),
@@ -38,18 +40,28 @@ public partial class MainWindow
 
     // ---------- "/" and "@" suggestions ----------
 
-    private void PromptChanged(object sender, TextChangedEventArgs e)
+    private async void PromptChanged(object sender, TextChangedEventArgs e)
     {
+        if (PackChip is not null) PackChip.Content = StoreCatalog.SuggestPack(Prompt.Text) is { } kit ? $"{kit} pack" : "Packs";
         var token = CurrentToken();
-        var items = token.StartsWith('/') && Prompt.Text.TrimStart().StartsWith(token)
+        var slash = token.StartsWith('/') && Prompt.Text.TrimStart().StartsWith(token);
+        Capability[] shortcuts = [];
+        if (slash)
+        {
+            var root = Root;
+            try { shortcuts = await AutoSkills.CatalogAsync(root, SkillVault); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ComposerStatus.Text = ShortError(ex); }
+            if (root != Root || token != CurrentToken() || !Prompt.Text.TrimStart().StartsWith(token)) return;
+        }
+        var items = slash
             ? Commands.Where(c => c.Name.StartsWith(token, StringComparison.OrdinalIgnoreCase)).Select(c => (Key: c.Name, Title: c.Name, Detail: c.What, Glyph: "/", On: true))
-                .Concat(AttachableSkills().Where(s => s.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(12)
+                .Concat(shortcuts.Where(s => s.Portable && s.Name != "ponytail" && s.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(12)
                     .Select(s => (Key: "skill:" + s.Path, Title: s.Name, Detail: "Skill · " + (s.Description.Length > 70 ? s.Description[..70] + "…" : s.Description), Glyph: "S", On: true))).ToList()
             : token.StartsWith('@')
                 ? Connectors.All.Where(c => c.Name.StartsWith(token[1..], StringComparison.OrdinalIgnoreCase))
                     .Select(c => (Key: "@" + c.Name, Title: c.Name, Detail: Connectors.Active.Any(a => a.Id == c.Id) ? "Connected" : "Not connected yet", Glyph: c.Name[..1], On: Connectors.Active.Any(a => a.Id == c.Id)))
-                    .Concat(projects.Where(p => p.Id != project?.Id && !p.Archived && p.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(10)
-                        .Select(p => (Key: "@" + p.Name, Title: p.Name, Detail: (p.Parent is null ? "Project" : "Session") + " · its latest messages go with yours", Glyph: "#", On: true))).ToList()
+                    .Concat(projects.Where(p => p.Id != project?.Id && !p.Archived && !p.Hidden && p.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(10)
+                        .Select(p => (Key: "@" + p.Name, Title: p.Name, Detail: MentionDetail(p), Glyph: "#", On: MentionSkipped(p) is null))).ToList()
                 : [];
         if (items.Count == 0) { CloseSuggest(); return; }
         var list = new StackPanel();
@@ -160,11 +172,14 @@ public partial class MainWindow
         if (ConnectGitPhrase().IsMatch(prompt.Trim())) { Prompt.Clear(); _ = ConnectGitFromChatAsync(prompt.Trim()); return true; }
         var name = prompt.Split(' ', 2)[0].ToLowerInvariant();
         var rest = prompt.Length > name.Length ? prompt[name.Length..].Trim() : "";
+        if (prompt.Trim().Equals("stop ponytail", StringComparison.OrdinalIgnoreCase)) { name = "/ponytail"; rest = "off"; }
         if (Commands.All(c => c.Name != name)) return false;
         Prompt.Clear();
         CloseSuggest();
         switch (name)
         {
+            case "/ponytail": SetPony(rest.Length == 0 ? "full" : rest.ToLowerInvariant()); break;
+            case "/distill": ShowDistill(); break;
             case "/compact": Compact(0); break;
             case "/fork": ForkChat(); break;
             case "/clear":
@@ -219,7 +234,10 @@ public partial class MainWindow
         var summary = (store.Load($"summary:{project.Id}", "") + "\n" + string.Join("\n", lines)).Trim();
         store.Save($"summary:{project.Id}", summary.Length > 6000 ? summary[^6000..] : summary);
         Directory.CreateDirectory(Path.Combine(data, "archive"));
-        File.AppendAllLines(Path.Combine(data, "archive", project.Id + ".jsonl"), old.Select(e => JsonSerializer.Serialize(e)));
+        var archived = old.Select(e => JsonSerializer.Serialize(e));
+        File.AppendAllLines(ArchiveFile(project.Id), project.Hidden ? archived.Select(DeckStore.SealLine) : archived);
+        if (project.Team is { Length: > 0 } team && !IsCloud(team))
+            store.Save($"compacted:{project.Id}", Compacted(project.Id).Concat(old.Where(e => e.Id is not null && e.Origin != machine).Select(e => e.Id!)).ToHashSet());
         entries = entries.Skip(old.Count).ToList();
         store.Save($"entries:{project.Id}", entries);
         Conversation.Children.Clear();
@@ -227,6 +245,11 @@ public partial class MainWindow
         foreach (var entry in entries) RenderEntry(entry);
         RefreshOverview();
     }
+
+    private string ArchiveFile(string id) => Path.Combine(data, "archive", id + ".jsonl");
+
+    // Teammates' messages already compacted here; merging the shared folder must not bring them back.
+    private HashSet<string> Compacted(string id) => store.Load<HashSet<string>>($"compacted:{id}", []);
 
     private void AutoCompact()
     {

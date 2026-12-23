@@ -10,51 +10,111 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private WorkspaceSession? workspaceSession;
-    private bool CodexMcpApproval(WorkspaceSession owner, JsonElement request, CancellationToken ct)
+    /// <summary>Which server a Codex tool request may reach at all, before any approval card. Connector and Chrome tools do not pass
+    /// WorkspaceSession.CallAsync, so a read-only agent gets none of them, whatever the approval setting. The kit decides, as it does for the servers loaded.</summary>
+    internal static bool CodexMayReach(WorkspaceSession session, string server, string tool, bool chrome) =>
+        server == DeckTools.Server ? session.Allowed.Contains(tool) :
+        session.IsReadOnly?.Invoke() != true &&
+        (BrowserTool.WantsApps(session) && !session.CompactMail && (session.ConnectionIds is null || session.ConnectionIds.Contains(server)) && Connectors.CodexIds.Contains(server)
+            || session.Needs.Target == ToolTarget.PersonalBrowser && chrome && server == BrowserTool.Server);
+
+    private async Task<bool> CodexMcpApproval(WorkspaceSession owner, JsonElement request, CancellationToken ct)
     {
         if (owner is not { Active: true } session || ct.IsCancellationRequested) return false;
         var server = request.Str("serverName") ?? "";
         var metadata = request.Get("_meta");
         var tool = metadata.Str("tool_name") ?? "";
-        var allowed = server == DeckTools.Server ? session.Allowed.Contains(tool) :
-            session.Needs.Connector && (session.ConnectionIds is null || session.ConnectionIds.Contains(server)) && Connectors.CodexIds.Contains(server) || session.Needs.Target == ToolTarget.PersonalBrowser && settings.BrowserAccess && server == BrowserTool.Server;
-        if (!allowed) return false;
+        if (!CodexMayReach(session, server, tool, settings.BrowserAccess)) return false;
         // Native communication tools review the exact outbound transaction themselves; avoid two dialogs.
-        if (server == DeckTools.Server && tool == "communications") return true;
-        var details = new JsonObject { ["task"] = session.Goal, ["project"] = session.ProjectId, ["server"] = server, ["tool"] = tool,
-            ["arguments"] = metadata.Get("tool_params").ValueKind == JsonValueKind.Object ? JsonNode.Parse(metadata.Get("tool_params").GetRawText()) : null };
-        Notify(NotifyEvent.Calling, "Codex requests approval for " + tool);
-        return ReviewToolAction("Codex tool request", "Codex requests approval to run " + tool + ". Review this action before allowing it once.", details, ct);
+        // AgentDeck's own tools ask for approval themselves where one is needed; a second card from Codex left runs waiting unseen.
+        if (server == DeckTools.Server) return true;
+        return await ConnectorApproval(session, "Codex", server, tool, metadata.Get("tool_params"), ct, reads: ClaudeApproval.AsksItself(server, tool));
     }
+
+    /// <summary>The one gate for a connector, personal browser or globe call that Codex or Claude Code (ClaudeMcpApproval) makes itself. The caller has checked that the session
+    /// may reach the server. reads: the server marks the tool read-only; full: the run mode does not ask; always: a card even with Bypass permissions on. Never allow rules come before both, and before Bypass permissions.</summary>
+    private async Task<bool> ConnectorApproval(WorkspaceSession session, string agent, string server, string tool, JsonElement parameters, CancellationToken ct, bool reads = false, bool full = false, bool always = false)
+    {
+        var rules = agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)?.BlockRules ?? [];
+        if (Approvals.Blocked(rules, server + " " + Connectors.NameOf(server) + " " + tool, parameters))
+        {
+            ComposerStatus.Text = $"Not run: {tool} matches one of this agent's Never allow rules.";
+            return false;
+        }
+        if (ct.IsCancellationRequested) return false;
+        if (reads || full && rules.Length == 0) return true; // rules are plain words: with any set, an action they do not clearly cover is shown, not assumed fine
+        var gmail = session.Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
+            ? GmailRead.Parse(server, tool, parameters) : null;
+        var step = server != DeckTools.Server ? ToolProgress.Connector(server, tool, parameters) : null;
+        if (gmail is not null && session.CanReadGmail(gmail))
+        {
+            if (step is not null) Track(session.ProjectId, step);
+            return true;
+        }
+        var details = new JsonObject { ["task"] = session.Goal, ["project"] = session.ProjectId, ["server"] = server, ["tool"] = tool,
+            ["arguments"] = parameters.ValueKind == JsonValueKind.Object ? JsonNode.Parse(parameters.GetRawText()) : null };
+        var title = gmail is null ? agent + " tool request" : "Read Gmail";
+        if (step is not null) Track(session.ProjectId, new(step.Brand, "Waiting for approval"));
+        Notify(NotifyEvent.Calling, gmail is null ? agent + " requests approval for " + tool : "Allow Gmail search and thread reading?");
+        var grant = false;
+        var ok = await ReviewToolAction(title, gmail is null
+            ? agent + " requests approval to run " + tool + ". Review this action before allowing it once."
+            : "Allow this search once, or let this task search Gmail and read threads through this connection until it finishes. Sending and changing mail still require separate permission.",
+            details, ct, gmail is null ? null : () => grant = true, always: always || rules.Length > 0);
+        if (!session.Active || ct.IsCancellationRequested || session.Stop.IsCancellationRequested) return false;
+        if (ok && grant && gmail is not null) session.AllowGmailReads(gmail);
+        if (step is not null) Track(session.ProjectId, ok ? step : new(step.Brand, "Permission declined"));
+        return ok;
+    }
+    internal static bool NeedsDecisionText(JsonElement question) => !question.True("isSecret") &&
+        (question.True("isOther") || !question.Get("options").Items().Any(o => !string.IsNullOrWhiteSpace(o.Str("label"))));
+
     private JsonElement CodexUserInput(WorkspaceSession owner, JsonElement request, CancellationToken ct)
     {
         var answers = new Dictionary<string, object>();
         if (owner is not { Active: true } session || ct.IsCancellationRequested) return JsonSerializer.SerializeToElement(new { answers });
-        foreach (var question in request.Get("questions").Items().Take(3))
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, session.Stop);
+        var origin = string.Join(" / ", new[] { projects.FirstOrDefault(p => p.Id == session.ProjectId)?.Name,
+            agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)?.Name }.Where(n => !string.IsNullOrWhiteSpace(n)));
+        foreach (var question in request.Get("questions").Items())
         {
-            if (ct.IsCancellationRequested || question.True("isSecret") || question.Str("id") is not { } id) break;
+            if (!session.Active || stop.IsCancellationRequested) { answers.Clear(); break; }
+            if (question.True("isSecret") || question.Str("id") is not { Length: > 0 } id) continue;
             var selected = "";
             var body = new StackPanel { Margin = new Thickness(22) };
+            if (origin.Length > 0) body.Children.Add(new TextBlock { Text = origin, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
             var goal = TextSafety.Clean(session.Goal);
             body.Children.Add(new TextBlock { Text = "Current task: " + goal[..Math.Min(500, goal.Length)], TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 0, 0, 12) });
             body.Children.Add(new TextBlock { Text = TextSafety.Clean(question.Str("question") ?? "Codex needs your decision."), TextWrapping = TextWrapping.Wrap, MaxHeight = 240, FontSize = 15 });
             var dialog = new Window { Owner = LiveOwner(this), Title = "AgentDeck · Codex decision", Width = 500, MaxHeight = 700, SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = (Brush)FindResource("Panel"), Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
-            foreach (var option in question.Get("options").Items().Take(5))
+            foreach (var option in question.Get("options").Items())
             {
                 var label = option.Str("label") ?? "";
-                if (label.Length == 0) continue;
+                if (string.IsNullOrWhiteSpace(label)) continue;
                 var button = new Button { Content = new TextBlock { Text = TextSafety.Clean(label + "\n" + option.Str("description")), TextWrapping = TextWrapping.Wrap }, Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 10, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Left };
                 button.Click += (_, _) => { selected = label; dialog.Close(); };
                 body.Children.Add(button);
             }
+            if (NeedsDecisionText(question))
+            {
+                var own = new TextBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap };
+                System.Windows.Automation.AutomationProperties.SetName(own, "Your own answer");
+                var send = new Button { Content = "Send answer", IsEnabled = false, IsDefault = true, Margin = new Thickness(0, 8, 0, 0) };
+                own.TextChanged += (_, _) => send.IsEnabled = !string.IsNullOrWhiteSpace(own.Text);
+                send.Click += (_, _) => { selected = own.Text.Trim(); dialog.Close(); };
+                body.Children.Add(own);
+                body.Children.Add(send);
+            }
             var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 12, 0, 0), IsCancel = true };
             cancel.Click += (_, _) => dialog.Close(); body.Children.Add(cancel);
-            using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
+            using var cancelled = stop.Token.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
             Notify(NotifyEvent.Calling, "Codex needs your decision");
-            dialog.ShowDialog();
-            answers[id] = new { answers = selected.Length == 0 ? Array.Empty<string>() : new[] { selected } };
-            if (selected.Length == 0) break;
+            var resume = HoldRunClock(session.ProjectId); // the question waits on the person, so its time is not the agent's
+            try { dialog.ShowDialog(); }
+            finally { resume(); }
+            if (!session.Active || stop.IsCancellationRequested || selected.Length == 0) { answers.Clear(); break; }
+            answers[id] = new { answers = new[] { selected } };
         }
         return JsonSerializer.SerializeToElement(new { answers });
     }
@@ -64,19 +124,47 @@ public partial class MainWindow
         return new WorkspaceAccess(Browser: true, Files: root is not null, Terminal: true, ImageGeneration: store.Load("image-provider", new ImageProvider()).On || CodexImages && !LocalOnly || ComfyFolder is not null,
             Routines: true, PersonalBrowser: settings.BrowserAccess, RemoteComputer: remote is { Browser: true }, Connectors: Connectors.Active.Count > 0, Desktop: settings.ComputerUse != "never");
     }
-    private Task<string> SessionTool(string name, JsonObject args, string? session)
+    private WorkspaceSession? ActiveSession(string? id) => live.Values.Select(c => c.Session).Append(workspaceSession).Concat(stepSessions.Values).FirstOrDefault(s => s is { Active: true } && s.Id == id);
+    private async Task<string> SessionTool(string name, JsonObject args, string? session)
     {
-        if (live.Values.Select(c => c.Session).Append(workspaceSession).Concat(stepSessions.Values).FirstOrDefault(s => s is { Active: true } && s.Id == session) is not { } active) return Task.FromResult("Error: this task session has ended or is not authorized.");
-        return active.CallAsync(name, args, active.Stop);
+        if (ActiveSession(session) is not { } active) return "Error: this task session has ended or is not authorized.";
+        RunChat.Value = active.ProjectId; // calls from Codex, Claude and Hermes arrive on a pipe with no chat; results belong to the chat that asked
+        DelegationChain.LocalOnlyRun.Value = active.LocalOnly || IsLocalOnly(active.ProjectId); // and so does its local-only rule: nothing from it goes to Jev
+        return await active.CallAsync(name, args, active.Stop);
     }
-    // Every tool reply is scrubbed of saved passwords, 2FA keys and API keys before a model reads it (a script could read back a filled box).
+    // Every tool reply is scrubbed of saved passwords, 2FA keys, API keys and this task's one-time codes before a model reads it (a script could read back a filled box).
     private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         // The shimmering status line says what the agent is doing right now, not just that it is busy.
-        _ = Dispatcher.InvokeAsync(() => { if (project?.Id == session.ProjectId && ThinkingRow.IsVisible) ThinkingLabel.Text = Doing(name, args); });
-        var result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
+        var step = NativeProgress(name, args);
+        if (session.InferenceDevice != null)
+            step = step with { Label = $"{step.Label}  |  {PrivateRouting.ToolHost(name, session.Needs.Target)}" };
+        Track(session.ProjectId, step);
+        var run = live.GetValueOrDefault(session.ProjectId);
+        var action = run?.Session == session ? run.Checklist.BeginAction(name, step.Label) : null;
+        void RefreshActions()
+        {
+            if (action != null && live.GetValueOrDefault(session.ProjectId) == run && project?.Id == session.ProjectId)
+                DrawChecklist(run);
+        }
+        RefreshActions();
+        void Mark(bool ok)
+        {
+            if (run?.Checklist.FinishAction(action, ok) == true) RefreshActions();
+            if (action == null && run?.Session == session && run.Checklist.Update(name, ok ? "done" : "blocked")
+                && project?.Id == session.ProjectId) DrawChecklist(run);
+        }
+        string result;
+        try
+        {
+            result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), [.. Vault.Secrets(store), .. session.Codes]);
+            Mark(!ct.IsCancellationRequested && !result.StartsWith("Error:", StringComparison.OrdinalIgnoreCase));
+        }
+        catch { Mark(false); throw; }
         // Local browser_read screens its page text before AgentDeck's own sign-in hint; a remote PC's page is screened here.
-        return name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
+        // What another chat said is labelled as data already, and an ask_user answer is the person's own: neither goes to Jev.
+        var reply = name is "agent_list" or "agent_read" or "agent_send" or "agent_start" or "ask_user" || name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
+        return !ct.IsCancellationRequested && CarriesMail(name, reply, session) ? reply + TakeMail(session.ProjectId, 12500) : reply;
     }
 
     /// <summary>Jev's injection warning in front of untrusted tool content, when Settings turns it on. Secrets are scrubbed before the text leaves.</summary>
@@ -85,7 +173,7 @@ public partial class MainWindow
         if (!settings.JevScreen || !Jev.Ready || DelegationChain.LocalOnlyRun.Value || content.StartsWith(Jev.InjectionWarning, StringComparison.Ordinal)) return content; // a paired PC may have screened it already
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(8)); // a slow screen must not stall the agent; no answer means no warning, as before Jev
-        return Jev.Flag(content, await Jev.InjectionAsync(tool, Vault.Scrub(content, Vault.Secrets(store)), limit.Token));
+        return Jev.Flag(content, await Jev.InjectionAsync(tool, Vault.Scrub(content, [.. Vault.Secrets(store), .. WorkspaceSession.Current.Value?.Codes ?? []]), limit.Token));
     }
 
     internal static string Doing(string tool, JsonObject args)
@@ -97,6 +185,7 @@ public partial class MainWindow
             "browser_open" => host is null ? "Searching the web" : host.EndsWith("google.com") || host.EndsWith("bing.com") ? "Searching the web" : "Opening " + host,
             "browser_read" => "Reading the page",
             "web_search" => "Searching the web",
+            "web_image" => "Inspecting the linked photo",
             "web_read" => host is null ? "Reading a page" : "Reading " + host,
             "browser_run_js" => "Working on the page",
             "browser_elements" => "Looking at the page's buttons",
@@ -116,6 +205,7 @@ public partial class MainWindow
             "files_list" => "Looking through the files",
             "file_read" => Arg("path") is { } path ? "Reading " + System.IO.Path.GetFileName(path) : "Reading a file",
             "image_generate" => "Making the image",
+            "video_analyze" => "Analyzing shot timing with REA Video",
             "video_generate" => "Rendering video",
             "seo_harvest" => "Harvesting search data",
             "document_create" => "Writing the document",
@@ -123,9 +213,14 @@ public partial class MainWindow
             "routine_create" or "routine_update" or "routine_list" => "Setting up the routine",
             "communications" => "Checking messages",
             "github_status" or "github_sync" => "Syncing with GitHub",
+            "skill_find" => "Searching for skills",
             "skill_install" => "Installing a skill",
             "app_connect" => "Connecting an app",
             "key_request" => "Asking for a key",
+            "ask_user" => "Waiting for your answer",
+            "agent_list" or "agent_read" => "Checking on other agents",
+            "agent_send" => "Messaging another agent",
+            "agent_start" => "Working with another agent",
             "browser_hand_off" => "Waiting for you in the browser",
             "settings_list" or "settings_update" => "Changing settings",
             "connector_install" => "Adding a connector",
@@ -143,12 +238,19 @@ public partial class MainWindow
                 return await RemoteWorkspaceTool(name, args, session, ct);
             if (GoingDark.NetworkRefusal(settings, name, GoingDark.VpnUp) is { } refused) return "Error: " + refused;
             if (GoingDark.TorBypass(settings, name) is { } bypass) return "Error: " + bypass;
+            if (session.DrivesOwnBrowser && name.StartsWith("browser_", StringComparison.Ordinal) && name != "browser_ask_login") return await OwnBrowserToolAsync(name, args, session, ct);
             switch (name)
             {
                 case "communications": return await CommunicationTool(args, session, ct);
                 case "browser_ask_login": return await AskLoginAsync(args, session, ct);
+                case "ask_user": return await AskUserToolAsync(args, session, ct);
                 case "browser_hand_off": return await HandOffBrowserAsync(args, ct);
                 case "settings_list" or "settings_update": return await SettingsToolAsync(name, args);
+                case "brain_search":
+                    if (!GoingDark.Effective(settings).BrainSearch || !connectors.Any(c => c.Id == "brain" && c.On)
+                        || session.ConnectionIds is { } ids && !ids.Contains("brain"))
+                        return "Error: enable Second Brain search and allow its connector for this agent.";
+                    return await BrainConnector.SearchAsync(args["query"]?.ToString(), ct);
                 case "app_connect": return await AppConnectToolAsync(args, ct);
                 case "key_request": return await KeyRequestToolAsync(args, session, ct);
                 case "files_list":
@@ -168,18 +270,39 @@ public partial class MainWindow
                     AgentActivity.Report(ActivityKind.File, Path.GetRelativePath(root, path)); ShowTool("Files"); OpenFile(path);
                     return await File.ReadAllTextAsync(path, ct);
                 }
+                case "gmail_lookup":
+                    return await CompactLookupAsync(session, args, ct);
+                case "web_image":
+                    try { return await WebSearch.ReadImageAsync(args["url"]?.ToString() ?? "", ct); }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or IOException or TaskCanceledException && !ct.IsCancellationRequested)
+                    { return "Error: Could not view this link as a public HTTPS JPEG or PNG up to 2 MB. Report unverified."; }
                 case "browser_screenshot":
                 {
                     return await CaptureBrowserToolAsync(false);
                 }
                 case "agent_update" or "agent_add_skill" or "agent_connect": return AgentManagementTool(name, args);
+                case "agent_list" or "agent_read" or "agent_send" or "agent_start": return await AgentTeamToolAsync(name, args, session, ct);
+                case "skill_find":
+                {
+                    var query = args["query"]?.GetValue<string>()?.Trim() ?? "";
+                    if (query.Length < 2) throw new InvalidOperationException("Say what the skill should do.");
+                    return await StoreCatalog.FindOpenSkillsAsync(query, ct);
+                }
                 case "skill_install":
                 {
                     var query = args["query"]?.GetValue<string>()?.Trim() ?? "";
                     if (query.Length < 2) throw new InvalidOperationException("Say what the skill should do.");
+                    if (StoreCatalog.OpenSkill(query) is var (repo, skill))
+                    {
+                        if (session.Permission != "Full" && !await ReviewToolAction("Install a skill", $"Install the skill {skill} from github.com/{repo}? Skills are instructions and scripts every agent can use.", args, ct, persistent: true))
+                            return "Error: the user declined installing " + skill + ".";
+                        var at = await StoreCatalog.InstallOpenSkillAsync(repo, skill, ct);
+                        AgentActivity.Report(ActivityKind.Skill, skill);
+                        return $"Installed {skill} from {repo}\n{at}";
+                    }
                     var found = (await StoreCatalog.SkillsAsync("All time", "All", query, ct, 10)).OrderByDescending(s => s.Name.Equals(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Count).FirstOrDefault()
                         ?? throw new InvalidOperationException("No skill on ClawHub matches " + query + ".");
-                    if (session.Permission != "Full" && !ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct, persistent: true))
+                    if (session.Permission != "Full" && !await ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct, persistent: true))
                         return "Error: the user declined installing " + found.Name + ".";
                     var installed = await StoreCatalog.InstallSkillAsync(found, StoreCatalog.SkillRoots(), ct);
                     AgentActivity.Report(ActivityKind.Skill, found.Name);
@@ -192,7 +315,7 @@ public partial class MainWindow
                     var found = (await StoreCatalog.ConnectorsAsync("All time", query, ct, 10)).OrderByDescending(c => c.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(c => c.Official).ThenByDescending(c => c.Count).FirstOrDefault()
                         ?? throw new InvalidOperationException("No hosted MCP server in the Store matches " + query + ". Try one or two words, or browse for its setup page.");
                     var url = await StoreCatalog.McpUrlAsync(found, ct);
-                    if (session.Permission != "Full" && !ReviewToolAction("Add a connector", $"Add the connector {found.Name} ({found.Publisher}) at {new Uri(url).Host}? Your agents can then call its tools.", args, ct, persistent: true))
+                    if (session.Permission != "Full" && !await ReviewToolAction("Add a connector", $"Add the connector {found.Name} ({found.Publisher}) at {new Uri(url).Host}? Your agents can then call its tools.", args, ct, persistent: true))
                         return "Error: the user declined adding " + found.Name + ".";
                     var id = AddStoreConnector(found, url);
                     AgentActivity.Report(ActivityKind.Skill, found.Name);
@@ -208,7 +331,7 @@ public partial class MainWindow
                     if (name == "github_status") return JsonSerializer.Serialize(await GitHubSync.State(link, ct));
                     var action = args["action"]?.GetValue<string>() ?? "";
                     if (action is not ("fetch" or "pull" or "push")) throw new InvalidOperationException("Choose fetch, pull or push.");
-                    if (action != "fetch" && session.Permission != "Full" && !ReviewToolAction("GitHub " + action, $"{action} {link.Repo} with account {link.Account} in {link.Folder}", args, ct)) return "Error: GitHub action was declined.";
+                    if (action != "fetch" && session.Permission != "Full" && !await ReviewToolAction("GitHub " + action, $"{action} {link.Repo} with account {link.Account} in {link.Folder}", args, ct)) return "Error: GitHub action was declined.";
                     var account = GitAccounts.FirstOrDefault(a => a.Login == link.Account) ?? throw new InvalidOperationException("Reconnect the repository's GitHub account first.");
                     AgentActivity.Report(ActivityKind.File, "GitHub " + action + " · " + link.Repo);
                     var state = await GitHubSync.Sync(link, account, action, ct); RefreshOverview(); return JsonSerializer.Serialize(state);
@@ -287,7 +410,8 @@ public partial class MainWindow
                     return outcome.Text;
                 }
                 case "image_generate": return await GenerateImageForTask(args, session, ct);
-                case "video_generate": return await GenerateVideoForTask(args, session, ct);
+                case "video_analyze": return await session.ReferenceVideo!.AnalyzeAsync(ct);
+                case "video_generate": { var made = await GenerateVideoForTask(args, session, ct); session.VideoAttached = true; return made; }
                 case "seo_harvest":
                     AgentActivity.Report(ActivityKind.Browser, "SEO " + (args["action"]?.ToString() ?? "harvest"));
                     try { return await SeoHarvest.RunAsync(args, settings.SeoProxies ?? [], ct); }
@@ -312,13 +436,23 @@ public partial class MainWindow
         AgentActivity.Report(ActivityKind.Browser, "Captured current page");
         if (remote) return JsonSerializer.Serialize(new { image = Convert.ToBase64String(await File.ReadAllBytesAsync(path)) });
         if (WorkspaceSession.Current.Value is { } session) session.CapturedImage = path;
-        AddCapturedImage(path);
+        AddCapturedImage(path, WorkspaceSession.Current.Value, "Browser screenshot");
         return JsonSerializer.Serialize(new { path });
     }
 
-    private void AddCapturedImage(string path)
+    private void AddCapturedImage(string path, WorkspaceSession? owner, string title)
     {
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
-        AddEntry(new Entry("AgentDeck", "", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)]));
+        var entry = new Entry(title, "", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)]);
+        if (owner is not null && owner.ProjectId != project?.Id)
+        {
+            if (live.TryGetValue(owner.ProjectId, out var chat) && chat.Session == owner)
+            {
+                chat.Entries.Add(Stamp(entry));
+                store.Save($"entries:{owner.ProjectId}", chat.Entries);
+            }
+            return;
+        }
+        AddEntry(entry);
     }
 }

@@ -21,6 +21,7 @@ public partial class MainWindow
     private async void RefreshSync()
     {
         var found = await Task.Run(ExternalCli.Scan);
+        if (closed) return;
         var appeared = found.Where(n => n.Running > 0 && !cliStates.Any(o => o.Name == n.Name && o.Running > 0)).Select(n => n.Name).ToArray();
         cliStates = found;
         SyncStatus.Text = "Sync: " + string.Join("\n" + new string(' ', 6), found.Select(x => x.Status));
@@ -53,15 +54,16 @@ public partial class MainWindow
     private void FollowFolder(string root)
     {
         if (activeRun is not null || !Directory.Exists(root)) return;
-        var project = projects.FirstOrDefault(p => string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
+        var project = ProjectFor(root); // the folder's project, not whichever chat happens to use that folder
         if (project is null)
         {
-            project = new Project(Guid.NewGuid().ToString("N"), Path.GetFileName(root.TrimEnd('\\', '/')), root, "General");
+            var name = Path.GetFileName(root.TrimEnd('\\', '/'));
+            project = new Project(Guid.NewGuid().ToString("N"), name, root, "General") { ProjectName = name };
             projects.Add(project);
             store.Save("projects", projects);
-            ProjectsList.Items.Refresh();
+            RefreshSidebar();
         }
-        ProjectsList.SelectedItem = project;
+        ProjectsList.SelectedItem = Current(project.Id);
     }
 }
 
@@ -102,47 +104,69 @@ public partial class MainWindow
         var list = id == project?.Id ? entries : live.TryGetValue(id, out var chat) ? chat.Entries : null;
         if (list is null) return;
         store.Save($"entries:{id}", list);
-        if (project is { Hidden: true }) return; // hidden chats never leave this PC
-        if (project is { Team: { } space } && IsCloud(space) && project.Id == id) PushSpace(SpaceId(space), entries);
-        else if (project is { Team: { Length: > 0 } folder } && project.Id == id)
+        var saved = projects.FirstOrDefault(p => p.Id == id);
+        if (saved is null or { Hidden: true }) return; // hidden chats never leave this PC
+        if (saved.Team is { } space && IsCloud(space)) PushSpace(space, list);
+        else if (saved.Team is { Length: > 0 } folder) // also a chat that finished in the background: teammates must see its reply
         {
-            try { TeamChat.Write(folder, machine, entries); }
+            try { TeamChat.Write(folder, machine, list); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log("Team folder is not writable: " + ex.Message); }
         }
     }
 
-    private void PollTeam()
+    private bool teamReading;
+    private string lastTeamError = "";
+
+    // Read off the UI thread: an offline Windows share takes the whole network timeout to answer.
+    private async void PollTeam()
     {
-        if (project is not { Team: { Length: > 0 } folder } || IsCloud(folder) || activeRun is not null) return;
-        if (!TeamChat.Merge(entries, TeamChat.ReadOthers(folder, machine))) return;
-        store.Save($"entries:{project.Id}", entries);
-        RenderAll();
-        Log("Team chat updated from the shared folder.");
+        if (teamReading || project is not { Team: { Length: > 0 } folder } current || IsCloud(folder) || activeRun is not null) return;
+        teamReading = true;
+        try
+        {
+            var others = await Task.Run(() => TeamChat.ReadOthers(folder, machine));
+            lastTeamError = "";
+            if (closed || project?.Id != current.Id || project.Team != folder || activeRun is not null) return;
+            if (!TeamChat.Merge(entries, others, Compacted(current.Id))) return;
+            store.Save($"entries:{current.Id}", entries);
+            RenderAll();
+            Log("Team chat updated from the shared folder.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (!closed && ex.Message != lastTeamError) Log("Team folder is not readable: " + (lastTeamError = ex.Message));
+        }
+        finally { teamReading = false; }
     }
 
     private void RenderAll()
     {
         Conversation.Children.Clear();
+        lastQuestion = null;
         liveRow = null;
         WelcomePanel.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var entry in entries) RenderEntry(entry);
         if (project is { } p && live.TryGetValue(p.Id, out var chat))
         {
             if (chat.Row is { } row) Conversation.Children.Add(liveRow = row);
-            if (chat.Pending is { } card) { Conversation.Children.Add(card); WelcomePanel.Visibility = Visibility.Collapsed; }
+            foreach (var card in chat.PendingCards) { Conversation.Children.Add(card); WelcomePanel.Visibility = Visibility.Collapsed; }
         }
         ConversationScroll.ScrollToEnd();
     }
 
-    internal void ApplyAppearance() => Appearance.Apply(this, settings.GoingDark ? GoingDark.Theme : settings.Theme, project?.Background); // Going Dark shows dark; the chosen theme comes back when it is off
+    // A running chat's row and cards sit outside the window while another chat is open, and come back as they are.
+    private DependencyObject[] LiveViews() => live.Values.SelectMany(c => c.PendingCards.Append(c.Row)).OfType<DependencyObject>().ToArray();
+
+    internal void ApplyAppearance() => Appearance.Apply(this, settings.GoingDark ? GoingDark.Theme : settings.Theme, project?.Background, LiveViews()); // Going Dark shows dark; the chosen theme comes back when it is off
 
     private void ShowProjectSettings(object sender, RoutedEventArgs e)
     {
         if (project is not { } current || activeRun is not null) return;
         var name = new TextBox { Text = current.Name, Margin = new Thickness(0, 4, 0, 12) };
-        var team = new CheckBox { Content = "Team project (shared with other computers)", IsChecked = current.Team is { Length: > 0 } };
-        var folder = new TextBox { Text = current.Team ?? current.Root ?? "", Margin = new Thickness(0, 4, 0, 6), IsEnabled = team.IsChecked == true };
-        var pickFolder = new Button { Content = "Choose shared folder", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = team.IsChecked == true };
+        var cloud = IsCloud(current.Team); // shared online: this dialog leaves that sharing as it is
+        var team = new CheckBox { Content = cloud ? "Shared online through your AgentDeck account" : "Team project (shared with other computers)", IsChecked = current.Team is { Length: > 0 }, IsEnabled = !cloud };
+        var folder = new TextBox { Text = (cloud ? null : current.Team) ?? current.Root ?? "", Margin = new Thickness(0, 4, 0, 6), IsEnabled = !cloud && team.IsChecked == true };
+        var pickFolder = new Button { Content = "Choose shared folder", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = !cloud && team.IsChecked == true };
         team.Click += (_, _) => folder.IsEnabled = pickFolder.IsEnabled = team.IsChecked == true;
         pickFolder.Click += (_, _) =>
         {
@@ -173,10 +197,10 @@ public partial class MainWindow
             Foreground = (Brush)FindResource("Text"), WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = body, ResizeMode = ResizeMode.NoResize };
         save.Click += (_, _) =>
         {
-            var shared = team.IsChecked == true && Directory.Exists(folder.Text.Trim()) ? folder.Text.Trim() : null;
-            if (team.IsChecked == true && shared is null) { DeckBox.Show(dialog, "Choose an existing folder for the team project.", "Project settings"); return; }
+            var shared = !cloud && team.IsChecked == true && Directory.Exists(folder.Text.Trim()) ? folder.Text.Trim() : null;
+            if (!cloud && team.IsChecked == true && shared is null) { DeckBox.Show(dialog, "Choose an existing folder for the team project.", "Project settings"); return; }
             var image = background.Text.Trim().Length > 0 && File.Exists(background.Text.Trim()) ? background.Text.Trim() : null;
-            var updated = current with { Name = name.Text.Trim().Length > 0 ? name.Text.Trim() : current.Name, Team = IsCloud(current.Team) ? current.Team : shared, Background = image };
+            var updated = current with { Name = name.Text.Trim().Length > 0 ? name.Text.Trim() : current.Name, Team = cloud ? current.Team : shared, Background = image };
             projects[projects.FindIndex(p => p.Id == current.Id)] = updated;
             store.Save("projects", projects);
             project = updated;
@@ -184,10 +208,10 @@ public partial class MainWindow
             ProjectsList.Items.Refresh();
             KeepProjectSelected();
             ApplyAppearance();
-            if (shared is not null && !IsCloud(current.Team))
+            if (shared is not null)
             {
                 entries = entries.Select(x => Stamp(x)).ToList();
-                TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));
+                TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine), Compacted(current.Id));
                 SaveEntries();
                 RenderAll();
             }

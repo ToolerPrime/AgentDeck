@@ -67,12 +67,12 @@ public partial class MainWindow
                     var off = settings.OffModels?.Contains(m.Id) == true || settings.OffModels?.Contains(m.Name) == true;
                     list.Add(new(provider, m.ViaOllama ? "Ollama · " + m.Label : m.Label, m.Label,
                         hermes && m.ViaOllama && m.ContextTokens >= 64000 ? [.. ModelCatalog.LocalTags(m), "Hermes tools"] : ModelCatalog.LocalTags(m), ModelCatalog.Score(m),
-                        s.LocalPaused ? "local models are paused in Settings" : off ? "turned off in Settings, Providers" : null, ModelCatalog.GoodAt(m.Name, m)));
+                        s.LocalPaused && m.Source != Venice.Source ? "local models are paused in Settings" : off ? "turned off in Settings, Providers" : null, ModelCatalog.GoodAt(m.Name, m)));
                 }
                 break;
         }
         foreach (var (p, name) in ModelCatalog.Suggested.Where(x => x.Provider == provider && roster.Models.All(m => m.Name != x.Name && m.Name != x.Name + ":latest")))
-            list.Add(new(provider, "", name, ModelCatalog.Uncensored(name) ? ["Uncensored"] : [], 0, "not installed · ollama pull " + name, ModelCatalog.GoodAt(name)));
+            list.Add(new(provider, "", name, ModelCatalog.Uncensored(name) ? ["Uncensored"] : [], 0, ModelCatalog.RentalGb(name) is > 0 and var gb ? $"Rental only · Find compute · {gb} GB" : "not installed · ollama pull " + name, ModelCatalog.GoodAt(name)));
         return list;
     }
 
@@ -95,7 +95,7 @@ public partial class MainWindow
             foreach (var agent in agents)
             {
                 var item = new MenuItem { Header = agent.Name, IsChecked = agent.Name == current };
-                item.Click += (_, _) => SelectChoice(agent.Name);
+                item.Click += (_, _) => SelectChoice(agent.Name, open: false);
                 menu.Items.Add(item);
             }
         }
@@ -116,10 +116,23 @@ public partial class MainWindow
         else { ComposerStatus.Text = $"{provider}: no usable model yet. Open the model picker to see why."; RefreshChips(); PickModel(this, new RoutedEventArgs()); }
     }
 
-    internal void SelectChoice(string choice)
+    private void RememberChatChoice(string choice)
     {
+        if (project is { } chat && string.IsNullOrEmpty(chat.Team) && !TeamScoped(chat.Id) && !routineRunning && !jarvisWorking)
+            store.Save("chat-choice:" + chat.Id, choice);
+    }
+
+    internal static string? SavedChatChoice(string choice, IEnumerable<string> available) =>
+        choice.Length > 0 && (PickedModel(choice) || available.Contains(choice)) ? choice : null;
+
+    // open: false changes who answers in the chat you are in (the composer menu); the sidebar agent row opens that agent's own chat.
+    internal void SelectChoice(string choice, bool open = true)
+    {
+        if (open && agentProfiles.FirstOrDefault(a => !a.Archived && a.Name == choice) is { } contact &&
+            !OpenAgentConversation(contact)) return;
         if (AgentPick.ItemsSource is string[] items && !items.Contains(choice)) AgentPick.ItemsSource = items.Append(choice).ToArray();
         AgentPick.SelectedItem = choice;
+        RememberChatChoice(choice);
         if (choice != SmartRouting && agentProfiles.All(a => a.Name != choice)) store.Save("llm-model:" + ProviderOfChoice(choice), choice);
         RefreshChips();
     }

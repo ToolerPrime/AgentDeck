@@ -65,8 +65,8 @@ internal static partial class Vault
 
     public static bool HasPlaceholder(string text) => text.Contains("{{vault:");
 
-    /// <summary>Replaces placeholders with real values. Fails closed: unknown label, or a page that is not the entry's site, throws.</summary>
-    public static string Resolve(string text, IReadOnlyList<VaultEntry> entries, string? pageHost, Action<VaultAudit> audit) =>
+    /// <summary>Replaces placeholders with real values. Fails closed: unknown label, or a page that is not the entry's site, throws. made hears every one-time code, for scrubbing.</summary>
+    public static string Resolve(string text, IReadOnlyList<VaultEntry> entries, string? pageHost, Action<VaultAudit> audit, Action<string>? made = null) =>
         Placeholder().Replace(text, m =>
         {
             var label = m.Groups[1].Value;
@@ -76,7 +76,7 @@ internal static partial class Vault
             if (pageHost is null || !HostMatches(entry.Site, pageHost))
             {
                 audit(new(DateTimeOffset.Now, label, pageHost ?? "unknown", field, false, "page does not match site"));
-                throw new InvalidOperationException($"Refused: the page in Chrome ({pageHost ?? "unknown"}) is not {entry.Site}, so '{label}' was not filled.");
+                throw new InvalidOperationException($"Refused: the page in {BrowserTool.Own.Name} ({pageHost ?? "unknown"}) is not {entry.Site}, so '{label}' was not filled.");
             }
             if (field == "code" && entry.Totp is null)
             {
@@ -84,7 +84,10 @@ internal static partial class Vault
                 throw new InvalidOperationException($"'{label}' has no 2FA key saved. Ask the person for the code, or to add the key in Settings, Saved logins.");
             }
             audit(new(DateTimeOffset.Now, label, pageHost, field, true));
-            return field switch { "username" => entry.Username, "password" => Unprotect(entry.Secret), _ => Totp(Unprotect(entry.Totp!), DateTimeOffset.UtcNow) };
+            if (field != "code") return field == "username" ? entry.Username : Unprotect(entry.Secret);
+            var code = Totp(Unprotect(entry.Totp!), DateTimeOffset.UtcNow);
+            made?.Invoke(code); // before it is typed, so no reply can carry it
+            return code;
         });
 
     /// <summary>RFC 6238 code from a base32 setup key or an otpauth:// link (SHA1, SHA256 or SHA512; 6 to 8 digits; any period).</summary>
@@ -130,10 +133,11 @@ internal static partial class Vault
         return [.. output];
     }
 
-    /// <summary>Every saved secret in plain text (passwords, 2FA keys, API keys), for scrubbing text a model will read.</summary>
+    /// <summary>Every saved secret in plain text (passwords, 2FA keys, API keys, connector keys), for scrubbing text a model will read.</summary>
     public static List<string> Secrets(DeckStore store)
     {
         var found = new List<string>(KeyValues());
+        found.AddRange(Connectors.Secrets());
         foreach (var entry in Load(store))
             try
             {
@@ -168,6 +172,9 @@ internal static partial class Vault
               if (!(el instanceof HTMLInputElement)) return 'that selector is not an input box';
               if (field === 'password' && el.type !== 'password') return 'a password only goes into a password box';
               el.focus();
+              const hide = [el];
+              if (field === 'code') hide.push(...document.querySelectorAll(pick), ...(el.form || document).querySelectorAll('input[maxlength="1"]')); // the site may spread it over one box per digit
+              if (field !== 'username') hide.forEach(e => e.style.setProperty('-webkit-text-security', 'disc', 'important'));
               Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, {{Js(value)}});
               el.dispatchEvent(new Event('input', { bubbles: true }));
               el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -225,7 +232,7 @@ internal static partial class Vault
     public static string Prompt(IReadOnlyList<VaultEntry> entries) =>
         "\n\nSigning in: never ask the person for a password or code in chat, and never type one yourself. If a page needs a login with nothing saved for its site, " +
         "or a code the site texted or emailed, call browser_ask_login: AgentDeck asks the person in a secure form, saves the login and types it in, and you continue the task. " +
-        "For a saved login, call browser_sign_in (label, and field username, password or code) in AgentDeck's Browser tab; in Chrome, type the placeholder text exactly. " +
+        "For a saved login, call browser_sign_in (label, and field username, password or code) in AgentDeck's Browser tab; in " + BrowserTool.Own.Name + ", type the placeholder text exactly. " +
         "AgentDeck fills real values only on the matching site. If a site needs something no form can carry (a captcha, a passkey, a new-device approval), " +
         "ask the person to finish that step in the browser and continue when they say they are done." +
         (entries.Count == 0 ? "" : "\nSaved logins:\n") +

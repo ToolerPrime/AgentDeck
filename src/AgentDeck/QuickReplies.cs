@@ -6,6 +6,19 @@ namespace AgentDeck;
 /// Small talk ("how are you", "thanks", "what time is it") is answered here outright, with no model call at all.</summary>
 internal static partial class QuickReplies
 {
+    // Self-contained, format-constrained facts need neither workspace history nor card examples.
+    internal static bool StandaloneFact(string prompt)
+    {
+        const RegexOptions flags = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        return prompt.Length <= 180 &&
+            Regex.IsMatch(prompt.Trim(), @"^(?:what|which|who|when|where|how many)\b[^?\r\n]+\?\s*(?:answer|reply|respond) (?:with|in) (?:just |only )?(?:one word|a single word|one number|a number)[.!]?$", flags) &&
+            !Regex.IsMatch(prompt, @"@|\b(i|my|our|your|we|me|you|it|this|that|those|these|they|he|she|his|her|their|above|earlier|previous|again|file|project|folder|document|conversation|chat|memory|according|mentioned|here|there|today|current|latest)\b", flags);
+    }
+
+    internal static bool WordTranslation(string prompt) => Regex.IsMatch(prompt.Trim(),
+        @"^translate (?:the word )?['“”""]?[\p{L}-]+['“”""]? (?:into|to) [\p{L}-]+[.!?]?(?: (?:reply|answer) (?:with|in) one word[.!]?)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     static readonly (Regex When, string[] Lines)[] Acks =
     [
         (new(@"\b(e-?mail|gmail|inbox|outlook|unread)\b", RegexOptions.IgnoreCase), [
@@ -56,20 +69,57 @@ internal static partial class QuickReplies
         return last = pick;
     }
 
-    /// <summary>A whole answer for small talk, or null when the prompt needs a model.</summary>
-    public static string? Answer(string prompt, DateTimeOffset now, string name = "")
+    // One bounded binary operation only. Additional requests and unsupported syntax stay with the router.
+    [GeneratedRegex(@"\A(?:(?:what is|what's|whats|how much is|calculate) )?(?<a>-?[0-9]{1,8}(?:\.[0-9]{1,4})?)(?: ?(?<op>[+*/÷×−-]) ?| (?<op>plus|minus|times|multiplied by|divided by) )(?<b>-?[0-9]{1,8}(?:\.[0-9]{1,4})?)(?:[?.!,]? (?:reply|respond|answer) with (?:just |only )?(?:the )?(?:number|answer))?(?:[?.!,]? no tools)?\z")]
+    private static partial Regex Arithmetic();
+
+    private static string? Calculate(string text)
     {
-        var text = Regex.Replace(prompt.Trim().ToLowerInvariant(), @"[!?.,]+$", "").Trim();
-        if (text.Length > 40) return null; // anything longer is a real task
-        text = Regex.Replace(text, @"^(hey|hi|hello|yo|ok|okay)?[\s,]*(jarvis|agentdeck)?[\s,]*", "").Trim(); // "hey jarvis, how are you"
+        var match = Arithmetic().Match(text);
+        if (!match.Success) return null;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var a = decimal.Parse(match.Groups["a"].Value, culture);
+        var b = decimal.Parse(match.Groups["b"].Value, culture);
+        decimal? result = match.Groups["op"].Value switch
+        {
+            "+" or "plus" => a + b,
+            "-" or "−" or "minus" => a - b,
+            "*" or "×" or "times" or "multiplied by" => a * b,
+            "/" or "÷" or "divided by" => b == 0 ? null : a / b,
+            _ => null
+        };
+        return result?.ToString("0.############################", culture) ?? "Division by zero is undefined.";
+    }
+
+    /// <summary>A whole answer for small talk or arithmetic, or null when the prompt needs a model.</summary>
+    public static string? Answer(string prompt, DateTimeOffset now, string name = "", string? agentName = null)
+    {
+        if (prompt.Length > 96) return null;
+        var text = Regex.Replace(prompt.Trim().ToLowerInvariant().Replace('’', '\''), @"\s+", " ").TrimEnd('!', '?', '.', ',', ' ');
+        if (text.Length == 0) return null;
+        // Remove only whole greeting words. "history" and "hi, review this" are tasks.
+        var addressed = "jarvis|agentdeck|buddy|bud|bro|man|mate|dude|girl|friend|there";
+        if (!string.IsNullOrWhiteSpace(agentName))
+            addressed += "|" + Regex.Escape(agentName.Trim().ToLowerInvariant());
+        var rest = Regex.Replace(text, @"^(?:hey|hi|hello|yo|ok|okay)\b[\s,!]*", "");
+        if (rest.Length < text.Length)
+            rest = Regex.Replace(rest, $@"^(?:{addressed})(?:[\s,!]+|$)", "");
+        else
+            rest = Regex.Replace(rest, @"^(?:jarvis|agentdeck)\b[\s,!]*", "");
+        var casual = Regex.Replace(rest, $@"[\s,!?]+(?:{addressed})$", "").TrimEnd('!', '?', '.', ',', ' ');
+        if (casual is "how are you" or "how are ya" or "how you doing" or "how are you doing" or "how's it going" or "hows it going"
+            or "what's up" or "whats up" or "sup" or "thanks" or "thank you" or "good morning" or "good evening" or "good afternoon")
+            rest = casual;
+        text = rest;
+        if (Calculate(text) is { } answer) return answer;
         var you = name.Length > 0 ? name : "sir";
         string One(params string[] options) => options[rng.Next(options.Length)];
         return text switch
         {
             "" or "hi" or "hello" or "hey" or "yo" or "sup" or "what's up" or "whats up" =>
                 One($"Hello, {you}. What can I do for you?", $"At your service, {you}.", "Here and ready. What do you need?", $"Good to hear from you, {you}. What's next?"),
-            "how are you" or "how are you doing" or "how's it going" or "hows it going" or "how you doing" =>
-                One($"All systems running, {you}. What can I do for you?", "Running smoothly and ready to work. What do you need?", $"Never better, {you}. What's on the list?"),
+            "how are you" or "how are ya" or "how are you doing" or "how's it going" or "hows it going" or "how you doing" =>
+                One("Doing well! How about you?", "Pretty good. How’s it going?", "I’m good! How are you doing?"),
             "good morning" => One($"Good morning, {you}. What are we working on?", $"Morning, {you}. Ready when you are."),
             "good afternoon" => $"Good afternoon, {you}. What do you need?",
             "good evening" => $"Good evening, {you}. What can I do for you?",

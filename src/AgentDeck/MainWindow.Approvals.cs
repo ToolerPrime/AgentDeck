@@ -18,6 +18,10 @@ internal static class Approvals
         (ReadOnly, "Read only", "Never runs commands, downloads or page scripts. It can still open and read pages."),
     ];
     public static string Of(AgentProfile? agent) => Modes.Any(m => m.Key == agent?.Approvals) ? agent!.Approvals : Ask;
+    /// <summary>Every run mode shows the card for a command or download except Full, which the person chose for an isolated worktree run.</summary>
+    public static bool AsksIn(string runMode) => runMode != "Full";
+    /// <summary>Why this agent cannot take a task that writes project files (a worktree run or a team code task), or null. Those writes do not pass the tool session, so the mode is checked before the task is given.</summary>
+    public static string? CodeTaskBlock(AgentProfile? agent) => Of(agent) == ReadOnly ? "is set to Read only, so it cannot change the project's files" : null;
 
     /// <summary>What "Always allow" remembers, as one line: the exact command or file, but a whole site for browser control (its detail is the chat goal, which changes every message).</summary>
     public static string AlwaysKey(string title, string detail) =>
@@ -58,6 +62,26 @@ internal static class Approvals
         catch (JsonException) { return (false, "the reviewer's answer was unreadable"); }
     }
 
+    private static readonly string[] Filler = ["never", "not", "do", "don", "t", "no", "any", "anything", "ever", "a", "an", "the", "to", "of", "in", "on", "or", "and", "my", "me", "with", "for", "from", "allow", "use", "using", "it", "thi", "that", "tool"];
+
+    /// <summary>Whether a Never allow rule covers a connector call: every word of the rule, filler aside, appears in the server, tool or arguments ("Never send email" covers GMAIL_SEND_EMAIL).
+    /// shortcut: matches words, not meaning, upgrade when rules get a structured form; until then the caller must show the person any call no rule matched.</summary>
+    public static bool Blocked(string[] rules, string action, JsonElement args)
+    {
+        if (rules.Length == 0) return false;
+        static IEnumerable<string> Texts(JsonElement e) => e.ValueKind switch
+        {
+            JsonValueKind.Object => e.EnumerateObject().SelectMany(p => Texts(p.Value).Prepend(p.Name)),
+            JsonValueKind.Array => e.EnumerateArray().SelectMany(Texts),
+            JsonValueKind.String => [e.GetString()!],
+            _ => [],
+        };
+        static IEnumerable<string> Words(string text) => System.Text.RegularExpressions.Regex.Matches(System.Text.RegularExpressions.Regex.Replace(text, "([a-z0-9])([A-Z])", "$1 $2").ToLowerInvariant(), @"[\p{L}\p{N}]+")
+            .Select(m => m.Value.Length > 3 ? m.Value.TrimEnd('s') : m.Value);
+        var call = Texts(args).Prepend(action).SelectMany(Words).ToHashSet();
+        return rules.Any(r => Words(r).Except(Filler).ToArray() is { Length: > 0 } rule && rule.All(call.Contains));
+    }
+
     public static string ReviewPrompt(string goal, string action, string detail, string[]? allowRules = null, string[]? blockRules = null) =>
         "You review one action an AI agent wants to take on the user's Windows PC. Allow it only if it clearly serves the user's request and cannot " +
         "delete data, leak secrets or credentials, spend money, send messages, or change system settings. When unsure, do not allow.\n\n" +
@@ -73,6 +97,15 @@ public partial class MainWindow
     {
         bool Read() => Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId)) == Approvals.ReadOnly;
         return Dispatcher.CheckAccess() ? Read() : Dispatcher.Invoke<bool>(Read);
+    }
+
+    /// <summary>Why a team member must not be given this task, or null. A team code task writes files in a worktree and runs the validation
+    /// command outside the tool session, so the read-only floor in WorkspaceSession.CallAsync never sees it: a Read only agent does not get one.</summary>
+    internal string? ReadOnlyBlocker(bool code, ObjectiveProvider provider, ObjectiveStep step)
+    {
+        if (provider.AgentId is null || !code || step.Role != ObjectiveRole.Implementation || StepNeeds(code, step) is not null) return null;
+        string? Read() => Approvals.CodeTaskBlock(agentProfiles.FirstOrDefault(a => a.Id == provider.AgentId));
+        return Dispatcher.CheckAccess() ? Read() : Dispatcher.Invoke<string?>(Read);
     }
 
     /// <summary>The one gate for agent actions. wouldAsk is whether the chat's run mode asks for this action at all.</summary>
@@ -130,14 +163,14 @@ public partial class MainWindow
             limit.CancelAfter(TimeSpan.FromSeconds(45));
             // ponytail: a model already in memory, else the smallest; AgentDeck's own long-context Hermes copies are skipped (slow to load).
             // A dedicated reviewer pick in Settings if this judges badly.
-            var model = (await LocalInference.DiscoverAsync(limit.Token)).Where(m => m.Completion && !m.Name.StartsWith("agentdeck-", StringComparison.Ordinal))
+            var model = (await LocalInference.DiscoverAsync(limit.Token)).Where(m => m.Completion && GoingDark.OnPc(m) && !m.Name.StartsWith("agentdeck-", StringComparison.Ordinal)) // the reviewer sees the command and the goal, so it never leaves this PC
                 .OrderByDescending(m => m.Loaded).ThenBy(m => m.Bytes > 0 ? m.Bytes : long.MaxValue).FirstOrDefault();
             if (model is null) return (false, "no local model is running to review it.");
             var schema = new { type = "object", properties = new { allow = new { type = "boolean" }, reason = new { type = "string" } }, required = new[] { "allow", "reason" } };
             var reply = await LocalInference.RunAsync(model, prompt, [], _ => { }, limit.Token, schema);
             return Approvals.Verdict(reply.Text);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or System.Net.Http.HttpRequestException or InvalidOperationException or System.IO.IOException)
+        catch (Exception ex) when (ex is OperationCanceledException or System.Net.Http.HttpRequestException or InvalidOperationException or System.IO.IOException or JsonException)
         {
             return (false, "the local reviewer didn't answer (" + ShortError(ex) + ").");
         }
@@ -150,6 +183,7 @@ public partial class MainWindow
         if (session is null || !live.TryGetValue(session.ProjectId, out var chat))
             return Task.FromResult(DeckBox.Show(this, detail, title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes);
         Notify(NotifyEvent.Question, title);
+        chat.Waiting?.Invoke(true);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
         var card = new Border
@@ -158,10 +192,14 @@ public partial class MainWindow
             Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 16), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left,
         };
         System.Windows.Automation.AutomationProperties.SetName(card, "Approval needed: " + title);
+        // A card in a chat that is not on screen is named in the status line, or nobody knows where to answer it.
+        var waiting = project?.Id == session.ProjectId ? null : $"Waiting for your approval in {projects.FirstOrDefault(p => p.Id == session.ProjectId)?.Name ?? "another chat"}: {title}";
         void Answer(bool allow, string word)
         {
             if (!done.TrySetResult(allow)) return;
-            if (chat.Pending == card) chat.Pending = null;
+            chat.Waiting?.Invoke(false);
+            chat.PendingCards.Remove(card);
+            if (ComposerStatus.Text == waiting) ComposerStatus.Text = "";
             buttons.Children.Clear();
             buttons.Children.Add(new TextBlock { Text = word, Foreground = (Brush)FindResource(allow ? "Mint" : "Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 });
             card.BorderBrush = (Brush)FindResource("Line");
@@ -198,7 +236,7 @@ public partial class MainWindow
         if (note is not null) words.Children.Add(new TextBlock { Text = note, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
         words.Children.Add(buttons);
         card.Child = words;
-        chat.Pending = card;
+        chat.PendingCards.Add(card);
         session.Stop.Register(() => Dispatcher.BeginInvoke(() => Answer(false, "Stopped")));
         if (project?.Id == session.ProjectId)
         {
@@ -208,6 +246,7 @@ public partial class MainWindow
             ConversationScroll.ScrollToEnd();
             allow.Focus();
         }
+        else ComposerStatus.Text = waiting ?? "";
         return done.Task;
     }
 }

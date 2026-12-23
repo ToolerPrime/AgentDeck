@@ -27,6 +27,17 @@ public partial class MainWindow
         public DownloadWatch? Watch { get; set; }
         /// <summary>A click or Enter whose page had not answered when the tool replied. Nothing else is clicked until it is settled, so a slow form is not sent twice.</summary>
         public (string What, NavigationWatch Page)? Unsettled { get; set; }
+        /// <summary>An agent's script ran in the page now loaded. It can leave a listener behind, so no password or code is typed there. Kept here, not in the page, where a script could clear it.</summary>
+        public bool Scripted { get; set; }
+        /// <summary>A saved password or a one-time code was typed into the page now loaded. No agent script runs there.</summary>
+        public bool SecretTyped { get; set; }
+        // Back and Forward can bring an earlier page back just as it was, so those remember what ever happened in this tab.
+        public bool EverScripted { get; set; }
+        public bool EverSecret { get; set; }
+        /// <summary>One-time codes typed in this tab. The next task that gets the tab scrubs them too. In memory only.</summary>
+        public List<string> Codes { get; } = [];
+        /// <summary>Shared by a tab and the tabs its pages opened: those pages can reach into each other.</summary>
+        public object Group { get; set; } = new();
         public bool Leased => Owner is WorkspaceSession { Active: true } or BrowserOwner { Active: true };
     }
 
@@ -176,7 +187,16 @@ public partial class MainWindow
         tab.Owner = owner;
         tab.Chat = (owner as WorkspaceSession)?.ProjectId;
         tab.Claimed = ++browserClaims;
+        if (owner is WorkspaceSession session) foreach (var code in tab.Codes) session.RememberCode(code);
     }
+
+    private BrowserTab[] TabGroup(BrowserTab tab) => browserTabs.Where(t => ReferenceEquals(t.Group, tab.Group)).Append(tab).Distinct().ToArray();
+    private static void RememberCode(BrowserTab tab, WorkspaceSession? session, string code) { tab.Codes.Add(code); session?.RememberCode(code); }
+    private void MarkScripted(BrowserTab tab) { foreach (var t in TabGroup(tab)) t.Scripted = t.EverScripted = true; }
+    /// <summary>Why no password or code may be typed into this tab now, or null.</summary>
+    private string? FillRefusal(BrowserTab tab) => TabGroup(tab).Any(t => t.Scripted)
+        ? "Error: a page script ran on this page, so AgentDeck does not type a password or code into it. Load the page again with browser_open, do not use browser_run_js on it, and try again. If it cannot be loaded again, ask the person to type it in the Browser tab themselves."
+        : null;
 
     internal void CloseBrowserTab(int index)
     {
@@ -263,10 +283,27 @@ public partial class MainWindow
                 tab.Title = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "New tab" : core.DocumentTitle;
                 RefreshBrowserTabs();
             };
+            var history = 0UL;
+            core.NavigationStarting += (_, e) =>
+            {
+                if (e.NavigationKind != CoreWebView2NavigationKind.BackOrForward) return;
+                history = e.NavigationId;
+                tab.Scripted |= tab.EverScripted; tab.SecretTyped |= tab.EverSecret;
+            };
+            // Raised for a new document only, not for a page that changes its own address.
+            core.ContentLoading += (_, e) => { if (e.NavigationId != history) tab.Scripted = tab.SecretTyped = false; };
             core.NewWindowRequested += (_, e) => BrowserPopup(tab, e);
             core.WindowCloseRequested += (_, _) => Dispatcher.InvokeAsync(async () =>
             {
-                if (tab.Watch is { Refuse: false } watch && watch.Seen.Task.IsCompleted) await watch.Result.Task; // the page closes its window as soon as the file starts; the file goes first
+                if (tab.Watch is { Refuse: false } watch)
+                {
+                    // A popup can request close while WebView2 is still dispatching DownloadStarting.
+                    // Only defer scripted closes for the original task's download popup.
+                    if (watch.Popups.Contains(tab) && !watch.Seen.Task.IsCompleted)
+                        await Task.WhenAny(watch.Seen.Task, watch.Result.Task, Task.Delay(TimeSpan.FromSeconds(2), watch.Stop));
+                    if (!browserTabs.Contains(tab) || tab.Watch is { } current && current != watch) return;
+                    if (watch.Seen.Task.IsCompleted) await watch.Result.Task;
+                }
                 CloseBrowserTab(browserTabs.IndexOf(tab));
             });
             core.DownloadStarting += (_, e) => BrowserDownloadStarting(tab, e);
@@ -317,6 +354,7 @@ public partial class MainWindow
         {
             // The task follows its page into the new tab, as a person would; the tab it came from stays its own.
             var tab = AddBrowserTab(popup: true, owner: opener.Leased ? opener.Owner : null, select: opener == selectedBrowserTab);
+            tab.Group = opener.Group;
             tab.Watch = opener.Watch;
             opener.Watch?.Popups.Add(tab);
             if (await StartBrowserTabAsync(tab)) e.NewWindow = tab.Web.CoreWebView2;
@@ -394,22 +432,31 @@ public partial class MainWindow
     // Sent silently (no chat bubble); if the agent is still finishing its step, it goes as soon as that step ends.
     private async void HandBrowserBack()
     {
-        if (handingBack) return;
-        handingBack = true;
+        // The chat whose agent used this tab, which is not always the one on screen. The message waits until that chat is open.
+        var chat = projects.FirstOrDefault(p => p.Id == selectedBrowserTab?.Chat) ?? project;
+        if (chat is null || !handingBack.Add(chat.Id)) return;
         try
         {
-            ComposerStatus.Text = "Handing control back to the agent…";
-            while (activeRun is not null || preparing) await Task.Delay(250);
             var page = BrowserWeb?.Source?.AbsoluteUri;
+            ComposerStatus.Text = project?.Id == chat.Id ? "Handing control back to the agent…" : $"Open \u201c{chat.SidebarTitle}\u201d to hand the browser back to its agent.";
+            while (project?.Id != chat.Id || activeRun is not null || preparing)
+            {
+                if (!projects.Any(p => p.Id == chat.Id)) return;
+                await Task.Delay(250);
+            }
             var typed = Prompt.Text;
             Prompt.Text = page is null ? "I'm done in the browser. Take back over and continue." : $"I'm done in the browser (now on {page}). Take back over and continue.";
             if (browserWindow is { } window) window.WindowState = WindowState.Minimized;
             silentPrompt = true;
-            await SubmitAsync();
-            silentPrompt = false;
-            Prompt.Text = typed; // keep whatever the person had typed in the composer
+            try { await SubmitAsync(); }
+            finally
+            {
+                silentPrompt = false;
+                Prompt.Text = typed; // keep whatever the person had typed in the composer
+            }
         }
-        finally { handingBack = false; }
+        finally { handingBack.Remove(chat.Id); }
     }
-    private bool handingBack, silentPrompt;
+    private readonly HashSet<string> handingBack = [];
+    private bool silentPrompt;
 }

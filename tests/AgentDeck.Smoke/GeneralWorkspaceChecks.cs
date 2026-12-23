@@ -10,10 +10,18 @@ using System.Windows.Controls;
 
 internal static class GeneralWorkspaceChecks
 {
+    // Scripted transport has no GPU. Keep the broker tests independent of live Ollama headroom.
+    private static readonly LocalModel Fixture = new("fixture", ["completion", "tools"], ContextTokens: 8192) { Source = "fixture" };
+
     private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
     private static void Check(bool ok, string text) { if (!ok) throw new InvalidOperationException(text); Console.WriteLine("PASS: " + text); }
     public static async Task RunAsync()
     {
+        Check(MainWindow.NeedsDecisionText(JsonSerializer.SerializeToElement(new { question = "Which folder?" })) &&
+            MainWindow.NeedsDecisionText(JsonSerializer.SerializeToElement(new { isOther = true, options = new[] { new { label = "First" } } })) &&
+            !MainWindow.NeedsDecisionText(JsonSerializer.SerializeToElement(new { options = new[] { new { label = "First" } } })) &&
+            !MainWindow.NeedsDecisionText(JsonSerializer.SerializeToElement(new { isSecret = true, isOther = true })),
+            "Provider decisions accept free text and Other while keeping fixed choices and secrets restricted");
         var definitions = DeckTools.Definitions().OfType<JsonObject>().ToArray();
         Check(definitions.Single(t => t["name"]!.GetValue<string>() == "routine_list")["annotations"]!["readOnlyHint"]!.GetValue<bool>() &&
             !definitions.Single(t => t["name"]!.GetValue<string>() == "routine_create")["annotations"]!["readOnlyHint"]!.GetValue<bool>(), "MCP metadata distinguishes reading schedules from creating scheduled work");
@@ -41,7 +49,7 @@ internal static class GeneralWorkspaceChecks
         using var session = new WorkspaceSession { Needs = needs, Root = "C:/fixture", Invoke = (name, _, _) => { calls.Add(name); return Task.FromResult("ACTUAL_FILE_RESULT"); } };
         WorkspaceSession.Current.Value = session;
         var step = 0;
-        var result = await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Inspect files", [], _ => { }, CancellationToken.None,
+        var result = await LocalWorkspace.RunAsync(Fixture, "Inspect files", [], _ => { }, CancellationToken.None,
             (_, messages, tools, _) =>
             {
                 Check(tools.Any(t => JsonSerializer.Serialize(t).Contains("file_read")), "A general file task receives actual file tools");
@@ -52,7 +60,9 @@ internal static class GeneralWorkspaceChecks
         Check(calls.SequenceEqual(["file_read"]) && result.Text.Contains("inspected"), "Tool execution works for general file tasks without a domain-specific workflow");
         try { await session.CallAsync("image_generate", [], CancellationToken.None); Check(false, "scope"); } catch (UnauthorizedAccessException) { Check(true, "A task cannot silently acquire unrelated generation capabilities"); }
         session.Dispose();
-        try { await session.CallAsync("file_read", [], CancellationToken.None); Check(false, "stale"); } catch (InvalidOperationException) { Check(true, "Expired model sessions cannot execute later tool calls"); }
+        var staleRefused = false;
+        try { await session.CallAsync("file_read", [], CancellationToken.None); } catch (InvalidOperationException) { staleRefused = true; }
+        Check(staleRefused, "Expired model sessions cannot execute later tool calls");
 
         // The local tool loop offers and runs nexus_download for a download task. That a team task gets such a session at all is
         // checked on a real MainWindow in WorkspaceUiChecks.CheckObjectiveTools.
@@ -62,7 +72,7 @@ internal static class GeneralWorkspaceChecks
         {
             WorkspaceSession.Current.Value = download;
             var downloadStep = 0;
-            var downloaded = await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Download the mod", [], _ => { }, CancellationToken.None,
+            var downloaded = await LocalWorkspace.RunAsync(Fixture, "Download the mod", [], _ => { }, CancellationToken.None,
                 (_, _, tools, _) =>
                 {
                     Check(tools.Any(t => JsonSerializer.Serialize(t).Contains("nexus_download")), "A download task offers a local model the nexus_download tool");
@@ -78,11 +88,52 @@ internal static class GeneralWorkspaceChecks
             WorkspaceSession.Current.Value = unexecuted;
             try
             {
-                await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Create a routine", [], _ => { }, CancellationToken.None,
+                await LocalWorkspace.RunAsync(Fixture, "Create a routine", [], _ => { }, CancellationToken.None,
                     (_, _, _, _) => Task.FromResult((JsonDocument.Parse("""{"content":"I saved the routine successfully."}""").RootElement.Clone(), (int?)1, (int?)1)));
                 Check(false, "false action claim");
             }
             catch (UnexecutedToolTaskException) { Check(unexecuted.Calls == 0, "Repeated action claims without tool calls are rejected instead of displayed as success"); }
+        }
+
+        using (var compact = new WorkspaceSession { Root = "C:/fixture", Needs = TaskNeeds.Analyze("Read file test.txt", null, false) with { Files = true, ExecutionRequired = true },
+            RestrictTools = ["file_read"], Invoke = (name, args, _) => Task.FromResult(name == "file_read" && args["path"]?.ToString() == "test.txt" ? "fixture result" : "Error: wrong input") })
+        {
+            WorkspaceSession.Current.Value = compact;
+            var compactStep = 0;
+            var compactAnswer = await LocalWorkspace.RunAsync(new LocalModel("venice-uncensored-1-2", ["completion", "tools"], Source: Venice.Source),
+                "Read test.txt", [], _ => { }, CancellationToken.None, (_, messages, tools, _) =>
+                {
+                    if (compactStep++ == 0)
+                    {
+                        Check(tools.Length == 0, "Structured selection uses one protocol at a time");
+                        return Task.FromResult((JsonSerializer.SerializeToElement(new { content = """{"name":"file_read","arguments":{"path":"test.txt"}}""" }), (int?)1, (int?)1));
+                    }
+                    if (compactStep == 3)
+                    {
+                        Check(tools.Length == 0 && compact.SuccessfulCalls == 1, "An empty Venice answer retries without replaying the action");
+                        return Task.FromResult((JsonSerializer.SerializeToElement(new { content = "Done" }), (int?)1, (int?)1));
+                    }
+                    var history = LocalServers.OpenAiHistory(messages);
+                    var id = history.Last()?["tool_call_id"]?.ToString();
+                    Check(id is { Length: 9 } && id.All(char.IsAsciiLetterOrDigit) && history[^2]?["tool_calls"]?[0]?["id"]?.ToString() == id &&
+                        history.Last()?["content"]?.ToString() == "fixture result", "Venice tool result has the matching alphanumeric call ID");
+                    return Task.FromResult((JsonSerializer.SerializeToElement(new { content = "" }), (int?)1, (int?)1));
+                });
+            Check(compactAnswer.Text == "Done" && compact.SuccessfulCalls == 1, "Structured selection goes through the broker exactly once");
+        }
+
+        using (var many = new WorkspaceSession { Root = "C:/fixture", Needs = needs with { Files = true }, RestrictTools = ["file_read"], Invoke = (_, _, _) => Task.FromResult("contents") })
+        {
+            WorkspaceSession.Current.Value = many;
+            var manyStep = 0;
+            await LocalWorkspace.RunAsync(Fixture, "Read five files", [], _ => { }, CancellationToken.None, (_, messages, _, _) =>
+            {
+                if (manyStep++ == 0)
+                    return Task.FromResult((JsonSerializer.SerializeToElement(new { content = "", tool_calls = Enumerable.Range(0, 5).Select(i => new { id = "call" + i, function = new { name = "file_read", arguments = new { path = i + ".txt" } } }) }), (int?)1, (int?)1));
+                var history = LocalServers.OpenAiHistory(messages);
+                Check(many.Calls == 4 && history.Count(m => m!["role"]?.ToString() == "tool") == 5 && history.Last()!["content"]!.ToString().StartsWith("Error: only 4", StringComparison.Ordinal), "A fifth tool call in one step is answered with an error, not a lost task");
+                return Task.FromResult((JsonSerializer.SerializeToElement(new { content = "Done" }), (int?)1, (int?)1));
+            });
         }
 
         // The broker policy: read-only is enforced at CallAsync for every path, unannotated tools fail closed, and each call leaves an audit count.
@@ -108,6 +159,48 @@ internal static class GeneralWorkspaceChecks
         Check(!DeckTools.IsReadOnly(new System.Text.Json.Nodes.JsonObject { ["name"] = "fixture" }) && !DeckTools.IsReadOnly("not_a_tool") && DeckTools.IsReadOnly("file_read") && !DeckTools.IsReadOnly("terminal_run"), "A tool with no annotation, or an unknown name, is treated as not read-only");
         Check(DeckTools.AllowedWhenReadOnly("browser_open") && !DeckTools.AllowedWhenReadOnly("browser_run_js") && !DeckTools.AllowedWhenReadOnly("download_file"), "Read-only mode still lets an agent open pages but not run scripts or download");
 
+        // terminal_run: failure follows the exit code and real errors, not stderr. Each case runs the real shell line in Windows PowerShell, with no terminal window.
+        static string Shell(string command)
+        {
+            var file = Path.Combine(Path.GetTempPath(), $"agentdeck-check-{Guid.NewGuid():N}.txt");
+            try
+            {
+                var start = new System.Diagnostics.ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-Command", MainWindow.TerminalLine(command, "check", file) }) start.ArgumentList.Add(arg);
+                using var shell = System.Diagnostics.Process.Start(start)!;
+                var errors = shell.StandardError.ReadToEndAsync();
+                var printed = shell.StandardOutput.ReadToEnd();
+                shell.WaitForExit();
+                if (!printed.Contains("AGENTDECK-DONE-check")) throw new InvalidOperationException("The shell line did not finish: " + errors.Result);
+                return MainWindow.TerminalResult(File.Exists(file) ? File.ReadAllText(file).Trim() : "", "check");
+            }
+            finally { try { File.Delete(file); } catch (IOException) { } }
+        }
+        var warned = Shell("cmd /c 'echo warn 1>&2 & exit 0'");
+        Check(!warned.StartsWith("Error:", StringComparison.Ordinal) && warned.Contains("warn") && !warned.Contains("NativeCommandError"),
+            "A terminal command that writes to stderr and exits with code 0 succeeds, and its stderr text is plain output");
+        Check(Shell("cmd /c 'echo bad 1>&2 & exit 3'").StartsWith("Error: terminal command failed. bad", StringComparison.Ordinal)
+            && Shell("cmd /c 'echo warn 1>&2 & exit 0'; Get-Item C:\\agentdeck-no-such-path").StartsWith("Error: terminal command failed.", StringComparison.Ordinal),
+            "A nonzero exit code or a failing cmdlet is still a failed terminal command");
+        var longOutput = "HEAD-MARK" + new string('x', 40_000);
+        var cut = MainWindow.TerminalResult(longOutput, "check");
+        var cutError = MainWindow.TerminalResult(longOutput + "\nAGENTDECK-FAILED-check", "check");
+        Check(cut.StartsWith("[Cut: this is the last " + 30_000.ToString("N0") + " of " + longOutput.Length.ToString("N0") + " characters.", StringComparison.Ordinal) && !cut.Contains("HEAD-MARK") && cut.EndsWith(new string('x', 30_000), StringComparison.Ordinal)
+            && cutError.StartsWith("Error: terminal command failed. [Cut: this is the last " + 29_500.ToString("N0"), StringComparison.Ordinal) && !cutError.Contains("AGENTDECK-FAILED")
+            && BrowserDriver.Fit(cut, 8000).StartsWith("[Cut: this is the last ", StringComparison.Ordinal)
+            && MainWindow.TerminalResult("ok", "check") == "ok" && MainWindow.TerminalResult("", "check") == "(no output)",
+            "Long terminal output keeps its end and says first how much of the start is missing, also after a smaller cut for a local model");
+        var workspaceSource = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs"));
+        Check(workspaceSource.Contains("Log(\"Agent ran a command in the Terminal\");") && !workspaceSource.Contains("Log(\"Agent ran in Terminal: \" + command)"),
+            "The activity log records that an agent ran a command, never the command itself");
+        // Source text only: the clock itself needs a live run. Every card or form that waits on the person holds the run clock, and the three with no alert of their own give one.
+        static string Wait(string file) => File.ReadAllText(RoutingIntentChecks.SourceFile(file));
+        Check(Wait("MainWindow.KeyCards.cs").Contains("HoldRunClock(owner, \"An agent needs a key from you\")") && Wait("MainWindow.Apps.cs").Contains("HoldRunClock(owner, \"An agent asks you to connect an app\")")
+            && Wait("MainWindow.Apps.cs").Contains("HoldRunClock(owner, \"An agent needs you in the Browser\")") && Wait("MainWindow.Vault.cs").Contains("HoldRunClock(session.ProjectId)")
+            && Wait("MainWindow.Tools.cs").Contains("HoldRunClock(session.ProjectId)") && Wait("MainWindow.Compute.cs").Split("HoldRunClock(").Length == 3
+            && Wait("MainWindow.Runtime.cs").Contains("Notify(NotifyEvent.Calling, alert);") && Wait("MainWindow.Runtime.cs").Contains("waiting = $\"Waiting for you in "),
+            "Key, connect, hand-off, sign-in, Codex question and review waits pause the run limit, and key, connect and hand-off cards alert the person and name a chat that is not on screen");
+
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-generated-fixture", Guid.NewGuid().ToString("N"));
         using var handler = new ImageFixture();
         var image = await ImageGeneration.GenerateAsync(new ImageProvider(true, "http://127.0.0.1:51234/v1/", "fixture"), "A diagram", folder, CancellationToken.None, handler);
@@ -122,6 +215,9 @@ internal static class GeneralWorkspaceChecks
             Check(ClaudeClient.ApplyPlanUsage(live.RootElement) && ClaudeClient.Limits.Count == 1
                 && ClaudeClient.Limits["seven_day"] is { UsedPercent: 32, ResetsAt: { } r } && r.Year == 2026,
                 "Live Claude usage replaces a stale stored reading, drops windows that are not running and reads percent as percent");
+        ClaudeClient.Limits["seven_day_opus"] = new LimitWindow("Weekly · Opus", 100, null);
+        Check(MainWindow.ClaudeModelWithRoom("opus") == "sonnet" && MainWindow.ClaudeModelWithRoom(null) == "sonnet" && MainWindow.ClaudeModelWithRoom("haiku") == "haiku",
+            "A spent Opus window steps down to Sonnet");
         ClaudeClient.Limits.Clear();
 
         var searchOk = false;
@@ -148,7 +244,9 @@ internal static class GeneralWorkspaceChecks
         sta.Join();
         Check(searchOk, "Settings search finds a folded setting by any of its words, opens the fold to focus it, and matches page names and choices");
         Check(CodexClient.PlanHasRoom([Used(40), Used(89)]) && !CodexClient.PlanHasRoom([Used(5), Used(90)]) && !CodexClient.PlanHasRoom([]), "Codex images stop before the plan runs out, so purchased credits are not spent");
-        try { await ImageGeneration.SaveAsync("not a picture"u8.ToArray(), folder, CancellationToken.None); Check(false, "bad image"); } catch (InvalidOperationException) { Check(true, "Anything that is not a PNG is refused"); }
+        var notPngRefused = false;
+        try { await ImageGeneration.SaveAsync("not a picture"u8.ToArray(), folder, CancellationToken.None); } catch (InvalidOperationException) { notPngRefused = true; }
+        Check(notPngRefused, "Anything that is not a PNG is refused");
         foreach (var ask in new[] { "make an image of a red boat", "use codex's image gen skill to make a mascot", "draw me a cat", "design a poster for my yard sale" })
             Check(TaskNeeds.Analyze(ask, null, false).ImageGeneration, $"An image request gets the image tool: {ask}");
         Check(!TaskNeeds.Analyze("add a wallpaper picker file to the app code", null, false).ImageGeneration && !TaskNeeds.Analyze("draw a conclusion from this", null, false).ImageGeneration, "Coding and ordinary wording do not trigger image generation");
@@ -172,7 +270,7 @@ internal static class GeneralWorkspaceChecks
             using (session)
             {
                 WorkspaceSession.Current.Value = session;
-                await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Work", [], _ => { }, CancellationToken.None, (_, messages, _, _) =>
+                await LocalWorkspace.RunAsync(Fixture, "Work", [], _ => { }, CancellationToken.None, (_, messages, _, _) =>
                 {
                     seen = JsonSerializer.Serialize(messages);
                     var json = next < plan.Length ? "{\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"" + plan[next++] + "\",\"arguments\":{}}}]}" : """{"content":"Finished."}""";
@@ -224,6 +322,31 @@ internal static class GeneralWorkspaceChecks
             await (Task)typeof(MainWindow).GetMethod("RunRoutineAsync", Flags)!.Invoke(window, [window.routines[0], null])!;
             Check(prompt.Text == "KEEP MY DRAFT" && window.routines[0].LastStatus!.StartsWith("Not started"), "A routine's routing failure preserves the user's draft and records an honest failure");
             Check(store.Load<List<string>>("routine-history:" + id, []).Count == 1, "Routine run history persists even when no model is available");
+            window.SaveRoutine(window.routines[0] with { Id = "due", LastRun = null, NextRun = DateTimeOffset.Now.AddMinutes(-1) });
+            await (Task)typeof(MainWindow).GetMethod("RunRoutineAsync", Flags)!.Invoke(window, [window.routines.First(r => r.Id == "due"), null])!;
+            var again = window.routines.First(r => r.Id == "due");
+            Check(again.LastRun is null && again.NextRun < DateTimeOffset.Now.AddMinutes(11), "A due routine that could not start is retried soon");
+            window.routines.RemoveAll(r => r.Id == "due");
+            Check(MainWindow.DraftAfterRoutine("draft", "task", "task") == "draft" && MainWindow.DraftAfterRoutine("draft", "task", "") == "draft"
+                && MainWindow.DraftAfterRoutine("", "task", "new words") == "new words" && MainWindow.DraftAfterRoutine("draft", "task", "new words") == "draft" + Environment.NewLine + "new words",
+                "Text typed while a routine runs is added to the draft it restores");
+            var chats = (List<Project>)typeof(MainWindow).GetField("projects", Flags)!.GetValue(window)!;
+            chats.Add(new Project("shelved", "Shelved", null, "General", Archived: true));
+            chats.Add(new Project("tucked", "Tucked", null, "General", Parent: "general"));
+            SidebarState.Collapsed.Add("general");
+            window.RefreshSidebar();
+            var statuses = new List<string>();
+            foreach (var chat in new[] { "shelved", "tucked" })
+            {
+                var bound = window.routines.First(r => r.Id == id) with { Id = "bound-" + chat, ProjectId = chat };
+                window.SaveRoutine(bound);
+                await (Task)typeof(MainWindow).GetMethod("RunRoutineAsync", Flags)!.Invoke(window, [bound, null])!;
+                statuses.Add(window.routines.First(r => r.Id == bound.Id).LastStatus!);
+            }
+            Check(statuses[0].Contains("archived or hidden") && !statuses[1].Contains("archived or hidden") && prompt.Text == "KEEP MY DRAFT"
+                && ((Project)typeof(MainWindow).GetField("project", Flags)!.GetValue(window)!).Id == "general",
+                "A routine opens its chat inside a collapsed folder, and does not run in the open chat when its own is archived");
+            window.routines.RemoveAll(r => r.Id != id); chats.RemoveAll(p => p.Id is "shelved" or "tucked"); window.RefreshSidebar();
             window.SaveRoutine(window.routines[0] with { HookKey = MainWindow.NewHookKey() });
             typeof(MainWindow).GetMethod("StartHooks", Flags)!.Invoke(window, []);
             using (var http = new System.Net.Http.HttpClient())
@@ -274,8 +397,8 @@ internal static class GeneralWorkspaceChecks
                 if (interactive)
                 {
                     window.Title = "AgentDeck approval test (temporary database)"; window.Show();
-                    CodexClient.UserInput.Value = (question, ct) => window.Dispatcher.InvokeAsync(() => (JsonElement)typeof(MainWindow).GetMethod("CodexUserInput", Flags)!.Invoke(window, [question, ct])!).Task;
-                    CodexClient.McpApproval.Value = (request, ct) => window.Dispatcher.InvokeAsync(() => (bool)typeof(MainWindow).GetMethod("CodexMcpApproval", Flags)!.Invoke(window, [request, ct])!).Task;
+                    CodexClient.UserInput.Value = (question, ct) => window.Dispatcher.InvokeAsync(() => (JsonElement)typeof(MainWindow).GetMethod("CodexUserInput", Flags)!.Invoke(window, [session, question, ct])!).Task;
+                    CodexClient.McpApproval.Value = (request, ct) => window.Dispatcher.InvokeAsync(() => (Task<bool>)typeof(MainWindow).GetMethod("CodexMcpApproval", Flags)!.Invoke(window, [session, request, ct])!).Task.Unwrap();
                 }
                 try
                 {
@@ -304,6 +427,9 @@ internal static class GeneralWorkspaceChecks
             typeof(MainWindow).GetMethod("AddRoutine", Flags)!.Invoke(window, [null, window.routines[0]]);
             scroll.ScrollToTop();
             Capture(window, "routine-editor-1320", 1320);
+            var edited = window.routines[0];
+            ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Button>().Single(b => b.Content as string == "Save routine").RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Check(edited.HookKey is not null && window.routines.First(r => r.Id == edited.Id).HookKey == edited.HookKey, "Saving the routine editor keeps the webhook key");
             ((System.Windows.FrameworkElement)window.FindName("SettingsPanel")).Visibility = System.Windows.Visibility.Collapsed;
             window.RefreshOverview();
             Capture(window, "routines-1320", 1320);
@@ -326,7 +452,7 @@ internal static class GeneralWorkspaceChecks
             await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
             await process.StandardInput.FlushAsync();
             using var list = JsonDocument.Parse((await process.StandardOutput.ReadLineAsync(timeout.Token))!);
-            Check(list.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().All(t => t.GetProperty("name").GetString() is "files_list" or "file_read"), "MCP discovery exposes only the active task's allowed tools");
+            Check(list.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().All(t => t.GetProperty("name").GetString() is "files_list" or "file_read" or "ask_user"), "MCP discovery exposes only the active task's allowed tools");
             await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"file_read","arguments":{"path":"pipe-readable.md"}}}""");
             await process.StandardInput.FlushAsync();
             return JsonDocument.Parse((await process.StandardOutput.ReadLineAsync(timeout.Token))!).RootElement.Clone();

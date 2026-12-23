@@ -44,10 +44,13 @@ public partial class MainWindow
     // One device key per PC: Codex and Claude reach this account's apps through the backend's MCP proxy.
     private async Task EnsureAppsServerAsync()
     {
-        if (connectors.Any(c => c.Id == Connectors.AppsId)) return;
+        var account = Cloud.Session?.UserId ?? "";
+        if (connectors.Any(c => c.Id == Connectors.AppsId) && store.Load("apps-owner", "") == account) return;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var (url, key) = await Connectors.AppsEnableAsync(timeout.Token);
-        connectors = connectors.Append(new ConnectorState(Connectors.AppsId, true, null, url, new() { ["x-agentdeck-key"] = Connectors.Protect(key) }, false, "Connected apps")).ToList();
+        if (Cloud.Session?.UserId != account) return; // signed out or switched while waiting
+        store.Save("apps-owner", account);
+        connectors = connectors.Where(c => c.Id != Connectors.AppsId).Append(new ConnectorState(Connectors.AppsId, true, null, url, new() { ["x-agentdeck-key"] = Connectors.Protect(key) }, false, "Connected apps")).ToList();
         store.Save("connectors", connectors);
         Connectors.Apply(Connectors.ForAgents(connectors));
         RefreshOverview();
@@ -125,7 +128,7 @@ public partial class MainWindow
     }
 
     // Consent, then the app's own sign-in page; done once the backend sees the connection (5 minutes at most).
-    private async Task<bool> ConnectAppAsync(AppInfo app, Window owner)
+    private async Task<bool> ConnectAppAsync(AppInfo app, Window owner, CancellationToken stop = default, bool chat = false)
     {
         if (!AskConsent(app, owner)) return false;
         try
@@ -134,10 +137,16 @@ public partial class MainWindow
             int before;
             using (var t = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
             {
+                stop.ThrowIfCancellationRequested();
                 before = (await Connectors.AccountsAsync(app.Slug, t.Token)).Active; // another account counts as done only once the count goes up
-                Process.Start(new ProcessStartInfo(await Connectors.AppLinkAsync(app.Slug, t.Token)) { UseShellExecute = true });
+                if (chat && before > 0) return true;
+                var link = await Connectors.AppLinkAsync(app.Slug, t.Token);
+                stop.ThrowIfCancellationRequested();
+                Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
             }
-            using var wait = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            if (chat) return false; // the card watches for activation, even after this handler returns
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            wait.CancelAfter(TimeSpan.FromMinutes(5));
             while (true)
             {
                 await Task.Delay(3000, wait.Token);
@@ -148,6 +157,7 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
+            if (stop.IsCancellationRequested) return false;
             DeckBox.Show(owner, $"Composio still shows {app.Name} as waiting for sign-in, so nothing was connected. Finish every page of the sign-in in your browser (including Allow), then click Connect again.", "Connect " + app.Name, MessageBoxButton.OK, MessageBoxImage.Information);
             return false;
         }
@@ -404,28 +414,67 @@ public partial class MainWindow
     }
 
     // A message that needs an app nothing covers: the Connect card goes in the chat, and the message sends once the app is connected.
-    private async Task ConnectThenResendAsync(string app, string text)
+    private async Task<bool> ConnectThenResendAsync(string app, string text, CancellationToken ct)
     {
-        var result = await AppConnectToolAsync(new JsonObject { ["app"] = app, ["reason"] = "Needed for the message you just sent" }, CancellationToken.None);
-        if (result.StartsWith("Error: no Composio key", StringComparison.Ordinal)) { await OpenAppsAsync(app); return; }
-        if (result.StartsWith("Error", StringComparison.Ordinal)) { ComposerStatus.Text = result[7..]; return; }
-        if (!Connectors.Covers(app) && !result.Contains(" is connected", StringComparison.Ordinal) && !result.Contains("already connected", StringComparison.Ordinal)) return;
-        if (Prompt.Text.Trim() == text.Trim() && text.Trim().Length > 0 && activeRun is null && !preparing) await SubmitAsync();
+        var owner = project?.Id;
+        var agent = ActiveAgent?.Id;
+        bool SameChat() => project?.Id == owner && ActiveAgent?.Id == agent;
+        var result = await AppConnectToolAsync(new JsonObject { ["app"] = app, ["reason"] = "Needed for the message you just sent" }, ct);
+        if (!SameChat()) return false;
+        if (result.StartsWith("Error: no Composio key", StringComparison.Ordinal)) { await OpenAppsAsync(app); return false; }
+        if (result.StartsWith("Error", StringComparison.Ordinal)) { ComposerStatus.Text = result[7..]; return false; }
+        return Connectors.Covers(app) && Prompt.Text.Trim() == text.Trim() && text.Trim().Length > 0 && activeRun is null;
     }
 
-    // app_connect: the Connect card in chat. It waits for the person (10 minutes at most) and tells the agent what happened.
+    // Run before starting a provider. A new MCP session sees the newly authorized tools.
+    internal static async Task<bool> EnsureTaskAppAsync(WorkspaceSession session, string app, CancellationToken ct)
+    {
+        var reply = await session.CallAsync("app_connect", new JsonObject
+        {
+            ["app"] = app, ["reason"] = $"Connect {app} to continue this task automatically."
+        }, ct);
+        ct.ThrowIfCancellationRequested();
+        if (reply.StartsWith("Error:", StringComparison.Ordinal)) throw new InvalidOperationException(reply[6..].Trim());
+        return reply.StartsWith($"{app} is connected.", StringComparison.OrdinalIgnoreCase)
+            || reply.StartsWith($"{app} is already connected.", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static readonly TimeSpan AppWaitLimit = TimeSpan.FromMinutes(30);
+
+    // One observer per card, including sign-ins completed from another window.
+    internal static async Task<bool> WaitForAccountAsync(Task<bool> decision, Func<CancellationToken, Task<bool>> active,
+        TimeSpan interval, CancellationToken ct)
+    {
+        while (!decision.IsCompleted)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (await Task.WhenAny(decision, Task.Delay(interval, ct)) == decision) break;
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var connected = await active(ct);
+                ct.ThrowIfCancellationRequested();
+                if (connected && !decision.IsCompleted) return true;
+            }
+            catch (HttpRequestException) { } // retry transient network failures until the card expires
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+        return await decision;
+    }
+
     private async Task<string> AppConnectToolAsync(JsonObject args, CancellationToken ct)
     {
+        var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
         var asked = args["app"]?.GetValue<string>()?.Trim() ?? "";
         if (asked.Length == 0) return "Error: say which app to connect.";
         if (!Connectors.Personal && !await EnsureSignedInAsync()) return "Error: no Composio key is saved yet. Ask the person to open Connect apps (the Apps button in the top bar) and paste their Composio key, then try again.";
         List<AppInfo> catalog;
-        try { catalog = await Connectors.CatalogAsync(ct); await Connectors.RefreshConnectedAsync(ct); }
+        try { catalog = await Connectors.CatalogAsync(ct); }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException) { return "Error: " + ShortError(ex); }
         var app = catalog.FirstOrDefault(a => a.Slug.Equals(asked, StringComparison.OrdinalIgnoreCase) || a.Name.Equals(asked, StringComparison.OrdinalIgnoreCase))
             ?? catalog.FirstOrDefault(a => a.Name.Contains(asked, StringComparison.OrdinalIgnoreCase));
         if (app is null) return $"Error: no app called {asked} in the catalog. Ask the person which app they mean.";
-        if (Connectors.Connected.Contains(app.Slug)) return $"{app.Name} is already connected. Use it through the {Connectors.AppsServer} server's tools.";
+        if ((await Connectors.AccountsAsync(app.Slug, ct)).Active > 0) return $"{app.Name} is already connected. Use it through the {Connectors.AppsServer} server's tools.";
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var card = new Border { Background = Res("Control"), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 14, 16, 12), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 16) };
         var stack = new StackPanel();
@@ -443,31 +492,57 @@ public partial class MainWindow
         stack.Children.Add(line);
         stack.Children.Add(new TextBlock { Text = "AgentDeck always asks before making changes. Disconnect at any time.", Foreground = Res("Muted"), FontSize = 11.5, Margin = new Thickness(56, 10, 0, 0), TextWrapping = TextWrapping.Wrap });
         card.Child = stack;
-        void Settle(bool connected, string text) { actions.Children.Clear(); actions.Children.Add(new TextBlock { Text = text, Foreground = Res("Muted"), VerticalAlignment = VerticalAlignment.Center }); done.TrySetResult(connected); }
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lifetime.CancelAfter(AppWaitLimit);
+        var token = lifetime.Token;
+        void Settle(bool connected, string text)
+        {
+            if (!done.TrySetResult(connected)) return;
+            actions.Children.Clear();
+            actions.Children.Add(new TextBlock { Text = text, Foreground = Res("Muted"), VerticalAlignment = VerticalAlignment.Center });
+            lifetime.Cancel();
+        }
         later.Click += (_, _) => Settle(false, "Not now");
         connect.Click += async (_, _) =>
         {
             connect.IsEnabled = later.IsEnabled = false; connect.Content = "Waiting…";
-            if (await ConnectAppAsync(app, this)) { Settle(true, "✓ Connected"); return; }
+            if (await ConnectAppAsync(app, this, token, chat: true)) { Settle(true, "✓ Connected"); return; }
+            if (done.Task.IsCompleted) return;
             connect.IsEnabled = later.IsEnabled = true; connect.Content = "Connect";
         };
-        Conversation.Children.Add(card);
-        Motion.Enter(card);
-        ConversationScroll.ScrollToEnd();
+        ct.ThrowIfCancellationRequested();
+        var detach = AttachPendingCard(card, owner);
+        var resume = HoldRunClock(owner, "An agent asks you to connect an app");
         try
         {
-            using var stop = ct.Register(() => done.TrySetCanceled());
-            return await done.Task.WaitAsync(TimeSpan.FromMinutes(9))
-                ? $"{app.Name} is connected. Use it now through the {Connectors.AppsServer} server's tools."
-                : $"The person chose not to connect {app.Name} now. Continue without it, and do not ask again unless they bring it up.";
+            var connected = await WaitForAccountAsync(done.Task,
+                async cancel => (await Connectors.AccountsAsync(app.Slug, cancel)).Active > 0,
+                TimeSpan.FromSeconds(5), token);
+            ct.ThrowIfCancellationRequested();
+            if (!connected) return $"The person chose not to connect {app.Name} now. Continue without it, and do not ask again unless they bring it up.";
+            Settle(true, "✓ Connected");
+            Log("Connected " + app.Name);
+            RefreshOverview();
+            return $"{app.Name} is connected. Use it now through the {Connectors.AppsServer} server's tools.";
         }
-        catch (TimeoutException) { Settle(false, "Timed out"); return $"The person did not connect {app.Name} yet. Tell them they can connect it any time from Connect apps."; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && done.Task.IsCompletedSuccessfully)
+        {
+            return done.Task.Result ? $"{app.Name} is connected." : $"The person chose not to connect {app.Name} now.";
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Settle(false, "Timed out");
+            return $"The person did not connect {app.Name} yet. Tell them they can connect it any time from Connect apps.";
+        }
+        catch (OperationCanceledException) { Settle(false, "Stopped"); throw; }
+        finally { detach(); resume(); }
     }
 
     // browser_hand_off: the Computer card. Its preview follows the page; Take over gives the person the whole window.
     private async Task<string> HandOffBrowserAsync(JsonObject args, CancellationToken ct)
     {
         var reason = args["reason"]?.GetValue<string>() is { Length: > 0 } r ? TextSafety.Clean(r) : "Take a look in the browser, then hand it back when you're done.";
+        var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
         var web = await OpenBrowserForAgentAsync(show: true);
         var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var preview = new Image { Stretch = Stretch.UniformToFill, StretchDirection = StretchDirection.Both };
@@ -509,11 +584,11 @@ public partial class MainWindow
         void TakeOver() => TakeOverBrowser(() => Settle("done", "Handed back"));
         take.Click += (_, _) => TakeOver();
         frame.MouseLeftButtonUp += (_, _) => { if (!done.Task.IsCompleted) TakeOver(); };
-        Conversation.Children.Add(card);
-        Motion.Enter(card);
-        ConversationScroll.ScrollToEnd();
+        ct.ThrowIfCancellationRequested();
+        var detach = AttachPendingCard(card, owner);
         try { await Snap(); } catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or NotSupportedException) { }
         live.Start();
+        var resume = HoldRunClock(owner, "An agent needs you in the Browser");
         try
         {
             using var stop = ct.Register(() => done.TrySetCanceled());
@@ -522,7 +597,8 @@ public partial class MainWindow
                 : "The person skipped this step. Continue without it, or ask what they would like instead.";
         }
         catch (TimeoutException) { Settle("skip", "Timed out"); return "The person did not take this step yet. Tell them what is left and stop."; }
-        finally { live.Stop(); }
+        catch (OperationCanceledException) { Settle("skip", "Stopped"); throw; }
+        finally { live.Stop(); detach(); resume(); }
     }
 
     // Take over: the Browser tab fills the window, with "You're in control | I'm done" under it.

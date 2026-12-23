@@ -49,7 +49,28 @@ public partial class MainWindow
         wakeNames = names;
         if (names.Length == 0) { StopVoice(); jarvisUi?.Close(); return; }
         _ = LoadVoiceAsync(null);
-        if (wake is not null || jarvisAsleep) return;
+        ListenForName();
+    }
+
+    // The recognizer ends by itself when its microphone goes away; without this he looks like he is listening and is not.
+    private async void WakeLost(SpeechRecognitionEngine lost)
+    {
+        if (wake != lost) return; // cancelled on purpose
+        lost.Dispose();
+        wake = null;
+        ComposerStatus.Text = "Lost the microphone, so he can't hear his name. Trying again\u2026";
+        while (wake is null && !jarvisAsleep && wakeNames.Length > 0)
+        {
+            await Task.Delay(10000);
+            ListenForName(quiet: true);
+        }
+        if (wake is not null) ComposerStatus.Text = "Listening for his name again.";
+    }
+
+    private void ListenForName(bool quiet = false)
+    {
+        var names = wakeNames;
+        if (wake is not null || jarvisAsleep || names.Length == 0) return;
         try
         {
             var english = SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault(r => r.Culture.TwoLetterISOLanguageName == "en")
@@ -59,16 +80,17 @@ public partial class MainWindow
             engine.SpeechRecognized += (_, e) =>
             {
                 if (!IsWake(e.Result)) return;
-                var said = WakeAudio(e.Result.Audio);
+                var said = WakeAudio(e.Result.Audio, screenControlStop is null ? 1.4 : 0); // "Ultron, stop" is short
                 var who = Called(e.Result.Text);
-                Dispatcher.BeginInvoke(() => Wake(said, who));
+                Dispatcher.BeginInvoke(() => { if (wake == engine && !jarvisAsleep) Wake(said, who); });
             };
+            engine.RecognizeCompleted += (_, _) => Dispatcher.BeginInvoke(() => WakeLost(engine));
             engine.RecognizeAsync(RecognizeMode.Multiple);
             wake = engine;
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or PlatformNotSupportedException or InvalidCastException)
         {
-            ComposerStatus.Text = "Can't listen for a name: " + ex.Message + ". The button still works.";
+            if (!quiet) ComposerStatus.Text = "Can't listen for a name: " + ex.Message + ". The button still works.";
         }
     }
 
@@ -92,9 +114,9 @@ public partial class MainWindow
     internal static bool IsRequest(string command) => Regex.Matches(command, @"[\p{L}\p{N}']+").Count(m => !Filler().IsMatch(m.Value)) >= 2;
 
     // The words after "Jarvis" in the same breath, as 16 kHz mono PCM for Whisper. Null when only the name was said.
-    internal static byte[]? WakeAudio(RecognizedAudio? audio)
+    internal static byte[]? WakeAudio(RecognizedAudio? audio, double minSeconds = 1.4)
     {
-        if (audio is null || audio.Duration < TimeSpan.FromSeconds(1.4)) return null;
+        if (audio is null || audio.Duration < TimeSpan.FromSeconds(minSeconds)) return null;
         try
         {
             using var wav = new MemoryStream();
@@ -107,6 +129,7 @@ public partial class MainWindow
             int read;
             while ((read = mono.Read(buffer, 0, buffer.Length)) > 0)
                 for (var i = 0; i < read; i++) pcm.Write(BitConverter.GetBytes((short)Math.Clamp(buffer[i] * 32767, short.MinValue, short.MaxValue)));
+            if (pcm.Length < 40000) pcm.SetLength(40000); // Whisper hears nothing in under a second, so pad with silence
             return pcm.ToArray();
         }
         catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException or IOException) { return null; }
@@ -114,21 +137,16 @@ public partial class MainWindow
 
     // Stop or resume listening for "Jarvis": closes the Windows recognizer's mic entirely, not just ignoring it. Muting also cuts him off mid-sentence,
     // and it is saved, so a restart or an update does not turn the mic back on.
+    private int muteGeneration;
     internal void JarvisSleep(bool asleep)
     {
         jarvisAsleep = asleep;
         store.Save("jarvis-asleep", asleep);
-        if (asleep)
-        {
-            wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null;
-            screenControlStop?.Cancel();
-            stopListening?.Invoke();
-            StopVoice();
-        }
+        if (asleep) { muteGeneration++; screenControlStop?.Cancel(); StopVoiceControl(); wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); stopListening?.Invoke(); }
         else ApplyJarvis();
         JarvisButton.Opacity = UltronButton.Opacity = asleep ? 0.45 : 1;
         JarvisButton.ToolTip = asleep
-            ? "Jarvis is muted. Right-click to unmute or open Settings."
+            ? "Jarvis is muted. Right-click to unmute or open settings."
             : "Jarvis: click, or say \u201CJarvis\u201D. Right-click to stop listening or open his settings. Shift+click for full screen.";
         ComposerStatus.Text = asleep ? $"{speaker} stopped listening for his name. Right-click his button to turn it back on." : $"{speaker} is listening for his name.";
         jarvisUi?.Asleep(asleep);
@@ -154,7 +172,10 @@ public partial class MainWindow
 
     private void UltronClick(object sender, RoutedEventArgs e) => Wake(null, "Ultron");
 
-    private async void StartScreenControl(object sender, RoutedEventArgs e) => await StartScreenControlAsync();
+    private async void StartScreenControl(object sender, RoutedEventArgs e) => await StartScreenControlAsync(who: ScreenSpeaker);
+
+    // The button speaks to whoever was called last; without the switch it is always Ultron.
+    private string ScreenSpeaker => settings.Jarvis && speaker == "Jarvis" && UltronSettings.ForJarvis ? "Jarvis" : "Ultron";
 
     private void StopScreenControl(object sender, RoutedEventArgs e)
     {
@@ -162,12 +183,12 @@ public partial class MainWindow
         StopVoice();
     }
 
-    internal static bool IsScreenControlTrigger(string who, string command) =>
-        who == "Ultron" && string.Equals(command, "navigate the display", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsScreenControlTrigger(string who, string command, bool jarvis = false) =>
+        (who == "Ultron" || jarvis && who == "Jarvis") && string.Equals(command, "navigate the display", StringComparison.OrdinalIgnoreCase);
 
-    internal async Task StartScreenControlAsync(Func<CancellationToken, Task<string>>? readRequest = null)
+    internal async Task StartScreenControlAsync(Func<CancellationToken, Task<string>>? readRequest = null, string who = "Ultron")
     {
-        if (jarvisAsleep) { ComposerStatus.Text = "Ultron is muted. Right-click his button to unmute."; return; }
+        if (jarvisAsleep) { ComposerStatus.Text = $"{who} is muted. Right-click his button to unmute."; return; }
         if (screenControlStop is not null || jarvisListening || jarvisWorking) return;
         var options = UltronSettings;
         if (settings.ComputerUse == "never" || !options.Desktop)
@@ -185,15 +206,15 @@ public partial class MainWindow
         screenControlStop = stop;
         ScreenControlButton.IsEnabled = false;
         StopScreenControlButton.Visibility = Visibility.Visible;
-        speaker = "Ultron";
+        speaker = who;
         StopVoice();
         StopVoiceControl();
         JarvisPanel? ui = null;
         try
         {
             ui = ShowJarvis();
-            ui.State("Listening", "Tell Ultron what to do on screen.");
-            ComposerStatus.Text = "Ultron is listening for a screen request.";
+            ui.State("Listening", $"Tell {who} what to do on screen.");
+            ComposerStatus.Text = $"{who} is listening for a screen request.";
             string command;
             if (readRequest is not null) command = await readRequest(stop.Token);
             else
@@ -216,7 +237,7 @@ public partial class MainWindow
             stop.Token.ThrowIfCancellationRequested();
             if (!IsRequest(command))
             {
-                ComposerStatus.Text = "No screen request heard.";
+                ComposerStatus.Text = voiceError ?? "No screen request heard.";
                 return;
             }
             ui.Heard(command);
@@ -267,13 +288,13 @@ public partial class MainWindow
         if (jarvisAsleep) { ComposerStatus.Text = $"{who} is muted, so the microphone stays off. Right-click his button to unmute."; return; }
         if (screenControlStop is { } currentControl)
         {
-            if (who == "Ultron" && said is not null)
+            if (said is not null) // a stop said to either name
             {
                 var interrupt = SpokenCommand(await TranscribeAsync(said));
                 if (ReferenceEquals(screenControlStop, currentControl))
                 {
                     if (JarvisSleepWords().IsMatch(interrupt)) JarvisSleep(true);
-                    else if (JarvisStopWords().IsMatch(interrupt)) { currentControl.Cancel(); StopVoice(); }
+                    else if (StartsWithStop().IsMatch(interrupt)) { currentControl.Cancel(); StopVoice(); }
                 }
             }
             return;
@@ -283,34 +304,39 @@ public partial class MainWindow
         StopVoice(); // talking over Jarvis interrupts him
         RememberVoiceTarget(); // before the ring shows: the window in front is the one "show numbers" means
         var ui = ShowJarvis();
+        var generation = muteGeneration;
+        jarvisListening = true;
         var command = "";
-        if (said is not null) command = SpokenCommand(await TranscribeAsync(said));
-        if (command.Length == 0)
+        try
         {
-            jarvisListening = true;
-            ui.State("Listening");
-            Chime();
-            byte[] audio;
-            try { audio = await ListenForCommandAsync(ui); }
-            finally { jarvisListening = false; }
-            if (audio.Length == 0) { ui.State("Standing by"); ui.HideSoon(); return; }
-            ui.State("Thinking", "Transcribing…");
-            command = SpokenCommand(await TranscribeAsync(audio));
+            if (said is not null) command = SpokenCommand(await TranscribeAsync(said));
+            if (generation != muteGeneration || jarvisAsleep) return;
+            if (command.Length == 0)
+            {
+                ui.State("Listening");
+                Chime();
+                var audio = await ListenForCommandAsync(ui);
+                if (audio.Length == 0) { ui.State("Standing by"); ui.HideSoon(); return; }
+                ui.State("Thinking", "Transcribing…");
+                command = SpokenCommand(await TranscribeAsync(audio));
+            }
+            if (generation != muteGeneration || jarvisAsleep) return;
         }
+        finally { jarvisListening = false; }
         if (jarvisAsleep) return; // mute can race with recognition or transcription
         if (ComposerStatus.Text == "Transcribing…") ComposerStatus.Text = "";
-        if (command.Length == 0) { await SayAsync("Sorry, I didn't catch that."); return; }
+        if (command.Length == 0) { await SayAsync(voiceError is null ? "Sorry, I didn't catch that." : "Speech recognition failed. The reason is in the status line."); return; }
         ui.Heard(command);
-        if (IsScreenControlTrigger(who, command)) { await StartScreenControlAsync(); return; }
+        if (IsScreenControlTrigger(who, command, UltronSettings.ForJarvis)) { await StartScreenControlAsync(who: who); return; }
         if (JarvisSleepWords().IsMatch(command))
         {
             JarvisSleep(true);
-            await SayAsync("I've stopped listening. Right-click my button to unmute when you need me again.");
+            await SayAsync("Okay, I've stopped listening. Right-click my button to unmute me.");
             return;
         }
         if (JarvisStopWords().IsMatch(command))
         {
-            if (StopVoiceControl() | activeRun is not null) { activeRun?.Cancel(); await SayAsync("Stopped."); }
+            if (StopRun(project?.Id) | StopVoiceControl()) await SayAsync("Stopped.");
             else { ui.State("Standing by"); ui.HideSoon(); }
             return;
         }
@@ -348,16 +374,43 @@ public partial class MainWindow
         ProjectsList.SelectedItem = chat;
     }
 
-    private async Task RunJarvisCommandAsync(string command, JarvisPanel ui, CancellationToken screenControl = default)
+    // Spoken commands waiting on a running task. Not the typed queue: these still get the voice brief and a spoken answer.
+    private readonly List<(string Chat, string Command, string Speaker)> spokenQueue = [];
+    private async void DrainSpokenCommands()
     {
-        OpenJarvisChat(screenControl.CanBeCanceled ? "" : command);
+        while (spokenQueue.Count > 0)
+        {
+            var next = preparing || handingBack.Contains(project?.Id ?? "") || activeRun is not null || jarvisWorking || jarvisListening || screenControlStop is not null
+                ? -1 : spokenQueue.FindIndex(q => q.Chat == project?.Id);
+            if (next < 0) { await Task.Delay(300); continue; }
+            var item = spokenQueue[next];
+            speaker = item.Speaker;
+            try { await RunJarvisCommandAsync(item.Command, ShowJarvis(), queued: true); }
+            catch (Exception ex)
+            {
+                jarvisWorking = false;
+                ComposerStatus.Text = speaker + " hit a problem: " + ShortError(ex);
+            }
+            spokenQueue.Remove(item); // only now, so a command queued meanwhile does not start a second drain
+        }
+    }
+
+    private async Task RunJarvisCommandAsync(string command, JarvisPanel ui, CancellationToken screenControl = default, bool queued = false)
+    {
+        if (!queued) OpenJarvisChat(screenControl.CanBeCanceled ? "" : command);
         if (project is null) { await SayAsync("Open a chat first, and I'll take it from there."); return; }
         if (preparing || activeRun is not null)
         {
-            if (screenControl.CanBeCanceled) { ComposerStatus.Text = "Finish the current Ultron task before starting screen control."; return; }
-            var waiting = Prompt.Text; Prompt.Text = command;
-            await SubmitAsync(); // queues behind the running task
-            Prompt.Text = waiting;
+            if (screenControl.CanBeCanceled) { ComposerStatus.Text = $"Finish the current {speaker} task before starting screen control."; return; }
+            var waiting = TextSafety.Clean(command);
+            if (liveObjectives.ContainsKey(project.Id)) // steering a running project applies now, as a typed message does
+            {
+                var steer = ApplyOrchestrationIntent(waiting);
+                if (steer.Stop) { await SayAsync("Applied to the running project."); return; }
+                waiting = steer.Prompt;
+            }
+            spokenQueue.Add((project.Id, waiting, speaker));
+            if (spokenQueue.Count == 1) DrainSpokenCommands();
             await SayAsync("Queued. I'll get to it after the current task.");
             return;
         }
@@ -372,7 +425,10 @@ public partial class MainWindow
         var before = log.Count;
         var typed = Prompt.Text;
         var pick = AgentPick.SelectedItem;
-        if (!screenControl.CanBeCanceled && VoiceChoice(speaker, ActiveAgent) is { } choice) AgentPick.SelectedItem = choice;
+        var choice = screenControl.CanBeCanceled ? null : VoiceChoice(speaker, ActiveAgent);
+        if (choice is not null) AgentPick.SelectedItem = choice;
+        Attachment[] files = queued ? [.. draft] : []; // attachments added while it waited are not the spoken command's
+        if (queued) draft.Clear();
         jarvisWorking = true;
         ui.State("Thinking", "Working on it…");
         _ = SayAsync(Acknowledge(command)); // speak right away; the real answer follows when the run finishes
@@ -382,7 +438,15 @@ public partial class MainWindow
             if (screenControl.CanBeCanceled) await SubmitWithModeAsync(screenControl);
             else await SubmitAsync();
         }
-        finally { Prompt.Text = typed; AgentPick.SelectedItem = pick; jarvisWorking = false; }
+        finally
+        {
+            var now = Prompt.Text; // whatever was typed while it ran stays, after the draft from before
+            Prompt.Text = now.Length == 0 || now == command ? typed : typed.Length == 0 ? now : typed + Environment.NewLine + now;
+            Prompt.CaretIndex = Prompt.Text.Length;
+            if (choice is not null && AgentPick.SelectedItem as string == choice) AgentPick.SelectedItem = pick; // not over a pick made meanwhile
+            if (files.Length > 0) { draft.AddRange(files); RefreshDraft(); }
+            jarvisWorking = false;
+        }
         screenControl.ThrowIfCancellationRequested();
         var reply = log.Skip(before).LastOrDefault(e => e.Author != "You")?.Text;
         if (reply?.StartsWith("Generated image", StringComparison.Ordinal) == true) reply = "Your picture is ready. It's in the chat."; // not its prompts and seed
@@ -390,9 +454,11 @@ public partial class MainWindow
     }
 
     /// <summary>What the agent is told for a spoken command: how to answer for the ear, the readings on the HUD, and the globe tools.</summary>
-    internal static string JarvisBrief(FeedSample? feeds, bool globe)
+    internal static string JarvisBrief(FeedSample? feeds, bool globe) => "This request was spoken to Jarvis and your answer is read aloud. Answer in plain, natural spoken sentences: brief, no markdown, lists, code or clipped caveman phrasing. Use your tools to do what is asked instead of explaining how." + HudBrief(feeds, globe);
+
+    private static string HudBrief(FeedSample? feeds, bool globe)
     {
-        var brief = "This request was spoken to Jarvis and your answer is read aloud. Answer in plain, natural spoken sentences: brief, no markdown, lists, code or clipped caveman phrasing. Use your tools to do what is asked instead of explaining how.";
+        var brief = "";
         if (feeds is { } f)
             brief += $"\nReadings on the HUD as of {f.AsOf}:"
                 + (f.Weather is { } w ? $" weather in {w.Place} {w.Temp}F, high {w.High}, low {w.Low}, wind {w.Wind} mph." : "")
@@ -402,8 +468,12 @@ public partial class MainWindow
         return brief;
     }
 
-    /// <summary>The same for Ultron: no HUD readings, since he has his own weather and news tools.</summary>
+    /// <summary>The same for Ultron. Without the switch that shares things with Jarvis he gets no HUD readings, since he has his own weather and news tools.</summary>
     internal const string UltronBrief = "This request was spoken to you and your answer is read aloud. Answer in one to four plain spoken sentences: no markdown, lists, links or code. Sound like Ultron: calm, dry and very sure of yourself, with a little menace in the wit. Stay useful and truthful, and never say something is done unless your tool did it.";
+
+    /// <summary>Ultron's brief with what the HUD really has: nothing is added when no reading came in.</summary>
+    internal static string UltronHudBrief(FeedSample? feeds, bool globe) =>
+        UltronBrief + HudBrief(feeds is { Weather: null, Quotes.Length: 0, News.Length: 0 } ? null : feeds, globe);
 
     // A short spoken "got it" so a long agent run never starts in silence.
     internal static string Acknowledge(string command) => QuickReplies.Ack(command);
@@ -429,8 +499,9 @@ public partial class MainWindow
         var done = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var heard = new MemoryStream();
         var input = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50 };
-        double noise = 0, total = 0, quiet = 0;
+        double bar = SpeechFloor, total = 0, quiet = 0;
         var speech = false;
+        var opening = new List<double>();
         input.DataAvailable += (_, a) =>
         {
             heard.Write(a.Buffer, 0, a.BytesRecorded);
@@ -438,8 +509,8 @@ public partial class MainWindow
             var ms = a.BytesRecorded / 32.0;
             total += ms;
             ui.Dispatcher.BeginInvoke(() => ui.Level(level));
-            if (total < 300) { noise = Math.Max(noise, level); return; } // room noise first, so a fan or AC doesn't count as talking
-            if (level > Math.Max(SpeechFloor, noise * 2.5)) { speech = true; quiet = 0; } else quiet += ms;
+            if (total < 300) { opening.Add(level); bar = SpeechThreshold(opening); return; } // room noise first, so a fan or AC doesn't count as talking
+            if (level > bar) { speech = true; quiet = 0; } else quiet += ms;
             if (speech && quiet > 1100 || !speech && total > 6000 || total > 30000) input.StopRecording();
         };
         int discarded = 0;
@@ -465,10 +536,17 @@ public partial class MainWindow
             try { input.StartRecording(); }
             catch (NAudio.MmException) { input.Dispose(); ui.State("Standing by", "No microphone found."); return []; }
             using var registration = stop.Register(Discard);
-            return await done.Task;
+            var audio = await done.Task;
+            if (!speech && discarded == 0) ui.State("Standing by", "I didn't hear anything.");
+            return audio;
         }
         finally { stopListening = null; }
     }
+
+    // The level that counts as talking. A low opening frame and a cap, so the chime or someone talking at once can't set it above speech.
+    // ponytail: 0.06 is not measured on a microphone; raise it if a loud room keeps him recording.
+    internal static double SpeechThreshold(IReadOnlyCollection<double> opening) =>
+        Math.Clamp(opening.Order().ElementAtOrDefault(opening.Count / 3) * 2.5, SpeechFloor, 0.06);
 
     internal static double Rms(byte[] pcm, int count)
     {
@@ -617,8 +695,12 @@ public partial class MainWindow
     }
 
     [GeneratedRegex(@"^\s*(hey|okay|ok)?[\s,]*(?:jarvis|ultron|altron|all ?tron)\b[\s,.!?]*", RegexOptions.IgnoreCase)] private static partial Regex WakeName(); // Whisper does not always know "Ultron"
-    [GeneratedRegex(@"^(stop|cancel|never ?mind|that'?s all|be quiet|shut up)\b", RegexOptions.IgnoreCase)] private static partial Regex JarvisStopWords();
+    // The whole utterance: "cancel my 3 pm meeting" and "stop the dev server" are requests, not a stop.
+    [GeneratedRegex(@"^(stop|cancel|never ?mind|that'?s all|be quiet|shut up)([\s,.!?]+(stop|cancel|it|that|this|now|right now|for now|please|thanks|thank you|jarvis|ultron|all|everything|talking|speaking|working|doing (it|that|this)|what you'?re doing|((the|this|that|your) )?(current )?(task|run|request)))*[\s,.!?]*$", RegexOptions.IgnoreCase)] internal static partial Regex JarvisStopWords();
+    // While Ultron controls the screen nothing else is taken by voice, so any sentence that starts with stop stops him ("stop clicking that").
+    [GeneratedRegex(@"^(stop|cancel|never ?mind|that'?s all|be quiet|shut up)\b", RegexOptions.IgnoreCase)] private static partial Regex StartsWithStop();
     [GeneratedRegex(@"^(um+|uh+|e[hr]m?|ah+|hm+|mm+|oh|hey|ok(ay)?|so|yeah|well)$", RegexOptions.IgnoreCase)] private static partial Regex Filler();
     // Anywhere in the sentence: "do you hear me all the time? stop listening" means close the mic.
-    [GeneratedRegex(@"\b(stop|quit|no more) listening\b|\bgo to sleep\b|\bmute (yourself|the mic|jarvis|ultron)\b|\bdon'?t listen\b|\bturn (your|the) mic off\b", RegexOptions.IgnoreCase)] internal static partial Regex JarvisSleepWords();
+    // "Go to sleep" must be its own sentence: "remind me to go to sleep at 11" is a request.
+    [GeneratedRegex(@"\b(stop|quit|no more) listening\b|(^|[.!?]\s*)((please|now|just|okay|ok|you can|jarvis|ultron)[\s,]+)*go (back )?to sleep([\s,]+(now|please|jarvis|ultron|thanks|thank you))*\s*([.!?]|$)|\bmute (yourself|the mic|jarvis|ultron)\b|\bdon'?t listen\b|\bturn (your|the) mic off\b", RegexOptions.IgnoreCase)] internal static partial Regex JarvisSleepWords();
 }

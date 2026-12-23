@@ -2,6 +2,11 @@ namespace AgentDeck;
 
 internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null, string[]? Tags = null, bool Hidden = false)
 {
+    public string? ProjectName { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public string SidebarTitle => ProjectName ?? Name;
+    [System.Text.Json.Serialization.JsonIgnore] public string MainChatTitle => ProjectName == null ? "" : "Main chat   " + Name;
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility MainChatVisibility =>
+        ProjectName != null && !SidebarState.Collapsed.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     // Projects are folders: a top-level chat with a folder lists its sessions (chats with Parent set) under it.
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility AvatarVisibility => Agents is { Length: > 0 } ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility FolderVisibility => SidebarState.Folders.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
@@ -26,7 +31,7 @@ internal sealed record Attachment(string Name, string Path, long Bytes, int Widt
     public bool IsVideo => Media.VideoType(System.IO.Path.GetExtension(Path));
     public string Detail => IsImage ? $"{Width} × {Height} px" : IsVideo ? $"Video · {(Bytes < 1048576 ? $"{Bytes / 1024d:0.#} KB" : $"{Bytes / 1048576d:0.#} MB")} · speech transcribed on send" : $"{Bytes:N0} bytes";
 }
-internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null, string? Route = null, int Rating = 0, bool Answer = false);
+internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null, string? Route = null, int Rating = 0, bool Answer = false, ToolProgress[]? Steps = null, WorkItem[]? Checklist = null);
 internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = false, string Mode = "Automatic balanced",
     string? LocalModel = null, bool SetupComplete = false, bool LocalPaused = false, Agent ManualAgent = Agent.Codex, bool ClaudeCreditsOff = false, string PermissionMode = "Ask", int ObjectiveConcurrency = 2, bool BrowserAccess = false, string? LibraryPath = null, int SwitchAtPercent = 90, string[]? OffModels = null,
     bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = true,
@@ -51,13 +56,21 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool LocalFirstRecovery = true,
     // Check once per model build that advertised tool calling and vision really work before trusting them (CapabilityProbe). Off by default.
     bool ProbeLocalModels = false,
+    bool VerifyToolCalls = true,
     // Optional SearXNG instance for web_search (an AGPL service the user runs; never bundled). Unset = no search tool.
     string? SearxngUrl = null,
     // Grok Build runs AgentDeck's own tools (browser, files, terminal, documents) under the same approval cards as Claude and Codex.
     bool GrokTools = false,
     // seo_harvest's proxies, used in turn: host:port or http://user:pass@host:port. Unset = a direct connection. web_read never uses them.
     string[]? SeoProxies = null, bool GoingDark = false, bool GoingDarkTor = true, string TorMode = "auto", string TorDir = "", string VpnClient = "",
-    string WireguardConf = "", bool GoingDarkAllowRental = false, bool TelemetryOff = false);
+    string WireguardConf = "", bool GoingDarkAllowRental = false, bool TelemetryOff = false,
+    bool PreferSubscriptions = false, bool AllowPaidApiAuto = false,
+    // Which of the person's own browsers BrowserAccess attaches to: an OwnBrowser id. Only the Settings window changes it.
+    string OwnBrowser = "chrome",
+    // Browser tasks in a chat go to that browser unless the words say otherwise (BrowserChoice). Only the Settings window changes it.
+    bool OwnBrowserFirst = false,
+    // A lesson an agent writes is tried on a local model (LessonTrial) and joins the field guide only when the user keeps it.
+    bool TestLessons = false);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

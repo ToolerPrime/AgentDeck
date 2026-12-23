@@ -27,7 +27,7 @@ public partial class MainWindow
     // Tag null: GGUF chat models AgentDeck can download. A Hugging Face pipeline tag: image, video and audio models, sized but opened on the Hub.
     internal static readonly (string Label, string Query, string? Tag)[] Goals =
         [("Coding", "coder", null), ("Chat", "instruct", null), ("Reasoning", "reasoning", null), ("Vision", "vl", null), ("Small and fast", "1.5b", null),
-         ("Uncensored", "uncensored", null), ("Abliterated", "abliterated", null),
+         ("NVIDIA Nemotron", "nemotron", null), ("Uncensored", "uncensored", null), ("Abliterated", "abliterated", null),
          ("Image", "", "text-to-image"), ("Image edit", "", "image-to-image"), ("Video", "", "text-to-video"), ("Speech to text", "", "automatic-speech-recognition"),
          ("Text to speech", "", "text-to-speech"), ("Music", "", "text-to-audio"), ("Embeddings", "", "feature-extraction")];
     private static Hardware? hardware;
@@ -74,6 +74,48 @@ public partial class MainWindow
         if (bytes <= 0) return "Size unavailable";
         return gb <= (pc.AvailableVram >= 0 ? Math.Min(pc.AvailableVram, pc.VramGb) : pc.VramGb) ? "Runs on your GPU" : gb <= (pc.AvailableRam >= 0 ? Math.Min(pc.AvailableRam, pc.RamGb * 0.7) : pc.RamGb * 0.7) ? "Fits in RAM (slower, CPU)" : "Too big for this PC";
     }
+
+    private static readonly HttpClient ResidentModels = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { BaseAddress = OllamaClient.Address, Timeout = TimeSpan.FromSeconds(1.5) };
+    private readonly Dictionary<string, string> placedModels = []; // chat id to the model on this PC it was last given
+
+    /// <summary>GPU memory this model could use, counting what idle Ollama models hold: they are evicted to load it. Null when that cannot be read.
+    /// Both readings are taken now, one after the other: the model list can be minutes old, and adding old sizes to new free memory counts it twice.</summary>
+    private Hardware? HardwareWithIdleModels(LocalModel model)
+    {
+        if (!OllamaClient.Address.IsLoopback) return null; // its models are not in this PC's GPU
+        JsonElement loaded;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "api/ps");
+            using var response = ResidentModels.Send(request);
+            if (!response.IsSuccessStatusCode) return null;
+            using var body = response.Content.ReadAsStream();
+            loaded = JsonSerializer.Deserialize<JsonElement>(body);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or System.IO.IOException) { return null; }
+        return DetectHardware() is { VramGb: > 0, AvailableVram: >= 0 } now ? CreditIdleModels(now, model, loaded, ModelInUse, OllamaClient.Owned.Keys) : null;
+    }
+
+    /// <summary>Adds back the GPU memory of loaded Ollama models that make room for this one, never past the card's total. This model's own weights count too.
+    /// Only an Ollama model makes Ollama evict any idle one; before another runtime loads, AgentDeck unloads just the models it loaded itself (owned).</summary>
+    internal static Hardware CreditIdleModels(Hardware pc, LocalModel model, JsonElement loaded, Func<string, bool> inUse, ICollection<string> owned)
+    {
+        if (pc.VramGb <= 0 || pc.AvailableVram < 0) return pc;
+        double held = 0;
+        foreach (var item in loaded.Get("models").Items())
+        {
+            if (item.Str("name") is not { } name || item.Get("size_vram") is not { ValueKind: JsonValueKind.Number } size || !size.TryGetInt64(out var bytes) || bytes <= 0) continue;
+            var own = model.ViaOllama && name.Equals(model.Name, StringComparison.OrdinalIgnoreCase);
+            if (own || !inUse(name) && (model.ViaOllama || owned.Contains(name))) held += bytes / 1073741824d;
+        }
+        return pc with { AvailableVram = Math.Min(pc.VramGb, pc.AvailableVram + held) };
+    }
+
+    // Hermes and Ultron run a model under an agentdeck- alias that does not name it, so while anything runs every alias counts as used.
+    private bool ModelInUse(string name) =>
+        (live.Count > 0 || !stepSessions.IsEmpty) && name.StartsWith("agentdeck-", StringComparison.OrdinalIgnoreCase)
+        || live.Keys.Any(id => placedModels.TryGetValue(id, out var used) && used.Equals(name, StringComparison.OrdinalIgnoreCase))
+        || ResourceGovernor.Shared.Active.Any(l => l.Local && name.Equals(l.Model, StringComparison.OrdinalIgnoreCase));
 
     internal static Quant? BestQuant(IEnumerable<Quant> quants, Hardware pc)
     {
@@ -224,7 +266,16 @@ public partial class MainWindow
             _ => (Brushes.IndianRed, pick.Fit),
         };
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = pick.Repo, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        var heading = new DockPanel();
+        if (Brand.Slug(pick.Repo) == "nvidia")
+        {
+            var logo = Brand.Badge(pick.Repo);
+            logo.Margin = new Thickness(0, 0, 8, 0);
+            logo.ToolTip = pick.Repo.Contains("nemotron", StringComparison.OrdinalIgnoreCase) ? "NVIDIA Nemotron family" : "NVIDIA";
+            heading.Children.Add(logo);
+        }
+        heading.Children.Add(new TextBlock { Text = pick.Repo, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(heading);
         var meta = $"{pick.Downloads:N0} downloads · {pick.Likes:N0} likes" + (pick.Quant is { } q ? $" · {q.Tag} {q.Bytes / 1073741824.0:0.0} GB" : "");
         stack.Children.Add(new TextBlock { Text = meta, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 4, 0, 8), TextWrapping = TextWrapping.Wrap });
         var actions = new DockPanel();
@@ -266,7 +317,7 @@ public partial class MainWindow
                 try
                 {
                     await OllamaClient.PullAsync(tag, line => Dispatcher.InvokeAsync(() => progress.Text = line), timeout.Token);
-                    var models = await OllamaClient.DiscoverAsync(timeout.Token);
+                    var models = await LocalInference.DiscoverAsync(timeout.Token); // the whole list: it replaces the roster's
                     var installed = models.FirstOrDefault(m => m.Name.Equals(tag, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("Download completed but Ollama has not exposed this model. Refresh health and select it once it appears.");
                     if (!installed.Completion) throw new InvalidOperationException("The model downloaded but is not available for chat in this Ollama version.");
                     settings = settings with { LocalModel = installed.Id, LocalPaused = false }; store.Save("settings", settings);

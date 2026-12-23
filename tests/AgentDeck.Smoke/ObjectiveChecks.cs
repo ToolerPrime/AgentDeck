@@ -54,6 +54,13 @@ internal static class ObjectiveChecks
             Task.FromResult(new AgentResult(cyclic, 10, 1)), _ => { }, []).RunAsync(new ObjectiveRun("invalid", "Make a plan", [], []), ct);
         check(invalid.Status == "Failed" && invalid.Steps.Length == 0 && invalid.Calls == 3, "Invalid cyclic plans rejected across bounded provider fallback");
 
+        var (plans, works) = (0, 0);
+        var solo = await new ObjectiveWorkflow([Providers[2]], "Local-first", (_, prompt, _, _) =>
+            prompt.StartsWith("Decompose") ? Task.FromResult(new AgentResult(++plans == 1 ? "not json" : Plan, 1, 1))
+            : prompt.Contains("Task: ") && ++works == 1 ? throw new InvalidOperationException("one bad reply")
+            : Task.FromResult(new AgentResult("ok", 1, 1)), _ => { }, []).RunAsync(new ObjectiveRun("solo", "Make a plan", [], []), ct);
+        check(plans == 2 && solo.Steps.Length == 3 && solo.Steps.All(s => s.Task.Status == "Done"), "A single provider gets a bounded retry for a bad plan and a failed task");
+
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ObjectiveRun? checkpoint = null;
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -113,7 +120,7 @@ internal static class ObjectiveChecks
             if (prompt.StartsWith("Independently"))
                 return new AgentResult(++reviews == 1 ? "{\"accepted\":false,\"feedback\":\"Add missing caveat\"}"
                     : "{\"accepted\":true,\"feedback\":\"Good\"}", 15, 3);
-            return new AgentResult(prompt.Contains("Add missing caveat") ? "Corrected answer" : "Draft answer", 10, 4);
+            return new AgentResult(prompt.Contains("Add missing caveat") && prompt.Contains("Draft answer") ? "Corrected answer" : "Draft answer", 10, 4);
         }
     }
 

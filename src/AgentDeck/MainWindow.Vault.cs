@@ -17,25 +17,36 @@ public partial class MainWindow
     private async Task<string> AskLoginAsync(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         var kind = args["kind"]?.GetValue<string>() == "code" ? "code" : "login";
-        WebView2? web = null;
+        BrowserTab? tab = null;
         string? host;
         if (session.Needs.Target == ToolTarget.PersonalBrowser) host = Vault.NormalizeSite(args["site"]?.GetValue<string>() ?? "");
-        else { web = await OpenBrowserForAgentAsync(show: true); host = web.Source is { Scheme: "http" or "https" } page ? page.IdnHost : null; }
+        else { tab = await AgentTabAsync(show: true); host = tab.Web.Source is { Scheme: "http" or "https" } page ? page.IdnHost : null; }
+        var web = tab?.Web;
         if (string.IsNullOrEmpty(host)) return "Error: open the sign-in page first" + (web is null ? ", and pass its site." : ".");
         if (kind == "code" && web is null) return "Error: ask the person to type the code in their browser, then continue when they say they are done.";
         var saved = Vault.Load(store).FirstOrDefault(e => Vault.HostMatches(e.Site, host));
         if (kind == "login" && saved is not null && args["saved_login_failed"]?.GetValue<bool>() != true)
-            return $"A login for {host} is already saved as '{saved.Label}'. " + (web is null ? $"Type {{{{vault:{saved.Label}.password}}}} in Chrome." : "Call browser_sign_in with that label.") +
+            return $"A login for {host} is already saved as '{saved.Label}'. " + (web is null ? $"Type {{{{vault:{saved.Label}.password}}}} in {BrowserTool.Own.Name}." : "Call browser_sign_in with that label.") +
                 " If the site rejected it, call browser_ask_login again with saved_login_failed.";
-        var form = ShowLoginForm(kind, host, TextSafety.Clean(args["reason"]?.GetValue<string>() ?? ""), saved?.Username ?? "", ct);
+        if (tab is not null && FillRefusal(tab) is { } unsafePage) return unsafePage;
+        var typed = tab?.SecretTyped == true;
+        if (tab is not null) tab.SecretTyped = tab.EverSecret = true; // before the form, so no script runs on the page while the person types
+        var resume = HoldRunClock(session.ProjectId); // the form waits on the person, so its time is not the agent's
+        LoginForm? form;
+        try { form = ShowLoginForm(kind, host, TextSafety.Clean(args["reason"]?.GetValue<string>() ?? ""), saved?.Username ?? "", ct); }
+        finally { resume(); }
+        if (form is null && tab is not null) tab.SecretTyped = typed;
         if (form is null) return "Error: the person closed the sign-in form. Ask them how to continue; do not open the form again right away.";
-        var proxied = BrowserTool.VaultEntries > 0; // Chrome goes through the vault proxy only when the task started with saved logins
+        if (tab is not null)
+        {
+            if (FillRefusal(tab) is not null) return "Error: the page changed and a script ran on it while the form was open, so nothing was typed or saved. Load the sign-in page again with browser_open and call browser_ask_login again.";
+            tab.SecretTyped = true; // the page may have changed while the form was open
+            if (kind == "code") RememberCode(tab, session, form.Code); // before it is typed, so no reply can carry it
+        }
         var told = await CompleteLoginAsync(web, host, kind, form, store, a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
+        if (tab is not null) tab.SecretTyped = true;
         BrowserTool.VaultEntries = Vault.Load(store).Count;
-        // ponytail: a first login saved mid-task in Chrome fills from the next task; always proxying Chrome would lift this.
-        return web is null && !proxied && !told.StartsWith("Error", StringComparison.Ordinal)
-            ? told + " This task's Chrome connection started before any login was saved, so placeholders work from the next task: for now ask the person to finish signing in in Chrome, then continue."
-            : told;
+        return told;
     }
 
     /// <summary>Saves what the person typed and fills it into the page. Returns what the agent is told, which never holds a value.</summary>
@@ -53,7 +64,7 @@ public partial class MainWindow
         Vault.Add(store, label, host, form.Username, form.Password, form.Totp);
         var code = form.Totp.Length > 0;
         if (web is null)
-            return $"Saved the person's login for {host} as '{label}'. In Chrome type {{{{vault:{label}.username}}}} and {{{{vault:{label}.password}}}}" +
+            return $"Saved the person's login for {host} as '{label}'. In {BrowserTool.Own.Name} type {{{{vault:{label}.username}}}} and {{{{vault:{label}.password}}}}" +
                 (code ? $", and {{{{vault:{label}.code}}}} for the 2FA code." : ".");
         var entries = Vault.Load(store);
         var filled = new List<string>();
@@ -80,7 +91,7 @@ public partial class MainWindow
         var user = new TextBox { Text = username, Margin = new Thickness(0, 4, 0, 8) };
         var pass = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
         var totp = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
-        var code = new TextBox { Margin = new Thickness(0, 4, 0, 8) };
+        var code = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
         var error = new TextBlock { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap };
         if (kind == "code") { body.Children.Add(new TextBlock { Text = "Code" }); body.Children.Add(code); }
         else
@@ -100,14 +111,14 @@ public partial class MainWindow
         };
         submit.Click += (_, _) =>
         {
-            if (kind == "code" && code.Text.Trim().Length == 0) { error.Text = "Enter the code."; return; }
+            if (kind == "code" && code.Password.Trim().Length < 4) { error.Text = "Enter the whole code."; return; } // shorter text could not be scrubbed from replies
             if (kind == "login" && pass.Password.Length == 0) { error.Text = "Enter the password."; return; }
             if (kind == "login" && totp.Password.Trim().Length > 0)
                 try { Vault.Totp(totp.Password, DateTimeOffset.UtcNow); } catch (InvalidOperationException ex) { error.Text = ex.Message; return; }
-            result = new(user.Text.Trim(), pass.Password, totp.Password.Trim(), code.Text.Trim());
+            result = new(user.Text.Trim(), pass.Password, totp.Password.Trim(), code.Password.Trim());
             dialog.Close();
         };
-        dialog.Loaded += (_, _) => (kind == "code" ? code : username.Length > 0 ? pass : (Control)user).Focus();
+        dialog.Loaded += (_, _) => (kind == "code" ? (Control)code : username.Length > 0 ? pass : user).Focus();
         using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
         Notify(NotifyEvent.Calling, kind == "code" ? "Agent needs a sign-in code" : "Agent needs you to sign in to " + host);
         dialog.ShowDialog();

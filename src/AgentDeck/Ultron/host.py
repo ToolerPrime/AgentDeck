@@ -162,10 +162,14 @@ class Model:
     """
 
     def __init__(self, httpx, endpoint, name, key, ollama, bridge=None):
-        self._httpx, self._url, self._name, self._ollama, self._bridge = httpx, endpoint.rstrip("/") + "/chat/completions", name, ollama, bridge
+        self._httpx, self._name, self._ollama, self._bridge = httpx, name, ollama, bridge
+        self.connect(endpoint, key)
+        self.reset()
+
+    def connect(self, endpoint, key):
+        self._url = endpoint.rstrip("/") + "/chat/completions"
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
         self._local = urlparse(endpoint).hostname in ("127.0.0.1", "localhost", "::1")
-        self.reset()
 
     def reset(self):
         self.input = self.output = 0
@@ -255,6 +259,7 @@ class Host:
     def __init__(self, brain, browser, config):
         self.brain, self.browser, self.config = brain, browser, config
         self.task, self.offered, self.deck = {}, [], {}
+        self.speaker = "Ultron"
         self.agreed, self.refused, self.declined, self.calls = set(), set(), False, 0
         self._run_tool = brain._run_tool
         import httpx
@@ -310,7 +315,7 @@ class Host:
     def guide(self):
         names = {t["function"]["name"] for t in self.offered}
         return (
-            "You are Ultron, the user's primary agent inside AgentDeck on their Windows PC. Do what the user asks with your tools, every step, "
+            f"You are {self.speaker}, the user's primary agent inside AgentDeck on their Windows PC. Do what the user asks with your tools, every step, "
             "in order, then say briefly what happened. Never claim something was done, opened, saved or found unless a tool result says so. "
             "When no tool is needed, answer directly from what you know. Use web_search for anything current and get_weather for weather. "
             "The tools offered to you now are the ones you have. If earlier replies in this chat said a tool was missing or something could not be "
@@ -337,6 +342,15 @@ class Host:
 
     # -- questions to AgentDeck ---------------------------------------------------
 
+    def reply(self):
+        """AgentDeck's answer. A managed model that gave up the GPU meanwhile runs again at a new address with a new key."""
+        answer = receive()
+        if self.config.get("managed") and answer.get("endpoint"):
+            if urlparse(answer["endpoint"]).hostname != "127.0.0.1" or not answer.get("api_key"):
+                raise RuntimeError("AgentDeck did not provide a managed model endpoint.")
+            self.model.connect(answer["endpoint"], answer["api_key"])
+        return answer
+
     def ask(self, title, detail="", ask=True):
         """(allowed, why not). ask=False still lets a read-only agent refuse the action."""
         if title in self.agreed:
@@ -344,7 +358,7 @@ class Host:
         if (title, detail) in self.refused:  # small models try again; the user should not have to say no twice
             return False, "Error: the user already declined this. Stop and tell the user it was not done."
         send(type="ask", title=title, detail=detail[:2000], ask=ask)
-        answer = receive()
+        answer = self.reply()
         if answer.get("ok"):
             return True, ""
         self.declined = True
@@ -353,7 +367,7 @@ class Host:
 
     def deck_tool(self, name, args, _said):
         send(type="call", name=name, args=args)
-        text = receive().get("text") or ""
+        text = self.reply().get("text") or ""
         return text if text.startswith("Error:") else {"untrusted": f"AgentDeck's {name}", "data": text}
 
     def _app(self, args):
@@ -379,7 +393,7 @@ class Host:
             if not app:
                 return "Error: no window found for that app. Is it open?"
             if app in NEVER_DRIVE:
-                return f"Error: AgentDeck does not let Ultron click or type in {app}. Tell the user what to do there instead."
+                return f"Error: AgentDeck does not let {self.speaker} click or type in {app}. Tell the user what to do there instead."
             if "win" in re.split(r"[+\s]+", str(args.get("keys") or "").lower()):
                 return "Error: Windows-key shortcuts are not allowed."
             return self._once(f"Use the app {app} on this PC?", said)
@@ -448,6 +462,9 @@ class Host:
         self.brain._FINAL.clear()
         self.deck = {t["name"]: t for t in task.get("tools") or []}
         drop = DROP | set(self.deck) | set(task.get("drop") or [])
+        self.speaker = "Jarvis" if task.get("speaker") == "Jarvis" else "Ultron"  # set on every message: both share this worker
+        if self.speaker == "Jarvis":
+            drop |= housecarl.NAMES  # Skyrim modding stays with Ultron; gated() refuses what is not offered
         upstream = [*self.brain.TOOLS, *(t for m in self.modules()[1:] for t in m.TOOLS)]
         if task.get("screen_only"):
             upstream = [t for t in upstream if t["function"]["name"] == "open_app"]
@@ -456,9 +473,7 @@ class Host:
             for t in self.deck.values()
         ]
         # The user's own words go last and alone: Ultron's checks on what "the user said" read that message.
-        # The server's real context, not the one Ultron would like: background text gets at most a quarter of it (about 4 characters a token).
-        room = int(self.config.get("context_tokens") or 0)
-        background = task["context"][: room] if room and task.get("context") else task.get("context")
+        background = task.get("context")  # AgentDeck has already cut it to the model's context
         messages = [{"role": "system", "content": "Background from AgentDeck:\n" + background}] if background else []
         text = ""
         for item in self.brain.reply_events(task["chat"], [*messages, {"role": "user", "content": task["prompt"]}]):
@@ -470,7 +485,7 @@ class Host:
 
 def load(config):
     if config.get("managed"):
-        # AgentDeck's own llama-server: address and key come only from the environment, are removed from it at once (so tools Ultron starts cannot inherit them) and are never printed.
+        # AgentDeck's own llama-server: address and key come from the environment (after a restart mid-run, from Host.reply), are removed from it at once (so tools Ultron starts cannot inherit them) and are never printed.
         config = {**config, "endpoint": os.environ.pop("AGENTDECK_ULTRON_ENDPOINT", ""), "api_key": os.environ.pop("AGENTDECK_ULTRON_KEY", "") or None}
         if urlparse(config["endpoint"]).hostname != "127.0.0.1" or not config["api_key"]:
             raise RuntimeError("AgentDeck did not provide a managed model endpoint.")

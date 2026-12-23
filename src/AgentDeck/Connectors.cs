@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace AgentDeck;
 
@@ -106,6 +107,11 @@ internal static class Connectors
         Active = active;
     }
 
+    /// <summary>The header values of the servers in use (API keys), whole and without a scheme word such as "Bearer", for scrubbing text a model will read.
+    /// Under eight characters is a version or flag header, not a key, and scrubbing it would blank ordinary words.</summary>
+    public static IEnumerable<string> Secrets() => Active.SelectMany(a => a.Headers).Select(h => Environment.GetEnvironmentVariable(h.Env)).OfType<string>()
+        .SelectMany(v => new[] { v, v[(v.IndexOf(' ') + 1)..] }).Where(v => v.Length >= 8).Distinct();
+
     /// <summary>True once qmd answers on 127.0.0.1:8181. Set by second brain setup, or by the probe at startup.</summary>
     internal static bool BrainUp { get; set; }
 
@@ -124,11 +130,26 @@ internal static class Connectors
     private static readonly Dictionary<string, string[]> OAuth = [];
 
     private static bool Available(string id, string provider) => !OAuth.TryGetValue(id, out var providers) || providers.Contains(provider);
-    internal static bool AvailableTo(string provider, string[]? ids = null) => Active.Any(a => (ids is null || ids.Contains(a.Id)) && Available(a.Id, provider));
+    internal static bool AvailableTo(string provider, string[]? ids = null, string? app = null) =>
+        Active.Any(a => (ids is null || ids.Contains(a.Id)) && Available(a.Id, provider) &&
+            (app is null || a.Id == AppsServer || (a.Id == "composio" && !Personal && Cloud.Session is null)
+                || MatchesApp(a.Id, a.Url, app)));
     private static IEnumerable<(string Id, string Url, (string Name, string Env)[] Headers)> ForTask => Active.Where(a => WorkspaceSession.Current.Value?.ConnectionIds is not { } ids || ids.Contains(a.Id));
 
-    /// <summary>True when this app is connected in Connect apps, a signed-in Composio covers it, or a server is named or addressed for it.</summary>
-    public static bool Covers(string app) => ConnectedNames.Any(n => n.Equals(app, StringComparison.OrdinalIgnoreCase)) || Active.Any(a => a.Id == "composio" || NameOf(a.Id).Contains(app, StringComparison.OrdinalIgnoreCase) || a.Url.Contains(app, StringComparison.OrdinalIgnoreCase));
+    // An MCP gateway is not proof of a live account for any particular app.
+    internal static bool Dedicated(string app, string[]? ids, string? provider = null) => Active.Any(a =>
+        (ids is null || ids.Contains(a.Id)) && (provider is null || Available(a.Id, provider)) && MatchesApp(a.Id, a.Url, app));
+    private static bool MatchesApp(string id, string url, string app)
+    {
+        if (id is "composio" or AppsId || string.IsNullOrWhiteSpace(app)) return false;
+        // Match "Google Drive" to google-drive, google_drive, or googledrive. Ignore query strings and partial words.
+        var pattern = @"(?<![\p{L}\p{N}])" + string.Join(@"[\s._-]*", app.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) + @"(?![\p{L}\p{N}])";
+        bool Matches(string text) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return Matches(NameOf(id)) || Matches(id) || (Uri.TryCreate(url, UriKind.Absolute, out var uri) && Matches(uri.Host + uri.AbsolutePath));
+    }
+    // CLI-only Composio manages account selection itself. With Connect apps, check the account for the requested app.
+    public static bool Covers(string app) => Dedicated(app, null) || ConnectedNames.Any(n => n.Equals(app, StringComparison.OrdinalIgnoreCase))
+        || (!Personal && Cloud.Session is null && Active.Any(a => a.Id == "composio"));
 
     public static string NameOf(string id) => All.FirstOrDefault(d => d.Id == id)?.Name ?? Custom.GetValueOrDefault(id) ?? id;
 
@@ -275,7 +296,8 @@ internal static class Connectors
         var r = (await Connections([new { name = slug, action = "list" }], ct))?["results"]?[slug];
         var accounts = (r?["accounts"] as JsonArray ?? []).Select(a => a?["status"]?.ToString() ?? "").ToArray();
         var active = accounts.Count(s => s.Equals("active", StringComparison.OrdinalIgnoreCase));
-        if (active > 0) Connected.Add(slug);
+        if (active == 0 && IsActive(r)) active = 1;
+        if (active > 0) Connected.Add(slug); else Connected.Remove(slug);
         return (active, accounts.Any(s => s.Equals("failed", StringComparison.OrdinalIgnoreCase)) || string.Equals(r?["status"]?.ToString(), "failed", StringComparison.OrdinalIgnoreCase));
     }
 

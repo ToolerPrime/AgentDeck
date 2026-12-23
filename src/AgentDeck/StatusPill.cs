@@ -118,7 +118,7 @@ internal static class LiveCheck
     /// <summary>Obsidian's Local REST API answers GET / with authenticated true or false; nothing answering means Obsidian is closed.</summary>
     internal static async Task<ConnStatus> ObsidianAsync(string? key, HttpMessageHandler? handler = null)
     {
-        if (string.IsNullOrWhiteSpace(key)) return new(ConnState.NotConnected, "Needs key");
+        if (string.IsNullOrWhiteSpace(key)) return new(ConnState.NotConnected, "Optional plugin off");
         foreach (var address in new[] { "https://127.0.0.1:27124/", "http://127.0.0.1:27123/" })
             try
             {

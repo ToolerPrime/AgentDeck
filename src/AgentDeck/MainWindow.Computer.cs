@@ -26,6 +26,8 @@ public partial class MainWindow
                 var (path, frame, width, height) = DesktopControl.Capture(shots, Window());
                 scope.Frame = frame;
                 scope.CapturedImage = path;
+                if (project?.Team is not { Length: > 0 } && project?.Id == scope.ProjectId)
+                    AddCapturedImage(path, scope, "Computer screenshot");
                 AgentActivity.Report(ActivityKind.Browser, Window() == 0 ? "Looked at the screen" : "Looked at a window");
                 return JsonSerializer.Serialize(new { path, width, height, frame = frame.Id });
             }

@@ -157,7 +157,7 @@ internal static partial class SecondBrainServices
         }
         if (!await SearchUp())
         {
-            Process.Start(new ProcessStartInfo(node!, $"\"{qmd}\" mcp --http --host 127.0.0.1 --port 8181") { UseShellExecute = false, CreateNoWindow = true });
+            ProcessJob.Start(new ProcessStartInfo(node!, $"\"{qmd}\" mcp --http --host 127.0.0.1 --port 8181") { UseShellExecute = false, CreateNoWindow = true });
             for (var i = 0; i < 20 && !await SearchUp(); i++) await Task.Delay(1000);
         }
         // Keyword search works now; vectors build in the background (a one-time model download on a new PC).

@@ -9,7 +9,8 @@ using AgentDeck;
 internal static class ReleaseBrowserChecks
 {
     private static void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS: " + message); }
-    private static readonly Settings Quiet = new(CodexPaused: true, LocalPaused: true, SetupComplete: true, UpdateNotify: false);
+    // The scripted model cannot answer the first-use tool probe; ProbeChecks covers that.
+    private static readonly Settings Quiet = new(CodexPaused: true, LocalPaused: true, SetupComplete: true, UpdateNotify: false, VerifyToolCalls: false);
     private static readonly LocalModel Scripted = new("scripted", ["completion", "tools"]) { ContextTokens = 65536 };
     private const string Ask = "Download Toolkit 2.4.1 for Windows x64 from the releases page in the browser";
 
@@ -41,6 +42,7 @@ internal static class ReleaseBrowserChecks
 
     public static void Run()
     {
+        TestWindow.IdlePc();
         var folder = Fresh();
         var downloads = Path.Combine(folder, "downloads");
         using var site = new ReleaseFixture();
@@ -393,7 +395,7 @@ internal static class ReleaseBrowserChecks
                     right ? "right" : session.Downloads.Length > 0 ? "wrong" : "none", clock.Elapsed.TotalSeconds, session.Calls, session.SuccessfulCalls,
                     result?.InputTokens, result?.OutputTokens, session.Downloads.FirstOrDefault()?.Sha256, site.Count("/blob/7f3a"), site.Count("/blob/dead") + site.Count("/blob/arm"),
                     log.FirstOrDefault(l => l.Contains("=> Error") || l.Contains("=> No file yet")), end);
-            }, Quiet, show: true, limit: cap + TimeSpan.FromMinutes(1));
+            }, Quiet with { VerifyToolCalls = true }, show: true, limit: cap + TimeSpan.FromMinutes(1));
         }
         catch (InvalidOperationException ex) when (ex.InnerException is TimeoutException && outcome is null)
         {

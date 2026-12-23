@@ -37,7 +37,7 @@ if ($commit -eq 'unknown' -and -not $AllowDirty) { throw 'Could not read the git
 Write-Output "Source commit: $commit"
 
 # (c) A running AgentDeck is never killed by surprise. Checked before the slow publish so the answer comes fast.
-$running = @(Get-Process AgentDeck -ErrorAction SilentlyContinue)
+$running = @(Get-Process AgentDeck -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $target 'AgentDeck.exe') })
 if ($running.Count -gt 0 -and -not $CloseRunning) {
   throw 'AgentDeck is running. Close it (File > Exit, or the window close button) and run this again, or run this with -CloseRunning to ask it to close gracefully first. Nothing was changed.'
 }
@@ -48,7 +48,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed; the installed AgentDeck was not 
 if (-not $SkipEngines) { try { & (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1') } catch { Write-Warning "Local GGUF runtime not installed: $_" } }
 # -CloseRunning: ask the window to close and give it time to save, and only then stop what is left.
 # /T takes Jarvis's voice server down with it; left running, it locks the voice file and the copy below fails.
-foreach ($process in @(Get-Process AgentDeck -ErrorAction SilentlyContinue)) {
+# Only close the installed instance when requested. Other checkouts can be serving isolated MCP tasks.
+$running = @(Get-Process AgentDeck -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $target 'AgentDeck.exe') })
+if ($running.Count -gt 0 -and -not $CloseRunning) { throw 'AgentDeck opened while publishing. Close it and retry.' }
+foreach ($process in $running) {
   Write-Output "Asking AgentDeck (pid $($process.Id)) to close..."
   [void]$process.CloseMainWindow()
   if (-not $process.WaitForExit(30000)) {
@@ -62,7 +65,11 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$target\Vo
 # (b) Back up before replacing anything. Copies only (never moves). Credentials are copied exactly as stored (DPAPI-protected), not exported or decrypted.
 # Model files and large caches are skipped by folder, extension and size: models and runtime can be re-fetched, and the backup should stay small.
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$backup = Join-Path $data "backups\$stamp"
+$backupRoot = Join-Path $data 'backups'
+# A backups folder moved to another drive is a link. Use its real place: a packaged app (Claude desktop) that runs this script cannot create folders in AppData through a link.
+$link = Get-Item -LiteralPath $backupRoot -Force -ErrorAction SilentlyContinue
+if ($link -and $link.LinkType) { $backupRoot = @($link.Target)[0] }
+$backup = Join-Path $backupRoot $stamp
 # runtimes (Ultron and Hermes Python environments) and worktrees (full git checkouts) are regenerable and large; models and runtime hold GGUF files and llama.cpp.
 $skipDirs = @('backups', 'models', 'runtime', 'runtimes', 'worktrees', 'cache', 'caches', 'node_modules')
 $skipExt = @('.gguf', '.safetensors', '.onnx', '.bin', '.pt', '.ckpt', '.npy', '.zip')
@@ -73,6 +80,7 @@ function Copy-Backup([string]$From, [string]$To, [bool]$Filter) {
   New-Item -ItemType Directory -Force $To | Out-Null
   $prefix = (Resolve-Path -LiteralPath $From).Path.TrimEnd('\') + '\'
   $count = 0
+  $lastParent = $null
   # Skipped folders are listed once, not walked: walking backups/ and worktrees/ wrote a 23 MB SKIPPED.txt on every install.
   $files = foreach ($item in Get-ChildItem -LiteralPath $From -Force -ErrorAction SilentlyContinue) {
     if ($item.PSIsContainer -and $Filter -and $skipDirs -contains $item.Name.ToLowerInvariant()) { $skipped.Add($item.Name + '\ (folder)'); continue }
@@ -81,12 +89,21 @@ function Copy-Backup([string]$From, [string]$To, [bool]$Filter) {
   foreach ($file in $files) {
     $relative = $file.FullName.Substring($prefix.Length)
     if ($Filter) {
+      # The Ollama lease can be held by a test worker even with the desktop closed. It contains no app data.
+      if ($relative -eq 'ollama-inference.lock') { $skipped.Add($relative); continue }
+      # SQLite rebuilds the shared-memory index. It vanishes when the last reader closes.
+      if ($relative -eq 'agentdeck.db-shm') { $skipped.Add($relative); continue }
       $top = $relative.Split('\')[0]
       if (($relative.Contains('\') -and $skipDirs -contains $top.ToLowerInvariant()) -or $skipExt -contains $file.Extension.ToLowerInvariant() -or $file.Length -gt $skipOver) { $skipped.Add($relative); continue }
     }
     $destination = Join-Path $To $relative
-    New-Item -ItemType Directory -Force (Split-Path $destination -Parent) | Out-Null
-    Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
+    # Avoid PowerShell provider lookups for every file in large Hermes profiles.
+    $parent = [IO.Path]::GetDirectoryName($destination)
+    if ($parent -ne $lastParent) {
+      [void][IO.Directory]::CreateDirectory($parent)
+      $lastParent = $parent
+    }
+    [IO.File]::Copy($file.FullName, $destination, $true)
     $count++
   }
   return $count
@@ -123,7 +140,7 @@ try {
   # Jarvis's voice-server scripts and HUD page too, and his British Kokoro voices; without voices he can't speak.
   New-Item -ItemType Directory -Force (Join-Path $target 'voices') | Out-Null
   Copy-Item (Join-Path $root 'publish\voices\bm_*.npy') (Join-Path $target 'voices') -Force
-  Copy-Item (Join-Path $root 'publish\Terminal'), (Join-Path $root 'publish\Hermes'), (Join-Path $root 'publish\Ultron'), (Join-Path $root 'publish\Voice'), (Join-Path $root 'publish\Jarvis') $target -Recurse -Force
+  Copy-Item (Join-Path $root 'publish\Terminal'), (Join-Path $root 'publish\Hermes'), (Join-Path $root 'publish\Ultron'), (Join-Path $root 'publish\Voice'), (Join-Path $root 'publish\Jarvis'), (Join-Path $root 'publish\SecondBrain'), (Join-Path $root 'publish\GodsEye'), (Join-Path $root 'publish\WorldMonitor'), (Join-Path $root 'publish\Blender') $target -Recurse -Force
   # Whisper.net looks for its native DLLs beside the exe, not inside the single-file bundle.
   $whisper = Join-Path $env:USERPROFILE '.nuget/packages/whisper.net.runtime/1.9.1/build/win-x64'
   New-Item -ItemType Directory -Force (Join-Path $target 'runtimes\win-x64') | Out-Null
@@ -164,7 +181,6 @@ try {
 } catch { Show-Rollback; throw }
 # (e) Rollback, then keep only the newest 5 backups. Only folders named like this script's own timestamp (yyyyMMdd-HHmmss) are ever removed.
 Show-Rollback
-$backupRoot = Join-Path $data 'backups'
 if (Test-Path -LiteralPath $backupRoot) {
   $old = @(Get-ChildItem -LiteralPath $backupRoot -Directory -Force | Where-Object { $_.Name -match '^\d{8}-\d{6}$' -and $_.Name -ne $stamp } | Sort-Object Name -Descending | Select-Object -Skip 4)
   foreach ($folder in $old) {

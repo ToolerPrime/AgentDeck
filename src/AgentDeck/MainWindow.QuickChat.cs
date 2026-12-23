@@ -15,6 +15,7 @@ public partial class MainWindow
 {
     private Window? quickChat;
     private long quickChatTarget;
+    private QuickVoice? quickVoice;
 
     internal static bool QuickChatKey(int msg, nint w) => msg == 0x0312 && w == 0x4448;
 
@@ -85,7 +86,24 @@ public partial class MainWindow
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 360, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
         var open = new Button { Content = "Open in AgentDeck", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         var heading = new TextBlock { Text = "Ask AgentDeck", FontSize = 11, Opacity = 0.6, Foreground = ink, Margin = new Thickness(0, 0, 0, 4) };
-        var panel = new StackPanel { Children = { heading, input, screen, quickApproval, answer, open } };
+        Button Icon(string label, string glyph)
+        {
+            var button = new Button { Content = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontSize = 16, Style = (Style)FindResource("RoundIcon"), ToolTip = label, VerticalAlignment = VerticalAlignment.Bottom };
+            System.Windows.Automation.AutomationProperties.SetName(button, label);
+            return button;
+        }
+        var talk = Icon("Start voice typing", "\uE720");
+        var send = Icon("Send (Enter)", "\uE74A");
+        send.Foreground = (Brush)FindResource("Mint");
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Children = { talk, send } };
+        DockPanel.SetDock(controls, Dock.Right);
+        var row = new DockPanel { Children = { controls, input } };
+        input.TabIndex = 0;
+        var status = new TextBlock { Foreground = ink, FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(status, System.Windows.Automation.AutomationLiveSetting.Polite);
+        var voice = quickVoice = new QuickVoice(input, talk, send, status, () => StartMic(inline: true), StopMic, audio => TranscribeAsync(audio, inline: true));
+        var panel = new StackPanel { Children = { heading, row, status, screen, quickApproval, answer, open } };
         var window = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, Topmost = true, ShowInTaskbar = false, Width = 620, SizeToContent = SizeToContent.Height,
@@ -98,16 +116,27 @@ public partial class MainWindow
         window.IsVisibleChanged += (_, _) => System.Windows.Automation.AutomationProperties.SetName(input, heading.Text = quickComputer ? "Tell AgentDeck what to do on your screen" : "Ask AgentDeck");
         window.Activated += (_, _) => { if (quickApproval!.Visibility != Visibility.Visible) Keyboard.Focus(input); };
         window.Deactivated += (_, _) => { if (!busyQuick) window.Hide(); };
-        window.PreviewKeyDown += async (_, e) =>
+        window.IsVisibleChanged += (_, _) => { if (!window.IsVisible) voice.Cancel(); };
+        window.Closed += (_, _) => voice.Cancel();
+        window.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { window.Hide(); e.Handled = true; return; }
-            if (e.Key != Key.Enter || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) || string.IsNullOrWhiteSpace(input.Text) || busyQuick) return;
+            if (e.Key != Key.Enter || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) || !input.IsKeyboardFocused) return;
             e.Handled = true;
+            if (voice.Recording) _ = voice.ToggleAsync();
+            else if (send.IsEnabled) send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        send.Click += async (_, _) =>
+        {
+            if (!send.IsEnabled || busyQuick) return;
+            voice.Sending = true;
             answer.Visibility = Visibility.Visible; open.Visibility = Visibility.Collapsed;
             answer.Text = "Thinking…";
-            answer.Text = await QuickAskAsync(input.Text.Trim(), screen.IsChecked == true);
+            (answer.Text, var sent) = await QuickAskAsync(input.Text.Trim(), screen.IsChecked == true);
             open.Visibility = Visibility.Visible;
-            input.Clear();
+            if (sent) input.Clear(); // a refused question stays, ready to send again
+            voice.Sending = false;
+            if (window.IsActive) input.Focus();
         };
         open.Click += (_, _) => { window.Hide(); Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
         return window;
@@ -115,13 +144,35 @@ public partial class MainWindow
 
     private bool busyQuick;
 
-    /// <summary>Sends one message through the composer in the open project and returns the reply, leaving the person's draft as it was.</summary>
-    private async Task<string> QuickAskAsync(string text, bool includeScreen)
+    /// <summary>Sends one message through the composer in the open project and returns the reply and whether it was sent, leaving the person's draft as it was.</summary>
+    private async Task<(string Reply, bool Sent)> QuickAskAsync(string text, bool includeScreen)
     {
-        if (preparing || activeRun is not null || routineRunning) return "AgentDeck is busy with another task. Try again when it finishes.";
-        if (project is null) return "Open a project in AgentDeck first.";
+        if (preparing || activeRun is not null || routineRunning) return ("AgentDeck is busy with another task. Try again when it finishes.", false);
+        if (project is null) return ("Open a project in AgentDeck first.", false);
         busyQuick = true;
-        var prompt = Prompt.Text; var attachments = draft.ToArray(); var before = entries.Count;
+        var chat = project.Id; var log = entries; var before = log.Count;
+        var prompt = Prompt.Text; var attachments = draft.ToArray(); Attachment[] own = [];
+        bool restored = false, sent = false;
+        // Runs once: when the message is committed to the chat, or when the send ends without a run.
+        void Restore()
+        {
+            if (restored) return;
+            restored = true;
+            log = entries; // from here the person may open another chat
+            if (activeRun is not null) before = log.Count;
+            // The composer gives back a message it did not take.
+            sent = activeRun is not null || !Prompt.Text.StartsWith(text, StringComparison.Ordinal);
+            if (project?.Id != chat) // the send moved to another project: the draft waits in its own chat
+            {
+                if (prompt.Length > 0 || attachments.Length > 0) chatDrafts[chat] = (prompt, attachments, []);
+                else chatDrafts.Remove(chat);
+                prompt = ""; attachments = [];
+            }
+            var typed = sent ? Prompt.Text : Prompt.Text[text.Length..].TrimStart('\r', '\n');
+            Prompt.Text = prompt.Length == 0 || typed.Length == 0 ? prompt + typed : prompt + Environment.NewLine + typed;
+            Prompt.CaretIndex = Prompt.Text.Length;
+            draft.RemoveAll(own.Contains); draft.InsertRange(0, attachments); RefreshDraft();
+        }
         try
         {
             draft.Clear();
@@ -129,16 +180,17 @@ public partial class MainWindow
             {
                 var (path, _, _, _) = DesktopControl.Capture(Path.Combine(data, "browser-shots"), quickChatTarget);
                 ImportFiles([path]);
+                own = draft.ToArray();
             }
             Prompt.Text = text;
-            await SubmitPromptAsync();
-            var reply = entries.Skip(before).LastOrDefault(e => e.Author != "You");
-            return reply is null ? (ComposerStatus.Text is { Length: > 0 } status ? status : "No reply.") : TextSafety.Answer(reply.Text);
+            await SubmitWithModeAsync(default, Restore);
+            var reply = log.Skip(before).LastOrDefault(e => e.Author != "You");
+            return (reply is null ? (ComposerStatus.Text is { Length: > 0 } status ? status : "No reply.") : TextSafety.Answer(reply.Text), sent);
         }
-        catch (Exception ex) { return "Could not ask: " + ShortError(ex); }
+        catch (Exception ex) { return ("Could not ask: " + ShortError(ex), sent); }
         finally
         {
-            Prompt.Text = prompt; draft.Clear(); draft.AddRange(attachments); RefreshDraft();
+            Restore();
             busyQuick = false;
         }
     }

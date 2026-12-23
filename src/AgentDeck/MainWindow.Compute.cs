@@ -18,11 +18,12 @@ public partial class MainWindow
     {
         InitCloud();
         InitMemory();
-        InitGpu();
         computeNodes = store.Load<List<ComputeNode>>("compute-nodes", []);
         ComputeDevices.Configure(computeNodes);
+        InitGpu();
+        Loaded += async (_, _) => await MonitorVastAsync();
         ApplyComputeShare();
-        Closed += (_, _) => { computeHost?.Dispose(); ComfyUi.Stop(); };
+        Closed += (_, _) => { computeHost?.Dispose(); ComfyUi.Stop(); try { if (torProcess is { HasExited: false }) torProcess.Kill(); } catch (InvalidOperationException) { } };
     }
 
     private void ApplyComputeShare()
@@ -39,7 +40,7 @@ public partial class MainWindow
                 {
                     ct.ThrowIfCancellationRequested();
                     if (activeRun is not null || preparing) return "Error: the owner is busy with another task.";
-                    if (!ReviewToolAction("Remote browser request", "A paired computer requests " + name + " in this computer's browser.", args, ct)) return "Error: the owner declined this action.";
+                    if (!await ReviewToolAction("Remote browser request", "A paired computer requests " + name + " in this computer's browser.", args, ct, always: true)) return "Error: the owner declined this action.";
                     await OpenBrowserForAgentAsync();
                     if (name == "browser_screenshot") return await CaptureBrowserToolAsync(true);
                     // This PC's own saved secrets come out here, before the page leaves for the paired PC (and any screen it runs).
@@ -50,14 +51,20 @@ public partial class MainWindow
         catch (Exception ex) { ComposerStatus.Text = "Device sharing: " + ShortError(ex); }
     }
 
-    private bool ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct, bool persistent = false)
+    private async Task<bool> ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct, Action? allowReads = null, bool always = false, bool persistent = false)
     {
         var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        if (detail.Length > 32000) return false;
-        if (settings.BypassPermissions || WorkspaceSession.SafetyDisengaged(WorkspaceSession.Current.Value, persistent)) return true; // Bypass permissions: no approval cards at all
+        if (detail.Length > 32000)
+        {
+            // Never approve what cannot be shown, but say so: callers only hear "declined".
+            ComposerStatus.Text = $"Not run: {title} is too large to review ({detail.Length:N0} characters).";
+            Log(ComposerStatus.Text);
+            return false;
+        }
+        if (!always && (settings.BypassPermissions || WorkspaceSession.SafetyDisengaged(WorkspaceSession.Current.Value, persistent))) return true; // Bypass permissions: no approval cards, except a request from another computer and a message or call that costs money
         // In the task's own chat the request is a card in the conversation (an editable draft for an email or text), like Grok's;
         // anywhere else it stays a dialog so it is never missed.
-        if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return ReviewInline(title, prompt, args, detail, ct);
+        if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return await ReviewCard(title, prompt, args, detail, ct, allowReads);
         var body = new StackPanel { Margin = new Thickness(22) };
         body.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, FontSize = 15, Margin = new Thickness(0, 0, 0, 12) });
         body.Children.Add(new TextBox { Text = detail, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
@@ -65,14 +72,28 @@ public partial class MainWindow
         var allow = new Button { Content = "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 0, 8, 0) };
         var deny = new Button { Content = "Decline", Style = (Style)FindResource("QuietButton"), IsCancel = true };
         buttons.Children.Add(allow); buttons.Children.Add(deny); body.Children.Add(buttons);
+        if (allowReads is not null) buttons.Children.Add(GrantReadsButton(allowReads, () => allow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
         var dialog = new Window { Owner = LiveOwner(this), Title = title, Content = body, Width = 600, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         allow.Click += (_, _) => dialog.DialogResult = true; deny.Click += (_, _) => dialog.DialogResult = false;
         using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
-        return !ct.IsCancellationRequested && dialog.ShowDialog() == true;
+        if (ct.IsCancellationRequested) return false;
+        var resume = HoldRunClock(WorkspaceSession.Current.Value?.ProjectId); // the review waits on the person, so its time is not the agent's
+        try { return dialog.ShowDialog() == true; }
+        finally { resume(); }
     }
 
-    // Waits on a nested frame, as ShowDialog does, so every caller keeps its yes/no answer.
-    private bool ReviewInline(string title, string prompt, JsonObject args, string detail, CancellationToken ct)
+    private static Button GrantReadsButton(Action grant, Action accept)
+    {
+        var button = new Button { Content = "Allow Gmail reads for this task", Margin = new Thickness(8, 0, 0, 0) };
+        button.Click += (_, _) => { grant(); accept(); };
+        return button;
+    }
+
+    private Task<bool> ReviewInline(string title, string prompt, JsonObject args, string detail, CancellationToken ct) =>
+        ReviewCard(title, prompt, args, detail, ct, null);
+
+    // Each card waits on its own task, never a nested frame: nested frames unwind last in, first out, so one open card held back another's answer.
+    private async Task<bool> ReviewCard(string title, string prompt, JsonObject args, string detail, CancellationToken ct, Action? allowReads)
     {
         var draft = args["to"] is not null && args["text"] is not null;
         var body = new StackPanel();
@@ -97,25 +118,34 @@ public partial class MainWindow
         else
         {
             body.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-            body.Children.Add(new Expander { Header = "Details", Content = new TextBox { Text = detail, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 260,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 }, Margin = new Thickness(0, 0, 0, 8) });
+            var details = new Expander { Header = "Details", Content = new TextBox { Text = detail, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 260,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 }, Margin = new Thickness(0, 0, 0, 8) };
+            details.Expanded += (_, _) => Dispatcher.InvokeAsync(() =>
+            {
+                if (details.IsVisible) ConversationScroll.ScrollToEnd();
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
+            body.Children.Add(details);
         }
-        var frame = new System.Windows.Threading.DispatcherFrame();
-        var ok = false;
-        void Decide(bool yes) { ok = yes; frame.Continue = false; }
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Decide(bool yes) => done.TrySetResult(yes);
         var yes = new Button { Content = draft ? (args["service"]?.ToString() == "phone" ? "Send text" : "Send") : "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(8, 0, 0, 0), IsDefault = false };
         var no = new Button { Content = draft ? "Discard" : "Decline", Style = (Style)FindResource("QuietButton") };
         yes.Click += (_, _) => Decide(true); no.Click += (_, _) => Decide(false);
-        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { no, yes } });
+        var choices = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { no, yes } };
+        if (allowReads is not null) choices.Children.Add(GrantReadsButton(allowReads, () => Decide(true)));
+        body.Children.Add(choices);
         var card = new Border { Child = body, MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(14, 4, 0, 12), Padding = new Thickness(16, 12, 16, 12),
             CornerRadius = new CornerRadius(14), BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
         System.Windows.Automation.AutomationProperties.SetName(card, title);
-        ConversationContent.Children.Insert(ConversationContent.Children.IndexOf(ThinkingRow), card);
-        ConversationScroll.ScrollToEnd();
+        var detach = AttachPendingCard(card, WorkspaceSession.Current.Value?.ProjectId ?? project?.Id);
         Notify(NotifyEvent.Question, title);
+        var resume = HoldRunClock(WorkspaceSession.Current.Value?.ProjectId); // the review waits on the person, so its time is not the agent's
+        bool ok;
         using (ct.Register(() => Dispatcher.BeginInvoke(() => Decide(false))))
-            System.Windows.Threading.Dispatcher.PushFrame(frame);
-        ConversationContent.Children.Remove(card);
+            ok = await done.Task;
+        resume();
+        detach();
+        Conversation.Children.Remove(card);
         if (!ok || ct.IsCancellationRequested) return false;
         foreach (var (key, box) in fields) args[key] = box.Text; // what the owner edited is what goes out
         return true;
@@ -145,7 +175,7 @@ public partial class MainWindow
             var folder = System.IO.Path.Combine(data, "browser-shots"); System.IO.Directory.CreateDirectory(folder);
             var path = System.IO.Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
             await System.IO.File.WriteAllBytesAsync(path, Convert.FromBase64String(encoded), ct);
-            session.CapturedImage = path; AddCapturedImage(path);
+            session.CapturedImage = path; AddCapturedImage(path, session, "Remote browser screenshot");
             return JsonSerializer.Serialize(new { path });
         }
         // The other computer hashed the file where it was saved; the receipt keeps which computer that is, and the path stays a path there.
@@ -162,20 +192,32 @@ public partial class MainWindow
     }
 
     /// <summary>Codex is signed in and not paused, so its image tool can be used.</summary>
-    private bool CodexImages => codexUsage is not null && !settings.CodexPaused;
+    private bool CodexImages => codexUsage is not null && !Effective().CodexPaused;
 
     private async Task<string> GenerateImageForTask(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
+        if (PrivateRouting.RequestsGpuRender(session.Goal)) throw new InvalidOperationException(PrivateRouting.MissingRenderer);
+        if (project?.Id != session.ProjectId && !live.ContainsKey(session.ProjectId)) // a live run's results follow it to its own chat
+            throw new InvalidOperationException("Return to the original chat to start this render.");
+        var result = await RenderAndAttachAsync(args, session, ct);
+        session.ImageAttached = true;
+        return result;
+    }
+
+    private async Task<string> RenderAndAttachAsync(JsonObject args, WorkspaceSession session, CancellationToken ct)
+    {
         var provider = store.Load("image-provider", new ImageProvider());
         var prompt = args["prompt"]?.GetValue<string>() ?? ""; var model = args["model"]?.GetValue<string>(); var folder = System.IO.Path.Combine(data, "generated");
-        var localOnly = session.ProjectId is { } here && IsLocalOnly(here);
+        var localOnly = DelegationChain.LocalOnlyRun.Value || session.ProjectId is { } here && IsLocalOnly(here) || ModelCatalog.Explicit().IsMatch(session.Goal + " " + prompt);
         var previous = args["previous"] is JsonObject last ? last.Deserialize<ImagePrompts>() : null;
-        if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(entries), ComfyFolder is not null, CodexImages && !localOnly))
+        if (localOnly && ComfyUi.IsServer(provider) && !ComputeDevices.Endpoint(provider.Url).IsLoopback)
+            throw new InvalidOperationException("This image requires a local renderer. The configured ComfyUI server is remote.");
+        if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(entries), ComfyFolder is not null, CodexImages && !localOnly, preferLocal: !session.Attachments.Any(a => a.Width > 0)))
             try { return await ComfyImageAsync(provider, prompt, args["negative_prompt"]?.GetValue<string>(), model, previous, session, folder, ct); }
             finally { ComposerStatus.Text = ""; } // "Rendering" must not outlive a stopped or failed picture
         var codex = ImageGeneration.UsesCodex(provider, session.Goal, model);
         if (localOnly && (codex || ComputeDevices.Endpoint(provider.Url) is not { IsLoopback: true }))
-            throw new InvalidOperationException("This chat is set to local models only, and the image would be made off this PC. Type /routing auto to allow it.");
+            throw new InvalidOperationException("This image requires a local renderer. The selected provider runs off this PC.");
         string path;
         if (codex)
         {
@@ -195,14 +237,26 @@ public partial class MainWindow
         if (prompt.Length is < 1 or > 6000) throw new InvalidOperationException("Video prompts must contain 1 to 6,000 characters.");
         var all = session.Goal + "\n" + prompt;
         if (ModelCatalog.Minor().IsMatch(all) && ModelCatalog.Explicit().IsMatch(all)) throw new InvalidOperationException("AgentDeck does not make sexual content involving minors.");
-        void Say(string text) => ComposerStatus.Text = text;
+        void Say(string text)
+        {
+            if (project?.Id == session.ProjectId) ComposerStatus.Text = text;
+            Track(session.ProjectId, new("Tools", text));
+        }
         var model = args["model"]?.GetValue<string>() is "wan" or "ltx" or "higgsfield" ? args["model"]!.GetValue<string>() : "auto";
         var seconds = args["seconds"]?.GetValue<int>() is int s ? Math.Clamp(s, 2, 10) : VideoGeneration.Seconds(session.Goal);
         var aspect = args["aspect"]?.GetValue<string>() is "16:9" or "9:16" or "1:1" ? args["aspect"]!.GetValue<string>() : VideoGeneration.AspectOf(session.Goal);
         var prompts = new VideoPrompts(prompt, args["negative_prompt"]?.GetValue<string>()?.Trim() ?? "", seconds, aspect, Random.Shared.NextInt64(1, 1L << 48));
+        if (PrivateRouting.RequestsGpuRender(session.Goal)) throw new InvalidOperationException(PrivateRouting.MissingRenderer);
         if (model == "higgsfield")
         {
-            if (session.ProjectId is { } here && IsLocalOnly(here)) throw new InvalidOperationException("This chat is local-only (or Going Dark is on), so Higgsfield, a cloud service, is not used. Ask for a local video instead.");
+            if (DelegationChain.LocalOnlyRun.Value || session.ProjectId is { } here && IsLocalOnly(here) || ModelCatalog.Explicit().IsMatch(all)) throw new InvalidOperationException("This chat is local-only (or Going Dark is on), so Higgsfield, a cloud service, is not used. Ask for a local video instead.");
+            if (!session.Goal.Contains("Higgsfield", StringComparison.OrdinalIgnoreCase) ||
+                routineRunning || silentPrompt || jarvisWorking || project?.Id != session.ProjectId ||
+                DeckBox.Show(this, "Send this video prompt to Higgsfield? This uses paid cloud credits.", "Confirm paid video",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                throw new InvalidOperationException("Higgsfield requires a direct request and confirmation. Nothing was sent.");
+            ct.ThrowIfCancellationRequested();
+            if (DelegationChain.LocalOnlyRun.Value || IsLocalOnly(session.ProjectId) || !session.Active) throw new InvalidOperationException("Session changed. Nothing was sent.");
             if (Vault.Key(Higgsfield.KeyIdName) is not { } id || Vault.Key(Higgsfield.SecretName) is not { } secret)
                 throw new InvalidOperationException("Higgsfield needs HF_API_KEY_ID and HF_API_KEY_SECRET under Settings > Keys and logins (console.higgsfield.ai).");
             try
@@ -215,6 +269,9 @@ public partial class MainWindow
         }
         var provider = store.Load("image-provider", new ImageProvider());
         var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
+        Say("ComfyUI on this PC | Checking renderer");
+        if (!server.IsLoopback && (DelegationChain.LocalOnlyRun.Value || session.ProjectId is { } projectId && IsLocalOnly(projectId) || ModelCatalog.Explicit().IsMatch(session.Goal)))
+            throw new InvalidOperationException("This task requires ComfyUI on this PC. The configured server is remote.");
         try
         {
             await ComfyUi.EnsureAsync(server, ComfyFolder, Say, ct);
@@ -233,7 +290,7 @@ public partial class MainWindow
                 if (model == "ltx") throw new InvalidOperationException($"LTX 2.5 is not complete on this ComfyUI: add {missing} from huggingface.co/Lightricks/LTX-2.5, then ask again. Nothing was sent to a cloud service.");
                 Say($"LTX 2.5 is missing {missing}; using Wan 2.2 (no sound)…");
             }
-            var wan = VideoGeneration.Pick(unets, session.Goal)
+            var wan = VideoGeneration.Pick(unets, ImageGeneration.ContentFamily(session.Goal) is null ? all : session.Goal)
                 ?? throw new InvalidOperationException("ComfyUI has no local video model. Add Wan2.2-TI2V-5B-Q8_0.gguf to its unet folder (with umt5_xxl_fp8_e4m3fn_scaled and Wan2.2_VAE) and the ComfyUI-GGUF node, then ask again. Nothing was sent to a cloud service.");
             Say($"Rendering a {seconds} second video with Wan 2.2…");
             var path = await VideoGeneration.ComfyAsync(server, wan, prompts, folder, ct);
@@ -251,6 +308,8 @@ public partial class MainWindow
             return JsonSerializer.Serialize(new { path, bytes = new System.IO.FileInfo(path).Length }) + "\nSaved: " + path;
         }
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
+        if (image.PixelWidth <= 0 || image.PixelHeight <= 0)
+            throw new InvalidOperationException("The renderer returned an unreadable picture.");
         var attachment = new Attachment(System.IO.Path.GetFileName(path), path, new System.IO.FileInfo(path).Length, image.PixelWidth, image.PixelHeight);
         AddEntry(new Entry("AgentDeck", text, [attachment]));
         AgentActivity.Report(ActivityKind.File, path);
@@ -262,22 +321,35 @@ public partial class MainWindow
     /// <summary>A picture from ComfyUI: the user's own prompts word for word when they gave any, else prompts a local model writes from what they said.</summary>
     private async Task<string> ComfyImageAsync(ImageProvider provider, string asked, string? negative, string? model, ImagePrompts? previous, WorkspaceSession session, string folder, CancellationToken ct)
     {
-        void Say(string text) => ComposerStatus.Text = text;
+        void Say(string text)
+        {
+            if (project?.Id == session.ProjectId) ComposerStatus.Text = text;
+            Track(session.ProjectId, new("Tools", text));
+        }
         var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
+        Say("ComfyUI on this PC | Checking renderer");
+        if (!server.IsLoopback && (DelegationChain.LocalOnlyRun.Value || session.ProjectId is { } projectId && IsLocalOnly(projectId) || ModelCatalog.Explicit().IsMatch(session.Goal)))
+            throw new InvalidOperationException("This task requires ComfyUI on this PC. The configured server is remote.");
         await ComfyUi.EnsureAsync(server, ComfyFolder, Say, ct);
         var wanted = ComfyUi.ModelNamed(session.Goal) ?? (model is null or "auto" or "comfyui" or "codex" ? previous?.Model is { Length: > 0 } same ? same : provider.Model : model);
-        var file = ImageGeneration.ComfyPick(wanted, ImageGeneration.ContentFamily(session.Goal), await ComfyUi.ModelsAsync(server, ct));
         var typed = ComfyUi.Manual(session.Goal);
+        var style = typed is null ? ImageGeneration.ContentFamily(session.Goal) ?? ImageGeneration.ContentFamily(asked)
+            : ImageGeneration.ContentFamily(typed.Positive);
+        var localVram = server.IsLoopback ? (hardware ??= await Task.Run(DetectHardware, ct)).VramGb : 0;
+        var file = ImageGeneration.ComfyPick(wanted, style, await ComfyUi.ModelsAsync(server, ct), localVram);
         ImagePrompts prompts; string? note = null;
         if (typed is { Positive.Length: > 0 }) prompts = typed;
-        else if (negative is { Length: > 0 }) prompts = new(asked.Trim(), negative.Trim(), ComfyUi.ShapeOf(session.Goal));
+        // Hermes waits for this tool while holding the inference slot. A second Ollama call here
+        // would wait for Hermes forever. Its tool argument already contains the image prompt.
+        else if (negative is { Length: > 0 } || session.HermesHoldsInference || previous is null && session.Needs.ImageGeneration && !session.Needs.Explicit && MainWindow.ImageOnly(session.Needs) && typed is null)
+            prompts = new(asked.Trim(), negative?.Trim() ?? "", ComfyUi.ShapeOf(session.Goal));
         else if (previous is not null && ComfyUi.WantsAnother(session.Goal)) prompts = previous with { Seed = 0 };
         else
         {
             var request = ComfyUi.Plain(asked);
             try
             {
-                if (PromptWriter() is not { } writer) throw new InvalidOperationException("no local model is on");
+                if (PromptWriter() is not { } writer || localVram is > 0 and <= 12.5 && !writer.Loaded && (writer.Bytes == 0 || writer.Bytes > 3L * 1024 * 1024 * 1024)) throw new InvalidOperationException("no lightweight local prompt writer is available");
                 Say($"Writing the prompts with {writer.Name}…");
                 prompts = await ComfyUi.WriteAsync(request, ImageGeneration.ComfyFamily(file), previous, async (messages, stop) => (await OllamaClient.ChatAsync(writer, messages, [], stop)).Message.Str("content") ?? "", ct);
             }
@@ -293,8 +365,10 @@ public partial class MainWindow
         var all = session.Goal + "\n" + prompts.Positive;
         if (ModelCatalog.Explicit().IsMatch(all) && ModelCatalog.Minor().IsMatch(all)) throw new InvalidOperationException("AgentDeck does not make sexual content involving minors.");
         prompts = prompts with { Seed = prompts.Seed > 0 ? prompts.Seed : Random.Shared.NextInt64(1, 1L << 48), Model = ImageGeneration.ComfyLabel(file) };
-        Say($"Rendering with {prompts.Model}…");
+        Say($"ComfyUI on this PC | Rendering with {prompts.Model}…");
         var path = await ImageGeneration.ComfyAsync(server, file, prompts, folder, ct);
+        if (project?.Id != session.ProjectId && !live.ContainsKey(session.ProjectId))
+            throw new InvalidOperationException("The chat changed during rendering. The image was saved but was not attached to another chat. Saved at " + path);
         return AddGenerated(path, ComfyUi.Describe(prompts) + (note is null ? "" : "\n\n" + note));
     }
 
@@ -302,7 +376,7 @@ public partial class MainWindow
     private LocalModel? PromptWriter()
     {
         if (settings.LocalPaused) return null;
-        var able = roster.Models.Where(m => m is { Source: "local", Completion: true, ViaOllama: true } && settings.OffModels?.Contains(m.Name) != true).ToArray();
+        var able = roster.Models.Where(m => m is { Source: "local", Completion: true, ViaOllama: true } && (m.Loaded || m.Parameters < 20 && m.Bytes < 16L * 1024 * 1024 * 1024) && settings.OffModels?.Contains(m.Name) != true).ToArray();
         var ultron = UltronSettings;
         return able.FirstOrDefault(m => UltronClient.OnThisPc(ultron) && m.Name == ultron.Model) ?? (PickUltronModel(able, settings.LocalModel) is { } name ? able.FirstOrDefault(m => m.Name == name) : null);
     }
@@ -423,8 +497,11 @@ public partial class MainWindow
             var probes = await RefreshComputeAsync();
             return System.Text.Json.JsonSerializer.Serialize(new
             {
-                thisPc = new { codex = roster.Codex && !settings.CodexPaused, claude = roster.Claude && !settings.ClaudePaused, localModels = roster.Models.Select(m => m.Label) },
-                devices = probes.Select(p => new { p.Node.Name, p.Status, latencyMs = Math.Round(p.LatencyMs), device = p.Manifest?.Device, ramGb = p.Manifest?.RamGb, freeRamGb = p.Manifest?.AvailableRamGb,
+                thisPc = new { codex = roster.Codex && !settings.CodexPaused, claude = roster.Claude && !settings.ClaudePaused, localModels = roster.Models.Where(m => m.Source == "local").Select(m => m.Label), localComfyOnline = await ComfyUi.UpAsync(ComfyUi.Local) },
+                devices = probes.Select(p => new { p.Node.Name, p.Status, latencyMs = Math.Round(p.LatencyMs), device = p.Manifest?.Device,
+                    inferenceOnly = p.Node.Kind == "ollama", rendererPaired = false,
+                    vramGb = p.Node.Kind == "ollama" ? (double?)p.Node.Gb : null,
+                    ramGb = p.Node.Kind == "ollama" ? null : p.Manifest?.RamGb, freeRamGb = p.Node.Kind == "ollama" ? null : p.Manifest?.AvailableRamGb,
                     busy = p.Manifest?.Busy, browser = p.Manifest?.Browser, models = p.Manifest?.Models.Select(m => m.Name) }),
             });
         }

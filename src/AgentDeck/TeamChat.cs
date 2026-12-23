@@ -39,10 +39,12 @@ internal static class TeamChat
         return result;
     }
 
-    /// <summary>Adds entries from other PCs that are not here yet and returns true when the chat changed.</summary>
-    public static bool Merge(List<Entry> into, IEnumerable<Entry> others)
+    /// <summary>Adds entries from other PCs that are not here yet and returns true when the chat changed. Ids in compacted stay out:
+    /// their messages are in this chat's summary, but the other PC's file still holds them.</summary>
+    public static bool Merge(List<Entry> into, IEnumerable<Entry> others, IReadOnlySet<string>? compacted = null)
     {
         var known = into.Where(e => e.Id is not null).Select(e => e.Id!).ToHashSet();
+        if (compacted is not null) known.UnionWith(compacted);
         var added = others.Where(e => known.Add(e.Id!)).ToArray();
         if (added.Length == 0) return false;
         into.AddRange(added);

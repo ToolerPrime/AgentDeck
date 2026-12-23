@@ -64,6 +64,10 @@ internal static class GovernorChecks
         await g.RefreshAsync(default);
         Require(g.Refusal(new("ram", true, RamGb: 4)) == "RAM: needs 4.0 GB, 1.0 GB free after the 6.0 GB reserve", "A RAM refusal names RAM");
 
+        g = Make(Sample(vramFree: 0.5, ramFree: 4));
+        await g.RefreshAsync(default);
+        Require(g.Refusal(new("Local model", true)) is null, "A chat that states no size is not held when memory is under the reserve");
+
         var live = await ResourceGovernor.Shared.RefreshAsync(default);
         Console.WriteLine($"LIVE: VRAM {live.VramFreeGb:0.0} GB free of {live.VramTotalGb:0.0} GB, GPU {live.GpuPercent?.ToString("0.0") ?? "n/a"}%, CPU {live.CpuPercent:0.0}%, RAM {live.RamFreeGb:0.0} of {live.RamTotalGb:0.0} GB free, loaded [{string.Join(", ", live.LoadedModels)}]");
         Require(live.RamTotalGb > 0, "The real sampler reads this PC's RAM");

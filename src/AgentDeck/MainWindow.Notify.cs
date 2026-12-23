@@ -88,7 +88,7 @@ public partial class MainWindow
     // Sound plus a taskbar flash when AgentDeck is in the background.
     internal void Notify(NotifyEvent e, string what)
     {
-        if (notify.Sounds) Chimes.Play(notify.Pick(e), notify.Volume);
+        if (notify.Sounds && Application.Current is not App { IsTestHost: true }) Chimes.Play(notify.Pick(e), notify.Volume);
         if (notify.Flash && !IsActive && new WindowInteropHelper(this).Handle is var handle && handle != IntPtr.Zero)
         {
             var info = new FlashInfo { Size = (uint)Marshal.SizeOf<FlashInfo>(), Window = handle, Flags = 3 | 12, Count = 3 }; // caption+tray until focused

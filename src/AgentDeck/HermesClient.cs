@@ -8,7 +8,7 @@ namespace AgentDeck;
 internal sealed record HermesOptions(bool On = false, string Source = "", string Python = "", string Model = "", string BaseUrl = "http://127.0.0.1:11434/v1", string? Secret = null, bool Auto = true);
 internal static class HermesClient
 {
-    internal static bool Supports(TaskNeeds needs) => !needs.Vision && !needs.Connector && !needs.Edits && !needs.Desktop && needs.Target != ToolTarget.PersonalBrowser;
+    internal static bool Supports(TaskNeeds needs) => !needs.Vision && !needs.Connector && !needs.Edits && !needs.Desktop;
     internal static bool Installed(HermesOptions options) => File.Exists(options.Python) && File.Exists(Path.Combine(options.Source, "run_agent.py")) && BaseInterpreter(options.Python);
     /// <summary>
     /// A uv venv's python.exe only launches the Python named by "home" in pyvenv.cfg. When uv moves or removes that Python, every run fails with
@@ -50,6 +50,14 @@ internal static class HermesClient
     // Hermes runs every model at 64K context. That cache is about the size of the weights again for an 8B model, so a 6 GB model needs
     // about 15 GB; past the card it spills to the CPU and runs for minutes. ponytail: weights x 2.5 approximates the 64K KV cache, read the model's
     // layer and head counts from api/show if a family proves far off.
+    // A saved Hermes agent can use the same Ollama weights directly. Avoid the
+    // 64K tool bridge on text turns and when its KV cache would spill to RAM.
+    internal static bool PreferNative(LocalModel model, TaskNeeds needs, double availableGb, string? agentId = null) =>
+        agentId != "model" && // Hermes picked in the model picker stays Hermes on every turn
+        model is { Source: "local", ViaOllama: true, Completion: true } &&
+        (!needs.Tools || model.Capabilities.Contains("tools")) &&
+        (!needs.Tools || !HermesFits(model, availableGb));
+
     internal static bool HermesFits(LocalModel model, double vramGb) => model.Bytes > 0 && vramGb > 0 && model.Bytes / 1073741824d * 2.5 <= vramGb;
 
     internal static void Validate(HermesOptions options)
@@ -73,6 +81,7 @@ internal static class HermesClient
     internal static JsonObject Config(bool localOllama = false)
     {
         var config = new JsonObject { ["mcp_servers"] = JsonNode.Parse("{" + DeckTools.ClaudeServers + "}"), ["agent"] = new JsonObject { ["max_turns"] = 24 }, ["memory"] = new JsonObject { ["memory_enabled"] = true }, ["tools"] = new JsonObject { ["tool_search"] = new JsonObject { ["enabled"] = "off" } } };
+        config["mcp_servers"]![DeckTools.Server]!["timeout"] = 3600; // Hermes gives up after 300 s; video, downloads and cards waiting on a person take longer
         if (localOllama) config["model"] = new JsonObject { ["context_length"] = 64000, ["ollama_num_ctx"] = 64000 };
         return config;
     }
@@ -87,9 +96,24 @@ internal static class HermesClient
         using var lease = await LocalLease.AcquireAsync(Path.Combine(home, "agentdeck-runtime.lock"), ct);
         var localOllama = new Uri(options.BaseUrl).IsLoopback && new Uri(options.BaseUrl).Port == 11434;
         using var inference = localOllama ? await OllamaClient.AcquireInferenceSlotAsync(ct) : null;
+        session.Drafts = ResearchDrafts.For(session);
+        if (session.Drafts != null) prompt += ResearchDrafts.Guide(prompt, session.Goal);
+        session.HermesHoldsInference = localOllama;
+        try { return await RunBridgeAsync(session, options, home, localOllama, prompt, delta, ct); }
+        finally { session.HermesHoldsInference = false; session.Drafts = null; }
+    }
+
+    private static async Task<AgentResult> RunBridgeAsync(WorkspaceSession session, HermesOptions options, string home,
+        bool localOllama, string prompt, Action<string> delta, CancellationToken ct)
+    {
         var runtimeModel = localOllama ? await OllamaClient.PrepareHermesModelAsync(options.Model, ct) : options.Model;
+        // The private per-model alias is created for this bridge, never an arbitrary user model.
+        // ComfyUI can reclaim its VRAM while Hermes is waiting on an image tool call.
+        if (localOllama && runtimeModel.StartsWith("agentdeck-hermes-", StringComparison.Ordinal))
+            OllamaClient.Owned.TryAdd(runtimeModel, 0);
         // JSON is a YAML subset. The profile contains only this task's expiring AgentDeck bridge.
-        await File.WriteAllTextAsync(Path.Combine(home, "config.yaml"), Config(localOllama).ToJsonString(), ct);
+        var config = Config(localOllama);
+        await File.WriteAllTextAsync(Path.Combine(home, "config.yaml"), config.ToJsonString(), ct);
         var env = new Dictionary<string, string> { ["HERMES_HOME"] = home, ["PYTHONUTF8"] = "1", ["PYTHONIOENCODING"] = "utf-8", ["HERMES_YOLO_MODE"] = "0", ["HERMES_SAFE_MODE"] = "0", ["HERMES_IGNORE_USER_CONFIG"] = "0" };
         foreach (var key in Environment.GetEnvironmentVariables().Keys.OfType<string>().Where(k => k.StartsWith("AGENTDECK_MCP_") || k is "AGENTMAIL_API_KEY" or "AGENTPHONE_API_KEY")) env[key] = "";
         var root = session.Root ?? home;
@@ -98,6 +122,7 @@ internal static class HermesClient
         using var process = new ProviderProcess(python, root, [Path.Combine(AppContext.BaseDirectory, "Hermes", "bridge.py"), options.Source, home, root], env);
         await process.WriteAndCloseAsync(JsonSerializer.Serialize(new { prompt, model = runtimeModel, base_url = options.BaseUrl,
             api_key = options.Secret is null ? null : Connectors.Unprotect(options.Secret), required_tools = session.Allowed.Length > 0,
+            task_server = config["mcp_servers"]![DeckTools.Server],
             memory_scope = "agentdeck:" + (session.AgentId ?? "chat-" + session.ProjectId) }), ct);
         string? final = null; string? error = null; int? input = null, output = null; var code = -1;
         while (await process.ReadLineAsync(ct) is { } line)
@@ -106,6 +131,8 @@ internal static class HermesClient
             try { parsed = JsonDocument.Parse(line); } catch (JsonException) { continue; }
             using (parsed)
             {
+                if (session.Drafts?.Stuck == true)
+                    throw new UnexecutedToolTaskException("Hermes repeated rejected image requests three times. Stopped before any more renders.");
                 var item = parsed.RootElement;
                 switch (item.Str("type"))
                 {
@@ -124,6 +151,7 @@ internal static class HermesClient
             throw new InvalidOperationException("Hermes: " + Redact(details, options));
         }
         if (session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !final.TrimEnd().EndsWith('?')) throw new UnexecutedToolTaskException("Hermes returned an action claim without executing an AgentDeck tool. No success was recorded.");
+        session.Drafts?.Verify(final);
         if (localOllama) await OllamaClient.VerifyHermesContextAsync(runtimeModel, ct);
         return new AgentResult(Redact(final, options), input, output);
     }

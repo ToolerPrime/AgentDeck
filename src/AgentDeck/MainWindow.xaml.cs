@@ -27,6 +27,7 @@ public partial class MainWindow : Window
         this.data = data;
         settings = store.Load("settings", new Settings());
         CapabilityProbe.Load(store);
+        CapabilityProbe.QuickCheck = () => settings.VerifyToolCalls;
         CapabilityProbe.Enabled = () => settings.ProbeLocalModels;
         WebSearch.Configured = () => settings.SearxngUrl;
         // The name used to default to "Trevor Rice", and first-run setup saved it on every PC. Use this Windows account's name instead.
@@ -37,7 +38,8 @@ public partial class MainWindow : Window
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
         CliAgent.GrokTools = settings.GrokTools;
         Dispatcher.BeginInvoke(ApplyGoingDark, System.Windows.Threading.DispatcherPriority.Loaded);
-        store.Sealed = key => key.StartsWith("entries:", StringComparison.Ordinal) && projects?.Any(p => p.Hidden && p.Id == key[8..]) == true;
+        // Plan cards are sealed for every chat, so hiding one has nothing left to re-seal.
+        store.Sealed = key => key.StartsWith(PlanCardKey, StringComparison.Ordinal) || key.Split(':', 2) is ["entries" or "summary" or "goal", var id] && projects?.Any(p => p.Hidden && p.Id == id) == true;
         // A copy of the saved folder, not a read of this window's store: routing runs on any thread and may outlive the window.
         var comfySetting = store.Load("comfyui-folder", "");
         VideoGeneration.LocalReady = () => ComfyUi.Folder(comfySetting) is not null;
@@ -63,7 +65,10 @@ public partial class MainWindow : Window
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
         LoadAgents();
         ProjectsList.ItemsSource = projects;
-        ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general")) ?? projects[0];
+        foreach (var hidden in projects.Where(p => p.Hidden)) SealChat(hidden.Id, true); // chats hidden by a version that left these in plain text
+        ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general") && GoingDark.Shows(p, settings))
+            ?? projects.FirstOrDefault(p => !p.Archived && GoingDark.Shows(p, settings)) ?? projects[0];
+        ProjectsList.IsEnabledChanged += (_, _) => Dispatcher.BeginInvoke(LeaveHiddenChat);
         InitOverview();
         LoadNotify();
         RefreshSidebar();
@@ -76,6 +81,7 @@ public partial class MainWindow : Window
         var recorder = Flight; // Flight Recorder retention: 30 days, at most 500 runs
         _ = Task.Run(() => { try { recorder.Prune(TimeSpan.FromDays(30), 500); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } });
         UpdateHealth();
+        StartModelUpdates();
         StartSync();
         // First run: the setup window. Older installs that finished the tour but never setup see it once too.
         Dispatcher.BeginInvoke(() =>
@@ -94,32 +100,67 @@ public partial class MainWindow : Window
             try { TeamWorkers.Withdraw(previous.Folder, machine); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log(ShortError(ex)); }
         }
+        var changing = project?.Id != selected.Id;
+        if (changing && project is { Hidden: false } previousChat && !routineRunning && !silentPrompt &&
+            (Prompt.Text.Length > 0 || draft.Count > 0 || selectedSkills.Length > 0))
+            chatDrafts[previousChat.Id] = (Prompt.Text, [.. draft], [.. selectedSkills]);
+        if (changing) routeTrace = null;
         project = selected;
         if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
-        // A project with assigned agents is an orchestration chat: default to smart routing so the orchestrator plans and
-        // delegates to the whole team, rather than addressing one agent.
-        if (selected.Agents is { Length: > 0 } && ActiveAgent?.Id is { } active && !selected.Agents.Contains(active))
+        RefreshTeamHeader();
+        // A direct conversation restores its owner. Team projects keep their orchestrator.
+        if (TeamScoped(selected.Id)) AgentPick.SelectedItem = SmartRouting;
+        else if (string.IsNullOrEmpty(selected.Team) && !routineRunning && !jarvisWorking &&
+            SavedChatChoice(store.Load("chat-choice:" + selected.Id, ""), AgentPick.Items.OfType<string>()) is { } savedChoice)
+        {
+            if (!AgentPick.Items.Contains(savedChoice)) RefreshAgents(savedChoice);
+            else AgentPick.SelectedItem = savedChoice;
+        }
+        else if (selected is { Archived: false, Hidden: false, Agents: [var owner] } && string.IsNullOrEmpty(selected.Team) &&
+            agentProfiles.FirstOrDefault(a => !a.Archived && a.Id == owner) is { } contact &&
+            (selected.Root == null || store.Load("agent-chat:" + owner, "") == selected.Id || ActiveAgent is { Id: not "model" }))
+        {
+            store.Save("agent-chat:" + owner, selected.Id);
+            AgentPick.SelectedItem = contact.Name;
+        }
+        else if (IsCloud(selected.Team) && selected is { Archived: false, Hidden: false, Agents: [var sharedAgent] } &&
+            agentProfiles.FirstOrDefault(a => !a.Archived && a.Id == sharedAgent) is { } hostAgent)
+            AgentPick.SelectedItem = hostAgent.Name;
+        else if (selected.Agents is { Length: > 0 } && ActiveAgent?.Id is { } active && !selected.Agents.Contains(active))
             AgentPick.SelectedItem = SmartRouting;
         ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
+        ShowPony(store.Load("pony-open:" + selected.Id, ActiveAgent?.Skills?.Any(PonyPath) == true || GlobalSkillPaths.Any(PonyPath)), false);
         RefreshChips();
         RefreshModeHint();
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
         store.Save("selected-project", selected.Id);
         entries = live.TryGetValue(selected.Id, out var running) ? running.Entries : store.Load<List<Entry>>($"entries:{selected.Id}", []);
-        if (selected.Team is { Length: > 0 } shared) TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));
+        if (selected.Team is { Length: > 0 } shared && !IsCloud(shared)) TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine), Compacted(selected.Id));
         ApplyAppearance();
         RenderAll();
+        if (store.Unreadable($"entries:{selected.Id}")) Note("This chat cannot be read on this Windows account. Its saved messages are kept, and new messages here are not saved.");
         SetBusy(activeRun is not null);
         if (activeRun is null) { routeLine = ""; ComposerStatus.Text = ""; } // the last chat's route line is not this chat's
-        selectedSkills = [];
+        if (changing)
+        {
+            selectedSkills = [];
+            draft.Clear();
+            Prompt.Clear();
+            if (chatDrafts.Remove(selected.Id, out var saved))
+            {
+                Prompt.Text = saved.Text;
+                draft.AddRange(saved.Files);
+                selectedSkills = saved.Skills;
+            }
+        }
         RefreshSkillsLabel();
-        draft.Clear();
-        Prompt.Clear();
         RefreshDraft();
         RefreshTool();
         _ = RefreshEnvironmentAsync();
     }
+
+    private Project? ProjectFor(string root) => projects.FirstOrDefault(p => p.Parent == null && !p.Archived && !p.Hidden && SidebarState.Folders.Contains(p.Id) && string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
 
     private void AddProject(object sender, RoutedEventArgs e)
     {
@@ -127,16 +168,17 @@ public partial class MainWindow : Window
         if (preparing || activeRun is not null || dialog.ShowDialog(this) != true)
             return;
         var root = dialog.FolderName;
-        var added = projects.FirstOrDefault(p => string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
+        var added = ProjectFor(root);
         if (added is null)
         {
             added = new Project(Guid.NewGuid().ToString("N"), Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar)), root, "General");
-            added = added with { Agents = SuggestAgents(added) is { Length: > 0 } fit ? fit : null };
+            added = added with { Agents = SuggestAgents(added) is { Length: > 0 } fit ? fit : null, ProjectName = added.Name };
             projects.Add(added);
             store.Save("projects", projects);
-            ProjectsList.Items.Refresh();
         }
-        ProjectsList.SelectedItem = added;
+        SidebarSearch.Clear();
+        RefreshSidebar();
+        ProjectsList.SelectedItem = Current(added.Id);
     }
 
     private void MinimizeWindow(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -149,6 +191,7 @@ public partial class MainWindow : Window
         base.OnStateChanged(e);
         var max = WindowState == WindowState.Maximized;
         BorderThickness = max ? new Thickness(7) : new Thickness(0);
+        System.Windows.Automation.AutomationProperties.SetName(MaxButton, max ? "Restore" : "Maximize");
         MaxGlyph.Text = max ? "" : "";
     }
 
@@ -286,7 +329,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private Button AttachmentButton(Attachment attachment)
+    private Button AttachmentButton(Attachment attachment, bool featured = false)
     {
         var media = attachment.IsImage || attachment.IsVideo;
         var label = new StackPanel { Orientation = media ? Orientation.Vertical : Orientation.Horizontal };
@@ -294,7 +337,7 @@ public partial class MainWindow : Window
         var placeholder = new TextBlock { Text = "Loading preview…", Foreground = (Brush)FindResource("Muted"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         if (media)
         {
-            var preview = new Grid { Height = attachment.IsImage ? 240 : 128, Background = (Brush)FindResource("Canvas"), Margin = attachment.IsImage ? new Thickness(0) : new Thickness(0, 0, 0, 8) };
+            var preview = new Grid { Height = attachment.IsImage ? (featured ? 400 : 240) : 128, Background = (Brush)FindResource("Canvas"), Margin = attachment.IsImage ? new Thickness(0) : new Thickness(0, 0, 0, 8) };
             preview.Children.Add(image); preview.Children.Add(placeholder);
             if (attachment.IsVideo)
                 preview.Children.Add(new Border { Background = (Brush)FindResource("Panel"), CornerRadius = new CornerRadius(22), Width = 44, Height = 44, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
@@ -311,7 +354,7 @@ public partial class MainWindow : Window
         name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
         name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
         if (!attachment.IsImage) label.Children.Add(name); // a picture speaks for itself: no file name or pixel size under it
-        var button = new Button { Content = label, Tag = attachment, ToolTip = attachment.IsImage ? null : attachment.Name, MaxWidth = Math.Min(attachment.IsImage ? 440 : 280, BubbleText), Padding = attachment.IsImage ? new Thickness(4) : new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 8, 8, 0),
+        var button = new Button { Content = label, Tag = attachment, ToolTip = attachment.IsImage ? null : attachment.Name, MaxWidth = Math.Min(attachment.IsImage ? (featured ? 620 : 440) : 280, BubbleText), Padding = attachment.IsImage ? new Thickness(4) : new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 8, 8, 0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
         System.Windows.Automation.AutomationProperties.SetName(button, attachment.Name);
         if (media)
@@ -390,11 +433,65 @@ public partial class MainWindow : Window
 
     internal sealed record Question(string Text, string[] Options, bool Multi);
 
-    // A model that writes "Which one?\nA) Red\nB) Blue" in plain text instead of a question block still gets the clickable card.
-    // Only lettered options right after a line ending in "?" count, so numbered steps in an ordinary answer stay text.
+    // Normalize display only. Learning still consumes the original answer.
+    internal static string VisibleReply(string text)
+    {
+        var clean = CodeBlocks().Replace(text, block =>
+        {
+            var language = block.Groups[1].Value.ToLowerInvariant();
+            if (language is "field_guide" or "field-guide" or "decision" or "finding" or "issue") return "";
+            var body = block.Groups[2].Value;
+            return (language is "" or "text" or "plaintext") && NamedChoices(body.Split('\n')) is not null
+                ? body.TrimEnd() : block.Value;
+        });
+        return clean.Trim().Length > 0 ? clean : CodeBlocks().Replace(text, block => block.Groups[2].Value.TrimEnd());
+    }
+
+    // Explicit labels ("Option A (Lease): ...") suffice even without a question.
+    // Leave code examples and multiple unrelated sets alone.
+    private static (Question, string)? NamedChoices(string[] lines)
+    {
+        var options = new List<string>();
+        var fenced = false;
+        var first = -1;
+        var last = -1;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i].Trim();
+            if (line.StartsWith("```", StringComparison.Ordinal)) { fenced = !fenced; continue; }
+            if (fenced || line.Length == 0) continue;
+            var match = NamedOption().Match(line);
+            if (!match.Success) continue;
+            if (options.Count == 6 || char.ToUpperInvariant(match.Groups[1].Value[0]) != 'A' + options.Count) return null;
+            if (first < 0) first = i;
+            else if (lines[(last + 1)..i].Any(l => !string.IsNullOrWhiteSpace(l))) return null;
+            var title = match.Groups[2].Value.Trim();
+            var description = match.Groups[3].Value.Trim().Trim('*').Trim();
+            if (description.Length == 0) return null;
+            options.Add(title.Length == 0 ? description : $"{title}: {description}");
+            last = i;
+        }
+        if (options.Count < 2 || options.Distinct().Count() != options.Count) return null;
+        var ask = first - 1;
+        while (ask >= 0 && string.IsNullOrWhiteSpace(lines[ask])) ask--;
+        var question = "Which option would you like to explore?";
+        if (ask >= 0 && lines[ask].Trim().Trim('*').EndsWith('?'))
+        {
+            question = lines[ask].Trim().Trim('*');
+            first = ask;
+        }
+        var rest = string.Join('\n', lines.Take(first).Concat(lines.Skip(last + 1))).Trim();
+        return (new Question(question, options.ToArray(), false), rest);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?:[-*]\s+)?\*{0,2}Option\s+([A-Z])\*{0,2}(?:\s+\(([^()\r\n]+)\))?\*{0,2}\s*[:.)-]\*{0,2}\s+(.+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex NamedOption();
+
+    // Bare letters still need a preceding question.
     internal static (Question, string)? PlainChoices(string text)
     {
         var lines = text.TrimEnd().Split('\n');
+        if (NamedChoices(lines) is { } named) return named;
         var end = lines.Length;
         if (end > 0 && !LetterOption().IsMatch(lines[end - 1]) && lines[end - 1].Trim().Length is > 0 and < 40) end--; // a closing "(Pick one!)"
         while (end > 0 && lines[end - 1].Trim().Length == 0) end--;
@@ -433,8 +530,9 @@ public partial class MainWindow : Window
         return new Fade(reveal.Marks.Select(m => m.At).ToArray(), reveal.Marks.Select(m => Age(m.Ticks)).ToArray(), color.Color);
     }
 
-    private void ShowAnswer(TextBox content, string raw, Reveal? reveal = null)
+    private void ShowAnswer(TextBox content, string raw, Reveal? reveal = null, bool human = false)
     {
+        if (!human) raw = WorkspaceSession.DisplayReply(raw);
         // While a reply streams, an opened code fence is held back until it closes, so raw backticks never flash and then jump into a card.
         if (reveal is not null && raw.Split("```").Length % 2 == 0) raw = raw[..raw.LastIndexOf("```", StringComparison.Ordinal)];
         var plan = ReadPlan(raw);
@@ -446,7 +544,8 @@ public partial class MainWindow : Window
         Question? question = null;
         var admin = new List<string>();
         (string Text, string Status)[]? tasks = null;
-        var answer = TaskBlocks().Replace(MemoryBlocks().Replace(TextSafety.Answer(raw), ""), match =>
+        var visible = MemoryBlocks().Replace(TextSafety.Answer(raw), "");
+        var answer = TaskBlocks().Replace(human ? visible : VisibleReply(visible), match =>
         {
             try
             {
@@ -480,7 +579,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) when (ex is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { return match.Value; }
         }).TrimEnd();
-        if (question is null && reveal is null && PlainChoices(text) is { } plain) (question, text) = plain;
+        if (!human && question is null && reveal is null && PlainChoices(text) is { } plain) (question, text) = plain;
         text = CodeBlocks().Replace(text, match =>
         {
             var body = match.Groups[2].Value.Trim();
@@ -492,18 +591,18 @@ public partial class MainWindow : Window
         text = Images().Replace(text, match =>
         {
             var source = match.Groups[2].Value;
-            if (!Uri.TryCreate(source, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "file"))
+            if (!Uri.TryCreate(source, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "file") || uri.IsFile && (uri.IsUnc || uri.Host.Length > 0)) // a file link to another computer would offer it this Windows sign-in
                 return match.Value;
             images.Add((match.Groups[1].Value, uri));
             return $"[image {images.Count}]";
         });
-        content.Text = Links().Replace(text, match =>
+        var displayed = Links().Replace(text, match =>
         {
             var url = match.Groups[2].Success ? match.Groups[2].Value : match.Value.TrimEnd('.', ',', ';', ':');
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
                 return match.Value;
             var label = match.Groups[1].Success ? match.Groups[1].Value : uri.Host.Replace("www.", "");
-            var index = sources.FindIndex(x => x.Url == uri);
+            var index = sources.FindIndex(x => x.Url.AbsoluteUri == uri.AbsoluteUri);
             if (index < 0)
             {
                 sources.Add((label, uri));
@@ -511,14 +610,19 @@ public partial class MainWindow : Window
             }
             return match.Groups[2].Success ? $"{label} [{index + 1}]" : $"{label} [{index + 1}]{match.Value[url.Length..]}";
         });
+        // Do not tear down and recreate the document for a withheld fence or reasoning token.
+        if (reveal is not null && displayed == content.Text) return;
+        content.Text = displayed;
         content.Visibility = Visibility.Collapsed; // the TextBox keeps the plain text; the rich view below shows it formatted
         if (content.Tag is RichTextBox rich)
         {
             // Inline code sits on a faint tint of the text colour, so it stays readable on any bubble (the fixed dark chip hid dark text on the blue one).
             var codeChip = rich.Foreground is SolidColorBrush ink ? new SolidColorBrush(Color.FromArgb(0x26, ink.Color.R, ink.Color.G, ink.Color.B)) : (Brush)FindResource("Control");
-            rich.Document = Markdown.Render(content.Text, codeChip, reveal is null ? null : FadeFor(reveal, content.Text, rich));
-            rich.Document.SubstituteGlyphs(); // color emoji from the system Segoe UI Emoji font, like Grok
+            rich.Document = Markdown.Render(content.Text, codeChip, reveal is null || !Motion.On ? null : FadeFor(reveal, content.Text, rich), sources: sources, openSource: OpenSource);
+            if (reveal is null) rich.Document.SubstituteGlyphs(); // color emoji from the system Segoe UI Emoji font, like Grok
             rich.Visibility = content.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            // Build buttons, images, file previews and questions once, on the final event.
+            if (reveal is not null) return;
             // A fenced block on its own line shows where it was written, as a box with a Copy button, like Claude and ChatGPT.
             foreach (var para in rich.Document.Blocks.OfType<System.Windows.Documents.Paragraph>().ToArray())
                 if (System.Text.RegularExpressions.Regex.Match(new System.Windows.Documents.TextRange(para.ContentStart, para.ContentEnd).Text.Trim(), @"^\[code (\d+)\]$") is { Success: true } at
@@ -563,6 +667,8 @@ public partial class MainWindow : Window
             var strip = new WrapPanel();
             foreach (var (alt, source) in images)
             {
+              UIElement? Picture()
+              {
                 var picture = new BitmapImage();
                 try
                 {
@@ -573,10 +679,16 @@ public partial class MainWindow : Window
                     picture.EndInit();
                 }
                 // A reply can point at a local picture that is missing or is not an image. Skip it; the saved chat must still open.
-                catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or System.Net.WebException) { continue; }
+                catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or System.Net.WebException) { return null; }
                 var image = new Image { Source = picture, MaxHeight = 220, MaxWidth = 320, Stretch = Stretch.Uniform, ToolTip = alt.Length > 0 ? alt : source.ToString() };
                 System.Windows.Automation.AutomationProperties.SetName(image, alt.Length > 0 ? alt : "Image");
-                strip.Children.Add(new Border { Child = image, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 8, 8) });
+                return new Border { Child = image, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 8, 8) };
+              }
+                if (source.IsFile) { if (Picture() is { } local) strip.Children.Add(local); continue; }
+                // A web picture loads only on a click: the address is written by the model, so fetching it unasked could carry chat text to any site a page told it to name.
+                var show = new Button { Content = "Show image from " + source.Host, Style = (Style)FindResource("QuietButton"), ToolTip = source.ToString(), Margin = new Thickness(0, 0, 8, 8) };
+                show.Click += (_, _) => { var at = strip.Children.IndexOf(show); if (at >= 0 && Picture() is { } loaded) { strip.Children.RemoveAt(at); strip.Children.Insert(at, loaded); } };
+                strip.Children.Add(show);
             }
             AddSection(details, "images", "Images", images.Count.ToString(), open, strip);
         }
@@ -608,34 +720,12 @@ public partial class MainWindow : Window
     private Border TaskList((string Text, string Status)[] tasks)
     {
         var list = new StackPanel();
-        foreach (var (text, status) in tasks)
-        {
-            var done = status.Equals("done", StringComparison.OrdinalIgnoreCase) || status.Equals("completed", StringComparison.OrdinalIgnoreCase);
-            var active = status.Equals("active", StringComparison.OrdinalIgnoreCase) || status.Equals("in_progress", StringComparison.OrdinalIgnoreCase);
-            var line = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
-            FrameworkElement icon;
-            if (done)
-                icon = new System.Windows.Shapes.Path { Data = Geometry.Parse("M 1,6 L 5,10 13,2"), Stroke = (Brush)FindResource("Mint"), StrokeThickness = 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Width = 14, Height = 12 };
-            else if (active)
-            {
-                var ring = new System.Windows.Shapes.Ellipse { Width = 14, Height = 14, Stroke = (Brush)FindResource("Mint"), StrokeThickness = 1.8, StrokeDashArray = [5, 3], RenderTransformOrigin = new Point(0.5, 0.5) };
-                var spin = new RotateTransform();
-                ring.RenderTransform = spin;
-                if (SystemParameters.ClientAreaAnimation)
-                    spin.BeginAnimation(RotateTransform.AngleProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
-                icon = ring;
-            }
-            else
-                icon = new System.Windows.Shapes.Ellipse { Width = 14, Height = 14, Stroke = (Brush)FindResource("Muted"), StrokeThickness = 1.2, StrokeDashArray = [2, 2.4] };
-            icon.Margin = new Thickness(0, 3, 12, 0);
-            icon.VerticalAlignment = VerticalAlignment.Top;
-            DockPanel.SetDock(icon, Dock.Left);
-            line.Children.Add(icon);
-            line.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 13,
-                Foreground = (Brush)FindResource(done || !active ? "Muted" : "Text"), TextDecorations = done ? TextDecorations.Strikethrough : null });
-            System.Windows.Automation.AutomationProperties.SetName(line, $"{(done ? "Done" : active ? "In progress" : "Pending")}: {text}");
-            list.Children.Add(line);
-        }
+        list.Children.Add(new TextBlock { Text = "Suggested steps", FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("Text"), Margin = new Thickness(0, 0, 0, 4) });
+        int index = 0;
+        foreach (var (text, _) in tasks)
+            list.Children.Add(new TextBlock { Text = $"{++index}.  {text}", TextWrapping = TextWrapping.Wrap, FontSize = 14,
+                Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 3, 0, 3) });
         return new Border { Tag = "tasks", Child = list, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(14, 8, 14, 8), CornerRadius = new CornerRadius(14),
             Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1) };
     }
@@ -723,6 +813,7 @@ public partial class MainWindow : Window
         void Send(string answer)
         {
             if (answer.Trim().Length == 0) return;
+            if (!ReferenceEquals(body.Parent, lastQuestion)) return;
             AnswerQuestion(question.Text, answer.Trim(), fresh.IsChecked == true);
         }
         foreach (var option in question.Options)
@@ -768,6 +859,7 @@ public partial class MainWindow : Window
         row.Children.Add(field);
         body.Children.Add(row);
         body.Children.Add(fresh);
+        if (lastQuestion is { } previous) previous.IsEnabled = false;
         return lastQuestion = new Border { Tag = "question", Child = body, MinWidth = 240, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
             BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
     }
@@ -821,12 +913,15 @@ public partial class MainWindow : Window
         line.Children.Add(text);
         var row = new Button { Content = line, Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 6, 10, 6), ToolTip = url.AbsoluteUri };
         System.Windows.Automation.AutomationProperties.SetName(row, $"Open source {number}: {title}");
-        row.Click += (_, _) =>
-        {
-            try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
-            catch (Exception ex) { ComposerStatus.Text = ex.Message; }
-        };
+        row.Click += (_, _) => OpenSource(url);
         return row;
+    }
+
+    private void OpenSource(Uri url)
+    {
+        if (!url.IsAbsoluteUri || url.Scheme is not ("https" or "http")) return;
+        try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+        catch (Exception ex) { ComposerStatus.Text = ex.Message; }
     }
 
     // A reply bubble stays hidden until it has answer text; the thinking indicator covers the wait.
@@ -836,7 +931,13 @@ public partial class MainWindow : Window
         var empty = content.Text.Length == 0 && card.Children.Count == 3 && ((Panel)card.Children[2]).Children.Count == 0;
         ((UIElement)((FrameworkElement)card.Parent).Parent).Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         if (empty) return;
-        if (content.Tag is RichTextBox { Visibility: Visibility.Visible } rich) HugRich(rich);
+        if (content.Tag is RichTextBox { Visibility: Visibility.Visible } rich)
+        {
+            // Do not repeatedly shrink and grow a wrapping paragraph while words arrive.
+            if (card.Parent is Border { Padding.Left: 0 } reply) rich.Width = Math.Max(40, reply.MaxWidth - 4);
+            else if (typing.ContainsKey(content) && content.Text.Length > 100) { rich.Width = 966; rich.MaxWidth = BubbleText; }
+            else HugRich(rich);
+        }
         else Hug(content);
     }
 
@@ -849,7 +950,8 @@ public partial class MainWindow : Window
         var text = Measured(plain, rich, FontWeights.SemiBold);
         rich.Document.PageWidth = double.NaN;
         rich.Document.PagePadding = new Thickness(0);
-        rich.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 12);
+        rich.MaxWidth = BubbleText;
+        rich.Width = Math.Ceiling(text.Width) + 12;
         rich.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
@@ -857,7 +959,8 @@ public partial class MainWindow : Window
     private void Hug(TextBox content)
     {
         if (content.Text.Length == 0) return;
-        content.Width = Math.Min(BubbleText, Math.Ceiling(Measured(content.Text, content, content.FontWeight).Width) + 12);
+        content.MaxWidth = BubbleText;
+        content.Width = Math.Ceiling(Measured(content.Text, content, content.FontWeight).Width) + 12;
         content.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
@@ -865,34 +968,58 @@ public partial class MainWindow : Window
     // Ideal mode, so an Ideal measurement came up short and "hello" wrapped as "hell" + "o".
     private FormattedText Measured(string text, Control box, FontWeight weight) => new(text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
         new Typeface(box.FontFamily, box.FontStyle, weight, box.FontStretch), box.FontSize, Brushes.Black, null, TextOptions.GetTextFormattingMode(box),
-        VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = BubbleText };
+        VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = 966 }; // maximum bubble width minus padding
 
     internal const double ChatSize = 15;   // one size and one font for every message
     private double bubbleMax = 520;
+    private double ReplyWidth => Math.Min(940, Math.Max(80, ConversationContent.MaxWidth - 12));
     private double BubbleText => Math.Max(40, bubbleMax - 34);
 
     private TextBox RenderEntry(Entry entry)
     {
         WelcomePanel.Visibility = Visibility.Collapsed;
-        if (entry.Answer && lastQuestion is { } asked) { MarkAnswered(asked, AnswerOf(entry.Text) ?? entry.Text); return new TextBox(); } // no bubble: the card shows it
         var human = entry.Author == "You";
-        var mine = human && (entry.Sender is null || entry.Sender == settings.UserName);
+        var shared = project?.Team is { Length: > 0 };
+        var mine = human && (shared && entry.Origin is { Length: > 0 }
+            ? entry.Origin == machine : entry.Sender is null || entry.Sender == settings.UserName);
+        if (mine && entry.Answer && lastQuestion is { } asked) { MarkAnswered(asked, AnswerOf(entry.Text) ?? entry.Text); return new TextBox(); } // no bubble: the card shows it
+        if (mine && entry.At is not null && lastQuestion is { } superseded) // a temporary send preview must not retire the question
+        {
+            superseded.IsEnabled = false;
+            lastQuestion = null;
+        }
         var row = new StackPanel { Margin = new Thickness(0, 0, 0, 16), HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };
         if (human)
-            row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = Header(entry with { Sender = entry.Sender ?? settings.UserName }), FontSize = 12, Margin = new Thickness(14, 0, 14, 6),
-                HorizontalAlignment = row.HorizontalAlignment }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
+            row.Children.Add(HumanHeader(entry, mine));
         else
-            row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
+            row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
+        if (!human && entry.Checklist is { Length: > 0 } checklist) row.Children.Add(ChecklistCard(checklist));
+        if (!human && entry.Checklist is not { Length: > 0 } && entry.Steps is { Length: > 0 } steps) row.Children.Add(StepSummary(steps));
+        if (!human && entry.Author.Contains("Ollama", StringComparison.OrdinalIgnoreCase) &&
+            entry.Steps is not { Length: > 0 } && entry.Attachments.Length == 0 && WorkspaceSession.SimulatedReceipt(entry.Text))
+        {
+            var warning = new TextBlock { Text = "Unverified output    /    No recorded tool step or attachment for this reply.",
+                FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxWidth = bubbleMax };
+            warning.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+            var banner = new Border { Child = warning, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 2, 0, 10), Background = new SolidColorBrush(Color.FromArgb(42, 242, 165, 53)) };
+            row.Children.Add(banner);
+        }
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatSize,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
         TextBlock.SetLineHeight(content, ChatSize * 1.5);
-        // iPhone-style contrast: my messages are a solid color with readable text, everyone else's sit on the neutral panel color.
-        // With no custom color, both bubbles take the theme's own colors (mine: accent; agents: control), as live references so a theme switch repaints them.
+        // Preserve personal colors and distinguish other people and named agents in shared conversations.
         var custom = mine ? Appearance.Parse(settings.UserBubble) : Appearance.Parse(settings.AgentBubble);
+        if (shared && !mine)
+        {
+            if (human) custom = Appearance.ParticipantBubble(entry.Sender is { Length: > 0 } name ? name : entry.Origin ?? "Participant");
+            else if (custom is null && entry.Author.Contains(" · "))
+                custom = Appearance.ParticipantBubble("agent:" + entry.Author.Split(" · ", 2)[0]);
+        }
         Brush? bubble = custom is { } own ? new SolidColorBrush(own) : null;
         if (custom is { } fixedColor) content.Foreground = Appearance.ReadableOn(fixedColor);
-        else content.SetResourceReference(Control.ForegroundProperty, mine ? "Canvas" : "Text");
+        else content.SetResourceReference(Control.ForegroundProperty, "Text");
         card.Children.Add(content);
         var rich = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, FontSize = ChatSize, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
             Padding = new Thickness(0), Visibility = Visibility.Collapsed, Focusable = true };
@@ -903,19 +1030,21 @@ public partial class MainWindow : Window
         card.Children.Add(rich);
         var files = new WrapPanel();
         foreach (var attachment in entry.Attachments)
-            files.Children.Add(AttachmentButton(attachment));
+            files.Children.Add(AttachmentButton(attachment, !human && entry.Attachments.Length == 1 && attachment.IsImage));
         card.Children.Add(files);
-        var bubbleBox = new Border { Child = card, Tag = content, MaxWidth = bubbleMax, Padding = new Thickness(16, 12, 16, 12),
+        var openReply = !human && custom is null;
+        var bubbleBox = new Border { Child = card, Tag = content, MaxWidth = openReply ? ReplyWidth : bubbleMax,
+            Padding = openReply ? new Thickness(0, 4, 0, 4) : new Thickness(16, 12, 16, 12),
             Background = bubble, BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
-        if (bubble is null) bubbleBox.SetResourceReference(Border.BackgroundProperty, mine ? "Mint" : "Control");
+        if (bubble is null && !openReply) bubbleBox.SetResourceReference(Border.BackgroundProperty, "Control");
         // Formatted replies use the rich box; it must follow the same live text color, or a theme switch left dark text on a dark bubble.
-        if (custom is { } richColor) rich.Foreground = Appearance.ReadableOn(richColor); else rich.SetResourceReference(Control.ForegroundProperty, mine ? "Canvas" : "Text");
+        if (custom is { } richColor) rich.Foreground = Appearance.ReadableOn(richColor); else rich.SetResourceReference(Control.ForegroundProperty, "Text");
         // Copy, reply and the rest sit under the bubble and appear on hover or keyboard focus.
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = row.HorizontalAlignment, Margin = new Thickness(8, 2, 8, 0), Opacity = 0 };
         actions.Children.Add(MessageActions(entry));
         if (entry.At is { } sentAt) actions.Children.Add(new TextBlock { Text = Ago(sentAt), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) }.Themed(TextBlock.ForegroundProperty, "Muted"));
-        if (!mine) actions.Children.Add(EntryToolbar(row, entry, content));
+        if (!human) actions.Children.Add(EntryToolbar(row, entry, content));
         var line = new StackPanel { HorizontalAlignment = row.HorizontalAlignment };
         line.Children.Add(bubbleBox); line.Children.Add(actions);
         // Hover anywhere on a message to see exactly when it was sent, like Claude.
@@ -926,8 +1055,9 @@ public partial class MainWindow : Window
         row.MouseLeave += (_, _) => Show();
         row.IsKeyboardFocusWithinChanged += (_, _) => Show();
         Conversation.Children.Add(row);
-        ShowAnswer(content, entry.Text);
+        ShowAnswer(content, entry.Text, human: human);
         ShowWhenText(content);
+        AttachPlanCard(entry, card);
         return content;
     }
 

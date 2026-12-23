@@ -38,7 +38,12 @@ internal static class VideoGeneration
     internal static string? Pick(IEnumerable<string> unets, string goal)
     {
         var wan = unets.Where(u => u.Contains("wan", StringComparison.OrdinalIgnoreCase) && u.Contains("ti2v", StringComparison.OrdinalIgnoreCase) && u.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)).ToArray();
-        return (ImageGeneration.AnimeRx.IsMatch(goal) ? wan.FirstOrDefault(u => ImageGeneration.AnimeRx.IsMatch(u)) : null) ?? wan.FirstOrDefault();
+        var style = ImageGeneration.ContentFamily(goal);
+        bool Real(string file) => Regex.IsMatch(file, "realistic|photoreal|live[ _-]?action|cinematic", RegexOptions.IgnoreCase);
+        bool Toon(string file) => ImageGeneration.AnimeRx.IsMatch(file);
+        // Prefer a neutral base over a mismatched specialization. Preserve ComfyUI order on ties.
+        return wan.OrderBy(file => style == "sdxl" && Toon(file) || style == "z-image" && Real(file) ? 0
+            : !Toon(file) && !Real(file) ? 1 : 2).FirstOrDefault();
     }
 
     /// <summary>The LTX 2.5 set this ComfyUI has: a GGUF unet, the Gemma text encoder WITH the LTX projection, and both LTX VAEs.
@@ -55,7 +60,9 @@ internal static class VideoGeneration
 
     /// <summary>LTX first when the call asks for it, or for sound (LTX renders synchronized audio); Wan otherwise.</summary>
     internal static bool PrefersLtx(string model, string goal) => model == "ltx"
-        || model != "wan" && Regex.IsMatch(goal, @"\b(ltx|with (sound|audio)|sound effects?|dialogue|talking|speaks?|sings?)\b", RegexOptions.IgnoreCase);
+        || model != "wan" && (Regex.IsMatch(goal, @"\bltx\b", RegexOptions.IgnoreCase) ||
+            !Regex.IsMatch(goal, @"\b(silent|muted?|no (?:sound|audio|dialogue)|without (?:sound|audio|dialogue))\b", RegexOptions.IgnoreCase)
+            && Regex.IsMatch(goal, @"\b(with (sound|audio)|sound effects?|dialogue|talking|speaks?|sings?|lip[ -]?sync|voice[ -]?over)\b", RegexOptions.IgnoreCase));
 
     // Stage one of ComfyUI's own LTX 2.5 text-to-video template (video_ltx2_5_t2v): distilled sigmas, dual CFG 1, audio and video latents
     // sampled together, tiled decode. The template's x2 latent upscale is left out, so this renders at the final size directly.

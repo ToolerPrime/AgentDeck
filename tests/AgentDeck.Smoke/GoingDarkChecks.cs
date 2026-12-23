@@ -47,9 +47,16 @@ internal static class GoingDarkChecks
                 Require(store.Load<List<string>>("entries:h", []).Single() == "secret plan" && store.Load<List<string>>("entries:p", []).Single() == "open plan", "Sealed and plain chats both load back");
                 store.Sealed = null;
                 Require(store.Load<List<string>>("entries:h", []).Single() == "secret plan", "A sealed chat still opens after it is unhidden (re-saved plain at the next save)");
+                store.Save("entries:other", "dpapi:AAAA"); // sealed by another Windows account
+            }
+            using (var store = new DeckStore(file))
+            {
+                Require(store.Load<List<string>>("entries:other", []).Count == 0 && store.Unreadable("entries:other") && !store.Unreadable("entries:h"), "A sealed chat this Windows account cannot open reads as empty instead of stopping AgentDeck");
+                store.Save("entries:other", new List<string> { "replacement" });
             }
             var raw = File.ReadAllText(file + (File.Exists(file + "-wal") ? "-wal" : ""), System.Text.Encoding.Latin1) + File.ReadAllText(file, System.Text.Encoding.Latin1);
             Require(!raw.Contains("secret plan") && raw.Contains("open plan"), "A hidden chat's messages are DPAPI-sealed on disk, not plain text");
+            Require(raw.Contains("dpapi:AAAA") && !raw.Contains("replacement"), "A sealed chat that cannot be opened is never overwritten");
         }
         finally { foreach (var f in new[] { file, file + "-wal", file + "-shm" }) try { File.Delete(f); } catch (IOException) { } }
 

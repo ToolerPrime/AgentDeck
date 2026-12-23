@@ -37,8 +37,42 @@ internal static partial class StoreCatalog
         new("connector", "photoroom", "Photoroom", "usefulapi (third party)", "Remove backgrounds and edit product photos.", 0, "creative", ["Image editing"], null, "https://photoroom.usefulapi.io/mcp", Page: "https://usefulapi.io/photoroom/"),
     ];
 
+    // Composer suggestions are local. Never send a draft or a private skill name to the marketplace.
+    internal static string? SuggestPack(string prompt)
+    {
+        if (prompt.Length < 3) return null;
+        var text = prompt[..Math.Min(prompt.Length, 500)];
+        bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (Has(@"\b(rea[ -]?video|video production|reference video|shot breakdown)\b")) return "Video production";
+        if (Has(@"\b(compr|home pros|clozr|buyr)\b") && Has(@"\b(video|reel|demo|content|ad|thumbnail|explainer)s?\b")) return "Compr content";
+        if (Has(@"\b(seo|aeo|serp|backlinks?|search console|ai citations?)\b")) return "Searchlight";
+        if (Has(@"\b(elevenlabs|voice agents?|voiceovers?|text.to.speech|transcrib\w*)\b")) return "Voice studio";
+        if (Has(@"\b(video|thumbnail|reel|comfyui)s?\b")) return "Content creator";
+        if (Has(@"\b(marketing|campaign|advertising|social media)\b")) return "Marketing agency";
+        if (Has(@"\b(comps|underwrite|real estate)\b")) return "Real estate investor";
+        if (Has(@"\b(pull request|refactor|debug|github)\b")) return "Software team";
+        return Has(@"\b(deep research|literature review)\b") ? "Research analyst" : null;
+    }
+
+    internal static Capability[] PackSkills(StorePack pack, IEnumerable<Capability> skills) =>
+        pack.SkillSearches.Select(q => q.Replace(' ', '-')).Select(q => skills.Where(s => s.Portable && s.Path.Length > 0 &&
+            (s.Name.Equals(q, StringComparison.OrdinalIgnoreCase) || s.Name.StartsWith(q + "-", StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(s => s.Name.Equals(q, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Ecosystem == "Second Brain")
+            .FirstOrDefault()).OfType<Capability>().DistinctBy(s => s.Name).ToArray();
+
     internal static readonly StorePack[] Packs =
     [
+        new("Searchlight", "SEO and AEO", "Audit rankings, citations and schema. DataForSEO is optional and billed per request.",
+            ["seo-audit", "aeo", "schema"], ["dataforseo", "composio"], SkillStack.All.First(s => s.Name == "SEO and search").Role),
+        new("Voice studio", "Voice", "Local speech and transcription first. Connect ElevenLabs for hosted voice agents.",
+            ["text-to-speech", "transcription", "voice agent"], ["elevenlabs"],
+            "Use local speech and transcription tools first. Use ElevenLabs only when requested or approved for a hosted voice task."),
+        new("Video production", "Media", "Analyze a local reference with REA Video, plan original shots and edit with Remotion.",
+            ["rea-video", "remotion-video-creation", "video-editing", "video-shotcraft"], ["elevenlabs", "higgsfield"],
+            "Use REA Video on attached references. Ask for an MP4 if missing. Use original assets and local tools first. Ask before paid renders."),
+        new("Compr content", "Media", "Product demos, reels and explainers. Use local ComfyUI and speech first.",
+            ["compr-content", "rea-video", "remotion-video-creation", "video-editing"], ["elevenlabs", "higgsfield"],
+            "Create Compr and Home Pros content. Use local speech and ComfyUI for images and video first. Ask before using a paid service."),
         new("Real estate investor", "Real estate", "Comps, deal analysis, seller outreach, contracts and follow-ups.", ["real estate", "property", "contract", "crm", "lead"], ["composio"],
             "Acquisitions assistant. Pulls comps, runs the numbers, drafts seller messages and keeps every lead followed up."),
         new("Marketing agency", "Marketing", "Campaigns, ads, social posts, SEO and reporting.", ["marketing", "seo", "social media", "copywriting", "ads"], ["runway", "elevenlabs", "dataforseo", "higgsfield", "composio"],
@@ -256,11 +290,58 @@ internal static partial class StoreCatalog
         return new[] { Path.Combine(user, ".agents", "skills"), Path.Combine(user, ".claude", "skills"), Directory.Exists(hermes) ? hermes : null }.OfType<string>().ToArray();
     }
 
+    // ---- skills.sh, the open skills directory Vercel's find-skills searches ----
+    [GeneratedRegex(@"^(?<repo>[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9._-]{0,99})@(?<skill>[A-Za-z0-9][A-Za-z0-9._-]{0,80})$")]
+    private static partial Regex OpenSkillId();
+    internal static (string Repo, string Skill)? OpenSkill(string id) => OpenSkillId().Match(id.Trim()) is { Success: true } m ? (m.Groups["repo"].Value, m.Groups["skill"].Value) : null;
+
+    /// <summary>"Find me a skill for X" is finished by a search; "install the X skill" is not.</summary>
+    internal static bool SearchOnly(string ask) => Regex.IsMatch(ask, @"\b(find|search|look|recommend|which|what|is there|are there)\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(ask, @"\b(install|add|download|get)\b", RegexOptions.IgnoreCase);
+
+    internal static string OpenSkillList(JsonElement reply)
+    {
+        var rows = reply.Get("skills").Items().Select(s => (Id: s.Str("source") + "@" + s.Str("skillId"), Page: "https://skills.sh/" + s.Str("id"), Installs: s.Get("installs") is { ValueKind: JsonValueKind.Number } n ? n.GetInt64() : 0))
+            .Where(s => OpenSkill(s.Id) is not null).OrderByDescending(s => s.Installs).Select(s => $"{s.Id} · {s.Installs:N0} installs · {s.Page}").ToArray();
+        return rows.Length == 0 ? "No skill on skills.sh matches. Try other words." : string.Join("\n", rows);
+    }
+
+    internal static async Task<string> FindOpenSkillsAsync(string query, CancellationToken ct) =>
+        OpenSkillList(await Get($"https://skills.sh/api/search?q={Uri.EscapeDataString(query.Trim())}&limit=10", ct));
+
+    /// <summary>Installs one skill for this user with Vercel's skills CLI, which runs its own audit check and keeps the skill updatable.</summary>
+    internal static async Task<string> InstallOpenSkillAsync(string repo, string skill, CancellationToken ct)
+    {
+        var folder = Path.Combine(SkillRoots()[0], skill);
+        if (Directory.Exists(folder)) throw new InvalidOperationException($"You already have a skill at {folder}. Remove it first to install another copy.");
+        var start = new System.Diagnostics.ProcessStartInfo("cmd") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in new[] { "/c", "npx", "-y", "skills", "add", repo, "--skill", skill, "-g", "-y" }) start.ArgumentList.Add(arg); // repo and skill passed OpenSkillId, so cmd sees no special characters
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromMinutes(3));
+        using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("The skills installer did not start.");
+        process.StandardInput.Close();
+        var output = process.StandardOutput.ReadToEndAsync(limit.Token);
+        var error = process.StandardError.ReadToEndAsync(limit.Token);
+        try { await process.WaitForExitAsync(limit.Token); await Task.WhenAll(output, error); }
+        catch (OperationCanceledException) { try { process.Kill(true); } catch (InvalidOperationException) { } throw; }
+        if (File.Exists(Path.Combine(folder, "SKILL.md"))) return folder;
+        var said = Regex.Replace(await error + "\n" + await output, @"\x1B\[[0-9;?]*[A-Za-z]", "").Trim();
+        throw new InvalidOperationException($"{repo}@{skill} was not installed (Node.js is required). " + said[Math.Max(0, said.Length - 400)..]);
+    }
+
+    private const string StoreMark = ".agentdeck-store"; // holds the owner/slug of the Store skill that made the folder
+
     /// <summary>Downloads a skill's ZIP from ClawHub and unpacks it into every skill folder. Rejects paths that escape the folder and oversized archives.</summary>
     internal static async Task<string> InstallSkillAsync(StoreItem item, string[] roots, CancellationToken ct, HttpMessageInvoker? client = null)
     {
         var (owner, slug) = (item.Id.Split('/')[0], item.Id.Split('/')[^1]);
         if (!Regex.IsMatch(slug, @"^[a-z0-9][a-z0-9._-]{0,80}$", RegexOptions.IgnoreCase)) throw new InvalidOperationException("That skill has an unsafe name.");
+        // Only a folder this same Store skill made may be written over; any other one is the user's own work or another publisher's skill.
+        foreach (var folder in roots.Select(root => SkillFolder(root, item)).Where(Directory.Exists))
+        {
+            var mark = Path.Combine(folder, StoreMark);
+            if (!File.Exists(mark) || File.ReadAllText(mark) != item.Id)
+                throw new InvalidOperationException($"You already have a different skill at {folder}. Rename or remove it, then install {item.Name} again.");
+        }
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://clawhub.ai/api/v1/download?slug={Uri.EscapeDataString(slug)}&owner={Uri.EscapeDataString(owner)}");
         using var response = await (client ?? http).SendAsync(request, ct);
         if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"ClawHub did not send {item.Name} ({(int)response.StatusCode}).");
@@ -276,7 +357,12 @@ internal static partial class StoreCatalog
             return zip.Entries.Where(e => e.Name.Length > 0).Select(e => (Entry: e, Path: Path.GetFullPath(Path.Combine(target, e.FullName)), Target: target));
         }).ToArray();
         if (files.Any(f => !f.Path.StartsWith(f.Target, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException($"{item.Name} tried to write outside its folder; not installed.");
-        foreach (var (entry, path, _) in files)
+        foreach (var folder in roots.Select(root => SkillFolder(root, item))) // marked first, so an install that stops halfway can be retried
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, StoreMark), item.Id);
+        }
+        foreach (var (entry, path, _) in files.Where(f => !Path.GetFileName(f.Path).Equals(StoreMark, StringComparison.OrdinalIgnoreCase)))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             entry.ExtractToFile(path, true);

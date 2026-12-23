@@ -14,31 +14,46 @@ public partial class MainWindow
 
     private void InitGpu()
     {
-        gpuClock = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, (_, _) => ShowGpu(), Dispatcher);
+        gpuClock = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, async (_, _) => { if (closed) return; ShowGpu(); await MonitorVastAsync(); }, Dispatcher);
         ShowGpu();
     }
 
     internal void ShowGpu()
     {
-        var rentals = Rentals();
+        if (closed) return; // a tick or a provider answer that lands after closing
+        CheckGpuReminders(); var rentals = Rentals();
         if (rentals.Count == 0)
         {
-            GpuButton.Content = "GPU";
+            GpuButton.Content = computeNodes.Any(n => n.On && n.Kind == "ollama") ? "GPU | " + string.Join(", ", computeNodes.Where(n => n.On && n.Kind == "ollama").Select(n => n.Name.Split('(')[0].Trim())) : "GPU";
+            if (!settings.GoingDark && unpairedVast.Length > 0)
+                GpuButton.Content += $" | {unpairedVast.Length} to pair";
             GpuButton.ClearValue(ForegroundProperty);
-            GpuButton.ToolTip = "Rent a GPU to run local models off this PC. Click to set it up.";
+            GpuButton.ToolTip = "Open GPU Manager. Website rentals keep billing until stopped at the provider.";
             return;
         }
         var cost = rentals.Sum(r => (DateTimeOffset.Now - r.Started).TotalHours * r.PerHour);
         var rate = rentals.Sum(r => r.PerHour);
         GpuButton.Content = $"GPU \u25CF ${rate:0.00}/hr";
         GpuButton.Foreground = GpuOn;
-        GpuButton.ToolTip = $"{string.Join(", ", rentals.Select(r => r.Gpu))} running \u00B7 about ${cost:0.00} so far. Click to stop and end billing.";
+        GpuButton.ToolTip = $"{string.Join(", ", rentals.Select(r => r.Gpu))} running \u00B7 about ${cost:0.00} so far. Click for GPU Manager and stop controls.";
     }
 
-    private async void GpuClick(object sender, RoutedEventArgs e)
+    private void GpuClick(object sender, RoutedEventArgs e)
+    {
+        CheckGpuReminders(); var rentals = Rentals();
+        if (rentals.Count == 0) { FindCompute(); return; }
+        var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = GpuButton };
+        var manage = new System.Windows.Controls.MenuItem { Header = "GPU Manager and remote workspace" };
+        manage.Click += (_, _) => FindCompute();
+        var stop = new System.Windows.Controls.MenuItem { Header = "Stop managed rentals..." };
+        stop.Click += async (_, _) => await StopManagedAsync();
+        menu.Items.Add(manage); menu.Items.Add(stop); menu.IsOpen = true;
+    }
+
+    private async Task StopManagedAsync()
     {
         var rentals = Rentals();
-        if (rentals.Count == 0) { FindCompute(); return; }
+        if (rentals.Count == 0) return;
         if (DeckBox.Show(this, $"Stop {string.Join(", ", rentals.Select(r => r.Gpu))} now? Billing on your provider account ends when it stops.",
             "Stop rented GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
         GpuButton.Content = "Stopping\u2026";

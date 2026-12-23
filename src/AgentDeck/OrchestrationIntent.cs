@@ -277,8 +277,10 @@ internal static partial class OrchestrationIntent
         masked.Append(clause, Math.Min(at, clause.Length), clause.Length - Math.Min(at, clause.Length));
         var m = masked.ToString();
 
-        string Unmask(string s) => Regex.Replace(s, @"§(\d+)", x => origs[int.Parse(x.Groups[1].Value)]);
-        List<Mention> Group(string g) => Regex.Matches(g, @"§(\d+)").Select(x => mentions[int.Parse(x.Groups[1].Value)]).Where(x => !x.Usage).ToList();
+        // A "§3" the person typed themself ("review §3 of the contract") is not one of our masks: it has no entry, so it stays as written.
+        static int Slot(Match x, int count) => int.TryParse(x.Groups[1].Value, out var n) && n < count ? n : -1;
+        string Unmask(string s) => Regex.Replace(s, @"§(\d+)", x => Slot(x, origs.Count) is >= 0 and var n ? origs[n] : x.Value);
+        List<Mention> Group(string g) => Regex.Matches(g, @"§(\d+)").Select(x => Slot(x, mentions.Count)).Where(n => n >= 0).Select(n => mentions[n]).Where(x => !x.Usage).ToList();
 
         var cut = new bool[m.Length];
         var seen = false;

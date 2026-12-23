@@ -31,9 +31,21 @@ internal static class Venice
             .Select(m => new LocalModel($"Venice · {m.Id}",
                 // Vision is left off: the text route sends no images, so a vision task would fail here instead of finding a model that sees.
                 m.Spec.Get("capabilities").Get("supportsFunctionCalling").ValueKind == JsonValueKind.True ? ["completion", "tools"] : ["completion"],
-                Source: Source, Device: "Venice API (cloud)", ContextTokens: m.Spec.Int("availableContextTokens") ?? 0) { Server = new("Venice", Base, m.Id!, key) })];
+                Source: Source, Device: "Venice API (cloud)", ContextTokens: m.Spec.Int("availableContextTokens") ?? 0)
+                { Server = new("Venice", Base, m.Id!, key), UsdPerMillion = UsagePreference.Blend(Usd(m.Spec, "input"), Usd(m.Spec, "output")) })];
+
+    // Venice lists text prices as numbers, already in USD per million tokens.
+    private static double? Usd(JsonElement spec, string part) =>
+        spec.Get("pricing").Get(part).Get("usd") is { ValueKind: JsonValueKind.Number } usd && usd.TryGetDouble(out var value) ? value : null;
 
     internal static bool Hosted(OpenAiServer server) => server.Key is not null && server.Base.Host == Base.Host;
+
+    // Leave room for clarification on ambiguous jobs. After a tool result (including denial)
+    // always allow a normal final answer. Never turn an existing conversation into a new call.
+    internal static bool RequireCall(TaskNeeds? needs, int tools, System.Text.Json.Nodes.JsonArray history) =>
+        needs is { Tools: true, ExecutionRequired: true } && tools > 0 &&
+        (tools == 1 || history.LastOrDefault()?["content"]?.ToString() == LocalWorkspace.MissingCall) &&
+        !history.Any(m => m?["role"]?.ToString() == "tool" || m?["tool_calls"] is not null);
 
     internal static HttpClient Client(string key, TimeSpan timeout, HttpMessageHandler? handler = null, Uri? baseUri = null)
     {

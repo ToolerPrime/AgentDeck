@@ -61,6 +61,6 @@ internal static class CommunicationChecks
         using var readOnly = new WorkspaceSession { Needs = TaskNeeds.Analyze("List routines", null, false), RestrictTools = ["routine_list"], Invoke = (_, _, _) => Task.FromResult("read") };
         denied = false; try { await readOnly.CallAsync("routine_create", [], ct); } catch (UnauthorizedAccessException) { denied = true; }
         Check(denied && readOnly.Allowed.SequenceEqual(["routine_list"]), "Read-only Hermes checks cannot acquire routine mutation capabilities");
-        Check(HermesClient.Supports(TaskNeeds.Analyze("Research current documentation", null, false)) && !HermesClient.Supports(TaskNeeds.Analyze("Use my browser to research current documentation", null, false)) && !HermesClient.Supports(TaskNeeds.Analyze("Read my Gmail", null, false)), "Hermes accepts embedded workspace tools and defers personal Chrome and hosted connectors to compatible adapters");
+        Check(HermesClient.Supports(TaskNeeds.Analyze("Research current documentation", null, false)) && HermesClient.Supports(TaskNeeds.Analyze("Use my browser to research current documentation", null, false)) && !HermesClient.Supports(TaskNeeds.Analyze("Read my Gmail", null, false)), "Hermes accepts workspace tools, the personal browser included, and defers hosted connectors to compatible adapters");
     }
 }

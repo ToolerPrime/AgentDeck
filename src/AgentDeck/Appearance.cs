@@ -74,10 +74,13 @@ internal static class Appearance
         catch (FormatException) { return null; }
     }
 
-    public static void Apply(Window window, string theme, string? backgroundImage)
+    /// <param name="detached">Views built earlier that are in no window now (a running chat's row and cards while another chat is open).</param>
+    public static void Apply(Window window, string theme, string? backgroundImage, params DependencyObject[] detached)
     {
         var colors = (Palettes.GetValueOrDefault(theme) ?? Palettes["AgentDeck"]).Select(h => (Color)ColorConverter.ConvertFromString(h)).ToArray();
         var picture = Picture(backgroundImage);
+        string[] swapped = [.. Keys, "GlassCanvas", "GlassPanel", "GlassCard", "GlassRim"];
+        var old = swapped.Select(k => Application.Current.Resources[k] as Brush).ToArray();
         for (var i = 0; i < Keys.Length; i++)
         {
             var color = colors[i];
@@ -86,6 +89,14 @@ internal static class Appearance
             Application.Current.Resources[Keys[i]] = new SolidColorBrush(color);
         }
         Glass.Brushes(colors[0], colors[1], colors[2], colors[6], theme.StartsWith("Glow"));
+        var swap = new Dictionary<Brush, Brush>();
+        for (var i = 0; i < swapped.Length; i++)
+            if (old[i] is { } was) swap[was] = (Brush)Application.Current.Resources[swapped[i]];
+        var seen = new HashSet<DependencyObject>();
+        Repaint(window, swap, seen);
+        foreach (var view in detached) Repaint(view, swap, seen);
+        if (Application.Current.Dispatcher.CheckAccess())
+            foreach (Window open in Application.Current.Windows) Repaint(open, swap, seen);
         if (picture is null) { window.SetResourceReference(Window.BackgroundProperty, "GlassCanvas"); return; }
         var size = new Rect(0, 0, picture.PixelWidth, picture.PixelHeight);
         var shaded = new DrawingGroup();
@@ -96,6 +107,23 @@ internal static class Appearance
         var brush = new DrawingBrush(shaded) { Stretch = Stretch.UniformToFill };
         brush.Freeze();
         window.Background = brush;
+    }
+
+    // Code-built views keep the brush they looked up, and app brushes are frozen, so put the new one wherever an old one is still set.
+    private static void Repaint(DependencyObject node, Dictionary<Brush, Brush> swap, HashSet<DependencyObject> seen)
+    {
+        if (!seen.Add(node)) return;
+        var stale = new List<(DependencyProperty Property, Brush Next)>();
+        for (var values = node.GetLocalValueEnumerator(); values.MoveNext();)
+            if (values.Current.Value is Brush held && !values.Current.Property.ReadOnly && swap.TryGetValue(held, out var next))
+                stale.Add((values.Current.Property, next));
+        foreach (var (property, next) in stale) node.SetValue(property, next);
+        if (node is FrameworkElement element)
+            foreach (var key in element.Resources.Keys.Cast<object>().ToArray())
+                if (element.Resources[key] is Brush held && swap.TryGetValue(held, out var next)) element.Resources[key] = next;
+        foreach (var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>()) Repaint(child, swap, seen);
+        if (node is Visual or System.Windows.Media.Media3D.Visual3D)
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) Repaint(VisualTreeHelper.GetChild(node, i), swap, seen);
     }
 
     private static BitmapImage? Picture(string? path)
@@ -116,6 +144,26 @@ internal static class Appearance
     }
 
     public static Color UserBubble(Settings settings) => Parse(settings.UserBubble) ?? Parse(Palette(settings.Theme)[6])!.Value; // no custom color: the theme accent
+
+    // Stable between devices and launches. All stops and interpolated shades support white text.
+    private static readonly Color[] ParticipantPalette =
+    [
+        Color.FromRgb(143, 54, 81), Color.FromRgb(146, 73, 28), Color.FromRgb(94, 101, 35),
+        Color.FromRgb(24, 104, 73), Color.FromRgb(18, 97, 119), Color.FromRgb(47, 79, 149),
+        Color.FromRgb(93, 63, 146), Color.FromRgb(130, 53, 126)
+    ];
+
+    internal static Color ParticipantBubble(string identity)
+    {
+        uint hash = 2166136261;
+        foreach (var c in identity.Trim()) hash = unchecked((hash ^ char.ToUpperInvariant(c)) * 16777619);
+        var index = (int)(hash % ParticipantPalette.Length);
+        var first = ParticipantPalette[index];
+        var second = ParticipantPalette[(index + 1) % ParticipantPalette.Length];
+        var fraction = (hash >> 8 & 255) / 255d;
+        byte Mix(byte a, byte b) => (byte)Math.Round(a + (b - a) * fraction);
+        return Color.FromRgb(Mix(first.R, second.R), Mix(first.G, second.G), Mix(first.B, second.B));
+    }
 
     /// <summary>Black or white, whichever reads better on this background.</summary>
     public static Brush ReadableOn(Color background) =>

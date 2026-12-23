@@ -124,10 +124,11 @@ internal sealed class ResourceGovernor
         // shortcut: a sample taken mid-load sees only part of the model and the lease stops counting, so a slow load can be under-counted; upgrade by keeping leases unseen until their model shows in LoadedModels.
         var unseen = active.Where(l => l.Local && l.At >= s.At).ToArray();
         var ramFree = s.RamFreeGb - unseen.Sum(l => l.RamGb) - limits.RamReserveGb;
-        if (need.RamGb > ramFree) return $"RAM: needs {need.RamGb:0.0} GB, {Math.Max(0, ramFree):0.0} GB free after the {limits.RamReserveGb:0.0} GB reserve";
+        // A need of 0 states no size (a chat with a model that may already be warm): being under the reserve must not hold it.
+        if (need.RamGb > 0 && need.RamGb > ramFree) return $"RAM: needs {need.RamGb:0.0} GB, {Math.Max(0, ramFree):0.0} GB free after the {limits.RamReserveGb:0.0} GB reserve";
         if (s.VramFreeGb < 0 || Loaded(need)) return null;
         var vramFree = s.VramFreeGb - unseen.Sum(l => l.VramGb) - limits.VramReserveGb;
-        return need.VramGb > vramFree ? $"GPU memory: needs {need.VramGb:0.0} GB, {Math.Max(0, vramFree):0.0} GB free after the {limits.VramReserveGb:0.0} GB reserve" : null;
+        return need.VramGb > 0 && need.VramGb > vramFree ? $"GPU memory: needs {need.VramGb:0.0} GB, {Math.Max(0, vramFree):0.0} GB free after the {limits.VramReserveGb:0.0} GB reserve" : null;
     }
 
     // A need that would not fit even with nothing else running: waiting for it would never end.

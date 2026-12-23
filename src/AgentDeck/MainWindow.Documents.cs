@@ -27,6 +27,7 @@ public partial class MainWindow
             case "pdf": await PrintPdfAsync(DocumentMaker.Html(content, title), path, ct); break;
             case "docx": await File.WriteAllBytesAsync(path, await Task.Run(() => DocumentMaker.Docx(content, title), ct), ct); break;
             case "xlsx": await File.WriteAllBytesAsync(path, await Task.Run(() => DocumentMaker.Xlsx(content, title.Length > 0 ? title : "Sheet1"), ct), ct); break;
+            case "csv": await File.WriteAllTextAsync(path, DocumentMaker.Csv(content), ct); break;
             case "html": await File.WriteAllTextAsync(path, DocumentMaker.Html(content, title), ct); break;
             default: await File.WriteAllTextAsync(path, content, ct); break;
         }

@@ -125,7 +125,7 @@ internal static class ProviderChecks
                 }
                 UltronClient.Stop();
                 OneShots(rows);
-            }, new Settings(CodexPaused: true, LocalPaused: true, SetupComplete: true, UpdateNotify: false), show: true);
+            }, new Settings(CodexPaused: true, LocalPaused: true, SetupComplete: true, UpdateNotify: false, VerifyToolCalls: false), show: true); // the stub cannot answer the first-use tool probe; ProbeChecks covers that
         }
         finally { MainWindow.TestDownloads = null; NativeTools.AllowPrivateHosts = false; UltronClient.Stop(); }
         Console.WriteLine("\n| Provider/path | Operation | Exposed | Callable | Permission decision | Verified effect | Evidence |\n|---|---|---|---|---|---|---|");
@@ -154,7 +154,7 @@ internal static class ProviderChecks
         File.WriteAllText(Path.Combine(source, "run_agent.py"), "");
         return new(true, source, Environment.ProcessPath!, "stub", "http://127.0.0.1:9/v1");
     }
-    private static UltronOptions Ultron(string folder)
+    internal static UltronOptions Ultron(string folder)
     {
         var source = Path.Combine(folder, "ultron-stub");
         Directory.CreateDirectory(Path.Combine(source, "src", "ultron", "server"));
@@ -247,6 +247,7 @@ internal static class ProviderChecks
         {
             if (message["type"]!.GetValue<string>() == "init") { home = message["source"]!.GetValue<string>(); Console.WriteLine("""{"type":"ready"}"""); continue; }
             var offered = message["tools"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()).ToArray();
+            File.WriteAllText(Path.Combine(home, "run.json"), message.ToJsonString()); // what the worker was sent, for VoicesChecks
             var replies = new List<string>();
             foreach (var step in Load(home))
             {

@@ -49,18 +49,21 @@ internal static class GitHubSync
         var user = await Api(token, "user", ct);
         return new(user.Str("login") ?? throw new InvalidOperationException("GitHub did not return an account name."), Connectors.Protect(token));
     }
-    internal static async Task<GitHubAccount[]> Import(CancellationToken ct)
+    /// <summary>Every saved gh login that still works. The ones that do not are added to <paramref name="failed"/>; if none works, the last error is thrown.</summary>
+    internal static async Task<GitHubAccount[]> Import(CancellationToken ct, List<string>? failed = null)
     {
         var status = await Cli(["auth", "status", "--json", "hosts"], ct);
         using var json = JsonDocument.Parse(status);
         var accounts = new List<GitHubAccount>();
+        Exception? error = null;
         foreach (var node in json.RootElement.Get("hosts").Get("github.com").Items())
         {
             if (node.Str("login") is not { Length: > 0 } login) continue;
             // Read a named account without changing gh's active account. Never log this output.
-            var token = await Cli(["auth", "token", "--hostname", "github.com", "--user", login], ct);
-            accounts.Add(await Account(token, ct));
+            try { accounts.Add(await Account(await Cli(["auth", "token", "--hostname", "github.com", "--user", login], ct), ct)); }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException) { error = ex; failed?.Add(login); }
         }
+        if (accounts.Count == 0 && error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
         return accounts.DistinctBy(a => a.Login, StringComparer.OrdinalIgnoreCase).ToArray();
     }
     private static async Task<string> Cli(string[] args, CancellationToken ct)

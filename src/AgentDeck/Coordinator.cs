@@ -59,13 +59,19 @@ internal static class Coordinator
             : "No available agent in the selected mode. Refresh health or change routing in Settings.");
     }
 
+    /// <summary>The model that writes code: the saved one, else the most capable one that fits the GPU, smallest on a tie.</summary>
+    internal static LocalModel? CodingWorker(Settings settings, IEnumerable<LocalModel> models, IEnumerable<LocalModel>? fitting = null) =>
+        models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel) ??
+        models.OrderByDescending(m => fitting?.Any(f => f.Id == m.Id) ?? true).ThenByDescending(ModelCatalog.Score)
+            .ThenBy(m => m.Bytes == 0 ? long.MaxValue : m.Bytes).FirstOrDefault();
+
     public static (Agent Agent, LocalModel? Model) RouteWorktree(Settings settings, Roster roster,
-        IReadOnlyList<Assignment> usage, bool vision, DateTimeOffset now)
+        IReadOnlyList<Assignment> usage, bool vision, DateTimeOffset now, Roster? fitting = null)
     {
         var name = settings.LocalModel ?? "qwen3.5:9b";
         var compatible = roster.Models.Where(m => LocalWorker.Supports(m) && (!vision || m.Vision) && settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).ToArray();
         var worker = compatible.FirstOrDefault(m => m.Id == name || m.Name == name);
-        if (worker is null && settings.Mode != "Manual assignment") worker = compatible.OrderBy(m => m.Bytes == 0 ? long.MaxValue : m.Bytes).FirstOrDefault();
+        if (worker is null && settings.Mode != "Manual assignment") worker = CodingWorker(settings, compatible, fitting?.Models);
         if (settings.LocalPaused || worker is null)
             throw new InvalidOperationException("Select an available Ollama model with the capabilities required by the worktree run.");
         var capable = roster with { Models = [worker] };
@@ -76,10 +82,18 @@ internal static class Coordinator
     /// <summary>The provider's own filter stopped the message before the model answered (Claude Code's safeguards, a usage-policy block).</summary>
     public static bool IsSafeguardBlock(string message) => message.Contains("safeguards flagged", StringComparison.OrdinalIgnoreCase) || message.Contains("violate our Usage Policy", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>A short answer that opens by declining. Long answers and ones that merely mention limits are not refusals.</summary>
+    /// <summary>A short answer that opens by declining. Long answers and ones that merely mention limits are not refusals,
+    /// and neither is one that names a limit of the setup (read only, no tool, not signed in, a failed build): another model would hit the same limit.</summary>
     public static bool LooksLikeRefusal(string? answer) => answer is { Length: > 0 and < 700 } &&
         System.Text.RegularExpressions.Regex.IsMatch(answer.TrimStart()[..Math.Min(220, answer.TrimStart().Length)],
-            @"^(I'?m sorry|I am sorry|Sorry|I apologi[sz]e)?[,.! ]*(but )?(I|we) (can'?t|cannot|won'?t|will not|am not able to|'?m not able to|am unable to|'?m unable to) (help|assist|comply|do that|do this|provide|create|write|generate|continue|engage|produce|fulfil)".Replace("'", "['’]"),
+            @"^(I'?m sorry|I am sorry|Sorry|I apologi[sz]e)?[,.! ]*(but )?(I|we)( (can'?t|cannot|won'?t|will not|am not able to|am unable to)|'?m (not able|unable) to) (help|assist|comply|do that|do this|provide|create|write|generate|continue|engage|produce|fulfil)".Replace("'", "['’]"),
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase) &&
+        !System.Text.RegularExpressions.Regex.IsMatch(answer,
+            @"\bread[- ]only\b|\bsandbox|\bapproval\b|\b(ask|plan) mode\b|\b(don'?t|do not|doesn'?t|does not) have (\w+ ){0,2}(tools?|access|permission)\b|\bno (\w+ )?(tools?|access)\b|\b(permission|access)( was| is)? denied\b|\bnot (signed|logged) in\b|\b(needs?|have|has) to (sign|log) in\b|\b(was|were|is|are|been|got) (declined|denied|blocked|rejected)\b|\b(failed|timed out|crashed|errors?|unavailable|turned off)\b|\bnot (installed|connected|configured|available|found|supported|enabled)\b|\b(does not|doesn'?t) exist\b|\bbecause (the|this|that|your) (build|file|folder|workspace|project|repo|repository|directory|path|tool|command|tests?|server|session|app|page|model)\b".Replace("'", "['’]"),
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase) &&
+        // What a plain text model cannot do (live data, the web, pictures, the person's files) is not declining either.
+        !System.Text.RegularExpressions.Regex.IsMatch(answer,
+            @"\b(real[- ]time|live|current|up[- ]to[- ]date) ((or|and) [\w-]+ )?((stock|market|weather|sports|news|financial|price|web) )?(data|information|prices?|quotes?|news|weather|scores?|updates?)\b|\b(browse|access|search) the (internet|web)\b|^[^.!?\n]*\b(generate|create|produce|provide) (an? |any )?(images?|pictures?|audio|videos?|music)( files?)?( directly| here| myself)?( ?[.,!;:]| *$| (because|as|since) )|\b(write|save|create|access|read|open|edit) (to )?(\w+ ){0,2}files? (directly )?(to|on) your (computer|pc|machine|device|disk)\b",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     public static bool IsSimple(string prompt) =>
@@ -88,7 +102,7 @@ internal static class Coordinator
         && prompt.Length < 6000;
 
     public static async Task RunAsync(string workspace, (Agent Agent, LocalModel? Model) route, string prompt, Attachment[] images,
-        bool delegateLocally, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
+        bool delegateLocally, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct, string? workerPersona = null)
     {
         if (!delegateLocally)
         {
@@ -115,14 +129,18 @@ internal static class Coordinator
             Return only a JSON object with objective, acceptance, and exactResponse. Set exactResponse to null unless
             the user explicitly requested a short literal answer. Do not perform the task yourself.
             """;
+        // The planning JSON is a worker input. Keep it out of chat, streaming, and saved history.
+        notify(new RunEvent(route.Agent, "Preparing worker assignment", Final: true));
         var plan = await ExecuteAsync(route.Agent, null, "Senior handoff", $"{handoffRequest}\n\n{prompt}", images,
-            schema, workspace, notify, record, ct);
+            schema, workspace, _ => { }, record, ct);
         var handoff = JsonSerializer.Deserialize<Handoff>(plan.Text, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
         if (handoff is null || string.IsNullOrWhiteSpace(handoff.Objective) || handoff.Objective.Length > 12000 ||
             string.IsNullOrWhiteSpace(handoff.Acceptance) || handoff.Acceptance.Length > 3000)
             throw new InvalidOperationException("The senior response did not contain a valid bounded handoff.");
 
-        var workerPrompt = $"Objective:\n{handoff.Objective}\n\nAcceptance criteria:\n{handoff.Acceptance}";
+        // The worker writes the reply the user reads, so a saved agent's identity (soul, memory, how to save a fact) goes to it too.
+        // A literal answer is checked character for character, so it gets no persona that could add to it.
+        var workerPrompt = (handoff.ExactResponse is null ? workerPersona : null) + $"Objective:\n{handoff.Objective}\n\nAcceptance criteria:\n{handoff.Acceptance}";
         for (var attempt = 1; attempt <= 2; attempt++)
         {
             var answer = await ExecuteAsync(Agent.Ollama, route.Model, attempt == 1 ? "Delegated worker" : "Worker retry",
@@ -183,7 +201,7 @@ internal static class Coordinator
             Do not perform the work yourself: you plan, decide the design and review; workers implement.
             Give every file one owner: two tasks that can run at the same time must not change the same file. Chain them with dependsOn instead.
             If a file a task must change is over about 400 lines, add a task before it that splits that file, and make the edit depend on it.
-            Follow DECISIONS.md and FIELD_GUIDE.md when they are supplied, and restate any decision a worker needs inside its objective.
+            Follow DECISIONS.md, FIELD_GUIDE.md and the project rules (AGENTS.md, CLAUDE.md, GEMINI.md) when they are supplied, and restate any decision or rule a worker needs inside its objective.
 
             Project files:
             {fileList}
@@ -302,17 +320,19 @@ internal static class Coordinator
             var skills = LocalSkills.Select(prompt);
             if (skills.Length > 0) stage += " · " + string.Join(", ", skills.Select(x => x.Name));
         }
-        notify(new RunEvent(agent, stage));
         if (Smart.Current.Value is { } smart)
         {
             prompt = Smart.Compact(prompt, aggressive: smart.Aggressive);
             if (schema is null && stage == "Response") prompt = Smart.WithStyle(prompt, smart.Style);
             // Planning, handoff and review stages never use the smallest model; Response stages follow the task tier.
-            var floor = stage != "Response" && smart.Tier == Tier.Light;
+            // By chosen size, not tier: Token-max gives a Standard task the smallest model too.
+            var floor = stage != "Response" && smart.ClaudeModel == "haiku";
             if (floor) smart = Smart.Floor(smart);
+            if (agent == Agent.Claude) ClaudeClient.Effort.Value = smart.CodexEffort;
             if (agent == Agent.Claude && ClaudeClient.Model.Value is null) ClaudeClient.Model.Value = smart.ClaudeModel;
             if (agent == Agent.Codex) { CodexClient.Effort.Value = smart.CodexEffort; CodexClient.Model.Value ??= smart.CodexModel; }
         }
+        notify(new RunEvent(agent, stage));
         var partial = new StringBuilder();
         void Delta(string chunk)
         {
@@ -359,7 +379,7 @@ internal static class Coordinator
                     {
                         Agent.Droid => await DroidClient.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Gemini => await CliAgent.Gemini.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
-                        Agent.Grok => CliAgent.GrokTools && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                        Agent.Grok => CliAgent.GrokTools && WorkspaceSession.Current.Value is { Offers: true }
                             ? await CliAgent.Grok.RunToolsAsync(TextSafety.Clean(plain), Delta, ct)
                             : await CliAgent.Grok.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Ultron => await UltronClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
@@ -371,21 +391,22 @@ internal static class Coordinator
                 default:
                     var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
                     // Local-only is enforced here, where the request leaves, not only when the route was chosen: the endpoint is checked now.
-                    if (DelegationChain.Current.LocalOnly && !(DelegationChain.RentalsAllowed.Value && localModel.Source is not "local" and not OpenRouter.Source)
+                    if (DelegationChain.Current.LocalOnly && !(DelegationChain.RentalsAllowed.Value && PrivateRouting.AllowedDevice(localModel))
                         && await RuntimeAttestation.LocalDispatchBlockerAsync(localModel, OllamaClient.Address, ct) is { } leaves)
                         throw new InvalidOperationException(leaves);
                     dispatched = true;
-                    result = localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                    result = localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Offers: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalServers.ToolChatAsync)
-                        : localModel.GgufPath is not null && schema is null && images.Length == 0 && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                        : localModel.GgufPath is not null && schema is null && images.Length == 0 && WorkspaceSession.Current.Value is { Offers: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalInference.ToolChatAsync)
                         : !localModel.ViaOllama
                         ? await LocalInference.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema)
-                        : schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                        : schema is null && WorkspaceSession.Current.Value is { Offers: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct)
                         : schema is null && WorkspaceSession.Current.Value is null && images.Length == 0 && LocalBrowser.Applies(localModel)
                         ? await LocalBrowser.RunAsync(localModel, TextSafety.Clean(prompt), Delta, BrowserDriver.DataFolder, ct)
                         : await OllamaClient.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema);
+                    if (schema is null) WorkspaceSession.Current.Value?.CheckToolOutput(result.Text);
                     break;
             }
             record(new Assignment(DateTimeOffset.Now, agent, weight, true, result.InputTokens, result.OutputTokens));

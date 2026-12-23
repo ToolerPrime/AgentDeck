@@ -124,7 +124,7 @@ public partial class MainWindow
             body.Children.Add(open);
         }
         var layout = new DockPanel();
-        if (card.Image is { } image)
+        if (card.Image is { } image && !LocalOnly && !settings.GoingDark) // no outside fetch from a chat that promised none
         {
             var picture = new Border { Width = 96, Height = 96, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true, Background = (Brush)FindResource("Canvas") };
             try { picture.Child = new Image { Source = new BitmapImage(new Uri(image)) { DecodePixelWidth = 192 }, Stretch = Stretch.UniformToFill }; }

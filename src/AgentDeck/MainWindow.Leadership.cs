@@ -36,7 +36,9 @@ public partial class MainWindow
 
     /// <summary>Models the user can name right now, from what is installed, signed in and switched on. Choice is the provider
     /// name a project run uses, so a policy maps onto a run without translation. Status comes from the same checks as /delegate.</summary>
-    internal ModelCandidate[] LeadershipCatalog()
+    internal ModelCandidate[] LeadershipCatalog() => WithoutProjectRules(() => PlainCatalog()); // a stopped or cloud model stays nameable, so it can be allowed again
+
+    private ModelCandidate[] PlainCatalog()
     {
         var s = Effective();
         var r = EffectiveRoster();
@@ -97,7 +99,7 @@ public partial class MainWindow
         // "keep the current work going" with a paused or interrupted run: continue it under the new policy.
         if (directive.KeepGoing && !liveObjectives.ContainsKey(chat.Id) && activeRun is null &&
             store.Load<ObjectiveRun?>(ObjectiveKey(chat.Id), null) is { } paused &&
-            (paused.Status is "Interrupted" or "Running" or "Planning" || paused.Status is "Failed" or "Partial" && paused.Steps.Any(s => s.Task.Status == "Pending")))
+            (paused.Status is "Interrupted" or "Running" or "Planning" || paused.Status is "Failed" or "Partial" && ObjectiveWorkflow.Resumable(paused)))
             _ = RunObjectiveAsync(chat, null);
         return (true, "", false);
     }
@@ -140,33 +142,45 @@ public partial class MainWindow
         if (change.Alternatives.Length > 0) lines.Add("Available instead: " + string.Join(", ", change.Alternatives) + ".");
         if (live is { Length: > 0 }) lines.Add(live);
         Note(string.Join("\n", lines));
-        var runId = store.Load<ObjectiveRun?>(ObjectiveKey(owner.Id), null) is { } saved && liveObjectives.ContainsKey(owner.Id) ? saved.Id : "policy";
+        var liveId = SameFamily(liveObjectives.Keys, owner.Id, FamilyOf, next.Scope != DirectiveScope.Task).FirstOrDefault();
+        var runId = liveId is not null && store.Load<ObjectiveRun?>(ObjectiveKey(liveId), null) is { } saved ? saved.Id : "policy";
         Record(runId, FlightEvent.PolicyChange(change.Summary));
         if (before.Lead != next.Lead) Record(runId, FlightEvent.LeadChange(before.Lead ?? "automatic", next.Lead ?? "automatic", "user message"));
         if (tool == "Mission") RefreshMission(dynamicOnly: true);
         return change;
     }
 
-    // Sends the difference to an executing run as controls; the scheduler applies them at its next checkpoint.
+    /// <summary>The chats with a run that a change typed in one chat reaches: its own first, then, unless the change is only for
+    /// that request, every other chat of the same project family.</summary>
+    internal static string[] SameFamily(IEnumerable<string> live, string typed, Func<string, string?> familyOf, bool wholeFamily) =>
+        live.Where(id => id == typed || wholeFamily && familyOf(typed) is { } family && familyOf(id) == family)
+            .OrderBy(id => id != typed).ToArray();
+
+    // Sends the difference to the family's executing runs as controls; each scheduler applies them at its next checkpoint.
     private string? Steer(Project owner, ProjectLeadership before, ProjectLeadership next, bool revert)
     {
-        if (!liveObjectives.TryGetValue(owner.Id, out var engine)) return null;
-        var names = liveProviderNames.TryGetValue(owner.Id, out var known) ? known : [];
+        var runs = SameFamily(liveObjectives.Keys, owner.Id, FamilyOf, next.Scope != DirectiveScope.Task);
+        if (runs.Length == 0) return null;
         var later = new List<string>();
-        void Send(string kind, string? value)
+        foreach (var id in runs)
         {
-            if (value is not null && kind is "lead" or "advisor" or "reviewer" && !names.Contains(value)) { later.Add(value); return; }
-            engine.Control(new ObjectiveControl(kind, null, value));
+            var engine = liveObjectives[id];
+            var names = liveProviderNames.TryGetValue(id, out var known) ? known : [];
+            void Send(string kind, string? value)
+            {
+                if (value is not null && kind is "lead" or "advisor" or "reviewer" && !names.Contains(value)) { later.Add(value); return; }
+                engine.Control(new ObjectiveControl(kind, null, value));
+            }
+            var reset = revert || next.Mode != before.Mode;
+            if (reset) Send("auto", null); // clears lead and advisor; the reviewer and stops stay
+            if (next.Mode == LeadershipMode.Advisor && next.Advisor is { } advisor && (reset || advisor != before.Advisor)) Send("advisor", advisor);
+            if (next.Lead is { } lead && (reset || lead != before.Lead)) Send("lead", lead);
+            if (next.Reviewer != before.Reviewer) Send("reviewer", next.Reviewer);
+            foreach (var family in (next.Stopped ?? []).Except(before.Stopped ?? [], StringComparer.OrdinalIgnoreCase)) Send("stop", family);
+            foreach (var family in (before.Stopped ?? []).Except(next.Stopped ?? [], StringComparer.OrdinalIgnoreCase)) Send("allow", family);
         }
-        var reset = revert || next.Mode != before.Mode;
-        if (reset) Send("auto", null); // clears lead and advisor; the reviewer and stops stay
-        if (next.Mode == LeadershipMode.Advisor && next.Advisor is { } advisor && (reset || advisor != before.Advisor)) Send("advisor", advisor);
-        if (next.Lead is { } lead && (reset || lead != before.Lead)) Send("lead", lead);
-        if (next.Reviewer != before.Reviewer) Send("reviewer", next.Reviewer);
-        foreach (var family in (next.Stopped ?? []).Except(before.Stopped ?? [], StringComparer.OrdinalIgnoreCase)) Send("stop", family);
-        foreach (var family in (before.Stopped ?? []).Except(next.Stopped ?? [], StringComparer.OrdinalIgnoreCase)) Send("allow", family);
         var text = "The running project picks this up at its next step; finished tasks are kept.";
-        if (later.Count > 0) text += $" {string.Join(", ", later)} is not part of the running project, so that change applies from the next run.";
+        if (later.Count > 0) text += $" {string.Join(", ", later.Distinct())} is not part of the running project, so that change applies from the next run.";
         if (!(next.Workers ?? []).SequenceEqual(before.Workers ?? []) || next.Local != before.Local) text += " Worker and local-model preferences apply from the next run.";
         return text;
     }

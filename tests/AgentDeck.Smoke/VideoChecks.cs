@@ -20,6 +20,7 @@ internal static class VideoChecks
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path == "/prompt" && request.Method == HttpMethod.Get) return Json("""{"exec_info":{"queue_remaining":0}}""");
             if (path == "/prompt") { Queued = await request.Content!.ReadAsStringAsync(ct); return Json("{\"prompt_id\":\"p1\"}"); }
             if (path == "/history/p1") return Json("{\"p1\":{\"status\":{\"status_str\":\"success\"},\"outputs\":{\"9\":{\"images\":[{\"filename\":\"video_00001_.mp4\",\"subfolder\":\"agentdeck\",\"type\":\"output\"}],\"animated\":[true]}}}}");
             if (path == "/view") return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(video) };
@@ -50,6 +51,15 @@ internal static class VideoChecks
         string[] unets = ["Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf", "Wan2.2-TI2V-5B-Q8_0.gguf", "ltx-2.5-22b-distilled-Q4_K_M.gguf"];
         Require(VideoGeneration.Pick(unets, "a cat") == "Wan2.2-TI2V-5B-Q8_0.gguf" && VideoGeneration.Pick(["flux.gguf"], "a cat") is null, "The Wan 2.2 TI2V model is picked; with none, no model is guessed");
         Require(VideoGeneration.Pick([.. unets, "Wan2.2-TI2V-5B-anime-Q8_0.gguf"], "an anime girl dancing") == "Wan2.2-TI2V-5B-anime-Q8_0.gguf", "An anime request prefers an anime Wan finetune when one is installed");
+
+        string[] styles = ["Wan2.2-TI2V-5B-cartoon.gguf", "Wan2.2-TI2V-5B-realistic.gguf", .. unets];
+        Require(VideoGeneration.Pick(styles, "a hand-drawn cartoon of a castle") == styles[0]
+            && VideoGeneration.Pick(styles, "a realistic clip of a castle") == styles[1]
+            && VideoGeneration.Pick(styles, "a castle") == unets[1]
+            && !VideoGeneration.PrefersLtx("auto", "silent clip of a talking bird")
+            && VideoGeneration.PrefersLtx("auto", "a cartoon with lip sync")
+            && !VideoGeneration.PrefersLtx("wan", "a cartoon with lip sync"),
+            "Video style honors matching installed weights, a neutral fallback, explicit silence and a named engine");
 
         var mp4 = new byte[64]; "ftypisom"u8.CopyTo(mp4.AsSpan(4));
         var fake = new FakeComfy(mp4);
@@ -82,6 +92,9 @@ internal static class VideoChecks
         Require(File.ReadAllBytes(clip).SequenceEqual(mp4) && hf.Body.Contains("\"duration\":3") && hf.Body.Contains("\"aspect_ratio\":\"9:16\"") && hf.ApiAuth == "Key id:secret" && hf.CdnAuth is null && said.Count > 0,
             "Higgsfield: Kling 4.5 at 3 s minimum, the key sent only to api.higgsfield.ai, the mp4 saved");
         Directory.Delete(folder, true);
+        var shaky = await Higgsfield.GenerateAsync("id", "secret", new("x"), folder, _ => { }, CancellationToken.None, new FakeHiggsfield(mp4) { Misses = 1 }, TimeSpan.Zero);
+        Require(File.ReadAllBytes(shaky).SequenceEqual(mp4), "Higgsfield: a 503 on a status check or the download is retried, so a paid clip is not lost");
+        Directory.Delete(folder, true);
         await Require2(async () => await Task.FromResult(Higgsfield.Own("https://evil.example/requests/1/status")), "A Higgsfield status link on another host is refused, so the key never leaves");
         await Require2(async () => await Higgsfield.GenerateAsync("id", "secret", new("x"), folder, _ => { }, CancellationToken.None, new FakeHiggsfield(mp4) { Final = "nsfw" }, TimeSpan.Zero), "A moderated Higgsfield request is an error, not an empty result");
         Require(DeckTools.IsOpenWorld("video_generate") && GoingDark.LocalOnly(new Settings { GoingDark = true }, false), "Going Dark makes every chat local-only, which refuses the Higgsfield route");
@@ -98,10 +111,12 @@ internal static class VideoChecks
     {
         public string Body = "", ApiAuth = "", Final = "completed";
         public string? CdnAuth = "unset";
-        private int polls;
+        public int Misses;
+        private int polls, statusMisses, cdnMisses;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var url = request.RequestUri!;
+            if (request.Method == HttpMethod.Get && (url.Host == "cdn.higgsfield.ai" ? cdnMisses++ : statusMisses++) < Misses) return new(HttpStatusCode.ServiceUnavailable);
             if (url.Host == "cdn.higgsfield.ai") { CdnAuth = request.Headers.Authorization?.ToString(); return new(HttpStatusCode.OK) { Content = new ByteArrayContent(video) }; }
             ApiAuth = request.Headers.Authorization?.ToString() ?? "";
             if (request.Method == HttpMethod.Post) { Body = await request.Content!.ReadAsStringAsync(ct); return Json("{\"status\":\"queued\",\"request_id\":\"r1\",\"status_url\":\"https://api.higgsfield.ai/requests/r1/status\"}"); }

@@ -77,8 +77,10 @@ internal static class SeoHarvestChecks
             "Proxies must be host:port (optionally with a sign-in); anything else is refused");
         var rotation = new ProxyRotation(["1.1.1.1:1", "2.2.2.2:2"]);
         Require(rotation.Next()!.Port != rotation.Next()!.Port && new ProxyRotation([]).Next() is null, "Proxies are used in turn; none means a direct connection");
-        try { await SeoFetch.ReadAsync(new Uri("http://127.0.0.1:9/"), new ProxyRotation([]), CancellationToken.None); Require(false, "SEO fetch refuses this PC"); }
-        catch (InvalidOperationException) { Require(true, "SEO fetch refuses this PC and the LAN, proxy or not"); }
+        var localRefused = false;
+        try { await SeoFetch.ReadAsync(new Uri("http://127.0.0.1:9/"), new ProxyRotation([]), CancellationToken.None); }
+        catch (InvalidOperationException) { localRefused = true; }
+        Require(localRefused, "SEO fetch refuses this PC and the LAN, proxy or not");
 
         foreach (var ask in new[] { "check my rankings for sell my house fast", "do keyword research for cash home buyers", "is my site in the AI Overview for we buy houses", "run an on-page SEO audit of selltohomepros.com" })
             Require(TaskNeeds.Analyze(ask, null, false) is { Seo: true, Browser: true } n && WorkspaceSession.Names(n, null).Contains("seo_harvest") && DeckTools.IsReadOnly("seo_harvest"), "SEO request gets seo_harvest (read-only): " + ask);

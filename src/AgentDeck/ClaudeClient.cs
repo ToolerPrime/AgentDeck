@@ -9,6 +9,11 @@ internal static class ClaudeClient
     // Latest limit reports from Claude Code runs, keyed by rateLimitType (five_hour, seven_day, ...).
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, LimitWindow> Limits = new();
 
+    internal static readonly AsyncLocal<string?> Effort = new();
+    internal static string[] EffortArgs(string? model, string? effort) =>
+        model is "sonnet" or "opus" && effort is "low" or "medium" or "high" or "xhigh"
+            ? ["--effort", model == "sonnet" && effort == "xhigh" ? "high" : effort] : [];
+
     internal const string SignIn = "Not signed in. Click here to sign in with your Claude subscription.";
 
     public static async Task VerifyAsync(string workspace, CancellationToken ct)
@@ -30,12 +35,15 @@ internal static class ClaudeClient
     // Set per run by an agent profile ("opus", "sonnet"); null keeps Claude Code's default model.
     public static readonly AsyncLocal<string?> Model = new();
 
+    internal static string[] Args(string? usable, string? effort, bool useTools) => ["--print", "--verbose", "--output-format", "stream-json",
+        "--include-partial-messages", .. EffortArgs(usable, effort), .. (usable is { } model ? new[] { "--model", model } : []), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", useTools ? BrowserTool.ClaudeConfig : """{"mcpServers":{}}""",
+        .. (useTools ? ClaudeApproval.Arguments() : []), "--tools", "", "--disable-slash-commands", "--no-chrome", "--no-session-persistence", "--permission-mode", "dontAsk"];
+
     public static async Task<AgentResult> RunAsync(string workspace, string prompt, Action<string> delta, CancellationToken ct, bool useTools = true)
     {
         await VerifyAsync(workspace, ct);
-        using var cli = new ProviderProcess("claude", workspace, ["--print", "--verbose", "--output-format", "stream-json",
-            "--include-partial-messages", .. (Model.Value is { } model ? new[] { "--model", model } : []), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", useTools ? BrowserTool.ClaudeConfig : """{"mcpServers":{}}""",
-            .. (useTools ? new[] { "--allowedTools", BrowserTool.ClaudeAllowed } : []), "--tools", "", "--disable-slash-commands", "--no-chrome", "--no-session-persistence", "--permission-mode", "dontAsk"]);
+        var usable = MainWindow.ClaudeModelWithRoom(Model.Value);
+        using var cli = new ProviderProcess("claude", workspace, Args(usable, Effort.Value, useTools));
         await cli.WriteAndCloseAsync(prompt, ct);
         AgentResult? result = null;
         while (await cli.ReadLineAsync(ct) is string line)
@@ -54,6 +62,7 @@ internal static class ClaudeClient
             var text = message.Str("result") ?? "Claude Code did not return an answer.";
             if (message.True("is_error") || message.Str("subtype") != "success")
                 throw new InvalidOperationException(TextSafety.Clean(text));
+            if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("Claude Code did not return an answer.");
             var usage = message.Get("usage");
             result = new AgentResult(TextSafety.Clean(text), usage.Int("input_tokens"), usage.Int("output_tokens"));
         }

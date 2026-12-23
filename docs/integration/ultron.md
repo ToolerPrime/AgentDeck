@@ -24,7 +24,7 @@ Verdict: Ultron is the better agent, not the better framework. AgentDeck already
 - **Approvals:** upstream's "say yes" drafts become AgentDeck approval cards. An action declined once is not asked again in the same message.
 - **AgentDeck tools:** offered beside Ultron's own when the task needs them. `ask_agent` hands work to Claude Code or Codex when one is ready, and is absent on local-only chats.
 
-On Smart routing, Ultron takes everyday requests first. Code edits, images, PDFs, connected apps, research, hard reasoning and any named agent use the capability router as before. If Ultron fails before doing anything, the router takes the task. If it fails after an action, the error is shown and nothing is retried. Jarvis voice commands keep their existing route.
+On Smart routing, Ultron takes everyday requests first. Code edits, images, PDFs, connected apps, research, hard reasoning and any named agent use the capability router as before. If Ultron fails before doing anything, the router takes the task. If it fails after an action, the error is shown and nothing is retried. Jarvis voice commands keep their existing route unless "Let Jarvis use Ultron's brain and tools" is on. Then Ultron's engine takes the same everyday requests for him, under his name and voice and without the Skyrim tools (`speaker` in the run message; `host.py` drops them).
 
 ## Safety differences from upstream
 

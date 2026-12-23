@@ -12,6 +12,59 @@ internal static class AdaptiveRoutingChecks
 
     public static async Task RunAsync()
     {
+        var combined = TaskNeeds.Analyze("Research competitors. Do you have my list in your Second Brain? Use local image creation for the blog.", null, false);
+        Check(combined.Brain && combined.Browser && combined.ImageGeneration, "A mixed research request keeps Second Brain, browsing and image tools");
+        var article = TaskNeeds.Analyze("Research my competitors in your Second Brain. Write two blog posts and generate images using local ComfyUI.", null, false);
+        Check(article.Brain && article.Browser && article.ImageGeneration, "Naming ComfyUI preserves research and vault search for illustrated articles");
+        using (var job = new WorkspaceSession { Needs = article, Goal = "Compare competitors. Cite sources for two blog posts with image paths.", Invoke = (_, _, _) => throw new InvalidOperationException() })
+        {
+            var evidence = ResearchDrafts.For(job)!;
+            const string answer = "https://client.test/ https://a.test/ https://b.test/ first.png second.png";
+            bool Rejects(string text)
+            {
+                try { evidence.Verify(text); return false; }
+                catch (UnexecutedToolTaskException) { return true; }
+            }
+            foreach (var domain in new[] { "client", "a", "b" })
+                evidence.Record("browser_read", $"Page\nhttps://{domain}.test/\n\n" + new string('a', 160));
+            Check(evidence.BeforeRender("Exterior") != null, "Rendering waits for the vault search");
+            evidence.Record("brain_search", "No matching notes.");
+            Check(evidence.BeforeRender("Exterior") != null, "No matches cannot unlock rendering");
+            var pending = new ResearchDrafts();
+            pending.Record("brain_search", "Competitor map");
+            pending.Record("browser_read", $"Page\nhttps://a.test/\n\n" + new string('a', 160));
+            pending.Record("browser_read", $"Page\nhttps://b.test/\n\n" + new string('b', 160));
+            pending.Record("browser_read", $"404 Page Not Found\nhttps://c.test/\n\n" + new string('c', 160));
+            Check(pending.BeforeRender("House") != null, "Error pages cannot unlock rendering");
+            Check(Rejects(answer), "Empty vault hits cannot verify a competitor list");
+            evidence.Record("brain_search", "Competitor map");
+            Check(evidence.BeforeRender("Professional real estate dashboard") != null, "Editorial photos reject fabricated product UI");
+            Check(evidence.BeforeRender("Exterior without screenshots or text") == null, "Negative instructions are not the subject");
+            evidence.Record("image_generate", """{"path":"first.png"}""", "Exterior");
+            Check(evidence.BeforeRender(" EXTERIOR. ") != null && evidence.BeforeRender("Kitchen") == null, "Duplicate scenes are caught before rendering");
+            Check(!evidence.Stuck, "A corrected scene is allowed after one rejection");
+            evidence.Record("image_generate", """{"path":"second.png"}""", "Kitchen");
+            pending.Record("browser_read", $"Page\nhttps://c.test/\n\n" + new string('c', 160));
+            Check(pending.BeforeRender("House") == null, "A valid third site restores rendering");
+            pending.Record("image_generate", """{"path":"test.png"}""", "House");
+            for (var i = 0; i < 3; i++) pending.BeforeRender("House");
+            Check(pending.Stuck, "Looping requests stop at three rejected image prompts");
+            Check(evidence.BeforeRender("Third") != null, "Two saved images stop unnecessary renders");
+            Check(Rejects(answer.Replace("b.test", "unknown.test")), "Unvisited citations cannot satisfy a research request");
+            Check(Rejects(answer.Replace("first.png", "second.png")), "Repeated image paths do not count twice");
+            Check(!Rejects(answer), "Distinct read sources and generated images match the response");
+        }
+        var draft = TaskNeeds.Analyze("Write an SEO blog post about home design", null, false);
+        Check(draft.Tier == Tier.Standard && !draft.Browser && !draft.Seo, "SEO copy alone skips live search and premium effort");
+        var study = TaskNeeds.Analyze("Do in depth analysis and research, then write an SEO blog", null, false);
+        Check(study.Research && study.Browser && study.Tier == Tier.Heavy, "Deep SEO research keeps tools and higher effort");
+        Check(TaskNeeds.Analyze("Write an SEO article with competitor rankings", null, false).Seo, "Ranking evidence still needs SEO tools");
+        Check(Smart.Decide(new Settings(Effort: "Medium"), study.Tier, "rules", false, false).CodexEffort == "medium", "Explicit effort still wins");
+        Check(ClaudeClient.EffortArgs("sonnet", "medium") is ["--effort", "medium"] && ClaudeClient.EffortArgs("haiku", "low").Length == 0, "Claude gets supported effort for the selected model");
+        Check(StoreCatalog.SuggestPack("Audit my SEO") == "Searchlight" && StoreCatalog.SuggestPack("make a Compr video") == "Compr content" && StoreCatalog.SuggestPack("voice agent") == "Voice studio", "Draft suggestions match specialist packs");
+        Check(ImageGeneration.UsesComfy(new(), "draw a cat", null, false, true, true, true) && !ImageGeneration.UsesComfy(new(), "use Codex", null, false, true, true, true), "Local image preference respects explicit Codex");
+        Check(Smart.ForTurn(new Settings(), "Use medium effort for this SEO blog").Effort == "Medium"
+            && Smart.ForTurn(new Settings(Effort: "Low"), "Use maximum effort").Effort == "Low", "Spoken effort applies to Auto for one turn and respects fixed settings");
         var before = RouteStats.Current;
         try { Routing(); Verification(); LearningGate(); ModelAdvice(); AgentStackAdvice(); ComputerUse(); Visuals(); ChatTags(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
@@ -74,6 +127,7 @@ internal static class AdaptiveRoutingChecks
         Check(DeckTools.Definitions(["computer_action"]).Count == 1 && DeckTools.Definitions(["computer_screenshot"])[0]!["annotations"]!["readOnlyHint"]!.GetValue<bool>(), "Computer tools are declared, screenshots read-only");
         Check(DesktopControl.ParseKeys("ctrl+shift+s").SequenceEqual(new ushort[] { 0x11, 0x10, 0x53 }) && DesktopControl.ParseKeys("F5")[0] == 0x74 && DesktopControl.ParseKeys("enter")[0] == 0x0D, "Key combinations parse to virtual keys");
         try { DesktopControl.ParseKeys("ctrl+banana"); Check(false, "bad key"); } catch (ArgumentException) { Check(true, "An unknown key name is refused, not guessed"); }
+        Check(DesktopControl.ParseKeys("shift+left+home+delete").Select(DesktopControl.Extended).SequenceEqual(new[] { false, true, true, true }), "Navigation keys are sent as extended keys");
         var frame = new DesktopControl.Frame(-1920, 0, 0.5, 0);
         Check(DesktopControl.ToScreen(frame, 100, 50) == (-1720, 100) && DesktopControl.ToShot(frame, -1720, 100) == (100, 50), "Screenshot pixels map to the real screen across monitors and scaling");
         Check(Approvals.AlwaysKey("Use the app Notepad on this PC?", "goal one") == Approvals.AlwaysKey("Use the app Notepad on this PC?", "goal two"), "Always allow for an app holds across tasks");
@@ -120,6 +174,12 @@ internal static class AdaptiveRoutingChecks
             Check(again.Load<RoutePolicy?>(RoutePolicy.StoreKey, null) is { } kept && kept.Same(learned.Candidate) && again.Load<RoutePolicy?>(RoutePolicy.PreviousKey, null) is { } previous && previous.Same(RoutePolicy.Default),
                 "The active and previous policies survive a restart, so rollback has something to return to");
             Check(again.Journal<PolicyGate.Verdict>(RoutePolicy.GateJournal, 1).Single().Reason == learned.Reason, "Each gate decision is kept in the journal");
+            foreach (var kind in new[] { "route-outcome", "vault-audit", "tool-audit" })
+                for (var i = 0; i < 4; i++) again.Append(kind, i);
+            again.TrimJournal(2);
+            Check(again.Journal<int>("route-outcome", 10).SequenceEqual([2, 3]) && again.Journal<PolicyGate.Verdict>(RoutePolicy.GateJournal, 10).Count == 1,
+                "The startup trim keeps the newest rows of a journal kind and leaves a short one alone");
+            Check(again.Journal<int>("vault-audit", 10).Count == 4 && again.Journal<int>("tool-audit", 10).Count == 4, "The startup trim never touches the audit kinds");
         }
         var judge = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Routing.cs"));
         Check(judge.Contains("if (!verdict.Promote) return;", StringComparison.Ordinal), "The app writes a new policy only after the gate says promote");
@@ -147,6 +207,8 @@ internal static class AdaptiveRoutingChecks
         Check(coding.Thinker == "Claude" && coding.Worker is { } w && w.Contains("coder"), "A coding agent plans on the cloud and writes with the local coder");
         var comms = AgentStack.Recommend("assistant that emails and texts leads", models, hasCodex: true, hasClaude: true);
         Check(comms.Connections.Contains("agentmail") && comms.Connections.Contains("agentphone"), "Email and text roles add the AgentMail and AgentPhone connectors");
+        var metered = AgentStack.Recommend("copywriter", [new LocalModel("OpenRouter · vendor/big", ["completion"], Source: OpenRouter.Source)], hasCodex: false, hasClaude: false);
+        Check(metered.Thinker == AgentKit.Auto, "Set it up for me never recommends a metered API model");
     }
 
     private static void ModelAdvice()
@@ -161,13 +223,16 @@ internal static class AdaptiveRoutingChecks
         Check(ModelAdvisor.Suggest(download, "Download the latest 7-Zip installer", [tools], []) is null, "No suggestion when an installed model already covers the task");
         var plain = TaskNeeds.Analyze("Say hello", null, false);
         Check(TaskNeeds.Analyze("open a morgan wallen song in the browser", null, false).Browser && !plain.Browser
-            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("name is \"browser_run_js\" or \"browser_click\" or \"browser_type\" && scope.Needs.Browser"),
+            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("(signIn || !settings.BrowserControl && !scope.Needs.Browser)"), // sign-in always asks; clicks and typing do not once the browser was asked for
             "Asking for the browser in your own words lets the agent drive it with no permission box");
         var appFolder = Path.GetDirectoryName(RoutingIntentChecks.SourceFile("DeckBox.cs"))!;
         Check(Directory.GetFiles(appFolder, "*.cs").Where(f => !f.EndsWith("DeckBox.cs")).All(f => !System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"(?<![A-Za-z])MessageBox\.Show\(")),
             "Every prompt and error uses AgentDeck's own dialog, never the grey Windows MessageBox");
         Check(Approvals.Verdict("{\"allow\": true, \"reason\": \"build output only\"}") == (true, "build output only") && !Approvals.Verdict("sure, go ahead").Allow && !Approvals.Verdict("{\"allow\": \"yes\"}").Allow,
             "Auto review allows only an explicit JSON allow: true; anything unclear goes to you");
+        Check(new[] { "Ask", "Plan", "Build", "Orchestrate", "Swarm" }.All(Approvals.AsksIn) && !Approvals.AsksIn("Full")
+            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Split("Approvals.AsksIn(permission)").Length == 3,
+            "Terminal commands and browser downloads show the Ask card in every run mode but Full, Swarm and Orchestrate included");
         Check(Approvals.AlwaysKey("Run in the Terminal?", "dotnet build") != Approvals.AlwaysKey("Run in the Terminal?", "Remove-Item C:\\ -Recurse")
             && Approvals.AlwaysKey("Control pages on github.com?", "goal one") == Approvals.AlwaysKey("Control pages on github.com?", "goal two")
             && Approvals.AlwaysKey("Control pages on github.com?", "g") != Approvals.AlwaysKey("Control pages on bank.com?", "g")
@@ -265,12 +330,14 @@ internal static class AdaptiveRoutingChecks
         RouteStats.Current = new([]);
         Check(CapabilityRouter.Exclusion(qwen, settings, needs) == "missing execution tools", "A model without execution tools is excluded from a download, with the reason");
         Check(CapabilityRouter.Select(settings, new Roster(false, false, [qwen, worker]), needs, access, [], now).Model == worker, "A download never routes to the cheaper model that lacks tools");
-        // The refusal hand-off on the PC that reported it: LM Studio's Qwen4 35B uncensored is the pick, and Ollama's huihui builds count as uncensored.
+        // Keep the original quality-first preference and check routine Auto separately.
         LocalModel Lm(string id) => new("LM Studio · " + id, ["completion", "tools"], Parameters: LocalServers.Size(id), ContextTokens: 32768);
         var handoff = TaskNeeds.Analyze("look at the md files of the grey hat seo plan and make it better", null, false) with { Explicit = true };
-        Check(CapabilityRouter.Select(settings, new Roster(true, true, [Lm("qwen4-35b-a3b"), Lm("huihui-qwen3.8-27b-abliterated"), Lm("gemma-4-12b-it-abliterated-uncensored"), Lm("qwen4-35b-a3b-uncensored")]), handoff, access, [], now).Model?.Name == "LM Studio · qwen4-35b-a3b-uncensored"
+        Check(CapabilityRouter.Select(settings, new Roster(false, false, [Lm("qwen4-35b-a3b-uncensored"), Lm("gemma-4-12b-it-abliterated-uncensored")]), handoff, access, [], now).Model?.Parameters == 12,
+            "A routine handoff avoids a cold 35B when a compatible 12B is available");
+        Check(CapabilityRouter.Select(settings with { Mode = "Quality-first" }, new Roster(true, true, [Lm("qwen4-35b-a3b"), Lm("huihui-qwen3.8-27b-abliterated"), Lm("gemma-4-12b-it-abliterated-uncensored"), Lm("qwen4-35b-a3b-uncensored")]), handoff, access, [], now).Model?.Name == "LM Studio · qwen4-35b-a3b-uncensored"
             && ModelCatalog.Uncensored("huihui-qwen3.8-27b:latest") && !ModelCatalog.Uncensored("qwen4:35b-a3b"),
-            "A refused task is handed to the largest uncensored model installed (Qwen4 35B uncensored here)");
+            "Quality-first keeps its preference for the stronger compatible model");
         var rented = new LocalModel("huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M", ["completion", "tools"], Source: "rabc123", Device: "RTX 5090 (rented, RunPod)", Bytes: 22_000_000_000, Parameters: LocalServers.Size("34.7B"), ContextTokens: 65536);
         Check(CapabilityRouter.Select(settings, new Roster(true, true, [Lm("qwen4-35b-a3b-uncensored"), rented]), handoff, access, [], now).Model == rented,
             "While a rented GPU runs the same uncensored model, the hand-off goes there instead of squeezing it onto this PC");
@@ -298,8 +365,10 @@ internal static class AdaptiveRoutingChecks
             "Going Dark picks an uncensored model that can do the task, and falls back to another local model only when none can");
         try { CapabilityRouter.Select(settings, new Roster(false, false, [blindFree, eyes]), screen with { Explicit = true }, desk, [], now); Check(false, "explicit never falls back"); }
         catch (InvalidOperationException ex) { Check(ex.Message.Contains("cannot read images"), "An explicit request never falls back to a filtered model, and the error names the real reason"); }
-        try { CapabilityRouter.Select(settings, new Roster(false, false, [qwen]), needs, access, [], now); Check(false, "no eligible route"); }
-        catch (InvalidOperationException) { Check(true, "With no capable route the blocker is reported instead of sending the task to an incapable model"); }
+        var noRoute = false;
+        try { CapabilityRouter.Select(settings, new Roster(false, false, [qwen]), needs, access, [], now); }
+        catch (InvalidOperationException) { noRoute = true; }
+        Check(noRoute, "With no capable route the blocker is reported instead of sending the task to an incapable model");
         Check(WorkspaceSession.Names(needs, null).Contains("download_file"), "Download tasks are given the verified download tool");
 
         Check(NativeTools.DirectDownload("download https://example.com/a/file.zip")?.AbsolutePath == "/a/file.zip" && NativeTools.DirectDownload("Please download https://example.com/x.pdf for me.") is not null, "A bare download request with one link uses the built-in route");
@@ -319,7 +388,8 @@ internal static class AdaptiveRoutingChecks
         Check(amd.UsableVram == 15.9 && (amd with { AvailableVram = 3 }).UsableVram == 3 && new Hardware(31, 0, "none").UsableVram == -1, "Usable GPU memory is the free figure, else the card's total, else unknown");
         var huge = new LocalModel("qwen-35b", ["completion", "tools"], Bytes: 27L << 30, Parameters: 35); var nine = new LocalModel("qwen-9b", ["completion", "tools"], Bytes: 6L << 30, Parameters: 9);
         var pair = new Roster(false, false, [huge, nine]); var localFirst = settings with { Mode = "Local-first" }; var browse = needs with { Browser = true };
-        Check(CapabilityRouter.Select(localFirst, pair, browse, access, [], now).Model == huge && CapabilityRouter.Select(localFirst, CapabilityRouter.FitsGpu(pair, amd.UsableVram, false), browse, access, [], now).Model == nine,
+        var fitting = CapabilityRouter.FitsGpu(pair, amd.UsableVram, false);
+        Check(fitting.Models.SequenceEqual([nine]) && CapabilityRouter.Select(localFirst, fitting, browse, access, [], now).Model == nine,
             "On an AMD card, browser work goes to the model that fits, not the bigger one that does not");
         Check(RouteFailure.Classify(new HttpRequestException("bad", null, HttpStatusCode.BadRequest)) == FailureKind.MissingTool && Enumerable.Range(0, 5).All(n => RouteFailure.Next(FailureKind.MissingTool, n) == NextStep.SwitchRoute), "A missing capability can never trigger an identical retry");
         Check(RouteFailure.Next(RouteFailure.Classify(new UnauthorizedAccessException("no")), 0) == NextStep.Stop && RouteFailure.Next(FailureKind.Cancelled, 0) == NextStep.Stop, "Permission refusals and cancellations stop; they are never worked around");
@@ -360,6 +430,10 @@ internal static class AdaptiveRoutingChecks
         Check(social.Lead == "social" && CapabilityRouter.Select(open, all, social, access, [], now).Agent == Agent.Grok, "Live X chatter goes to Grok Build");
         var facts = TaskNeeds.Analyze("Fact-check this claim: the Great Wall is visible from space", null, false);
         Check(facts.Lead == "facts" && CapabilityRouter.Select(open, all, facts, access, [], now).Agent == Agent.Gemini, "Fact checks go to Gemini CLI");
+        var plain = TaskNeeds.Analyze("write a poem about the sea", null, false);
+        Check(CapabilityRouter.Select(open, new Roster(false, false, [], Gemini: true), plain, access, [], now).Agent == Agent.Gemini
+            && CapabilityRouter.Select(open, new Roster(false, false, [], Grok: true), plain, access, [], now).Agent == Agent.Grok
+            && CapabilityRouter.Select(open, all with { Codex = false, Claude = false }, plain, access, [], now).Model == worker, "Gemini CLI or Grok Build takes an ordinary message when it is the only agent ready, after any local model");
         Check(CapabilityRouter.Select(open, all with { Gemini = false }, facts, access, [], now).Agent != Agent.Gemini, "Gemini not signed in: the task routes as before");
         Check(CapabilityRouter.Select(open, all, facts with { Vision = true }, access, [], now).Agent != Agent.Gemini && CapabilityRouter.Select(open, all, social with { Files = true }, access, [], now).Agent != Agent.Grok, "Read-only CLIs never get images or AgentDeck tools");
         Check(CapabilityRouter.Select(open with { Mode = "Local-first" }, all, facts, access, [], now).Agent != Agent.Gemini && CapabilityRouter.Select(open with { Mode = "GPT only" }, all, social, access, [], now).Agent == Agent.Codex, "Local-first and strict modes keep their own rules");
@@ -368,7 +442,7 @@ internal static class AdaptiveRoutingChecks
             && ModelCatalog.Score(new LocalModel("qwen3.5:9b", ["completion"], Parameters: 9)) < ModelCatalog.Score(new LocalModel("batiai/qwen4-35b:iq3", ["completion"], Parameters: 35)), "Measured results on this PC split models of the same size");
 
         Check(ModelCatalog.GoodAt("qwen3-coder:30b", new LocalModel("qwen3-coder:30b", ["completion", "tools"], Parameters: 30)).StartsWith("Coding")
-            && ModelCatalog.GoodAt("huihui-qwen3-vl-8b", new LocalModel("huihui-qwen3-vl-8b", ["completion", "vision"], Parameters: 8)) == "Reading images and screenshots, uncensored answers, no refusals"
+            && ModelCatalog.GoodAt("huihui-qwen3-vl-8b", new LocalModel("huihui-qwen3-vl-8b", ["completion", "vision"], Parameters: 8)) == "Reading images and screenshots, uncensored model family"
             && ModelCatalog.GoodAt("qwen4:35b-a3b", new LocalModel("qwen4:35b-a3b", ["completion", "tools"], Parameters: 35)).StartsWith("Best local all-rounder")
             && ModelCatalog.GoodAt("deepseek-r1:8b").StartsWith("Step-by-step reasoning")
             && ModelCatalog.GoodAt("claude-sonnet-5-5") == "Fast everyday coding and writing" && ModelCatalog.GoodAt("nomic-embed-text") == "Search indexing only, not chat"

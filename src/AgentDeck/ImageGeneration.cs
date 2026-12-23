@@ -18,11 +18,11 @@ internal static class ImageGeneration
 
     /// <summary>ComfyUI draws when the user names it, types their own prompts or changes a picture it made, when it is the saved provider,
     /// and when nothing else may or can (a chat limited to local models, or Codex signed out).</summary>
-    internal static bool UsesComfy(ImageProvider provider, string goal, string? model, bool continuing, bool installed, bool codexAllowed)
+    internal static bool UsesComfy(ImageProvider provider, string goal, string? model, bool continuing, bool installed, bool codexAllowed, bool preferLocal = false)
     {
         if (ComfyUi.Asks(goal) || ComfyUi.Named(goal)) return true;
         if (model == "codex" || NamesCodex(goal)) return false;
-        return continuing || ComfyUi.IsServer(provider) || installed && (ComfyChoices.Contains(model) || !provider.On && !codexAllowed);
+        return continuing || ComfyUi.IsServer(provider) || installed && (ComfyChoices.Contains(model) || !provider.On && (!codexAllowed || preferLocal && model is null or "auto"));
     }
 
     public static async Task<string> GenerateAsync(ImageProvider provider, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler = null)
@@ -60,8 +60,7 @@ internal static class ImageGeneration
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
         if (handler is null) await OllamaClient.ReleaseGpuAsync(ct); // AgentDeck's own models only; another app's model keeps its VRAM
         var png = await ComfyRunAsync(client, server, ComfyGraph(model, prompts), "image", 1800, handler is null ? 1000 : 1, ct);
-        Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
-        await File.WriteAllBytesAsync(path, png, ct); return path;
+        return await SaveAsync(png, folder, ct);
     }
 
     /// <summary>Queues a graph on ComfyUI, waits for its output node "9" (SaveImage or SaveVideo), downloads the file and frees the GPU.
@@ -77,55 +76,119 @@ internal static class ImageGeneration
             var body = await queued.Content.ReadAsStringAsync(ct);
             if (!queued.IsSuccessStatusCode) throw new InvalidOperationException($"ComfyUI refused the {kind} job ({(int)queued.StatusCode}). Check that the model's files are in ComfyUI's models folders: " + TextSafety.Clean(body.Length > 300 ? body[..300] : body));
             var id = JsonDocument.Parse(body).RootElement.Str("prompt_id") ?? throw new InvalidOperationException("ComfyUI did not return a job id.");
-            // Stop ends the render too, not only the wait for it.
-            using var stopped = ct.Register(() => _ = Task.Run(async () =>
+            var finished = false; var silent = 0;
+            try
             {
-                using var stop = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(5) };
-                try { (await stop.PostAsJsonAsync("queue", new { delete = new[] { id } })).Dispose(); (await stop.PostAsJsonAsync("interrupt", new { prompt_id = id })).Dispose(); }
-                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { }
-            }));
-            for (var wait = 0; wait < maxPolls; wait++) // the first render after a start loads the model from disk
-            {
-                await Task.Delay(pollMs, ct);
-                using var history = JsonDocument.Parse(await client.GetStringAsync("history/" + id, ct));
-                if (history.RootElement.Get(id) is not { ValueKind: JsonValueKind.Object } job) continue;
-                if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException($"ComfyUI failed to render the {kind}: " + (RenderError(job) ?? "its log (ComfyUI\\user\\comfyui.log) shows why") + ".");
-                var output = job.Get("outputs").Get("9").Get("images").Items().FirstOrDefault(); // SaveVideo reports its file under "images" too
-                if (output.Str("filename") is not { } name) continue;
-                var bytes = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(output.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(output.Str("type") ?? "output")}", ct);
-                try { (await client.PostAsJsonAsync("free", new { unload_models = true, free_memory = true }, ct)).Dispose(); } catch (HttpRequestException) { }
-                return bytes;
+                for (var wait = 0; wait < maxPolls; wait++) // the first render after a start loads the model from disk
+                {
+                    await Task.Delay(pollMs, ct);
+                    string reply; // ComfyUI can miss a check while loading a large model, so one miss must not interrupt the render
+                    try { reply = await client.GetStringAsync("history/" + id, ct); silent = 0; }
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+                    {
+                        if (++silent < 10) continue;
+                        throw new InvalidOperationException($"ComfyUI stopped answering while rendering the {kind}.");
+                    }
+                    using var history = JsonDocument.Parse(reply);
+                    if (history.RootElement.Get(id) is not { ValueKind: JsonValueKind.Object } job) continue;
+                    finished = true;
+                    if (job.Get("status").Str("status_str") == "error") throw new InvalidOperationException($"ComfyUI failed to render the {kind}: " + (RenderError(job) ?? "its log (ComfyUI\\user\\comfyui.log) shows why") + ".");
+                    var outputs = job.Get("outputs");
+                    var output = outputs.Get("9").Get("images").Items().FirstOrDefault(); // SaveVideo reports its file under "images" too
+                    if (output.Str("filename") is not { Length: > 0 } && outputs.ValueKind == JsonValueKind.Object) // the LTX graph saves from node 20
+                        output = outputs.EnumerateObject().SelectMany(o => o.Value.Get("images").Items()).FirstOrDefault(i => i.Str("filename") is { Length: > 0 });
+                    if (output.Str("filename") is not { Length: > 0 } name)
+                    {
+                        if (job.Get("status").True("completed") || job.Get("status").Str("status_str") == "success")
+                            throw new InvalidOperationException($"ComfyUI finished without a saved {kind}. Check the workflow output node. No file was attached.");
+                        finished = false;
+                        continue;
+                    }
+                    var bytes = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(output.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(output.Str("type") ?? "output")}", ct);
+                    return bytes;
+                }
+                throw new InvalidOperationException($"ComfyUI did not finish the {kind} within {maxPolls * Math.Max(pollMs, 1) / 60000} minutes.");
             }
-            throw new InvalidOperationException($"ComfyUI did not finish the {kind} within {maxPolls * Math.Max(pollMs, 1) / 60000} minutes.");
+            finally
+            {
+                await FinishComfyAsync(client, id, !finished);
+            }
         }
+    }
+
+    // Cancellation must not dispose the client before cleanup. Older servers interrupt
+    // the current job regardless of prompt_id, so check the running ID first.
+    internal static async Task FinishComfyAsync(HttpClient client, string id, bool stop)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var token = limit.Token;
+        try
+        {
+            if (stop)
+            {
+                using var removed = await client.PostAsJsonAsync("queue", new { delete = new[] { id } }, token);
+                using var queue = JsonDocument.Parse(await client.GetStringAsync("queue", token));
+                if (queue.RootElement.Get("queue_running").Items().Any(row =>
+                    row.ValueKind == JsonValueKind.Array && row.GetArrayLength() > 1 && row[1].ToString() == id))
+                {
+                    using var interrupted = await client.PostAsJsonAsync("interrupt", new { prompt_id = id }, token);
+                }
+            }
+            for (var attempt = 0; attempt < (stop ? 12 : 1); attempt++)
+            {
+                using var state = JsonDocument.Parse(await client.GetStringAsync("prompt", token));
+                var count = state.RootElement.Get("exec_info").Get("queue_remaining");
+                if (count.ValueKind != JsonValueKind.Number) return;
+                if (count.TryGetInt32(out var remaining) && remaining == 0)
+                {
+                    using var freed = await client.PostAsJsonAsync("free", new { unload_models = true, free_memory = true }, token);
+                    return;
+                }
+                if (stop) await Task.Delay(250, token);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException) { }
     }
 
     private static string? RenderError(JsonElement job) => job.Get("status").Get("messages").Items().Where(m => m.ValueKind == JsonValueKind.Array && m.GetArrayLength() > 1 && m[0].ToString() == "execution_error")
         .Select(m => m[1].Str("exception_message")).OfType<string>().Select(e => TextSafety.Clean(MainWindow.Cap(e.Trim().TrimEnd('.'), 300))).FirstOrDefault();
 
     // Anime/illustration lives in SDXL-family checkpoints (NoobAI, Illustrious, Pony, Animagine). These names also let the user name one.
-    internal static readonly System.Text.RegularExpressions.Regex AnimeRx = new(@"anime|manga|waifu|chibi|cel.?shad|illustration|booru|noob(ai)?|illustrious|pony|animagine|aam", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    internal static readonly System.Text.RegularExpressions.Regex AnimeRx = new(@"cartoon|comic[ _-]?(?:book|strip)|hand[ _-]?drawn|line[ _-]?art|anime|manga|waifu|chibi|cel.?shad|illustration|booru|noob(ai)?|illustrious|pony|animagine|aam", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
     /// <summary>The image family a request wants by its content, or null to keep the default order. anime/illustration -> an SDXL checkpoint,
     /// words-in-image -> Ideogram, photoreal -> Z-Image. The user naming a model still wins (ComfyPick's wanted).</summary>
     internal static string? ContentFamily(string goal) =>
         AnimeRx.IsMatch(goal) ? "sdxl"
         : System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(logo|poster|sign|banner|typograph|text that says|label|flyer|billboard|infographic|album cover|book cover)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? "ideogram"
-        : System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(photo|photoreal|realistic|portrait|headshot|product shot|dslr|cinematic|hyperrealistic)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? "z-image"
+        : System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(photos?|photograph(?:s|ic|y)?|photo[ -]?real(?:istic|ism)?|realistic|portrait|headshot|product shot|dslr|cinematic|hyperrealistic|live[ -]action)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? "z-image"
         : null;
 
     /// <summary>The model to render with: the wanted one when it is installed, else the content-type family (anime, text, photo), else the
     /// best one that is. Names are the files ComfyUI lists.</summary>
-    internal static string ComfyPick(string? wanted, string? content, ComfyModels have)
+    internal static string ComfyPick(string? wanted, string? content, ComfyModels have, double localVramGb = 0)
     {
-        if (have.Checkpoints.Concat(have.Diffusion).FirstOrDefault(f => f.Equals(wanted, StringComparison.OrdinalIgnoreCase) || ComfyLabel(f) == wanted) is { } exact) return exact;
+        // A single SDXL checkpoint avoids staging a separate multi-billion parameter
+        // text encoder and diffusion model together on smaller local cards.
+        if (localVramGb is > 0 and <= 12.5 && wanted is null or "" or "auto" or "comfyui" &&
+            content is null or "z-image" && have.Checkpoints.FirstOrDefault(c =>
+                c.Equals("sd_xl_base_1.0.safetensors", StringComparison.OrdinalIgnoreCase)) is { } compact)
+            return compact;
+        // ComfyUI can list video GGUFs, upscalers and unsupported diffusion weights alongside pictures.
+        // Only pass known UNET families to our image graphs, even for an exact filename.
+        var diffusion = have.Diffusion.Where(d => d.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+            && !d.Contains("9b", StringComparison.OrdinalIgnoreCase)
+            && (ComfyFamily(d) is "flux2-klein" or "z-image" or "ideogram" or "flux-schnell"
+                || d.Contains("klein", StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (have.Checkpoints.Concat(diffusion).FirstOrDefault(f => f.Equals(wanted, StringComparison.OrdinalIgnoreCase) || ComfyLabel(f) == wanted) is { } exact) return exact;
         // A named anime checkpoint ("render with pony") matches the file that carries that name.
         if (wanted is { Length: > 2 } w && AnimeRx.IsMatch(w) && have.Checkpoints.FirstOrDefault(c => c.Contains(w, StringComparison.OrdinalIgnoreCase)) is { } named) return named;
         var anime = content == "sdxl"; // ContentFamily only returns "sdxl" for anime/illustration, which prefers an anime checkpoint
         string? File(string family) => family == "sdxl"
-            ? (anime ? have.Checkpoints.FirstOrDefault(c => AnimeRx.IsMatch(c)) : null) ?? have.Checkpoints.FirstOrDefault(c => !c.Contains("flux", StringComparison.OrdinalIgnoreCase) && !c.Contains("wan", StringComparison.OrdinalIgnoreCase))
-            : have.Diffusion.FirstOrDefault(d => ComfyFamily(d) == family && !d.Contains("9b", StringComparison.OrdinalIgnoreCase)); // 9B Klein needs another text encoder
-        string[] wantedOrder = wanted switch { "z-image" or "ideogram" or "flux-schnell" or "sdxl" => [wanted], _ => [] };
+            ? (anime ? have.Checkpoints.FirstOrDefault(c => AnimeRx.IsMatch(c)) : null) ?? have.Checkpoints.FirstOrDefault(c => c.Equals("sd_xl_base_1.0.safetensors", StringComparison.OrdinalIgnoreCase))
+                ?? have.Checkpoints.FirstOrDefault(c => !c.Contains("flux", StringComparison.OrdinalIgnoreCase) && !c.Contains("wan", StringComparison.OrdinalIgnoreCase))
+            : diffusion.FirstOrDefault(d => ComfyFamily(d) == family);
+        string[] wantedOrder = wanted switch { "klein" => ["klein", "flux2-klein"], "flux2-klein" or "z-image" or "ideogram" or "flux-schnell" or "sdxl" => [wanted], _ => [] };
         string[] contentOrder = content is { } c ? [c] : [];
         return wantedOrder.Concat(contentOrder).Concat(["klein", "flux2-klein", "z-image", "flux-schnell", "sdxl", "ideogram"]).Select(File).FirstOrDefault(f => f is not null)
             ?? throw new InvalidOperationException("ComfyUI is running but has no image model AgentDeck can use. Add FLUX Klein, Z-Image Turbo, FLUX.1 schnell, Ideogram or an SDXL checkpoint to its models folders.");

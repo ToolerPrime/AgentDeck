@@ -48,6 +48,56 @@ public partial class MainWindow
         remote = null;
     }
 
+    /// <summary>Sends a message from the phone in the open chat, alone: what the person was typing on this PC, with its files and skills, is set aside
+    /// and put back once the message is in the chat or was refused. Returns whether the message was taken and, when it was not, why.
+    /// The give-back rule is the one QuickAskAsync uses.</summary>
+    internal async Task<(bool Started, string Status)> RemoteSendAsync(string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0) return (false, "Type a message first.");
+        if (project is null) return (false, "Open a project in AgentDeck first.");
+        if (preparing || activeRun is not null || routineRunning || busyQuick) return (false, "AgentDeck is busy with another task. Try again when it finishes.");
+        var chat = project.Id;
+        var typed = Prompt.Text; var files = draft.ToArray(); var skills = selectedSkills;
+        bool restored = false, sent = false;
+        // Runs once: when the message is in the chat, or when the send ends without one.
+        void Restore()
+        {
+            if (restored) return;
+            restored = true;
+            sent = activeRun is not null || !Prompt.Text.StartsWith(text, StringComparison.Ordinal); // the composer gives back a message it did not take
+            var since = sent ? Prompt.Text : Prompt.Text[text.Length..].TrimStart('\r', '\n');
+            if (project?.Id != chat) // the send moved to another chat: the draft waits in its own
+            {
+                if (typed.Length > 0 || files.Length > 0 || skills.Length > 0) chatDrafts[chat] = (typed, files, skills);
+                else chatDrafts.Remove(chat);
+                Prompt.Text = since;
+            }
+            else
+            {
+                Prompt.Text = typed.Length == 0 || since.Length == 0 ? typed + since : typed + Environment.NewLine + since;
+                draft.InsertRange(0, files);
+                selectedSkills = skills;
+                RefreshSkillsLabel();
+            }
+            Prompt.CaretIndex = Prompt.Text.Length;
+            RefreshDraft();
+        }
+        draft.Clear(); RefreshDraft();
+        selectedSkills = []; RefreshSkillsLabel();
+        Prompt.Text = text;
+        var send = SubmitWithModeAsync(default, Restore);
+        // A project run keeps the composer until it ends, so the draft goes back as soon as that run has the message. The phone is answered then too, not when the run ends.
+        while (!restored && !send.IsCompleted)
+        {
+            if (liveObjectives.ContainsKey(chat)) Restore();
+            else await Task.Delay(100);
+        }
+        Restore();
+        if (send.IsFaulted) return (false, "Could not send: " + ShortError(send.Exception!.GetBaseException()));
+        return (sent, sent ? "" : ComposerStatus.Text is { Length: > 0 } why ? why : "The message was not sent.");
+    }
+
     private async Task ServeRemote(HttpListenerContext context)
     {
         var (request, response) = (context.Request, context.Response);
@@ -63,14 +113,8 @@ public partial class MainWindow
             {
                 using var reader = new StreamReader(request.InputStream, Encoding.UTF8);
                 var prompt = JsonDocument.Parse(await reader.ReadToEndAsync()).RootElement.GetProperty("prompt").GetString() ?? "";
-                var started = await Dispatcher.InvokeAsync(() =>
-                {
-                    if (activeRun is not null || prompt.Trim().Length == 0) return false;
-                    Prompt.Text = prompt;
-                    Submit(this, new RoutedEventArgs());
-                    return true;
-                });
-                body = JsonSerializer.Serialize(new { started });
+                var (started, status) = await await Dispatcher.InvokeAsync(() => RemoteSendAsync(prompt));
+                body = JsonSerializer.Serialize(new { started, status });
             }
             else if (request.Url?.AbsolutePath == "/thread")
                 body = await Dispatcher.InvokeAsync(() => JsonSerializer.Serialize(new
@@ -142,14 +186,14 @@ public partial class MainWindow
         <form id="f"><textarea id="p" aria-label="Message" placeholder="Ask your agents…"></textarea><button id="b">Send</button></form>
         <script>
         const list=document.getElementById('list'),p=document.getElementById('p'),b=document.getElementById('b'),state=document.getElementById('state');
-        let last='';
+        let last='',note='';
         async function load(){try{const r=await fetch('thread',{cache:'no-store'});const d=await r.json();
-        state.textContent=(d.project||'')+(d.busy?' · working…':'');b.disabled=d.busy;const key=JSON.stringify(d.entries);if(key===last)return;last=key;
+        state.textContent=(d.project||'')+(d.busy?' · working…':'')+(note?' · '+note:'');b.disabled=d.busy;const key=JSON.stringify(d.entries);if(key===last)return;last=key;
         list.replaceChildren(...d.entries.map(e=>{const div=document.createElement('div');div.className='e';const a=document.createElement('div');a.className='a';a.textContent=e.author;div.append(a,document.createTextNode(e.text));return div}));
         list.scrollTop=list.scrollHeight}catch{state.textContent='offline'}}
         document.getElementById('f').onsubmit=async ev=>{ev.preventDefault();const prompt=p.value.trim();if(!prompt)return;b.disabled=true;
         const r=await fetch('send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt})});
-        if((await r.json()).started)p.value='';load()};
+        const s=await r.json();note=s.started?'':(s.status||'Not sent');if(s.started)p.value='';load()};
         load();setInterval(load,2000);
         </script></body></html>
         """;

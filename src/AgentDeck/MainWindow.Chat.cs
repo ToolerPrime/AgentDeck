@@ -25,6 +25,7 @@ public partial class MainWindow
     {
         runActivity.Add(item);
         sessionActivity.Add(item);
+        if (activeRun is not null || RunChat.Value is not null) { RefreshOverview(); return; }
         if (activityLine is null)
         {
             activityLine = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 13, Margin = new Thickness(14, 0, 0, 10), TextTrimming = TextTrimming.CharacterEllipsis };
@@ -68,6 +69,48 @@ public partial class MainWindow
         return element;
     }
 
+    internal static string? MentionHandle(string? login) =>
+        login is { Length: > 0 and <= 39 } && login[0] != '-' && login[^1] != '-' &&
+        !login.Equals("agent", StringComparison.OrdinalIgnoreCase) && login.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')
+            ? "@" + login : null;
+
+    private FrameworkElement HumanHeader(Entry entry, bool mine)
+    {
+        var sender = string.IsNullOrWhiteSpace(entry.Sender) ? (mine ? settings.UserName : "Participant") : entry.Sender;
+        var header = CopyOnDoubleClick(new TextBlock
+        {
+            Text = Header(entry with { Sender = sender }), FontSize = 12, MaxWidth = bubbleMax,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 14, 6),
+            HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left
+        }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text);
+        if (mine || !IsCloud(project?.Team)) return header;
+
+        var bar = new WrapPanel { MaxWidth = bubbleMax, VerticalAlignment = VerticalAlignment.Center };
+        bar.Children.Add(header);
+        void ActionLink(string label, string tip, Action action)
+        {
+            var button = Quiet(label);
+            button.ToolTip = tip;
+            button.Margin = new Thickness(0, 0, 6, 4);
+            button.Padding = new Thickness(6, 1, 6, 1);
+            button.FontSize = 12;
+            System.Windows.Automation.AutomationProperties.SetName(button, tip);
+            button.Click += (_, _) => action();
+            bar.Children.Add(button);
+        }
+        if (MentionHandle(entry.Sender) is { } handle)
+            ActionLink("@ Mention", $"Mention {handle} in this shared chat", () =>
+            {
+                if (!Prompt.Text.StartsWith(handle + " ", StringComparison.OrdinalIgnoreCase))
+                    Prompt.Text = handle + " " + Prompt.Text;
+                Prompt.CaretIndex = Prompt.Text.Length;
+                Prompt.Focus();
+            });
+        if (CanReviewSharedRequest(entry))
+            ActionLink("Review with agent", $"Review {sender}'s request with your agent", () => ReviewSharedRequest(entry));
+        return bar;
+    }
+
     // Copy and reply under each message; faint until the pointer is over the message.
     private FrameworkElement MessageActions(Entry entry)
     {
@@ -85,7 +128,8 @@ public partial class MainWindow
     {
         var text = TextSafety.Answer(entry.Text).Trim();
         var quote = string.Join("\n", Cap(text, 400).Split('\n').Take(6).Select(l => "> " + l));
-        Prompt.Text = $"> {entry.Author}:\n{quote}\n\n" + Prompt.Text;
+        var handle = entry.Author == "You" && IsCloud(project?.Team) && entry.Origin != machine ? MentionHandle(entry.Sender) : null;
+        Prompt.Text = (handle is null ? $"> {entry.Author}:\n" : handle + "\n") + quote + "\n\n" + Prompt.Text;
         Prompt.CaretIndex = Prompt.Text.Length;
         Prompt.Focus();
     }

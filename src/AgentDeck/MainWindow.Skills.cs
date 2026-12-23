@@ -10,6 +10,10 @@ public partial class MainWindow
 
     // Skill files turned on for every chat and agent ("Everywhere").
     internal string[] GlobalSkillPaths => store.Load<string[]>("skills-global", []);
+    // Skills on by default in every chat and agent, by name so any installed copy counts. Loaded only when a task calls for them.
+    internal string[] DefaultSkillNames => store.Load<string[]>("skills-default", AutoSkills.DefaultNames);
+    // No choice made for this chat: Ponytail follows the default skills. The pre-run rules still keep it to coding work.
+    private string PonyMode(string id) => store.Load("pony-mode:" + id, settings.AutoSkills && DefaultSkillNames.Contains("ponytail") ? "full" : "");
     // Skill files the user never wants to see: out of search, stacks and automatic picks until shown again.
     internal string[] HiddenSkillPaths => store.Load<string[]>("skills-hidden", []);
 
@@ -49,7 +53,7 @@ public partial class MainWindow
         // Scanning the skill folders and reading files for missing descriptions stays off the UI thread.
         try
         {
-            items = await Task.Run(() => CapabilityRegistry.Discover(root).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
+            items = await Task.Run(() => CapabilityRegistry.Discover(root, SkillVault).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(s => s with { Description = CapabilityRegistry.Summary(s) }).ToArray());
         }
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); return; }
@@ -67,9 +71,30 @@ public partial class MainWindow
         DockPanel.SetDock(head, Dock.Top); page.Children.Add(head);
         var tabs = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(tabs, Dock.Right); head.Children.Add(tabs);
+        var source = new Button { Content = "Skill folder", Style = (Style)FindResource("QuietButton"),
+            ToolTip = SkillVault ?? "Choose a vault containing .claude/skills" };
+        source.Click += (_, _) =>
+        {
+            var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a Second Brain vault containing .claude/skills" };
+            if (picker.ShowDialog(dialog) != true) return;
+            if (picker.FolderName.StartsWith(@"\\") || !System.IO.Directory.Exists(System.IO.Path.Combine(picker.FolderName, ".claude", "skills")))
+            {
+                DeckBox.Show(dialog, "Choose a local folder containing .claude/skills.");
+                return;
+            }
+            try
+            {
+                System.IO.File.WriteAllText(CapabilityRegistry.SkillSourceFile, picker.FolderName);
+                dialog.Close();
+                ShowSkills(this, new RoutedEventArgs());
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { DeckBox.Show(dialog, ShortError(ex)); }
+        };
+        tabs.Children.Add(source);
+        var brain = items.Where(s => s.Ecosystem == "Second Brain").ToArray();
         head.Children.Add(new StackPanel { Children = {
             new TextBlock { Text = "Skills", FontSize = 22, FontWeight = FontWeights.SemiBold },
-            new TextBlock { Text = $"{items.Length} on this PC. Search for what you want done, then turn a skill on everywhere, attach it to an agent, or use it in this chat.",
+            new TextBlock { Text = $"{items.Length} available · Second Brain {brain.Length} found, {brain.Count(s => s.Portable)} ready for chat",
                 Foreground = B("Muted"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) } } });
 
         // The shared TextBox template applies Padding twice (template margin plus the box itself), so keep it small.
@@ -80,7 +105,11 @@ public partial class MainWindow
         var results = new StackPanel();
         var findView = new DockPanel();
         DockPanel.SetDock(searchHost, Dock.Top); DockPanel.SetDock(status, Dock.Top);
-        findView.Children.Add(searchHost); findView.Children.Add(status);
+        var copies = new CheckBox { Content = "Show duplicate sources", Foreground = B("Muted"), Margin = new Thickness(8, 0, 0, 8) };
+        var summary = new DockPanel();
+        DockPanel.SetDock(summary, Dock.Top); DockPanel.SetDock(copies, Dock.Right);
+        summary.Children.Add(copies); summary.Children.Add(status);
+        findView.Children.Add(searchHost); findView.Children.Add(summary);
         findView.Children.Add(new ScrollViewer { Content = results, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
 
         var stacksList = new StackPanel();
@@ -170,7 +199,11 @@ public partial class MainWindow
                     selectedSkills = chat.IsChecked == true ? [.. selectedSkills.Where(s => s.Path != skill.Path), skill] : selectedSkills.Where(s => s.Path != skill.Path).ToArray();
                     RefreshSkillsLabel();
                 };
-                controls.Children.Add(Labeled(everywhere, "Everywhere")); controls.Children.Add(AgentsButton(skill)); controls.Children.Add(Labeled(chat, "This chat"));
+                everywhere.ToolTip = "Send the full skill with every message";
+                var byDefault = Switch("Default", DefaultSkillNames.Contains(skill.Name), skill.Portable);
+                byDefault.ToolTip = "On in every chat and agent; the full text loads only when a task calls for it";
+                byDefault.Click += (_, _) => store.Save("skills-default", WithPath(DefaultSkillNames, skill.Name, byDefault.IsChecked == true));
+                controls.Children.Add(Labeled(byDefault, "Default")); controls.Children.Add(Labeled(everywhere, "Everywhere")); controls.Children.Add(AgentsButton(skill)); controls.Children.Add(Labeled(chat, "This chat"));
                 if (skill.Path.Length > 0)
                 {
                     var hide = Quiet("Hide", "Never show this skill. You can bring it back from the Hidden tab.");
@@ -183,8 +216,11 @@ public partial class MainWindow
             var title = new WrapPanel();
             title.Children.Add(new TextBlock { Text = skill.Name, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
             title.Children.Add(Chip(skill.Ecosystem));
-            if (!skill.Portable) title.Children.Add(Chip("needs its own app"));
+            if (skill.Compatibility != "Portable") title.Children.Add(Chip(skill.Compatibility));
             text.Children.Add(title);
+            if (skill.Compatibility == "Instructions only")
+                text.Children.Add(new TextBlock { Text = "Markdown only · external tools require setup", ToolTip = skill.Dependencies,
+                    FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = B("Muted") });
             text.Children.Add(new TextBlock { Text = skill.Description.Length > 0 ? skill.Description : "No description.", TextWrapping = TextWrapping.Wrap, MaxHeight = 40,
                 TextTrimming = TextTrimming.CharacterEllipsis, Foreground = B("Muted"), FontSize = 12.5, Margin = new Thickness(0, 6, 0, 0), ToolTip = skill.Description });
             row.Children.Add(text);
@@ -195,17 +231,23 @@ public partial class MainWindow
         {
             var shown = Visible();
             var pool = view == "hidden" ? items.Except(shown).ToArray() : shown;
-            var ranked = RankSkills(pool, search.Text);
             var on = GlobalSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (search.Text.Trim().Length == 0) ranked = ranked.OrderByDescending(s => on.Contains(s.Path)).ToArray();
+            copies.Visibility = view == "hidden" ? Visibility.Collapsed : Visibility.Visible;
+            if (view != "hidden" && copies.IsChecked != true)
+                pool = pool.GroupBy(s => (s.Kind, s.Name)).Select(group => group
+                    .OrderByDescending(s => on.Contains(s.Path) || selectedSkills.Any(a => a.Path == s.Path))
+                    .ThenByDescending(s => s.Portable).ThenByDescending(s => s.Ecosystem == "Second Brain").First()).ToArray();
+            var ranked = RankSkills(pool, search.Text);
+            if (search.Text.Trim().Length == 0) ranked = ranked.OrderByDescending(s => on.Contains(s.Path)).ThenByDescending(s => DefaultSkillNames.Contains(s.Name)).ToArray();
             results.Children.Clear();
             foreach (var skill in ranked.Take(60)) results.Children.Add(SkillCard(skill));
             status.Text = view == "hidden"
                 ? pool.Length == 0 ? "Nothing hidden. Use Hide on a skill you never want to see." : $"{pool.Length} hidden. They stay out of search, stacks and automatic picks until you show them again."
                 : search.Text.Trim().Length == 0
-                ? $"{on.Count} on everywhere · showing {Math.Min(60, ranked.Length)} of {pool.Length}. Type what you want to do to find the right ones."
+                ? $"{DefaultSkillNames.Length} on by default · {on.Count} on everywhere · showing {Math.Min(60, ranked.Length)} of {pool.Length}. Type what you want to do to find the right ones."
                 : ranked.Length == 0 ? "No skills match. Try other words, or open Stacks for ready-made kits." : $"{ranked.Length} match · best first";
         }
+        copies.Click += (_, _) => RefreshList();
         search.TextChanged += (_, _) => RefreshList();
 
         void RenderStacks()
@@ -330,6 +372,9 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
-    private void RefreshSkillsLabel() => SelectedSkillsText.Text = selectedSkills.Length == 0
-        ? "" : "Skills · " + string.Join(", ", selectedSkills.Select(x => x.Name));
+    private void RefreshSkillsLabel()
+    {
+        SelectedSkillsText.Text = selectedSkills.Length == 0 ? "" : "Skills · " + string.Join(", ", selectedSkills.Select(x => x.Name));
+        if (selectedSkills.Any(s => s.Name == "ponytail") && PonyPanel.Visibility != Visibility.Visible) ShowPony(true);
+    }
 }

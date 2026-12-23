@@ -19,7 +19,7 @@ internal static class Intents
             "To show a video: search YouTube (or the site named) with browser_open, open the best match so it plays in AgentDeck's Browser tab, then say what is playing."),
         new("listen", R(@"\b(listen to|play|put on|throw on)\b.{0,60}\b(song|album|playlist|podcast|music|radio|track|artist|by)\b"), true, false, false,
             "To play music or a podcast: open it on YouTube (or the service the user names) in the Browser tab and press play."),
-        new("shop", R(@"\b(buy|order|purchase|shop for|find (me )?(a |the )?(cheapest|best price)|price (check|compare)|compare prices)\b"), true, false, false,
+        new("shop", R(@"\b(buy(?!\s+or\b)|(?<!alphabetical )(?<!alphabetic )(?<!ascending )(?<!descending )(?<!chronological )(?<!numeric )(?<!numerical )(?<!reverse )(?<!in )(?<!sort )order(?! of\b)|purchase|shop for|find (me )?(a |the )?(cheapest|best price)|price (check|compare)|compare prices)\b"), true, false, false,
             "For shopping: compare real prices from a few stores in the Browser tab, put the best option in the cart if asked, and stop before checkout. The user pays and enters card details."),
         new("book", R(@"\b(book|reserve|get tickets?|buy tickets?)\b.{0,60}\b(flight|hotel|room|table|restaurant|tickets?|ride|uber|lyft|appointment|concert|show|game)\b"), true, false, false,
             "For bookings: find real options with times and prices in the Browser tab, fill in what you can, and stop before payment or final confirmation for the user."),
@@ -40,14 +40,25 @@ internal static class Intents
         new("find file", R(@"\b(find|where is|locate|search for)\b.{0,40}\b(my )?(file|files|folder|document|pdf|photo|photos|download|downloads|spreadsheet)\b"), false, true, false,
             "To find files on this PC: search with Get-ChildItem -Recurse -Filter in the user's folders (Documents, Desktop, Downloads) and list full paths."),
         new("skill", R(@"\b(install|add|get|find|download)\b.{0,40}\b(a |an |the )?skills?\b|\bskills? (for|to|that)\b"), false, false, true,
-            "To add a skill: use skill_install with what the skill should do; it searches ClawHub and installs the best match for every agent. Then say what it does."),
+            "For skills: use skill_find where a guide says npx skills find, and compare install counts and publishers. If the user only asked to find one, show the best options with their pages and stop. If they asked to install one, use skill_install with the owner/repo@skill you chose (npx skills add), then say what it does."),
         new("connector", R(@"\b(install|add|get|find|download|connect|set up|setup|look|search)\b.{0,80}\b(mcp|mcps|connectors?)\b"), false, false, true,
             "To add an MCP server or connector: use connector_install with the app or service name; it searches AgentDeck's Store and the official MCP registry and switches the best match on. Then say what it can do and whether it needs a sign-in."),
     ];
 
-    public static Intent[] Match(string prompt) => All.Where(i => i.When.IsMatch(prompt)).ToArray();
+    private static readonly Regex CloudDrive = R(@"\b(?:google\s+drive|drive\.google\.com)\b|\b(?:my|our) drive\b.{0,70}\b(?:uploaded|shared)\b|\b(?:uploaded|shared)\b.{0,70}\b(?:my|our) drive\b");
+    private static readonly Regex LocalPath = R(@"\b(local|desktop|disk|pc|computer|repo|repository|project|directory|workspace|downloads)\b|[a-z]:[\\/]");
+    internal static bool NamesLocalPath(string prompt) => LocalPath.IsMatch(prompt);
+    // Using an existing connector to do work is different from looking for one to install.
+    private static readonly Regex UsesConnector = R(@"\b(?:using|via|through|with|use|connect (?:my|our))\b.{0,55}\b(?:mcp|connectors?)\b|\b(?:mcp|connectors?)\b.{0,55}\b(?:check|find|list|read|send|count|search|show|open|review|fetch)\b");
+    public static Intent[] Match(string prompt) => All.Where(i => i.When.IsMatch(prompt) && (i.Name switch
+    {
+        "open app" => !Regex.IsMatch(prompt, @"\b(?:[\w-]+\.(?:com|org|net|io|ai|dev|gov|edu|co|tv|app|us)|facebook|youtube|reddit|instagram|amazon|netflix|wikipedia|linkedin|tiktok|ebay|twitch|google maps|gmail|google drive)\b", RegexOptions.IgnoreCase),
+        "find file" => !CloudDrive.IsMatch(prompt) || NamesLocalPath(prompt),
+        "connector" => !UsesConnector.IsMatch(prompt),
+        _ => true,
+    })).ToArray();
 
     /// <summary>One line per matched scenario, added to the task so every engine finishes it the same way.</summary>
-    public static string Hints(string prompt) => Match(prompt) is { Length: > 0 } found ? "\nHow to finish this kind of request:\n" + string.Join("\n", found.Select(i => "- " + i.Hint))
-        + (found.Any(i => i.Browser) ? "\n- Use AgentDeck's own Browser tab (browser_open). Never start an outside browser from the terminal, and never answer with only a link: open it." : "") + "\n" : "";
+    public static string Hints(string prompt, bool ownBrowser = false) => Match(prompt) is { Length: > 0 } found ? "\nHow to finish this kind of request:\n" + string.Join("\n", found.Select(i => "- " + i.Hint))
+        + (found.Any(i => i.Browser) && !ownBrowser ? "\n- Use AgentDeck's own Browser tab (browser_open). Never start an outside browser from the terminal, and never answer with only a link: open it." : "") + "\n" : "";
 }

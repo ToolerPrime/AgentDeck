@@ -17,23 +17,31 @@ internal static class SuiteRunner
 
     internal static readonly Suite[] Manifest =
     [
-        new("", "windows", ["WorkspaceUiChecks", "FeatureChecks", "ChatCopyChecks", "DraftCardChecks", "JarvisChecks", "UltronChecks", "GitHubChecks",
+        new("", "windows", ["WorkspaceUiChecks", "FeatureChecks", "ChatCopyChecks", "DraftCardChecks", "JarvisChecks", "UltronChecks", "VoicesChecks", "GitHubChecks",
             "CommunicationChecks", "ModelInstallChecks", "ComfyChecks", "ConnectorChecks", "LocalSkillChecks", "SmartChecks", "JevChecks", "GovernorChecks",
             "MemoryChecks", "DocumentChecks", "CapabilityChecks", "RoutingIntentChecks", "DelegationChecks", "AdaptiveRoutingChecks", "LocalServerChecks", "GeneralWorkspaceChecks",
             "HermesChecks", "ComputeChecks", "VaultChecks", "KeyChecks", "BrowserControlChecks", "ObjectiveChecks", "SchedulerChecks", "OrchestrationChecks",
             "LeadershipChecks", "OrchestrationIntentChecks", "RuntimePlanChecks", "AttestationChecks", "LifecycleChecks", "BuildInfoChecks", "ArenaChecks"]),
-        new("--routing", "unit", ["GgufRuntimeChecks"]),
+        new("--routing", "unit", ["GgufRuntimeChecks", "PrivateRoutingChecks"]),
+        new("--builder", "windows", ["BuilderChecks"]),
+        new("--tray", "windows", ["TrayChecks"]),
+        new("--agent-chats", "windows", ["AgentChatChecks"]),
         new("--browser-live", "windows", ["ReleaseBrowserChecks"]),
         new("--assets", "windows", ["AssetChecks"]),
         new("--team", "unit", ["TeamRoutingChecks"]),
+        new("--teamwork", "windows", ["ModelFitChecks", "OwnBrowserChecks", "ManagedBrowserChecks", "PlanCardChecks", "AskUserChecks", "AgentToolsChecks", "SubAgentChecks"]),
+        new("--project-team", "windows", ["ProjectWorkerChecks", "ProjectTeamChecks"]),
+        new("--reference", "unit", ["ReferenceChecks"]),
         new("--recovery", "unit", ["RecoveryChecks"]),
         new("--providers", "unit", ["ProviderChecks"]),
         new("--mission", "windows", []),
         new("--suites", "unit", ["SuiteRunnerChecks", "LiveBenchChecks"]),
         new("--probe-checks", "unit", ["ProbeChecks"]),
         new("--config", "unit", ["ConfigEditChecks"]),
+        new("--lessons", "windows", ["LessonChecks"]),
         new("--websearch", "unit", ["WebSearchChecks"]),
         new("--actions", "windows", ["ActionLedgerChecks"]),
+        new("--claude-approval", "windows", ["ClaudeApprovalChecks"]),
         new("--scope", "windows", ["ScopeChecks"]),
         new("--artifacts", "windows", ["ArtifactChecks"]),
         new("--voicecontrol", "windows", ["VoiceControlChecks"]),
@@ -50,6 +58,7 @@ internal static class SuiteRunner
     /// <summary>*Checks classes in this assembly that no manifest suite claims. Empty means the manifest is complete.</summary>
     internal static string[] Unlisted() =>
         typeof(SuiteRunner).Assembly.GetTypes().Where(t => t.Name.EndsWith("Checks", StringComparison.Ordinal) && t.DeclaringType is null)
+            .Where(t => t != typeof(LiveToolChecks)) // --live-tools needs an explicit engine, model and test case.
             .Select(t => t.Name).Except(Manifest.SelectMany(s => s.Covers)).Except(Helpers).Order().ToArray();
 
     internal sealed record SuiteResult(string Suite, string Kind, int ExitCode, int Passed, double Seconds, string? FirstFailure);

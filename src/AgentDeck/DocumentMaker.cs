@@ -104,6 +104,15 @@ internal static partial class DocumentMaker
         return rows;
     }
 
+    // Keep native CSV intact, including quoted newlines. Convert Markdown tables accepted by document_create.
+    internal static string Csv(string content)
+    {
+        if (Parse(content).OfType<Table>().FirstOrDefault() is not { } table) return content;
+        static string Cell(string value) => value.IndexOfAny([',', '"', '\r', '\n']) < 0
+            ? value : "\"" + value.Replace("\"", "\"\"") + "\"";
+        return string.Join("\r\n", table.Rows.Select(row => string.Join(",", row.Select(Cell))));
+    }
+
     static string[] SplitCsv(string line)
     {
         var cells = new List<string>();

@@ -43,20 +43,31 @@ public partial class MainWindow
         var serversNote = Note("Empty means off. Ollama and AgentDeck's own GGUF runtime are unaffected.");
         detect.Click += async (_, _) =>
         {
-            detect.IsEnabled = false; serversNote.Text = "Looking for LM Studio, Lemonade, llama.cpp and Magnitude servers…";
+            detect.IsEnabled = false; serversNote.Text = "Looking for LM Studio, TensorFold, Lemonade, llama.cpp and Magnitude servers…";
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             var found = await LocalServers.DetectAsync(timeout.Token);
             var listed = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             servers.Text = string.Join(Environment.NewLine, listed.Concat(found).Distinct(StringComparer.OrdinalIgnoreCase));
-            serversNote.Text = found.Length == 0 ? "No server answered. Start one in LM Studio, Lemonade or llama-server, then try again." : $"Found {found.Length}. Save to use their models.";
+            serversNote.Text = found.Length == 0 ? "No server answered. Start LM Studio, TensorFold, Lemonade or llama-server, then try again." : $"Found {found.Length}. Save to use their models.";
             detect.IsEnabled = true;
         };
 
         // Devices and tools
-        var browser = new CheckBox { Content = Wrapped("Let agents use my Chrome (Chrome asks before each connection)"),
-            IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
+        var browser = new CheckBox { Content = Wrapped("Let agents use my own browser"), IsChecked = settings.BrowserAccess, ToolTip = "Needs Node.js for npx." };
+        var ownBrowser = Pick(OwnBrowser.All.Select(b => b.Name).ToArray(), OwnBrowser.Saved(settings.OwnBrowser).Name);
+        AutomationProperties.SetName(ownBrowser, "My own browser");
+        var ownBrowserNote = Note("");
+        OwnBrowser PickedBrowser() => OwnBrowser.All[Math.Max(0, ownBrowser.SelectedIndex)];
+        void ShowOwnBrowser() => ownBrowserNote.Text = $"Turn on remote debugging once in {PickedBrowser().Name}, at {PickedBrowser().InspectPage}."
+            + (PickedBrowser().Folder is null ? " Chrome asks before each connection." : PickedBrowser().NotReady is null ? "" : " It is off now.");
+        var browserFirst = Pick(new[] { "AgentDeck's browser", "My own browser" }, settings.OwnBrowserFirst ? "My own browser" : "AgentDeck's browser");
+        AutomationProperties.SetName(browserFirst, "Default browser for tasks");
+        var browserFirstNote = Note("With My own browser, a chat task that needs a web page runs there, and the agent acts as you in every account you are signed in to. " +
+            "Say \"in the AgentDeck browser\" to keep one task out of it. Routines, teams, read-only agents and local-only chats always use AgentDeck's browser.");
+        ownBrowser.SelectionChanged += (_, _) => ShowOwnBrowser();
+        ShowOwnBrowser();
         var control = new CheckBox { Content = Wrapped("Let agents control the browser (click, type, navigate in the Browser tab)"),
-            IsChecked = settings.BrowserControl, ToolTip = "Separate from the Chrome toggle. Local models drive the Browser tab directly; Codex and Claude Code use AgentDeck's own browser tools, each task in its own tab. No debugging port is opened." };
+            IsChecked = settings.BrowserControl, ToolTip = "Separate from your own browser. Local models drive the Browser tab directly; Codex and Claude Code use AgentDeck's own browser tools, each task in its own tab. No debugging port is opened." };
         var grokTools = new CheckBox { Content = Wrapped("Let Grok Build use AgentDeck's tools (browser, files, terminal, documents). Off by default."), IsChecked = settings.GrokTools,
             ToolTip = "Grok's own shell and file tools stay off. It calls AgentDeck's tools instead, and each one asks here like Claude and Codex do." };
         var trustedNote = new TextBlock { Text = "Sites agents may download from without asking, one per line (a site covers its subdomains). The download card's Always allow adds to this.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Foreground = (Brush)FindResource("Muted") };
@@ -65,7 +76,9 @@ public partial class MainWindow
         var searxNote = new TextBlock { Text = "Your own SearXNG address, for searching without opening a browser (optional; its settings.yml must allow the json format).", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Foreground = (Brush)FindResource("Muted") };
         var searx = new TextBox { Tag = "http://127.0.0.1:8888 (blank uses the browser)", Text = settings.SearxngUrl ?? "", Margin = new Thickness(0, 4, 0, 6), ToolTip = "For example http://127.0.0.1:8888. Leave empty to search in the Browser tab." };
         AutomationProperties.SetName(searx, "SearXNG address");
-        var probe = new CheckBox { Content = Wrapped("Test each local model's tool and picture support once before trusting it"), IsChecked = settings.ProbeLocalModels,
+        var verify = new CheckBox { Content = Wrapped("Verify tool calls on first use of each local or paired model"), IsChecked = settings.VerifyToolCalls,
+            ToolTip = "Two short test messages check a simulated call and result before real tools are attached. No commands run during this check." };
+        var probe = new CheckBox { Content = Wrapped("Run extended checks for multiple tool calls on first use"), IsChecked = settings.ProbeLocalModels,
             ToolTip = "Runs a short check the first time a model build is used. A model that only claims tool calling is then not given tool tasks." };
         var localFirst = new CheckBox { Content = Wrapped("When a local model fails a task, try one other proven local model before a cloud agent"), IsChecked = settings.LocalFirstRecovery };
         var computer = ComputerUsePick();
@@ -104,7 +117,7 @@ public partial class MainWindow
                 // The drawer keeps its current look while the rest of the window previews, so its text stays readable.
                 if (SettingsPanel.Background is not null && SettingsPanel.ReadLocalValue(Border.BackgroundProperty) is not Brush)
                 { SettingsPanel.Background = (Brush)FindResource("Panel"); System.Windows.Documents.TextElement.SetForeground(SettingsPanel, (Brush)FindResource("Text")); SettingsClose.Foreground = (Brush)FindResource("Text"); }
-                chosenTheme = name; PaintThemes(); Appearance.Apply(this, name, project?.Background);
+                chosenTheme = name; PaintThemes(); Appearance.Apply(this, name, project?.Background, LiveViews());
             }; // live preview; Save keeps it, Close restores the saved theme
             themeGrid.Children.Add(swatch);
         }
@@ -139,7 +152,7 @@ public partial class MainWindow
         var codeMode = new CheckBox { Content = Wrapped("Code mode: give agents a run_code tool that chains several workspace tools in one short sandboxed script"), IsChecked = settings.CodeMode,
             ToolTip = "Runs JavaScript in a sandbox inside AgentDeck with no file, network or process access of its own. It can only call the tools this task already has, through the same approvals. Up to 30 tool calls and 2 minutes per script." };
         var autoSkills = new CheckBox { Content = Wrapped("Use matching skills from Claude, Codex and shared folders automatically"),
-            IsChecked = settings.AutoSkills, ToolTip = "Adds up to two portable skills whose description fits the task (one in Token-max). Skills that need their own tools or scripts stay manual." };
+            IsChecked = settings.AutoSkills, ToolTip = "Loads your default skills when a task calls for them, and adds up to two portable skills whose description fits the task (one in Token-max). Skills that need their own tools or scripts stay manual." };
         // Options only show in the modes that read them: the manual agent in Manual assignment, answer length and Jev routing in Smart and Token-max.
         var styleLabel = new TextBlock { Text = "Answer length" };
         void ShowModeOptions()
@@ -179,9 +192,11 @@ public partial class MainWindow
         var vpn = VpnPick();
         var wgConf = new TextBox { Text = settings.WireguardConf, Tag = "WireGuard .conf path (WireGuard only)", Margin = new Thickness(0, 4, 0, 6), ToolTip = "WireGuard tunnel .conf path (wireguard only). AgentDeck passes the path to WireGuard and never reads the file." };
         AutomationProperties.SetName(wgConf, "WireGuard config file");
-        var darkRental = new CheckBox { Content = Wrapped("Allow rented and borrowed GPUs (Vast.ai, RunPod) and Venice in Going Dark. Warning: your prompts then leave this PC for that provider."), IsChecked = settings.GoingDarkAllowRental };
+        var darkRental = new CheckBox { Content = Wrapped("Offer one-turn approval for a selected rented or borrowed GPU in Going Dark. Nothing is sent automatically."), IsChecked = settings.GoingDarkAllowRental };
         var telemetryOff = new CheckBox { Content = Wrapped("Stop AgentDeck's run recorder from writing flight logs"), IsChecked = settings.TelemetryOff };
         var captureChats = new CheckBox { Content = Wrapped("Save chats to the second brain's raw/ folder (agents turn them into wiki notes when asked)"), IsChecked = settings.CaptureChats };
+        var testLessons = new CheckBox { Content = Wrapped("Test each new lesson before agents share it"), IsChecked = settings.TestLessons, Margin = new Thickness(0, 12, 0, 0),
+            ToolTip = "Runs short practice tasks with and without the lesson on a model on this PC, while no chat is running. Each lesson then waits below with its result, and agents share it only if you keep it." };
         var brainSearch = new CheckBox { Content = Wrapped("Second brain search: run qmd on this PC so agents can search the wiki (free, no key)"), IsChecked = settings.BrainSearch };
 
         // Updates
@@ -272,8 +287,9 @@ public partial class MainWindow
 
         void Save()
         {
+            var previousLibrary = settings.LibraryPath;
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
-                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
+                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, OwnBrowser = PickedBrowser().Id, OwnBrowserFirst = browserFirst.SelectedIndex == 1, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
                 GoingDarkTor = darkTor.IsChecked == true, TorMode = (string)torMode.SelectedItem, TorDir = torDir.Text.Trim(),
                 VpnClient = VpnOf(vpn), WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true, TelemetryOff = telemetryOff.IsChecked == true, ComputerUse = ComputerUseOf(computer), SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
@@ -288,12 +304,12 @@ public partial class MainWindow
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
                 AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
-                LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null,
-                CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true,
+                LibraryPath = library.Text.Trim() is not { Length: > 0 } path ? null : Directory.Exists(path) ? path : previousLibrary,
+                CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true, TestLessons = testLessons.IsChecked == true,
                 Jarvis = jarvisOn.IsChecked == true, JarvisVoice = JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)],
                 JarvisEngine = engineOf[(string)jarvisEngine.SelectedItem], JarvisServer = jarvisServer.Text.Trim(), JarvisShare = jarvisShare.IsChecked == true, JarvisClip = cloneClip.Text.Trim(), JarvisClipText = cloneText.Text.Trim(),
                 GodsEye = godsEye.IsChecked == true, GodsEyeDir = godsEyeDir.Text.Trim(), WorldMonitor = worldMonitor.IsChecked == true, WorldMonitorDir = worldMonitorDir.Text.Trim(),
-                SearxngUrl = WebSearch.Instance(searx.Text)?.AbsoluteUri, ProbeLocalModels = probe.IsChecked == true, LocalFirstRecovery = localFirst.IsChecked == true,
+                SearxngUrl = WebSearch.Instance(searx.Text)?.AbsoluteUri, VerifyToolCalls = verify.IsChecked == true, ProbeLocalModels = probe.IsChecked == true, LocalFirstRecovery = localFirst.IsChecked == true,
                 TrustedDownloadSites = trusted.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(t => DownloadSite(t.Contains("://") ? t : "https://" + t)).Where(t => t.Length > 0).Distinct().Order().ToArray() is { Length: > 0 } sites ? sites : null,
                 LocalServers = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(u => LocalServers.Parse(u) is not null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } urls ? urls : null };
             LocalServers.Urls = settings.LocalServers ?? [];
@@ -304,7 +320,9 @@ public partial class MainWindow
             ApplyJarvis();
             ApplyGoingDark();
             FollowBrainSwitch();
-            if (GoingDark.Effective(settings).BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
+            StartLessonTests();
+            if (GoingDark.Effective(settings).BrainSearch && (!Connectors.BrainUp || previousLibrary != settings.LibraryPath)) _ = StartBrainSearch(Library);
+            BrowserTool.Own = OwnBrowser.Saved(settings.OwnBrowser);
             BrowserTool.Enabled = settings.BrowserAccess && !settings.GoingDark;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             CliAgent.GrokTools = settings.GrokTools;
@@ -313,6 +331,8 @@ public partial class MainWindow
             CheckForUpdate(false);
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
+            if (library.Text.Trim() is { Length: > 0 } typed && !Directory.Exists(typed))
+                ComposerStatus.Text = "Second brain folder not found, so the previous setting was kept.";
         }
         settingsSave = Save;
         SettingsSave.Content = "Save"; SettingsSave.Visibility = Visibility.Visible; settingsSaveTitle = SettingsTitle.Text;
@@ -537,20 +557,20 @@ public partial class MainWindow
         var findModels = new Button { Content = "Find and download models\u2026", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         findModels.Click += (_, _) => ShowModelSearch(null);
         Section(Page("Local models", "\uE7F8", () => model.SelectedItem is "Automatic" or null ? "Automatic model pick" : $"{model.SelectedItem}"), "Local and connected models",
-            new TextBlock { Text = "Default local model" }, model, findModels, llm[3], llm[4], probe, localFirst,
+            new TextBlock { Text = "Default local model" }, model, findModels, llm[3], llm[4], verify, probe, localFirst,
             Fold("Ollama", "Free local models, served on this PC", OllamaCheck(), OllamaGet()),
-            Fold("Local servers", "LM Studio, Lemonade, llama.cpp or Magnitude on this PC", LocalServersCheck(), servers, detect, serversNote));
+            Fold("Local servers", "LM Studio, TensorFold, Lemonade, llama.cpp or Magnitude on this PC", LocalServersCheck(), servers, detect, serversNote));
         BuildUltronPage(Page("Ultron", "\uE945", UltronSummary));
         // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
         BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));
 
         Group("Routing");
         Section(Page("Routing", "\uE8AB", () => $"{mode.SelectedItem} mode"), "How work is assigned", new TextBlock { Text = "Routing mode" }, mode, manualLabel, manual,
-            styleLabel, style, jev, jevPrivacy,
+            styleLabel, style, autoSkills, jev, jevPrivacy,
             Fold("When a model fails", "Hand off automatically, tries per model and per task", "", escalate,
                 new TextBlock { Text = "Tries per model" }, perAgent, new TextBlock { Text = "Tries per task, all models together" }, totalTries),
-            Fold("Advanced", "Parallel tasks, injection screen, code mode, auto skills", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
-                jevScreen, codeMode, autoSkills));
+            Fold("Advanced", "Parallel tasks, injection screen, code mode", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
+                jevScreen, codeMode));
 
         Group("Connections");
         var keysPage = Page("Keys and logins", "\uE8D7", () => $"{Vault.LoadKeys(store).Count} key{(Vault.LoadKeys(store).Count == 1 ? "" : "s")}, {Vault.Load(store).Count} login{(Vault.Load(store).Count == 1 ? "" : "s")} saved");
@@ -558,15 +578,15 @@ public partial class MainWindow
         Section(keysPage, "API keys", keyList,
             Fold("Add a key", "Any name, like OPENAI_API_KEY", "", new TextBlock { Text = "Name" }, keyName, new TextBlock { Text = "Value" }, keyValue, keyAdd),
             Fold("Paste a .env file", "Import many keys at once", "", keyBulk, keyImport), keyNote);
-        Section(keysPage, "Saved logins", Note("Every model can sign in, in AgentDeck's Browser tab or in Chrome. AgentDeck types the password and 2FA code itself, only on the saved site, and removes them from anything the model reads. " +
+        Section(keysPage, "Saved logins", Note("Every model can sign in, in AgentDeck's Browser tab or in your own browser. AgentDeck types the password and 2FA code itself, only on the saved site, and removes them from anything the model reads. " +
             "If a site asks for something not saved (a captcha, a texted code), the agent asks you to finish it in the browser."), vaultList,
             Fold("Add a login", "Site, username, password and an optional 2FA key", "", new TextBlock { Text = "Label" }, vaultLabel, new TextBlock { Text = "Site" }, vaultSite,
                 new TextBlock { Text = "Username or email" }, vaultUser, new TextBlock { Text = "Password" }, vaultPass, new TextBlock { Text = "2FA setup key (optional)" }, vaultTotp, vaultAdd, vaultNote));
         foreach (var (title, icon, detail, go) in ConnectionLinks()) Link(title, icon, detail, () => { Save(); go(); }); // opens another panel: keep edits first
 
         Group("Privacy and control");
-        Section(Page("Computer and browser", "\uE7F4", () => $"Computer use {ComputerUseOf(computer)}, Chrome access {OnOff(browser)}, browser control {OnOff(control)}"), "What agents may use",
-            new TextBlock { Text = "Computer use" }, computer, browser, control, trustedNote, trusted, searxNote, searx);
+        Section(Page("Computer and browser", "\uE7F4", () => $"Computer use {ComputerUseOf(computer)}, own browser {OnOff(browser)}, browser control {OnOff(control)}"), "What agents may use",
+            new TextBlock { Text = "Computer use" }, computer, browser, ownBrowser, ownBrowserNote, new TextBlock { Text = "Default browser for tasks" }, browserFirst, browserFirstNote, control, trustedNote, trusted, searxNote, searx);
         // Turning it on here uses the Tor and VPN choices on this page, so they are applied first.
         darkToggle.Click += (_, e) =>
         {
@@ -598,7 +618,7 @@ public partial class MainWindow
         Section(lookPage, "Closing the window", new TextBlock { Text = "When I click the X" }, CloseBehaviorPick(), Note("In the tray, routines, running tasks and Jarvis carry on. Right-click the tray icon to quit."));
 
         Section(Page("Second brain", "\uE8F1", () => (library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder") + (brainSearch.IsChecked == true ? ", search on" : "")), "Markdown library folder", library,
-            Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
+            Note("Choose your vault folder to share notes across projects. Local search needs no Obsidian API key. Keep MAIN.md short because every chat receives it."), browse, captureChats, brainSearch, testLessons, LessonList());
 
         // Account, sharing and paired devices on one page; each part saves with its own button, so Save above leaves them alone.
         var devicesPage = Page("Devices and sharing", "\uE77B", AccountSummary);

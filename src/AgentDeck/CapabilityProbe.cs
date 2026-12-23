@@ -19,7 +19,7 @@ internal sealed record ProbeResult(string ModelId, string Fingerprint, string Ru
 }
 
 /// <summary>
-/// Opt-in check (Settings: ProbeLocalModels, off by default) that a local model's advertised tool calling and vision really work, run once
+/// First-use check (VerifyToolCalls, with optional extended testing via ProbeLocalModels) that a local model's advertised tool calling and vision really work, run once
 /// on first use of a model and again when its digest, file or runtime version changes. Results are kept per exact model, never per
 /// family, so one bad quantisation does not strip tools from its siblings. A manual override wins, with a warning, either way.
 /// Ollama, managed GGUF and local servers are probed separately because they render and parse tool calls differently.
@@ -27,6 +27,7 @@ internal sealed record ProbeResult(string ModelId, string Fingerprint, string Ru
 internal static class CapabilityProbe
 {
     public const string StoreKey = "capability-probes", OverrideKey = "capability-overrides";
+    public static Func<bool> QuickCheck { get; set; } = () => false;
     public static Func<bool> Enabled { get; set; } = () => false;
     public static DeckStore? Store { get; set; }
     private static readonly ConcurrentDictionary<string, ProbeResult> Known = new();
@@ -72,16 +73,25 @@ internal static class CapabilityProbe
     /// stops here with a missing-tool error, so routing moves on before any side effect.</summary>
     public static async Task EnsureToolsAsync(LocalModel model, Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>> chat, CancellationToken ct)
     {
-        if (!Enabled() || Overrides.ContainsKey(model.Id)) return;
+        var extended = Enabled();
+        if (Overrides.ContainsKey(model.Id) || (!extended && (!QuickCheck() || UsagePreference.PaidApi(model) || RuntimeAttestation.RemoteModelName(model.Name)))) return;
         var result = Cached(model);
-        if (result is null)
+        bool NeedsTest(ProbeResult? previous) => previous is null || extended && previous.ToolsWork && previous.MultiCall is null;
+        if (NeedsTest(result))
         {
             await OneAtATime.WaitAsync(ct);
-            try { result = Cached(model) ?? await RunAsync(model, chat, null, ct); }
+            try
+            {
+                result = Cached(model);
+                if (NeedsTest(result))
+                {
+                    result = await RunAsync(model, chat, null, ct, quick: !extended);
+                    Remember(result);
+                }
+            }
             finally { OneAtATime.Release(); }
-            Remember(result);
         }
-        if (!result.ToolsWork) throw new InvalidOperationException($"{model.Name} does not support tools in practice: it advertises them but did not complete a real tool call when AgentDeck checked this build. Pick another model, or set an override if you know better.");
+        if (result?.ToolsWork != true) throw new InvalidOperationException($"{model.Name} does not support tools in practice: it advertises them but did not complete a real tool call when AgentDeck checked this build. Pick another model, or set an override if you know better.");
     }
 
     public static void Remember(ProbeResult result)
@@ -110,7 +120,7 @@ internal static class CapabilityProbe
 
     /// <summary>Runs the probe through the same chat function the tool loop uses. see answers a picture question (vision probe); null skips it.</summary>
     public static async Task<ProbeResult> RunAsync(LocalModel model, Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>> chat,
-        Func<string, CancellationToken, Task<string>>? see, CancellationToken ct, string runtimeVersion = "")
+        Func<string, CancellationToken, Task<string>>? see, CancellationToken ct, string runtimeVersion = "", bool quick = false)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var invalid = 0;
@@ -132,6 +142,9 @@ internal static class CapabilityProbe
                 var (second, _, _) = await chat(model, messages, Tools, ct);
                 follow = (second.Str("content") ?? "").Contains("ZEBRA-41", StringComparison.OrdinalIgnoreCase);
             }
+            if (quick)
+                return new ProbeResult(model.Id, Fingerprint(model, runtimeVersion), Runtime(model), advertised, typed, follow, null,
+                    model.Vision, null, invalid, Math.Round(clock.Elapsed.TotalSeconds, 1), DateTimeOffset.Now);
             var twice = new List<object> { new { role = "system", content = system }, new { role = "user", content = "Call record_number twice: once with n = 3 and once with n = 5." } };
             var seen = new HashSet<int>();
             for (var turn = 0; turn < 2 && seen.Count < 2; turn++)

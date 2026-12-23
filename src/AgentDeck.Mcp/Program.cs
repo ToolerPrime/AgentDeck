@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
@@ -6,7 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentDeck;
 
-if (args.Contains("--browser-proxy")) return await BrowserProxy.RunAsync();
+if (args is ["--browser-proxy", .. var which]) return await BrowserProxy.RunAsync(which);
 
 // AgentDeck MCP server: lets Claude Code and Codex hand simple jobs to a local model.
 // Speaks newline-delimited JSON-RPC 2.0 over stdio. Diagnostics go to stderr only.
@@ -30,7 +31,7 @@ var tools = new JsonArray
               "task":{"type":"string","description":"Complete instructions and expected output format."},
               "project_root":{"type":"string","description":"Absolute project directory. Required when files are given."},
               "files":{"type":"array","items":{"type":"string"},"description":"Absolute paths of text files under project_root (each under 20 KB)."},
-              "model":{"type":"string","description":"Optional installed model name from list_local_models. Defaults to qwen3.5:9b when installed, otherwise the first text model."}},
+              "model":{"type":"string","description":"Optional installed model name from list_local_models. Defaults to qwen3.5:9b when installed, otherwise the first text model on this PC. Cloud models are refused."}},
              "required":["task"]}
             """)
     },
@@ -66,7 +67,7 @@ var tools = new JsonArray
     {
         ["name"] = "list_local_models",
         ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
-        ["description"] = "List installed GGUF, local-server and Ollama models and their reported capabilities (completion, vision, tools, thinking).",
+        ["description"] = "List installed GGUF, local-server and Ollama models and their reported capabilities (completion, vision, tools, thinking). Cloud models are never listed.",
         ["inputSchema"] = JsonNode.Parse("""{"type":"object","properties":{}}""")
     },
     new JsonObject
@@ -88,6 +89,14 @@ var tools = new JsonArray
     }
 };
 
+// Tool calls run beside the read loop so notifications/cancelled can reach them. Delegations still take turns: each one
+// writes the child's chain into this process's environment, so the chain we were started with is read once, here.
+var chain = DelegationChain.Current;
+var oneDelegation = new SemaphoreSlim(1, 1);
+var running = new ConcurrentDictionary<string, CancellationTokenSource>();
+var calls = new List<Task>();
+var sending = new object();
+
 while (Console.ReadLine() is string line)
 {
     if (string.IsNullOrWhiteSpace(line)) continue;
@@ -102,7 +111,12 @@ while (Console.ReadLine() is string line)
         continue;
     }
     if (!envelope.TryGetPropertyValue("id", out var requestId))
-        continue; // Notifications such as notifications/initialized need no reply.
+    {
+        // Notifications need no reply; a cancellation stops its call and the agent that call started.
+        if (method == "notifications/cancelled" && envelope["params"] is JsonObject cancelled && cancelled["requestId"] is { } target &&
+            running.TryGetValue(target.ToJsonString(), out var stop)) stop.Cancel();
+        continue;
+    }
     if (requestId is not JsonValue value ||
         (!value.TryGetValue<string>(out _) && !value.TryGetValue<long>(out _)))
     {
@@ -130,7 +144,9 @@ while (Console.ReadLine() is string line)
                 Send(Result(id, new JsonObject { ["tools"] = tools.DeepClone() }));
                 break;
             case "tools/call":
-                Send(Result(id, await CallAsync(request?["params"])));
+                var call = envelope["params"];
+                var cancel = running[id.ToJsonString()] = new CancellationTokenSource();
+                calls.Add(Task.Run(() => RespondAsync(id, call, cancel.Token)));
                 break;
             default:
                 Send(Error(id, -32601, $"Method not found: {method}"));
@@ -142,19 +158,38 @@ while (Console.ReadLine() is string line)
         Send(Error(id, -32603, TextSafety.Clean(ex.Message)));
     }
 }
+await Task.WhenAll(calls);
 LocalInference.Shutdown(force: true); // the warm llama-server is not tied to this process, so stop it when the client disconnects
 return 0;
 
-async Task<JsonObject> CallAsync(JsonNode? call)
+// A cancelled request gets no reply.
+async Task RespondAsync(JsonNode id, JsonNode? call, CancellationToken client)
+{
+    try
+    {
+        var result = await CallAsync(call, client);
+        if (!client.IsCancellationRequested) Send(Result(id, result));
+    }
+    catch (Exception ex)
+    {
+        if (!client.IsCancellationRequested) Send(Error(id, -32603, TextSafety.Clean(ex.Message)));
+    }
+    finally { running.TryRemove(id.ToJsonString(), out _); }
+}
+
+async Task<JsonObject> CallAsync(JsonNode? call, CancellationToken client)
 {
     var name = call?["name"]?.GetValue<string>();
     var args = call?["arguments"] as JsonObject ?? new JsonObject();
-    using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
+    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(client);
+    timeout.CancelAfter(TimeSpan.FromMinutes(6));
+    var turn = false;
+    string? worker = null;
     try
     {
         if (name == "list_local_models")
         {
-            var installed = await LocalInference.DiscoverAsync(timeout.Token);
+            var installed = (await LocalInference.DiscoverAsync(timeout.Token)).Where(McpAgents.OnUserHardware).ToArray();
             return Text(installed.Length == 0 ? "No local models are available. Add a GGUF model or start Ollama." : string.Join("\n", installed.Select(m => m.ToString())));
         }
         if (name == "list_agents")
@@ -162,7 +197,6 @@ async Task<JsonObject> CallAsync(JsonNode? call)
             LocalModel[] local;
             try { local = await LocalInference.DiscoverAsync(timeout.Token); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { local = []; }
             var settings = Settings();
-            var chain = DelegationChain.Current;
             var lines = McpAgents.Describe(settings, local, chain);
             return Text(string.Join("\n", lines) + $"\n\nDelegation depth {chain.Depth} of {DelegationChain.MaxDepth}" +
                 (chain.Visited.Length > 0 ? $"; already on this job: {string.Join(" > ", chain.Visited)}" : "") + (chain.LocalOnly ? "; local models only" : "") + ".");
@@ -188,8 +222,7 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         var task = args["task"]?.GetValue<string>() ?? "";
         if (string.IsNullOrWhiteSpace(task) || task.Length > 12000)
             return Text("task is required and must be under 12,000 characters.", true);
-        var target = name == "delegate_local" ? "local" : (args["target"]?.GetValue<string>() ?? "local").Trim();
-        var wanted = name == "delegate_local" ? args["model"]?.GetValue<string>() : null;
+        var target = (args[name == "delegate_local" ? "model" : "target"]?.GetValue<string>() ?? "local").Trim();
         var prompt = new StringBuilder(task);
         var files = args["files"] as JsonArray ?? [];
         if (files.Count > 0)
@@ -205,35 +238,39 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         }
         if (prompt.Length > 40000) throw new InvalidOperationException("Task plus files exceed 40,000 characters. Split the job.");
 
-        if (name == "delegate_task")
+        // Both tools resolve under the user's settings: paused, switched-off and default local models, and chain limits.
+        timeout.CancelAfter(Timeout.InfiniteTimeSpan); // the clock is off while this job waits its turn, or it would start already timed out
+        await oneDelegation.WaitAsync(client);
+        turn = true;
+        timeout.CancelAfter(TimeSpan.FromMinutes(6)); // the wait for a turn does not count against this job
+        var delegation = chain;
+        if (name == "delegate_task" && args["caller"]?.GetValue<string>() is { } caller && DelegationChain.CliAgents.Contains(caller.Trim().ToLowerInvariant()))
+            delegation = delegation with { Visited = delegation.Visited.Append(caller.Trim().ToLowerInvariant()).Distinct().ToArray() };
+        // local_only covers this job too, not only what it delegates: a cloud agent named with it is refused.
+        if (args["local_only"]?.GetValue<bool>() == true) delegation = delegation with { LocalOnly = true };
+        LocalModel[] found;
+        try { found = await LocalInference.DiscoverAsync(timeout.Token); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { found = []; }
+        var pick = McpAgents.Resolve(target, Settings(), found, delegation, ToolPath.Find);
+        if (name == "delegate_local" && pick.Id != "local") return Text("delegate_local only runs local models. Use delegate_task for other agents.", true);
+        if (pick.Refusal is { } refusal) return Text(refusal, true);
+        worker = pick.Model is null ? pick.Label : "The local model";
+        if (pick.Model is not { } model)
         {
-            var chain = DelegationChain.Current;
-            if (args["caller"]?.GetValue<string>() is { } caller && DelegationChain.CliAgents.Contains(caller.Trim().ToLowerInvariant()))
-                chain = chain with { Visited = chain.Visited.Append(caller.Trim().ToLowerInvariant()).Distinct().ToArray() };
-            LocalModel[] local;
-            try { local = await LocalInference.DiscoverAsync(timeout.Token); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { local = []; }
-            var pick = McpAgents.Resolve(target, Settings(), local, chain, ToolPath.Find);
-            if (pick.Refusal is { } refusal) return Text(refusal, true);
-            if (pick.Model is { } chosen) wanted = chosen.Name; // local models take the same text-only path as delegate_local: no tools
-            else
+            var root = args["project_root"]?.GetValue<string>();
+            var workspace = root is not null && Directory.Exists(root) ? Path.GetFullPath(root) : Path.GetTempPath();
+            // The child sees a deeper chain: its own delegate_task calls are checked against it, and it cannot undo local-only.
+            using (delegation.Child(pick.Id, args["local_only"]?.GetValue<bool>() == true).Apply())
             {
-                var root = args["project_root"]?.GetValue<string>();
-                var workspace = root is not null && Directory.Exists(root) ? Path.GetFullPath(root) : Path.GetTempPath();
-                // The child sees a deeper chain: its own delegate_task calls are checked against it, and it cannot undo local-only.
-                using (chain.Child(pick.Id, args["local_only"]?.GetValue<bool>() == true).Apply())
-                {
-                    var delegated = await Coordinator.ExecuteAsync(pick.Agent, null, "MCP delegation", TextSafety.Clean(prompt.ToString()), [], null, workspace,
-                        _ => { }, Journal, timeout.Token);
-                    return Text($"{delegated.Text}\n\n[{pick.Label} via AgentDeck, read-only · {delegated.InputTokens}/{delegated.OutputTokens} tokens · depth {chain.Depth + 1} of {DelegationChain.MaxDepth} · unverified, review before use]");
-                }
+                var delegated = await Coordinator.ExecuteAsync(pick.Agent, null, "MCP delegation", TextSafety.Clean(prompt.ToString()), [], null, workspace,
+                    _ => { }, Journal, timeout.Token);
+                return Text($"{delegated.Text}\n\n[{pick.Label} via AgentDeck, read-only · {delegated.InputTokens}/{delegated.OutputTokens} tokens · depth {delegation.Depth + 1} of {DelegationChain.MaxDepth} · unverified, review before use]");
             }
         }
 
-        var models = await LocalInference.DiscoverAsync(timeout.Token);
-        var model = (wanted is null
-            ? models.FirstOrDefault(m => m.Name == "qwen3.5:9b" && m.Completion) ?? models.FirstOrDefault(m => m.Completion)
-            : models.FirstOrDefault(m => m.Name == wanted && m.Completion))
-            ?? throw new InvalidOperationException($"Local model '{wanted ?? "Automatic"}' is not installed or cannot complete text. Call list_local_models.");
+        // A local-only chain also checks where the request would actually go, as the desktop does at dispatch.
+        if (delegation.LocalOnly && await RuntimeAttestation.LocalDispatchBlockerAsync(model, OllamaClient.Address, timeout.Token) is { } leaves) return Text(leaves, true);
+
+        // Local models are text only: no tools.
         var result = await LocalInference.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);
         Journal(new Assignment(DateTimeOffset.Now, Agent.Ollama, 1, true, result.InputTokens, result.OutputTokens));
         var skillNames = prompt.Length <= 20000 ? string.Join(", ", LocalSkills.Select(task).Select(x => x.Name)) : "";
@@ -241,8 +278,9 @@ async Task<JsonObject> CallAsync(JsonNode? call)
     }
     catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException or HttpRequestException or OperationCanceledException)
     {
-        return Text(TextSafety.Clean(ex is OperationCanceledException ? "The local model timed out." : ex.Message), true);
+        return Text(TextSafety.Clean(ex is OperationCanceledException ? $"{worker ?? "The call"} timed out." : ex.Message), true);
     }
+    finally { if (turn) oneDelegation.Release(); }
 }
 
 // The user's saved settings, read-only: delegation obeys paused providers and the Claude credits gate exactly as the desktop does.
@@ -288,6 +326,9 @@ static JsonObject Error(JsonNode? id, int code, string message) =>
 
 void Send(JsonObject message)
 {
-    stdout.WriteLine(message.ToJsonString());
-    stdout.Flush();
+    lock (sending)
+    {
+        stdout.WriteLine(message.ToJsonString());
+        stdout.Flush();
+    }
 }

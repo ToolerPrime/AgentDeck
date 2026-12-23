@@ -180,6 +180,18 @@ internal static class LocalInference
     private static readonly SemaphoreSlim StartGate = new(1, 1);
     private static ManagedServer? current;
 
+    /// <summary>The model file the warm server holds, or null when none is running.</summary>
+    internal static string? WarmModel => current is { Alive: true } running ? running.Key.Model : null;
+
+    internal static int ToolWindow(LocalModel model)
+    {
+        if (model.Source == "local" && model.ViaOllama) return OllamaClient.PlannedContext(model);
+        if (model.GgufPath is { } path && current is { } running &&
+            running.Key.Model == Path.GetFullPath(path).ToUpperInvariant() && running.Alive)
+            return running.Key.Context;
+        return Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
+    }
+
     /// <summary>The warm server for this model, started (or restarted when the model or settings changed) if needed. Dispose the result when the request ends.</summary>
     internal static async Task<ManagedServer> EnsureServerAsync(string path, CancellationToken ct)
     {
@@ -263,8 +275,7 @@ internal static class LocalInference
             "--model", path }.Concat(planArgs).Concat(FixedArgs))
             start.ArgumentList.Add(arg);
 
-        var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start llama.cpp.");
-        ProcessJob.Assign(process); // a failed assignment is not a failed start
+        var process = ProcessJob.Start(start) ?? throw new InvalidOperationException("Could not start llama.cpp.");
         try
         {
             var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
@@ -319,9 +330,11 @@ internal static class LocalInference
     /// <summary>How long a restart or GPU release waits for an attested lease (Ultron mid-run) before it refuses.</summary>
     internal static TimeSpan LeaseWait { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Waits until no lease holds this server, or throws once LeaseWait has passed. The idle timer already respects leases; this covers every other way to stop it.</summary>
+    /// <summary>Waits until no lease holds this server, or throws once LeaseWait has passed. The idle timer already respects leases; this covers every other way to stop it.
+    /// A tool or approval of the Ultron run that holds the lease does not wait: that run is paused for it and starts the server again afterwards.</summary>
     internal static async Task WaitUnleasedAsync(int pid, CancellationToken ct)
     {
+        UltronClient.ManagedHold.Mine?.Yield();
         var until = DateTime.UtcNow + LeaseWait;
         while (RuntimeAttestation.InUse(pid))
         {
@@ -365,7 +378,7 @@ internal static class LocalInference
                 stream = true,
                 stream_options = new { include_usage = true },
                 temperature = 0.2,
-                max_tokens = 1536,
+                max_tokens = 4096,
                 response_format = schema is null ? null : new { type = "json_object", schema }
             }, options: new JsonSerializerOptions
             {
@@ -379,7 +392,7 @@ internal static class LocalInference
             var error = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
             throw new InvalidOperationException($"llama.cpp: {TextSafety.Clean(error.Get("error").Str("message") ?? response.StatusCode.ToString())}");
         }
-        return await ReadCompletionAsync(response, delta, ct);
+        return await ReadCompletionAsync(response, delta, ct, structured: schema is not null);
     }
 
     /// <summary>One tool-calling step against the managed server, in the shape LocalWorkspace reads. llama-server runs with --jinja, so
@@ -444,11 +457,12 @@ internal static class LocalInference
         throw new ServerExitedException($"llama.cpp exited before loading the model (exit code {server.ExitCode}).");
     }
 
-    internal static async Task<AgentResult> ReadCompletionAsync(HttpResponseMessage response, Action<string> delta, CancellationToken ct, string source = "llama.cpp")
+    internal static async Task<AgentResult> ReadCompletionAsync(HttpResponseMessage response, Action<string> delta, CancellationToken ct, string source = "llama.cpp", bool structured = false)
     {
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         var text = new StringBuilder();
         int? input = null, output = null;
+        string? finish = null;
         while (await reader.ReadLineAsync(ct) is string line)
         {
             if (!line.StartsWith("data:", StringComparison.Ordinal))
@@ -456,9 +470,19 @@ internal static class LocalInference
             var data = line[5..].Trim();
             if (data == "[DONE]")
             {
-                if (string.IsNullOrWhiteSpace(text.ToString()))
+                // A template llama.cpp does not parse leaves <think> in the content. The finished reply is the answer alone, as with Ollama;
+                // the streamed text keeps the tags, so the live view can hide open thinking.
+                var answer = structured ? text.ToString() : TextSafety.Answer(text.ToString());
+                if (string.IsNullOrWhiteSpace(text.ToString()) || finish != "length" && string.IsNullOrWhiteSpace(answer))
                     throw new InvalidOperationException($"{source} returned no answer.");
-                return new AgentResult(TextSafety.Clean(text.ToString()), input, output);
+                if (finish == "length")
+                {
+                    if (structured) throw new InvalidOperationException("The model reached its output limit before finishing its structured reply. Try a smaller request or a different model.");
+                    const string cut = "\n\n[The model reached its length limit, so this answer stops early. Ask it to continue.]";
+                    answer = (answer + cut).TrimStart();
+                    delta(cut);
+                }
+                return new AgentResult(TextSafety.Clean(answer), input, output);
             }
             using var document = JsonDocument.Parse(data);
             var chunk = document.RootElement;
@@ -469,6 +493,7 @@ internal static class LocalInference
                 text.Append(content);
                 delta(content);
             }
+            finish = chunk.Get("choices").Items().FirstOrDefault().Str("finish_reason") ?? finish;
             input = chunk.Get("usage").Int("prompt_tokens") ?? input;
             output = chunk.Get("usage").Int("completion_tokens") ?? output;
         }

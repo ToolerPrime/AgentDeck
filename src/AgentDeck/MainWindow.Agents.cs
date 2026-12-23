@@ -13,7 +13,7 @@ namespace AgentDeck;
 // Thinker is shown as stored: "Claude Opus", "Claude Sonnet", "Claude", "Codex" or "Ollama · <model>".
 internal sealed record AgentProfile(string Id, string Name, string Thinker, string? Worker = null, string Role = "", string[]? Skills = null, string[]? Files = null,
     string[]? Connections = null, bool Onboarding = false, string? Repository = null, string? EmailInbox = null, string? PhoneNumber = null, bool Archived = false, string Approvals = AgentDeck.Approvals.Ask,
-    string[]? AllowRules = null, string[]? BlockRules = null, bool UseComputer = false);
+    string[]? AllowRules = null, string[]? BlockRules = null, bool Zephyr = false, string? Starter = null, bool UseComputer = false);
 
 // Agents, in the Grok Bot sense: a named persona with its own avatar, SOUL.md, MEMORY.md and a model stack
 // (a thinker that plans and answers, plus an optional local worker that does the routine writing).
@@ -141,8 +141,9 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(row, $"Agent {agent.Name}, {Stack(agent)}");
         row.Click += (_, _) =>
         {
-            SidebarState.UnreadAgents.Remove(agent.Id);
-            AgentPick.SelectedItem = ActiveAgent?.Id == agent.Id ? SmartRouting : agent.Name;
+            if (ActiveAgent?.Id == agent.Id && project?.Agents is [var owner] && owner == agent.Id)
+                SelectChoice(SmartRouting);
+            else SelectChoice(agent.Name);
         };
         var menu = new ContextMenu();
         void Add(string header, Action act) { var item = new MenuItem { Header = header }; item.Click += (_, _) => act(); menu.Items.Add(item); }
@@ -184,7 +185,7 @@ public partial class MainWindow
 
     private void NewAgent(object sender, RoutedEventArgs e) => EditAgent(null);
 
-    internal void EditAgent(AgentProfile? existing)
+    internal void EditAgent(AgentProfile? existing, string? projectBrief = null, Action<AgentProfile, string>? onProjectSave = null)
     {
         SettingsTitle.Text = existing is null ? "New agent" : $"Edit {existing.Name}";
         var body = SettingsBody;
@@ -224,6 +225,7 @@ public partial class MainWindow
         var worker = ModelPicker(workers, draftAgent.Worker ?? "None");
         var soul = Field(Read("SOUL.md", $"# {draftAgent.Name}\n\n## Who you are\nA senior engineer who ships small, working changes.\n\n## How you work\n- Say what you will do in one line, then do it.\n- Prefer the simplest change that works.\n- Ask when a decision is really the user's.\n\n## Never\n- Invent facts. Say when you are unsure.\n"), true);
         var memory = Field(Read("MEMORY.md", "# Memory\n"), true);
+        var (soulAtOpen, memoryAtOpen) = (soul.Text, memory.Text);
         StackPanel Checks(IEnumerable<(string Label, string Key)> items, string[]? chosen, string empty)
         {
             var list = new StackPanel { Margin = new Thickness(0, 4, 0, 12) };
@@ -234,11 +236,18 @@ public partial class MainWindow
             return list;
         }
         string[] Chosen(StackPanel list) => list.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToArray();
-        var skills = Checks(AgentSkills(draftAgent).Select(s => (s.Name + "  ·  " + s.Ecosystem, s.Path)), draftAgent.Skills, "No portable skills found. Open Skills in the header to see what AgentDeck can use.");
+        var catalog = AgentSkills(draftAgent);
+        var skills = Checks(catalog.Select(s => (s.Name + "  ·  " + s.Ecosystem, s.Path)), draftAgent.Skills, "No portable skills found. Open Skills in the header to see what AgentDeck can use.");
         var files = Checks(LibraryFiles().Select(f => (f, f)), draftAgent.Files, "The library has no notes yet besides MAIN.md. Add .md files to it.");
         var openLibrary = new Button { Content = "Open library folder", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
         openLibrary.Click += (_, _) => OpenLibrary();
 
+        var builder = new StackPanel();
+        body.Children.Add(builder);
+        var bidPanel = new StackPanel();
+        body.Children.Add(bidPanel);
+        bool zephyr = draftAgent.Zephyr;
+        if (zephyr) BidControls(bidPanel, draftAgent);
         Section(body, "Profile", new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 12), Children = { preview, choose } },
             Label("Name"), name, Label("Role"), role, Hint("One line, for example: full-stack coding agent for Clozr."));
         // Name is all a new agent needs; the rest stays folded so creating one is one field and one button.
@@ -289,20 +298,28 @@ public partial class MainWindow
         import.Click += (_, _) => { var picker = new OpenFileDialog { Filter = "Markdown|*.md", Multiselect = true }; if (picker.ShowDialog(this) == true) Import(picker.FileNames); };
         agentMarkdownDrop = Import; agentMarkdownTarget = name; // the name field: the import zone can sit in a folded section, outside the visual tree
         Section(more, "Import", importStatus, import);
-        var connections = Checks(Connectors.All.Select(c => (c.Name + (c.Id is "agentmail" or "agentphone" ? " · " + CommunicationStatus(c.Id == "agentmail" ? "email" : "phone", draftAgent) : Connectors.Active.Any(a => a.Id == c.Id) ? " · Enabled" : " · Needs setup"), c.Id)).Append(("Phone harness" + (Connectors.OnPath(Connectors.PhoneHarness) ? " · Installed" : " · Needs installation"), Connectors.PhoneHarness)), draftAgent.Connections ?? AgentKit.Connections, "No connections available.");
+        var connections = Checks(Connectors.All.Select(c => (c.Name + (c.Id is "agentmail" or "agentphone" ? " · " + CommunicationStatus(c.Id == "agentmail" ? "email" : "phone", draftAgent) : Connectors.Active.Any(a => a.Id == c.Id) ? " · Enabled" : c.Id == "obsidian" ? " · Optional REST plugin" : " · Needs setup"), c.Id)).Append(("Phone harness" + (Connectors.OnPath(Connectors.PhoneHarness) ? " · Installed" : " · Needs installation"), Connectors.PhoneHarness)), draftAgent.Connections ?? AgentKit.Connections, "No connections available.");
         var connect = new Button { Content = "Save and manage account sign-ins…", Style = (Style)FindResource("QuietButton") };
         Section(more, "Connections", connections, Hint("Selecting a connection makes it available to this agent after the account is connected. Email and phone require their own account access."), connect);
         var repository = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = new object[] { "No default repository" }.Concat(GitLinks), Margin = new Thickness(0, 4, 0, 12) };
         repository.SelectedItem = (object?)GitLinks.FirstOrDefault(r => r.Id == draftAgent.Repository) ?? "No default repository";
         System.Windows.Automation.AutomationProperties.SetName(repository, "Agent default GitHub repository");
         Section(more, "GitHub repository", repository, Hint("New chats with this agent use this checkout. Existing chats keep their own repository. Add accounts and repositories from GitHub in the menu."));
-        Section(more, "Soul (SOUL.md)", Hint("Personality, standards and rules. Sent at the start of every chat with this agent."), soul);
+        Section(more, "Soul (SOUL.md)", Hint("Personality, standards and rules. Sent at the start of every chat with this agent. The first 4,000 characters are sent; anything after that is left out, and the agent is told."), soul);
         Section(more, "Memory (MEMORY.md)", Hint("Facts the agent keeps between chats. It can add lines itself; you can edit them here."), memory);
+        var skillPath = System.IO.Path.Combine(folder, ".agents", "skills", "agent-workflow", "SKILL.md");
+        var workflow = Field(File.Exists(skillPath) ? File.ReadAllText(skillPath).Split("---\n\n", 2).Last().Trim() : "", true);
+        bool workflowChanged = false;
+        workflow.TextChanged += (_, _) => workflowChanged = true;
+        var starter = Field(draftAgent.Starter ?? "");
+        System.Windows.Automation.AutomationProperties.SetName(workflow, "Agent workflow");
+        System.Windows.Automation.AutomationProperties.SetName(starter, "First task");
+        Section(more, "Custom workflow", workflow, Label("Suggested first task"), starter);
         Section(more, "Skills", Hint("Skills this agent always gets, on top of any you pick for one run."), new ScrollViewer { MaxHeight = 220, Content = skills, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Section(more, "Library files", Hint("Notes from the shared library this agent always reads. Extra .md files in its own folder are read too. MAIN.md goes to every agent."),
             new ScrollViewer { MaxHeight = 220, Content = files, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, openLibrary);
         var error = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
-        var save = new Button { Content = existing is null ? "Create and chat" : "Save agent", Background = (Brush)FindResource("Mint"),
+        var save = new Button { Content = onProjectSave != null ? "Create and add to team" : existing is null ? "Create and chat" : "Save agent", Background = (Brush)FindResource("Mint"),
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
         bool SaveDraft(bool beginChat)
         {
@@ -312,15 +329,29 @@ public partial class MainWindow
                 error.Text = "Give the agent a unique name.";
                 return false;
             }
-            var saved = draftAgent with { Name = title, Role = role.Text.Trim(), Thinker = (string)thinker.Tag,
+            var paths = Chosen(skills).Concat(importedSkills).ToList();
+            if (workflow.Text.Trim().Length > 0 && !File.Exists(skillPath))
+                paths.Add(AgentDesign.SaveSkill(folder, workflow.Text));
+            else if (File.Exists(skillPath) && workflowChanged && workflow.Text.Trim().Length > 0)
+                AgentDesign.SaveSkill(folder, workflow.Text);
+            else if (File.Exists(skillPath) && workflowChanged)
+            {
+                // The box was emptied: the workflow goes, from the folder and from the agent's skills, so it is not sent again.
+                File.Delete(skillPath);
+                paths.RemoveAll(p => p.Equals(skillPath, StringComparison.OrdinalIgnoreCase));
+            }
+            var saved = draftAgent with { Zephyr = zephyr, Starter = starter.Text.Trim(), Name = title, Role = role.Text.Trim(), Thinker = (string)thinker.Tag,
                 Onboarding = (existing?.Onboarding ?? true) && (role.Text.Trim().Length == 0 || title.StartsWith("New agent", StringComparison.OrdinalIgnoreCase)),
                 Worker = worker.Tag as string is "None" or null ? null : (string)worker.Tag,
-                Skills = Chosen(skills).Concat(importedSkills).ToArray(), Files = Chosen(files), Connections = Chosen(connections), Repository = (repository.SelectedItem as GitHubLink)?.Id,
+                Skills = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), Files = Chosen(files), Connections = Chosen(connections), Repository = (repository.SelectedItem as GitHubLink)?.Id,
                 Approvals = Approvals.Modes[Math.Max(0, approvals.SelectedIndex)].Key,
                 AllowRules = Approvals.Rules(allowRules.Text), BlockRules = Approvals.Rules(blockRules.Text), UseComputer = useComputer.IsChecked == true };
             Directory.CreateDirectory(folder);
-            File.WriteAllText(System.IO.Path.Combine(folder, "SOUL.md"), soul.Text);
-            File.WriteAllText(System.IO.Path.Combine(folder, "MEMORY.md"), memory.Text);
+            // Only what was edited here is written: the agent may have saved new memory while this panel was open, and the text loaded at open must not undo it.
+            var (soulFile, memoryFile) = (System.IO.Path.Combine(folder, "SOUL.md"), System.IO.Path.Combine(folder, "MEMORY.md"));
+            if (!File.Exists(soulFile) || soul.Text != soulAtOpen) File.WriteAllText(soulFile, soul.Text);
+            if (onProjectSave != null) File.WriteAllText(memoryFile, "");
+            else if (!File.Exists(memoryFile) || memory.Text != memoryAtOpen) File.WriteAllText(memoryFile, memory.Text);
             if (picture is not null)
             {
                 foreach (var old in Directory.GetFiles(folder, "avatar.*")) File.Delete(old);
@@ -328,7 +359,8 @@ public partial class MainWindow
             }
             saved = PrepareAgent(saved); SaveAgent(saved);
             CloseSettings(this, new RoutedEventArgs());
-            if (existing is null && beginChat) BeginAgentChat(saved);
+            if (onProjectSave != null) onProjectSave(saved, memory.Text);
+            else if (existing is null && beginChat) BeginAgentChat(saved);
             return true;
         }
         save.Click += (_, _) => SaveDraft(true);
@@ -336,9 +368,41 @@ public partial class MainWindow
         body.Children.Add(save);
         body.Children.Add(error);
         body.Children.Add(new Expander { Header = "Models, approvals, skills and more", Foreground = (Brush)FindResource("Muted"), Content = more, IsExpanded = existing is not null, Margin = new Thickness(4, 14, 0, 0) });
+        if (existing is null)
+        {
+            BuilderPanel(builder, catalog, (design, useSite) =>
+            {
+                name.Text = design.Name;
+                role.Text = design.Role;
+                soul.Text = design.Soul;
+                memory.Text = design.Memory;
+                workflow.Text = design.Workflow;
+                starter.Text = design.Test;
+                zephyr = useSite;
+                bidPanel.Children.Clear();
+                if (zephyr) BidControls(bidPanel, draftAgent);
+                var selected = catalog.Where(c => design.Skills.Contains(c.Name, StringComparer.OrdinalIgnoreCase))
+                    .DistinctBy(c => c.Name).Select(c => c.Path).ToHashSet();
+                foreach (var box in skills.Children.OfType<CheckBox>()) box.IsChecked = selected.Contains((string)box.Tag);
+                foreach (var box in connections.Children.OfType<CheckBox>()) box.IsChecked = false;
+                if (design.Connections.Length > 0)
+                {
+                    bidPanel.Children.Add(Muted("Suggested MCP connections. Enable only the accounts you want this agent to use."));
+                    foreach (var box in connections.Children.OfType<CheckBox>().Where(b => design.Connections.Contains((string)b.Tag, StringComparer.OrdinalIgnoreCase)))
+                    {
+                        var pick = new CheckBox { Content = ((TextBlock)box.Content).Text };
+                        pick.SetBinding(CheckBox.IsCheckedProperty, new System.Windows.Data.Binding("IsChecked") { Source = box, Mode = System.Windows.Data.BindingMode.TwoWay });
+                        bidPanel.Children.Add(pick);
+                    }
+                }
+                name.Focus();
+                bidPanel.BringIntoView();
+            }, projectBrief);
+        }
         SettingsPanel.Visibility = Visibility.Visible;
         Motion.SlideIn(SettingsPanel);
-        name.Focus();
+        if (existing != null) name.Focus();
+        else builder.BringIntoView();
     }
 
     // Manual routing: the agent's own stack replaces the smart router for this run.
@@ -346,18 +410,21 @@ public partial class MainWindow
     {
         var settings = Effective();
         var roster = EffectiveRoster();
-        if (LocalOnly && IsCloudPick(agent.Thinker))
-            throw new InvalidOperationException($"This chat is set to local models only, so {agent.Name} ({agent.Thinker}) was not used. Type /routing auto to allow cloud models again.");
+        if (LocalOnly && IsCloudPick(agent.Thinker)) throw new InvalidOperationException(LocalOnlyRefusal($"{agent.Name} ({agent.Thinker})"));
+        if (StopBlocker(agent.Thinker) is { } stopped) throw new InvalidOperationException(stopped);
         LocalModel Local(string name) => roster.Models.FirstOrDefault(m => (m.Id == name || m.Name == name || m.Label == name))
-            ?? throw new InvalidOperationException($"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
+            ?? throw new InvalidOperationException(name.StartsWith("Venice · ", StringComparison.Ordinal)
+                ? "This Venice model is unavailable. Check the Venice API key and refresh model discovery."
+                : $"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
         if (Thinker.Parse(agent.Thinker) is null)
             throw new InvalidOperationException($"{agent.Name} is set to \"{agent.Thinker}\", which is not a model AgentDeck knows, so nothing was sent. Edit the agent and pick a model.");
         if (agent.Thinker == AgentKit.Auto)
         {
             delegated = false;
-            return worktree ? Coordinator.RouteWorktree(settings, roster, usage, false, DateTimeOffset.Now) : Coordinator.Route(settings, roster, usage, false, false, false, DateTimeOffset.Now);
+            roster = UsagePreference.ForAuto(settings, roster);
+            return worktree ? Coordinator.RouteWorktree(settings, roster, usage, false, DateTimeOffset.Now, FittingRoster()) : Coordinator.Route(settings, roster, usage, false, false, false, DateTimeOffset.Now);
         }
-        var worker = agent.Worker == AgentKit.Auto ? roster.Models.Where(LocalWorker.Supports).OrderBy(m => m.Bytes == 0 ? long.MaxValue : m.Bytes).FirstOrDefault() : agent.Worker is null ? null : Local(agent.Worker);
+        var worker = agent.Worker == AgentKit.Auto ? Coordinator.CodingWorker(settings, roster.Models.Where(LocalWorker.Supports), FittingRoster().Models) : agent.Worker is null ? null : Local(agent.Worker);
         if (agent.Thinker.StartsWith("Ollama · ") || agent.Thinker.StartsWith("GGUF · "))
         {
             if (settings.LocalPaused) throw new InvalidOperationException("Local models are paused in Settings.");
@@ -425,10 +492,10 @@ public partial class MainWindow
     /// <summary>The model behind a reply, for the bubble header. Null when AgentDeck cannot know it (that CLI picks on its own).</summary>
     internal static string? ModelLabel(Agent engine, LocalModel? local, AgentProfile? profile, SmartPlan? plan, string? engineModel = null) => engine switch
     {
-        Agent.Ollama => local?.Name,
-        Agent.Claude => (profile is not null ? ClaudeModel(profile) : null) ?? plan?.ClaudeModel ?? DefaultModel(System.IO.Path.Combine(".claude", "settings.json"), "\"model\"\\s*:\\s*\"([^\"]+)\""),
-        Agent.Codex => ((profile?.Thinker.StartsWith("Codex · ") == true ? profile.Thinker[8..] : null) ?? DefaultModel(System.IO.Path.Combine(".codex", "config.toml"), "^model\\s*=\\s*\"([^\"]+)\""))
-            is { } codex ? codex + (plan is null ? "" : " · " + plan.CodexEffort) : plan?.CodexEffort is { } effort ? effort + " effort" : null,
+        Agent.Ollama => local?.Label,
+        Agent.Claude => ClaudeModelWithRoom(ClaudeClient.Model.Value ?? (profile is not null ? ClaudeModel(profile) : null) ?? plan?.ClaudeModel ?? DefaultModel(System.IO.Path.Combine(".claude", "settings.json"), "\"model\"\\s*:\\s*\"([^\"]+)\"")),
+        Agent.Codex => (CodexClient.Model.Value ?? (profile?.Thinker.StartsWith("Codex · ") == true ? profile.Thinker[8..] : null) ?? plan?.CodexModel ?? DefaultModel(System.IO.Path.Combine(".codex", "config.toml"), "^model\\s*=\\s*\"([^\"]+)\""))
+            is { } codex ? codex + ((CodexClient.Effort.Value ?? plan?.CodexEffort) is { } level ? " · " + level : "") : plan?.CodexEffort is { } effort ? effort + " effort" : null,
         Agent.Hermes or Agent.Ultron => engineModel is { Length: > 0 } ? engineModel : null,
         _ => null,
     };
@@ -443,19 +510,29 @@ public partial class MainWindow
 
     internal static string? ClaudeModel(AgentProfile agent) => Thinker.Parse(agent.Thinker) is { Agent: Agent.Claude } t ? t.Model : null;
     /// <summary>A specific cloud model picked in the composer's model picker.</summary>
-    internal static bool PickedModel(string pick) => pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");
+    internal static bool PickedModel(string pick) => pick.StartsWith("Ollama · ", StringComparison.Ordinal) || pick.StartsWith("Venice · ", StringComparison.Ordinal) || pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");
 
-    internal string AgentPrelude(AgentProfile agent)
+    /// <summary>identityOnly leaves out skills, notes and library files: who the agent is, what it remembers and how to save a fact, for a local worker with little room.</summary>
+    internal string AgentPrelude(AgentProfile agent, string? owner = null, bool identityOnly = false)
     {
+        // A model picked by name is not a saved agent. It has no soul and no memory, so one chat's facts cannot follow it into every other chat and project.
+        if (agent.Id == "model") return "";
+        if ((owner ?? project?.Id) is { } id && TeamScoped(id)) return TeamPersona(identityOnly ? agent with { Skills = null } : agent, id);
         string Read(string file, int max)
         {
             var path = System.IO.Path.Combine(AgentFolder(agent), file);
             var text = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
             return text.Length > max ? text[^max..] : text;
         }
-        return $"You are {agent.Name}, an AgentDeck agent.{(agent.Role.Length > 0 ? " Role: " + agent.Role : "")}\n\nYour soul:\n{Read("SOUL.md", 4000)}\n\n" +
-            $"Your memory (facts saved in earlier chats):\n{Read("MEMORY.md", 4000)}\n\n" +
-            AgentKnowledge(agent) +
+        var memory = Read("MEMORY.md", int.MaxValue);
+        if (memory.Length > 4000) // newest whole lines only, and say so
+        {
+            var cut = memory.IndexOf('\n', memory.Length - 4001);
+            memory = "(Older facts are in your MEMORY.md file but not shown here.)\n" + (cut < 0 ? memory[^4000..] : memory[(cut + 1)..]);
+        }
+        return $"You are {agent.Name}, an AgentDeck agent.{(agent.Role.Length > 0 ? " Role: " + agent.Role : "")}\n\nYour soul:\n{HeadRead(System.IO.Path.Combine(AgentFolder(agent), "SOUL.md"), SoulChars, SoulCut)}\n\n" +
+            $"Your memory (facts saved in earlier chats):\n{memory}\n\n" +
+            (identityOnly ? "" : AgentKnowledge(agent) + BidContext(agent)) +
             "To remember something for future chats, add one ```memory block with one short line per fact. Save only durable facts the user would want kept.\n\n";
     }
 
@@ -464,7 +541,12 @@ public partial class MainWindow
         var facts = MemoryBlocks().Matches(output).SelectMany(m => m.Groups[1].Value.Split('\n')).Select(x => x.Trim().TrimStart('-', ' ')).Where(x => x.Length > 0).ToArray();
         if (facts.Length == 0) return;
         Directory.CreateDirectory(AgentFolder(agent));
-        File.AppendAllLines(System.IO.Path.Combine(AgentFolder(agent), "MEMORY.md"), facts.Select(f => $"- {f} ({DateTime.Now:yyyy-MM-dd})"));
+        var file = System.IO.Path.Combine(AgentFolder(agent), "MEMORY.md");
+        static string Fact(string line) => System.Text.RegularExpressions.Regex.Replace(line.Trim().TrimStart('-', ' '), @"\s*\(\d{4}-\d{2}-\d{2}\)$", "");
+        var known = (File.Exists(file) ? File.ReadAllLines(file) : []).Select(Fact).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        facts = facts.Where(f => known.Add(Fact(f))).ToArray();
+        if (facts.Length == 0) return;
+        AppendLines(file, facts.Select(f => $"- {f} ({DateTime.Now:yyyy-MM-dd})"));
         Log($"{agent.Name} saved {facts.Length} memory {(facts.Length == 1 ? "fact" : "facts")}");
     }
 }

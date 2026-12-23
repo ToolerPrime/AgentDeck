@@ -11,18 +11,46 @@ internal static class ComfyChecks
         Require(ImageGeneration.ComfyFamily("") == "klein" && ImageGeneration.ComfyFamily("auto") == "klein" && ImageGeneration.ComfyFamily("ideogram") == "ideogram"
             && ImageGeneration.ComfyFamily("flux-schnell") == "flux-schnell" && ImageGeneration.ComfyFamily("realisticStockPhoto_v10.safetensors") == "sdxl"
             && ImageGeneration.ComfyFamily("flux3-image-klein-nvfp4.safetensors") == "klein", "Image model names pick the right ComfyUI graph, FLUX 3 Klein by default");
+        var checkpoints = new ComfyModels([], ["custom.safetensors", "sd_xl_base_1.0.safetensors"]);
+        Require(ImageGeneration.ComfyPick("sdxl", null, checkpoints) == checkpoints.Checkpoints[1]
+            && ImageGeneration.ComfyPick("custom.safetensors", null, checkpoints) == checkpoints.Checkpoints[0],
+            "SDXL prefers the base checkpoint but still honors a named model");
         foreach (var family in new[] { "klein", "flux2-klein", "z-image", "ideogram", "flux-schnell", "sdxl" })
         {
             var graph = JsonSerializer.SerializeToNode(ImageGeneration.ComfyGraph(family, new("a red barn", "people", "landscape", 1)))!.AsObject();
             var links = graph.SelectMany(n => n.Value!["inputs"]!.AsObject()).Select(i => i.Value).OfType<JsonArray>().Select(a => a[0]!.ToString()).ToArray();
             Require(links.All(graph.ContainsKey) && graph["9"]!["class_type"]!.ToString() == "SaveImage" && graph.Count >= 7, $"The {family} graph links only to nodes it has and ends in a saved image");
         }
+        var pc = checkpoints with { Diffusion = ["flux3-image-klein-nvfp4.safetensors", "z_image_turbo_int8_convrot.safetensors"] };
+        Require(ImageGeneration.ComfyPick("auto", null, pc, 12) == pc.Checkpoints[1] &&
+            ImageGeneration.ComfyPick("auto", "z-image", pc, 12) == pc.Checkpoints[1] &&
+            ImageGeneration.ComfyPick("z-image", null, pc, 12) == pc.Diffusion[1] &&
+            ImageGeneration.ComfyPick("auto", null, pc, 24) == pc.Diffusion[0], "Compact local Auto preserves explicit image picks and larger cards");
+        foreach (var own in new[] { true, false })
+        {
+            var fixture = new QueueFixture(own);
+            using var client = new System.Net.Http.HttpClient(fixture) { BaseAddress = ComfyUi.Local };
+            await ImageGeneration.FinishComfyAsync(client, "mine", true);
+            Require(fixture.Calls.Contains("/interrupt") == own && fixture.Calls.Contains("/free") == own,
+                own ? "Cancel interrupts own job and releases idle GPU" : "Cancel leaves other jobs and busy GPU alone");
+        }
+        var local = new ImageProvider(true, "http://127.0.0.1:8188/", "auto");
+        const string truck = "Generate one square image of a blue toy truck on a white background.";
+        var needs = TaskNeeds.Analyze(truck, null, false);
+        Require(MainWindow.DirectLocalPicture(needs, truck, local) && !MainWindow.DirectLocalPicture(needs, truck + " Use my H200.", local)
+            && !MainWindow.DirectLocalPicture(needs with { Browser = true }, truck, local) &&
+            !MainWindow.DirectLocalPicture(needs, truck, new ImageProvider()), "Simple picture, remote-only, mixed and unconfigured requests stay separate");
+        using (var incomplete = new System.Net.Http.HttpClient(new MissingOutput()) { BaseAddress = ComfyUi.Local })
+        {
+            try { await ImageGeneration.ComfyRunAsync(incomplete, ComfyUi.Local, new {}, "image", 2, 1, default); Require(false, "No result"); }
+            catch (InvalidOperationException e) { Require(e.Message.Contains("finished without"), "A missed history check is polled again; a completed queue without output fails immediately"); }
+        }
         Prompts();
         await WriterAsync();
         foreach (var family in live ?? [])
         {
             var started = DateTime.Now;
-            var path = await ImageGeneration.ComfyAsync(new Uri("http://127.0.0.1:8188/"), family, new("A sunlit red barn with a vintage pickup truck parked in front, golden hour, wide shot, photorealistic, a painted sign on the barn that reads HOME PROS", Seed: 7), Path.GetTempPath(), CancellationToken.None);
+            var path = await ImageGeneration.ComfyAsync(new Uri("http://127.0.0.1:8188/"), family, new("A single blue toy truck, miniature blue pickup, white seamless studio background, product photo, square", "people, text", Seed: 7), Path.GetTempPath(), CancellationToken.None);
             Require(new FileInfo(path).Length > 100_000, $"ComfyUI rendered {family} in {(DateTime.Now - started).TotalSeconds:0} s: {path}");
         }
     }
@@ -64,6 +92,13 @@ internal static class ComfyChecks
             "Content type picks the family: anime to sdxl, words to ideogram, photo to z-image");
         Require(ImageGeneration.ComfyPick(null, "sdxl", new(["flux-2-klein-4b.safetensors"], ["noobaiXL_v10.safetensors", "juggernaut.safetensors"])) == "noobaiXL_v10.safetensors"
             && ImageGeneration.ComfyPick("pony", null, new([], ["ponyDiffusionV6XL.safetensors"])) == "ponyDiffusionV6XL.safetensors", "Anime routes to an anime checkpoint, and a named anime model is honored");
+        var media = new ComfyModels(["Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf", "ltx-2.5.gguf", .. have.Diffusion], ["sd_xl_base_1.0.safetensors"]);
+        Require(ImageGeneration.ComfyPick(null, ImageGeneration.ContentFamily("cartoon fox"), media) == "sd_xl_base_1.0.safetensors"
+            && ImageGeneration.ComfyPick(null, ImageGeneration.ContentFamily("photorealistic fox"), media).StartsWith("z_image")
+            && ImageGeneration.ComfyPick("klein", "sdxl", media).StartsWith("flux-2")
+            && ImageGeneration.ComfyPick("auto", null, media).StartsWith("flux-2")
+            && ImageGeneration.ComfyPick("ltx-2.5.gguf", null, media).StartsWith("flux-2"),
+            "Cartoons, photorealism and named image models stay on compatible image graphs with mixed media installed");
         try { ImageGeneration.ComfyPick("auto", null, new(["Wan2.2.safetensors"], [])); Require(false, "A video model is never picked for a picture"); }
         catch (InvalidOperationException ex) when (ex.Message.Contains("no image model")) { Console.WriteLine("PASS A video model is never picked for a picture"); }
         string Json(ImagePrompts p) => JsonSerializer.Serialize(ImageGeneration.ComfyGraph("flux-2-klein-4b.safetensors", p));
@@ -78,8 +113,43 @@ internal static class ComfyChecks
         Require(fresh == new ImagePrompts("A red fox in snow", "people, blurry", "landscape"), "The written prompts are read even with chatter or a list around them");
         var changed = await ComfyUi.WriteAsync("make it night", "flux2-klein", new("A red fox", "people", "square", 42), Says("{\"positive\":\"A red fox at night\",\"negative\":\"people\",\"shape\":\"square\"}"), default);
         Require(changed.Seed == 42 && JsonSerializer.Serialize(sent).Contains("A red fox") && JsonSerializer.Serialize(sent).Contains("make it night"), "A change starts from the last picture's prompts and keeps its seed, so the scene stays");
-        try { await ComfyUi.WriteAsync("a fox", "sdxl", null, Says("I can't do that."), default); Require(false, "A reply without prompts is reported"); }
-        catch (InvalidOperationException) { Console.WriteLine("PASS A reply without prompts is reported"); }
+        var badReply = false;
+        try { await ComfyUi.WriteAsync("a fox", "sdxl", null, Says("I can't do that."), default); }
+        catch (InvalidOperationException) { badReply = true; }
+        Require(badReply, "A reply without prompts is reported");
+    }
+
+    private sealed class MissingOutput : System.Net.Http.HttpMessageHandler
+    {
+        private bool missed;
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct)
+        {
+            if (!missed && request.RequestUri!.AbsolutePath == "/history/sample") { missed = true; throw new TaskCanceledException("fixture timeout"); }
+            var body = request.RequestUri!.AbsolutePath switch
+            {
+                "/history/sample" => """{"sample":{"status":{"completed":true},"outputs":{}}}""",
+                "/prompt" => """{"prompt_id":"sample"}""",
+                _ => "{}"
+            };
+            return Task.FromResult(new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent(body) });
+        }
+    }
+
+    private sealed class QueueFixture(bool own) : System.Net.Http.HttpMessageHandler
+    {
+        internal List<string> Calls = [];
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            Calls.Add(path);
+            var json = path switch
+            {
+                "/queue" => own ? """{"queue_running":[[1,"mine"]]}""" : """{"queue_running":[[1,"other"]]}""",
+                "/prompt" => own ? """{"exec_info":{"queue_remaining":0}}""" : """{"exec_info":{"queue_remaining":1}}""",
+                _ => "{}"
+            };
+            return Task.FromResult(new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent(json) });
+        }
     }
 
     static void Require(bool condition, string message)

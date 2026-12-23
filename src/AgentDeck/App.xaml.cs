@@ -9,19 +9,27 @@ public partial class App : Application
     private EventWaitHandle? showRequest; // kept alive for the life of the app
     private DeckStore? store;
     private Mutex? desktopInstance;
+    internal string? StartOnExit { get; set; } // the build or installer a restart opens, once this instance has let go of its lock
+
+    private void FrameLoaded(object sender, RoutedEventArgs e) => Glass.DarkFrame((Window)sender);
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         if (IsTestHost) return;
+        if (e.Args is [ClaudeApproval.Switch, var pipe, var session, var owner])
+        {
+            Shutdown(ClaudeApproval.RunHook(pipe, session, owner));
+            return;
+        }
         if (e.Args is ["--mcp"])
         {
             Shutdown(DeckTools.RunMcp());
             return;
         }
-        if (e.Args is ["--browser-proxy"])
+        if (e.Args is ["--browser-proxy", .. var which])
         {
-            Shutdown(Task.Run(BrowserProxy.RunAsync).GetAwaiter().GetResult());
+            Shutdown(Task.Run(() => BrowserProxy.RunAsync(which)).GetAwaiter().GetResult());
             return;
         }
         if (e.Args is ["--transcribe", var wav, var output]) // voice self-test for the installed single-file build
@@ -60,6 +68,8 @@ public partial class App : Application
             var data = Path.Combine(home, "AgentDeck");
             Directory.CreateDirectory(data);
             store = new DeckStore(Path.Combine(data, "agentdeck.db"));
+            try { store.TrimJournal(); } catch (InvalidOperationException ex) { LogError(ex); } // a busy database trims at the next start
+            BrowserTool.Own = OwnBrowser.Saved(store.Load("settings", new Settings()).OwnBrowser);
             MainWindow = new MainWindow(store, data);
             MainWindow.Show();
             _ = ((MainWindow)MainWindow).SetUpSecondBrainAsync();
@@ -117,6 +127,9 @@ public partial class App : Application
         LocalInference.Shutdown(force: true);
         store?.Dispose();
         desktopInstance?.ReleaseMutex(); desktopInstance?.Dispose();
+        if (StartOnExit is { } next)
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(next) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(next)! })?.Dispose(); }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException) { LogError(ex); } // no window is left to own a DeckBox; a declined installer prompt lands here
         base.OnExit(e);
     }
 }

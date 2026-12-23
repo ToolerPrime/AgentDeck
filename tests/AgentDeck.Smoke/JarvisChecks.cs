@@ -69,6 +69,7 @@ internal static class JarvisChecks
         Require(Crossings(tone) * 100 / Crossings(plain) is > 74 and < 90 && MainWindow.Rms(tone, tone.Length) > 0.1 && MainWindow.UltronTone(new byte[4800]).All(b => b == 0), "Ultron's voice is the plain voice about a fifth lower, at full level, and silence stays silent");
         Require(new UltronOptions() is { Talk: false, ReadReplies: false } && System.Text.Json.JsonSerializer.Deserialize<UltronOptions>("{\"On\":true,\"Model\":\"qwen3.5:9b\"}") is { On: true, Talk: false, Voice: "bm_lewis" }, "Ultron stays silent until he is told to talk, also after an update");
 
+        Require(MainWindow.SpeechThreshold([0.09, 0.002, 0.08, 0.002, 0.09]) == 0.015 && MainWindow.SpeechThreshold([0.1, 0.1, 0.1, 0.1, 0.1]) == 0.06, "The chime or early talking can't set the speech level above speech");
         string Source(string file) => File.ReadAllText(RoutingIntentChecks.SourceFile(file));
         var jarvis = Source("MainWindow.Jarvis.cs");
         Require(MainWindow.VoiceChoice("Jarvis", null) == MainWindow.SmartRouting && jarvis.Contains("VoiceChoice(speaker, ActiveAgent)") && jarvis.Contains("await SubmitAsync();"), "Spoken requests go through smart routing like a typed message");
@@ -81,6 +82,10 @@ internal static class JarvisChecks
         Require(Source("AgentDeck.csproj").Contains(@"Jarvis\**") && Source(@"Jarvis\hud.html").Contains("postMessage") && Source("JarvisPanel.cs").Contains("agentdeck.jarvis"), "The WebGL HUD ships and is served to the Jarvis panel");
         Require(MainWindow.JarvisSleepWords().IsMatch("Do you just hear me whenever I talk? Stop listening") && MainWindow.JarvisSleepWords().IsMatch("go to sleep")
             && !MainWindow.JarvisSleepWords().IsMatch("what's the listening count on the podcast"), "\"Stop listening\" anywhere in a sentence closes Jarvis's mic; other talk doesn't");
+        Require(new[] { "Stop", "cancel that", "stop talking please", "never mind", "stop the task", "Stop, stop", "stop what you're doing" }.All(s => MainWindow.JarvisStopWords().IsMatch(s))
+            && !new[] { "Cancel my 3 pm meeting", "Stop the dev server", "cancel all my meetings" }.Any(s => MainWindow.JarvisStopWords().IsMatch(s))
+            && MainWindow.JarvisSleepWords().IsMatch("That's enough. You can go to sleep now") && !MainWindow.JarvisSleepWords().IsMatch("remind me to go to sleep at 11"),
+            "Only a bare stop or \"go to sleep\" is taken as one; a request that starts with cancel or stop, or mentions sleep, is run");
         Require(Source("MainWindow.xaml").Contains("MouseRightButtonUp=\"JarvisRightClick\"") && Source(@"Jarvis\hud.html").Contains("send(\"mute\")"), "Right-click on the button or the HUD mic button turns listening off and on");
         var pulse = new SystemPulse(); pulse.Sample(); Thread.Sleep(300); var sample = pulse.Sample();
         Require(sample.Cpu is >= 0 and <= 100 && sample.MemoryTotalGb > 0 && sample.MemoryUsedGb <= sample.MemoryTotalGb && sample.DiskTotalGb > 0 && sample.Processes > 0 && sample.InKbps >= 0
@@ -108,6 +113,18 @@ internal static class JarvisChecks
         Require(QuickReplies.Answer("Hey Jarvis, how are you?", noon) is { } fine && fine.Length > 0 && QuickReplies.Answer("what time is it", noon) == "It's 12:05 PM, sir."
             && QuickReplies.Answer("search my gmail for the Patel contract", noon) is null && QuickReplies.Answer("how are you handling the deploy", noon) is null,
             "Small talk is answered instantly; real tasks still go to a model");
+        Require(new[] { "how are you buddy", "how are you girl", "Hey, Searchlight! How are ya?", "Hi bro", "hello there", "How’s it going, dude?" }
+            .All(s => QuickReplies.Answer(s, noon, agentName: "Searchlight") != null), "Friendly greetings skip model startup");
+        Require(new[] { "hi buddy, research Compr", "how are you handling the deploy", "hey, delete this file", "history", "how are you buddy? open my inbox" }
+            .All(s => QuickReplies.Answer(s, noon, agentName: "Searchlight") == null), "Greetings never swallow a follow-up task");
+        Require(QuickReplies.Answer("What is 17 plus 6? Reply with just the number. No tools.", noon) == "23"
+            && QuickReplies.Answer("17 plus 6", noon) == "23" && QuickReplies.Answer("12+19", noon) == "31"
+            && QuickReplies.Answer("5 divided by 2", noon) == "2.5" && QuickReplies.Answer("12/3", noon) == "4"
+            && QuickReplies.Answer("8 times 7", noon) == "56" && QuickReplies.Answer("3.2 * 4", noon) == "12.8"
+            && QuickReplies.Answer("2 - 5", noon) == "-3" && QuickReplies.Answer("4 / 0", noon) == "Division by zero is undefined.",
+            "Bounded arithmetic answers instantly without model or tool startup");
+        Require(new[] { "What is 2+3? Email my team", "2+3*4", "delete 5 / 2", "3/4/2026", "12plus2", "calculate 5 + 2 using Python" }
+            .All(s => QuickReplies.Answer(s, noon) == null), "Arithmetic never swallows compound requests or evaluates code");
         // Every line Ack can pick for a mail request talks about mail; two random picks with different words flaked 2 runs in 3.
         Require(Enumerable.Range(0, 200).Select(_ => QuickReplies.Ack("search my gmail for invoices"))
                 .All(line => new[] { "mail", "inbox", "messages" }.Any(w => line.Contains(w, StringComparison.OrdinalIgnoreCase))),

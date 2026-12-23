@@ -14,6 +14,8 @@ Copy-Item (Join-Path $whisper '*.dll') (Join-Path $publish 'runtimes\win-x64') -
 $version = (Get-Item (Join-Path $publish 'AgentDeck.exe')).VersionInfo.ProductVersion -replace '\+.*$', ''
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 not found.' }
-& $iscc "/DAppVersion=$version" (Join-Path $root 'installer\AgentDeck.iss')
+$commit = git -C $root rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the installer source commit.' }
+& $iscc "/DAppVersion=$version" "/DAppCommit=$commit" (Join-Path $root 'installer\AgentDeck.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
 Get-Item (Join-Path $root 'artifacts\installer\AgentDeck-Setup.exe')

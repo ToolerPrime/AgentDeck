@@ -97,16 +97,19 @@ public partial class MainWindow
             { status.Text = ShortError(ex); }
             finally { saveButton.IsEnabled = later.IsEnabled = true; }
         };
-        Conversation.Children.Add(card);
-        Motion.Enter(card);
-        ConversationScroll.ScrollToEnd();
-        key.Focus();
+        ct.ThrowIfCancellationRequested();
+        var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
+        var detach = AttachPendingCard(card, owner);
+        var resume = HoldRunClock(owner, "An agent needs a key from you");
+        if (owner == project?.Id) key.Focus();
         try
         {
             using var stop = ct.Register(() => done.TrySetCanceled());
             return await done.Task.WaitAsync(TimeSpan.FromMinutes(9));
         }
         catch (TimeoutException) { Settle(false, "Timed out"); return false; }
+        catch (OperationCanceledException) { Settle(false, "Stopped"); throw; }
+        finally { key.Clear(); detach(); resume(); }
     }
 
     // AgentMail or AgentPhone asked for in chat; a phone account with no number offers to get one right there.
@@ -126,10 +129,22 @@ public partial class MainWindow
     }
 
     // key_request: an agent asks for any key AgentDeck does not have yet.
+    internal static bool LocalRendererKey(string name, string why) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)^COMFY[_-]?(?:UI)?[_-]?(?:API[_-]?)?(?:KEY|TOKEN|URL|ENDPOINT)$") ||
+        (why.Contains("comfy", StringComparison.OrdinalIgnoreCase) &&
+         System.Text.RegularExpressions.Regex.IsMatch(why, @"(?i)\b(?:localhost|127\.0\.0\.1|local|self-hosted)\b"));
+
     private async Task<string> KeyRequestToolAsync(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         var name = args["name"]?.GetValue<string>()?.Trim() ?? "";
         var why = args["reason"]?.GetValue<string>() is { Length: > 0 } reason ? TextSafety.Clean(reason) : "Needed for the task you asked for.";
+        if (LocalRendererKey(name, why))
+            return "Error: Local ComfyUI needs a running renderer endpoint, not a GitHub or Vast key. No credential was requested. Report the missing renderer connection and do not repeat the key request.";
+        if (name.Contains("OBSIDIAN", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("QMD_API_KEY", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("SECOND_BRAIN_API_KEY", StringComparison.OrdinalIgnoreCase) ||
+            (name.Equals("LOCAL_REST_API_KEY", StringComparison.OrdinalIgnoreCase) && why.Contains("Obsidian", StringComparison.OrdinalIgnoreCase)))
+            return "Local Second Brain notes and qmd search require no key. Use the permitted vault folder or brain search. If unavailable, report the access gap. Do not request credentials. Live Obsidian plugin operations require separate opt-in under Connectors.";
         if (name.Contains("AGENTPHONE", StringComparison.OrdinalIgnoreCase) || name.Contains("AGENTMAIL", StringComparison.OrdinalIgnoreCase))
         {
             var service = name.Contains("AGENTPHONE", StringComparison.OrdinalIgnoreCase) ? "phone" : "email";

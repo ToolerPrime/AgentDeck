@@ -76,16 +76,15 @@ internal sealed record CliAgent(string Label, string Command, string Install, st
         try
         {
             await File.WriteAllTextAsync(Path.Combine(runDir, ".mcp.json"), BrowserTool.GrokConfig, ct);
-            await File.WriteAllTextAsync(Path.Combine(runDir, ".grok", "config.toml"), GrokPermissions(BrowserTool.AttachChrome, BrowserTool.Globe is not null), ct);
+            await File.WriteAllTextAsync(Path.Combine(runDir, ".grok", "config.toml"), GrokPermissions, ct);
             // ponytail: flags from xAI's CLI reference (--cwd, --max-turns); text output, since the streaming-json event schema was not captured live.
             return await RunCoreAsync(runDir, ["-p", "--cwd", runDir, "--max-turns", "40"], prompt, delta, ct);
         }
         finally { try { Directory.Delete(runDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
 
-    internal static string GrokPermissions(bool chrome, bool globe) =>
-        "[permission]\ndeny = [\"Bash(*)\", \"Edit(**)\", \"Write(**)\", \"Read(**)\", \"Grep(**)\", \"WebFetch(*)\"]\nallow = [\"MCPTool(" + DeckTools.Server + "__*)\""
-        + (chrome ? ", \"MCPTool(" + BrowserTool.Server + "__*)\"" : "") + (globe ? ", \"MCPTool(gods-eye__*)\"" : "") + "]\n";
+    internal static string GrokPermissions =>
+        "[permission]\ndeny = [\"Bash(*)\", \"Edit(**)\", \"Write(**)\", \"Read(**)\", \"Grep(**)\", \"WebFetch(*)\"]\nallow = [\"MCPTool(" + DeckTools.Server + "__*)\"]\n";
 
     private async Task<AgentResult> RunCoreAsync(string workspace, string[] args, string prompt, Action<string> delta, CancellationToken ct)
     {
