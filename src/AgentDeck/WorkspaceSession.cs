@@ -187,6 +187,10 @@ internal sealed class WorkspaceSession : IDisposable
         lock (ran) ToolUse.Add(ran, new(tool, ok ? 1 : 0, ok ? 0 : 1));
         Trace?.Invoke(FlightEvent.ToolCall(tool, allowed, ok, ms));
     }
+    /// <summary>The action tools that were refused or failed when not one of them worked, for a task that had to change something. Whatever the answer says, it did not happen.
+    /// Null when something worked, nothing was tried, or the agent also used tools of its own that AgentDeck does not see.</summary>
+    public string? NotDone(TaskNeeds needs) => SuccessfulActions == 0 && NativeCalls == 0 && ChangesState(needs)
+        && Ran.Where(u => u.Failed > 0 && u.Ok == 0 && DeckTools.CountsAsWork(u.Tool) && !DeckTools.IsReadOnly(u.Tool)).Select(u => u.Tool).ToArray() is { Length: > 0 } tried ? string.Join(", ", tried) : null;
     private (string Surface, int Count) misses;
     /// <summary>True while this task's agent is in read-only approval mode. Checked on every call, so a mode change applies at once.</summary>
     public Func<bool>? IsReadOnly { get; init; }

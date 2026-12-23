@@ -49,6 +49,12 @@ internal static class SurfaceChecks
         for (var i = 0; i < 3; i++) hinted = await Call("computer_elements", "Error: nothing there");
         Check(hinted.Contains("Several tries in a row") && !(await Call("computer_elements", "Error: nothing there")).Contains("Several tries"), "three failed looks in a row bring one hint, not one each time");
         Check(ToolUse.Text(session.Ran) == "computer_action x2, computer_elements (4 failed)" && events.Count == 6 && ToolUse.Text([]) == "none", "the record of tools holds what really ran, with failures: " + ToolUse.Text(session.Ran));
+        var acts = TaskNeeds.Analyze("use the app on this PC", null, false) with { Desktop = true };
+        using var readOnly = new WorkspaceSession { Needs = acts, IsReadOnly = () => true, Invoke = (_, _, _) => Task.FromResult("Clicked.") };
+        await readOnly.CallAsync("computer_windows", [], default);
+        await readOnly.CallAsync("computer_action", new JsonObject { ["action"] = "click" }, default);
+        Check(readOnly.NotDone(acts) == "computer_action" && readOnly.NotDone(acts with { Desktop = false }) is null && session.NotDone(acts) is null,
+            "a click AgentDeck refused is reported as not done, whatever the model says; a task where one worked is not");
         Check(MainWindow.EndOf("Completed", true) == "done-verified" && MainWindow.EndOf("Completed", false) == "done-unverified" && MainWindow.EndOf("Needs review: nothing changed on screen", true) == "done-unverified" && MainWindow.EndOf("Failed", false) == "error",
             "Watts celebrates only a result that was verified");
         Console.WriteLine("Surface checks finished.");

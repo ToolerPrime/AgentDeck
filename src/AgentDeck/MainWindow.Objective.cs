@@ -390,7 +390,9 @@ public partial class MainWindow
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"{stage} · Memory not saved: {ShortError(ex)}"); } // a locked notes file must not lose the task result
                 result = result with { Text = shared };
             }
-            if (schema is null && tools?.LastInputUnchanged == true)
+            if (schema is null && tools?.NotDone(tools.ToolNeeds ?? tools.Needs) is { } refused)
+                result = result with { Text = result.Text + $"\n\n[AgentDeck: {refused} was refused or failed and no action worked, so nothing this task says it changed was changed.]" };
+            else if (schema is null && tools?.LastInputUnchanged == true)
                 result = result with { Text = result.Text + "\n\n[AgentDeck: nothing changed on screen after this task's last mouse or keyboard input, so what it says it did there is unverified.]" };
             return result;
         }
