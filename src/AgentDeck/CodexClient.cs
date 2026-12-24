@@ -29,6 +29,16 @@ internal sealed class CodexClient : IDisposable
              "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "forced_login_method='chatgpt'"]);
     }
 
+    private readonly NativeRun? native;
+    private readonly Dictionary<string, string[]> changes = []; // the files of each edit, for the card that asks about it
+
+    /// <summary>Codex as itself, in a copy of the project: its own tools, skills, connectors and settings, with its sandbox on.</summary>
+    public CodexClient(NativeRun run)
+    {
+        native = run;
+        process = NativeAgent.Start(Agent.Codex, run.Worktree, NativeAgent.CodexArgs(NativeAgent.StandIn is null ? UserServers.Value : [], run.Worktree));
+    }
+
     internal static string McpConfig(IEnumerable<string> names, (string Id, string Url)? connector = null, bool useTools = true)
     {
         if (!useTools)
@@ -149,10 +159,11 @@ internal sealed class CodexClient : IDisposable
         var limits = await GetLimitsAsync(ct);
         if (!limits.CanRun && !((imageRun || PlanFirst) && PlanHasRoom(limits.Windows)))
             throw new InvalidOperationException(limits.Display);
-        var started = await RequestAsync("thread/start", Model.Value is { } model
+        var started = native is not null ? await OpenNativeAsync(native, ct) : await RequestAsync("thread/start", Model.Value is { } model
             ? new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only", model }
             : (object)new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only" }, ct);
         var id = started.Get("thread").Str("id") ?? throw new InvalidOperationException("Codex did not return a thread ID.");
+        native?.Started(id);
         var input = new List<object> { new { type = "text", text = prompt } };
         input.AddRange(images.Select(image => new { type = "localImage", path = image.Path }));
         var output = new StringBuilder();
@@ -160,8 +171,10 @@ internal sealed class CodexClient : IDisposable
         int? inputTokens = null;
         int? outputTokens = null;
         string? failure = null;
-        string? turnId = null;
-        var request = await SendAsync("turn/start", new { threadId = id, input, effort = Effort.Value ?? "medium",
+        string? turnId = null, speaking = null;
+        // A full run keeps the effort and sandbox its conversation was opened with, unless the person picked an effort.
+        var request = await SendAsync("turn/start", native is not null ? Effort.Value is { } level ? new { threadId = id, input, effort = level } : (object)new { threadId = id, input }
+            : new { threadId = id, input, effort = Effort.Value ?? "medium",
             approvalPolicy = ApprovalPolicy, sandboxPolicy = new { type = "readOnly", networkAccess = false }, outputSchema = schema }, ct);
         while (true)
         {
@@ -184,6 +197,8 @@ internal sealed class CodexClient : IDisposable
                 case "item/agentMessage/delta":
                     if (p.Str("delta") is string chunk)
                     {
+                        if (native is not null && speaking is not null && speaking != p.Str("itemId")) delta("\n\n"); // it talks between its steps
+                        speaking = p.Str("itemId");
                         output.Append(chunk);
                         if (output.Length > 120000)
                             throw new InvalidOperationException("Codex output exceeded the task limit.");
@@ -234,6 +249,17 @@ internal sealed class CodexClient : IDisposable
         }
     }
 
+    /// <summary>Continues the saved conversation, or starts one when there is none or Codex no longer has it.</summary>
+    private async Task<JsonElement> OpenNativeAsync(NativeRun run, CancellationToken ct)
+    {
+        var options = new Dictionary<string, object> { ["cwd"] = run.Worktree, ["approvalPolicy"] = "on-request", ["sandbox"] = "workspace-write" };
+        if (Model.Value is { } model) options["model"] = model;
+        if (run.Resume is { } earlier)
+            try { return await RequestAsync("thread/resume", new Dictionary<string, object>(options) { ["threadId"] = earlier }, ct); }
+            catch (InvalidOperationException) when (!process.Ended) { } // its history was cleared: the chat's own context still goes along
+        return await RequestAsync("thread/start", options, ct);
+    }
+
     public async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct)
     {
         var id = await SendAsync(method, parameters, ct);
@@ -263,12 +289,16 @@ internal sealed class CodexClient : IDisposable
             using var document = JsonDocument.Parse(line);
             var message = document.RootElement;
             Observe?.Invoke(message.Clone());
+            if (native is not null && message.Str("method") == "item/started" && message.Get("params").Get("item") is var edit && edit.Str("type") == "fileChange" && edit.Str("id") is { } editId)
+                changes[editId] = edit.Get("changes").Items().Select(c => c.Str("path") ?? "").ToArray();
             if (message.Str("method") is string method && message.Get("id").ValueKind is JsonValueKind.Number or JsonValueKind.String)
             {
                 if (method == "mcpServer/elicitation/request")
                 {
                     var parameters = message.Get("params");
-                    var approved = await ReviewMcpAsync(parameters, ct);
+                    var approved = native is null || parameters.Str("serverName") == DeckTools.Server ? await ReviewMcpAsync(parameters, ct)
+                        : parameters.Str("mode") == "form" && parameters.Get("_meta") is var call && call.Str("codex_approval_kind") == "mcp_tool_call" &&
+                            await native.ApproveTool(parameters.Str("serverName") ?? "", call.Str("tool_name") ?? "", call.Get("tool_params"), ct);
                     await process.SendAsync(new { id = message.Get("id"), result = new { action = approved ? "accept" : "decline", content = approved ? new { } : null } }, ct);
                     continue;
                 }
@@ -276,6 +306,12 @@ internal sealed class CodexClient : IDisposable
                 {
                     var answer = UserInput.Value is { } ask ? await ask(message.Get("params").Clone(), ct) : JsonSerializer.SerializeToElement(new { answers = new { } });
                     await process.SendAsync(new { id = message.Get("id"), result = answer }, ct);
+                    continue;
+                }
+                if (native is not null && NativeAgent.CodexAsk(method, message.Get("params"), changes.GetValueOrDefault(message.Get("params").Str("itemId") ?? "") ?? []) is { } wanted)
+                {
+                    var allowed = await native.Approve(wanted, ct);
+                    await process.SendAsync(new { id = message.Get("id"), result = new { decision = allowed ? "accept" : "decline" } }, ct);
                     continue;
                 }
                 object response = method switch

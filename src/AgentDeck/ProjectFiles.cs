@@ -137,14 +137,75 @@ internal static partial class GitWorkspace
         var hooks = await Managed(worktree, storage, ct);
         if (paths.Count == 0) throw new InvalidOperationException("The workers did not change any files.");
         // Stage only what the sandbox wrote, never build output or files dropped by validation commands.
-        await RunAsync(worktree, ["--literal-pathspecs", "add", "--intent-to-add", "--", ..paths], ct);
-        await RunAsync(worktree, ["--literal-pathspecs", "-c", "core.hooksPath=" + hooks, "-c", "user.name=AgentDeck",
-            "-c", "user.email=agentdeck@localhost", "commit", "--only", "--no-gpg-sign", "-m", message, "--", ..paths], ct);
+        await WithPathsAsync(paths, async list =>
+        {
+            await RunAsync(worktree, ["--literal-pathspecs", "add", "--intent-to-add", ..list], ct);
+            await RunAsync(worktree, ["--literal-pathspecs", "-c", "core.hooksPath=" + hooks, "-c", "user.name=AgentDeck",
+                "-c", "user.email=agentdeck@localhost", "commit", "--only", "--no-gpg-sign", "-m", message, ..list], ct);
+        }, ct);
         return (await RunAsync(worktree, ["log", "-1", "--format=%h %s"], ct)).Trim();
     }
 
+    /// <summary>The paths as a file Git reads: a run that touched hundreds of files does not fit on a Windows command line.</summary>
+    private static async Task WithPathsAsync(IReadOnlyList<string> paths, Func<string[], Task> use, CancellationToken ct)
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, string.Join('\0', paths), ct);
+            await use(["--pathspec-from-file=" + file, "--pathspec-file-nul"]);
+        }
+        finally { File.Delete(file); }
+    }
+
+    /// <summary>Whether a chat can go on in this copy: it is still there, belongs to this project, and holds everything the project's checkout has.</summary>
+    internal static async Task<bool> ContinuesAsync(string project, string worktree, string storage, CancellationToken ct)
+    {
+        try
+        {
+            await Managed(worktree, storage, ct);
+            var common = await RunAsync(project, ["rev-parse", "--path-format=absolute", "--git-common-dir"], ct);
+            if (!string.Equals(common.Trim(), (await RunAsync(worktree, ["rev-parse", "--path-format=absolute", "--git-common-dir"], ct)).Trim(), StringComparison.OrdinalIgnoreCase)) return false;
+            await RunAsync(worktree, ["merge-base", "--is-ancestor", await HeadCommitAsync(project, ct), "HEAD"], ct);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException) { return false; }
+    }
+
+    /// <summary>Removes a copy nobody needs: no uncommitted change, and no commit that is not already on one of the person's branches.</summary>
+    internal static async Task RemoveUnusedAsync(string project, string worktree, string storage)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await Managed(worktree, storage, timeout.Token);
+            if ((await RunAsync(worktree, ["status", "--porcelain"], timeout.Token)).Trim().Length > 0) return;
+            var own = "refs/heads/agentdeck/" + Path.GetFileName(Path.TrimEndingDirectorySeparator(worktree));
+            if ((await RunAsync(worktree, ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads"], timeout.Token))
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).All(r => r == own)) return;
+            await RemoveAsync(project, worktree, storage, timeout.Token);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException or OperationCanceledException) { }
+    }
+
+    private static readonly string[] BuildOutput = ["bin", "obj", "node_modules", "__pycache__"];
+
+    /// <summary>The files a program with its own tools changed in a copy, relative to it. Commits it made itself are turned back into changes, so all of it is
+    /// reviewed. New files in build output folders are left out, also when the project has no ignore rule for them.</summary>
+    internal static async Task<string[]> CollectAsync(string worktree, string storage, string from, CancellationToken ct)
+    {
+        await Managed(worktree, storage, ct);
+        await RunAsync(worktree, ["reset", "--mixed", "--quiet", from], ct); // also what it staged itself: a deletion it staged could not be kept by name
+        var rows = (await RunAsync(worktree, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], ct)).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var kept = rows.Where(r => r.Length > 3 && !(r.StartsWith("??", StringComparison.Ordinal) && r[3..].Split('/').SkipLast(1).Any(d => BuildOutput.Contains(d, StringComparer.OrdinalIgnoreCase)))).ToArray();
+        var added = kept.Where(r => r.StartsWith("??", StringComparison.Ordinal)).Select(r => r[3..]).ToArray();
+        if (added.Length > 0) await WithPathsAsync(added, list => RunAsync(worktree, ["--literal-pathspecs", "add", "--intent-to-add", ..list], ct), ct); // so the review shows what is in new files
+        return kept.Select(r => r[3..]).ToArray();
+    }
+
+    /// <param name="several">The branch may hold more than one reviewed commit: the person kept changes, went on in the same copy, and kept more.</param>
     internal static async Task<string> MergeReviewedMeshAsync(string root, string branch, string worktree, string storage,
-        string baseCommit, string reviewedCommit, CancellationToken ct)
+        string baseCommit, string reviewedCommit, CancellationToken ct, bool several = false)
     {
         var hooks = await Managed(worktree, storage, ct);
         using var lease = await LocalLease.AcquireAsync(Path.Combine(storage, "git-worktree.lock"), ct);
@@ -158,7 +219,8 @@ internal static partial class GitWorkspace
         if (!string.Equals(rootGit, worktreeGit, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The review worktree belongs to a different Git project.");
         var parent = (await RunAsync(worktree, ["show", "-s", "--format=%P", reviewedCommit], ct)).Trim();
-        if (parent != baseCommit)
+        if (several) await RunAsync(worktree, ["merge-base", "--is-ancestor", baseCommit, reviewedCommit], ct);
+        else if (parent != baseCommit)
             throw new InvalidOperationException("The reviewed commit must be a direct child of the job's Git base.");
         if (!string.IsNullOrWhiteSpace(await RunAsync(root, ["status", "--porcelain"], ct)))
             throw new InvalidOperationException("Commit or stash your working changes before merging.");

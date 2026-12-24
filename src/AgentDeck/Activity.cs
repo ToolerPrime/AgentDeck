@@ -50,9 +50,12 @@ internal static class AgentActivity
             WorkspaceSession.Current.Value?.NativeCall();
             if (!name.StartsWith("mcp__"))
             {
+                if (name is "Bash" or "PowerShell" && block.Get("input").Str("command") is { } ran) Report(ActivityKind.Command, ran);
+                if (name is "Edit" or "Write" or "NotebookEdit" && (block.Get("input").Str("file_path") ?? block.Get("input").Str("notebook_path")) is { } wrote) Report(ActivityKind.File, wrote);
+                if (name == "Skill" && block.Get("input").Str("skill") is { } skill) Report(ActivityKind.Skill, skill);
                 ToolProgress.Current.Value?.Invoke(name switch
                 {
-                    "Bash" => ToolProgress.Command(block.Get("input").Str("command") ?? ""),
+                    "Bash" or "PowerShell" => ToolProgress.Command(block.Get("input").Str("command") ?? ""),
                     "Read" => new("Files", "Reading a file"),
                     "Edit" or "Write" => new("Files", "Updating files"),
                     "Glob" or "Grep" => new("Files", "Searching files"),

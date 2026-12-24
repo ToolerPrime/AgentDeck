@@ -55,6 +55,7 @@ internal sealed class ProviderProcess : IDisposable
     }
 
     public Task<string> Errors => error;
+    public bool Ended => process.HasExited;
     // Redirected stdout is a synchronous pipe on Windows, so a token alone cannot interrupt a read from a silent child. Kill it instead.
     public async Task<string?> ReadLineAsync(CancellationToken ct)
     {

@@ -16,6 +16,18 @@ The Hugging Face search uses real GGUF file sizes, skips unknown sizes and incom
 
 Agent thinkers and workers offer **Auto**. Thinker Auto uses the existing router and provider restrictions; worker Auto selects an eligible local worker. Eligibility remains capability-based and the cost estimate is heuristic. No proprietary Cursor Auto implementation or universal quality ranking is claimed.
 
+## Claude Code and Codex as themselves
+
+In **Build** and **Full** mode, and for a team's code tasks, an agent on Claude or Codex runs the real program (`NativeAgent.cs`), not a text-only call. It needs a project folder that is a Git repository.
+
+- It works in its own copy of the project (a Git worktree). The project's own files change only when you merge. Everything it changed is collected from Git, including commits it made itself, and shown for review.
+- The next message in the chat continues the same conversation in the same copy. A new copy starts when the project itself has newer commits, or when another agent takes over. A copy with unkept work is never removed.
+- What the program would ask in a terminal is a card in the chat. In Build mode that includes commands. In Full mode commands run. In both, a file outside the copy, an unknown tool and the program's own connectors always ask. Codex runs ordinary commands inside its own sandbox without asking and asks only to go beyond it.
+- A project's own Claude Code or Codex settings and hooks are not loaded, because they can hold commands nobody approved. Its `CLAUDE.md` or `AGENTS.md` still goes along.
+- Only the subscription is used. Claude Code is asked which account it would bill before it is sent any work, and the run stops if that is an API key.
+- An agent with a worker model chosen by name keeps the older split: the agent plans and the local worker edits. Local models also take over when neither program is signed in or has room on its plan.
+- If the agent changed a file that the project's check executes (a build file, for example), Build mode does not run the check by itself.
+
 New agents can start with a name and role left for conversation. “Call you Searchlight” asks for the role next; “Be Searchlight, my SEO and AEO agent” supplies both. Baseline goal/tool-use, research, routines and self-management Markdown skills are provisioned without overwriting owner edits. Role skill matching uses catalog descriptions and lexical relevance, so review matches for specialized roles. Owners can add skills and connections later in the editor or through scoped agent tools.
 
 Drop Markdown into the open agent editor or choose files. SOUL.md and MEMORY.md populate their fields; other Markdown becomes notes or portable skills. Credential-like or oversized input is rejected. Executable/provider-specific skill dependencies are not silently installed. The editor saves before opening account sign-in settings.

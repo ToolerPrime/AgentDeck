@@ -498,7 +498,8 @@ public partial class MainWindow
 
     /// <summary>A tool task gets the time a normal chat gives the same work, because downloads count against it. Time spent waiting on a card does not.</summary>
     internal static TimeSpan? ObjectiveCallLimit(bool code, ObjectiveProvider provider, ObjectiveStep? step) =>
-        ObjectiveToolNeeds(code, provider, step) is { } needs ? RunLimit(false, needs) : null;
+        ObjectiveToolNeeds(code, provider, step) is { } needs ? RunLimit(false, needs)
+        : code && NativeAgent.Takes(provider.Agent) && step is { Role: ObjectiveRole.Implementation } && StepNeeds(code, step) is null ? TimeSpan.FromMinutes(30) : null;
 
     /// <summary>Why a call to this provider could leave this PC, or null when it stays here. Looks at the endpoint behind the name, not the name.</summary>
     internal string? LocalBlocker(ObjectiveProvider p) =>
@@ -680,6 +681,15 @@ public partial class MainWindow
                 if (leftOut is not null) Log($"{step.Task.Id} · {provider.Name} is a local model with limited room, so it works without {leftOut}.");
                 result = await LocalWorker.RunAsync(model, box, step.Task with { Objective = objective }, [], line => Log($"{step.Task.Id} · {line}"), ct);
             }
+            // Claude Code and Codex edit the copy themselves. A scripted model (tests) has no program to start.
+            else if (NativeAgent.Takes(provider.Agent) && WorkspaceSession.Current.Value is { } session && (Coordinator.Transport is null || NativeAgent.StandIn is not null))
+            {
+                var from = await GitWorkspace.HeadCommitAsync(worktree, ct);
+                try { result = await RunNativeProgramAsync(provider.Agent, NativeRunFor(provider.Agent, worktree, null, session), NativePrompt(intro + prompt, worktree, root, owner.Validation, null), [], _ => { }, ct); }
+                catch { RecordAssignment(new Assignment(DateTimeOffset.Now, provider.Agent, 3, false, null, null)); throw; }
+                RecordAssignment(new Assignment(DateTimeOffset.Now, provider.Agent, 3, true, result.InputTokens, result.OutputTokens));
+                box.Changed.AddRange(await GitWorkspace.CollectAsync(worktree, WorktreeStorage, from, ct));
+            }
             else
             {
                 prompt = intro + prompt;
@@ -758,7 +768,9 @@ public partial class MainWindow
             if (applied.Count > 0)
             {
                 var box = new WorkerSandbox(integration, WorktreeStorage, owner.Validation);
-                if (box.Validation is not null)
+                if (box.Validation is not null && Approvals.AsksIn(TeamMode(store.Load<string?>(RunModeKey(run.Id), null), Effective().PermissionMode, root)) && changed.FirstOrDefault(WorkerSandbox.IsBuildDefinition) is { } recipe)
+                    report.Append("\n\n" + NotValidated(box.Validation, recipe));
+                else if (box.Validation is not null)
                 {
                     var (exit, output) = await box.ValidateAsync(timeout.Token);
                     if (exit != 0) problems.Add($"Validation of the combined changes exited {exit}.");

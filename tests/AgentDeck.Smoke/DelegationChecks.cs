@@ -26,7 +26,7 @@ internal static class DelegationChecks
         Check(seen && !DelegationChain.Current.LocalOnly, "A local-only run stamps local-only on agents it starts, without leaking to other runs");
         string Source(string name) => File.ReadAllText(RoutingIntentChecks.SourceFile(name));
         var runtime = Source("MainWindow.Runtime.cs");
-        Check(runtime.Contains("DelegationChain.LocalOnlyRun.Value = IsLocalOnly(owner.Id)") && runtime.Contains("Coordinator.Route(Effective(), roster with { Models = [] }"),
+        Check(runtime.Contains("DelegationChain.LocalOnlyRun.Value = IsLocalOnly(owner.Id)") && runtime.Contains("Coordinator.Route(Effective(), (among ?? roster) with { Models = [] }"),
             "Runs in a local-only chat mark their child agents, and escalation picks its senior from Effective settings");
         Check(Source("MainWindow.Objective.cs").Contains("var snapshot = WithoutProjectRules(() => Effective());"), "Orchestrate picks providers from Effective settings, so local-only keeps Codex and Claude out");
         Check(Source("MainWindow.Agents.cs").Contains("if (LocalOnly && IsCloudPick(agent.Thinker))"), "Saved agents and Swarm members on a cloud model are refused in a local-only chat");

@@ -158,8 +158,7 @@ internal sealed partial class WorkerSandbox
         if (!ProjectFiles.TextExtensions.Contains(Path.GetExtension(full)))
             throw new UnauthorizedAccessException($"Writing '{Path.GetExtension(full)}' files is not allowed. Use a supported source or text type.");
         var file = Path.GetFileName(full);
-        if (BuildDefinitions.Contains(Path.GetExtension(full), StringComparer.OrdinalIgnoreCase) || BuildFiles.Contains(file, StringComparer.OrdinalIgnoreCase) ||
-            file.StartsWith("Directory.Build.", StringComparison.OrdinalIgnoreCase) || file.StartsWith("Directory.Packages.", StringComparison.OrdinalIgnoreCase))
+        if (IsBuildDefinition(file))
             throw new UnauthorizedAccessException($"'{file}' is a build definition. Workers cannot change files that build or test tools execute.");
         if (content.Length > 100000) throw new InvalidOperationException("File content exceeds the 100 KB write limit.");
         if (content.Contains('\0') || TextSafety.Clean(content) != content)
@@ -172,6 +171,11 @@ internal sealed partial class WorkerSandbox
         if (!Changed.Contains(shown)) Changed.Add(shown);
         return $"Wrote {content.Length} characters to {shown}.";
     }
+
+    /// <summary>A file that build or test tools execute.</summary>
+    internal static bool IsBuildDefinition(string path) => Path.GetFileName(path) is var file &&
+        (BuildDefinitions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase) || BuildFiles.Contains(file, StringComparer.OrdinalIgnoreCase) ||
+        file.StartsWith("Directory.Build.", StringComparison.OrdinalIgnoreCase) || file.StartsWith("Directory.Packages.", StringComparison.OrdinalIgnoreCase));
 
     public string? Validation => validation;
 

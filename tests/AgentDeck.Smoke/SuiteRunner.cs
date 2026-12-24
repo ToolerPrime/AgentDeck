@@ -43,6 +43,7 @@ internal static class SuiteRunner
         new("--websearch", "unit", ["WebSearchChecks"]),
         new("--actions", "windows", ["ActionLedgerChecks"]),
         new("--claude-approval", "windows", ["ClaudeApprovalChecks"]),
+        new("--native", "windows", ["NativeAgentChecks"]),
         new("--scope", "windows", ["ScopeChecks"]),
         new("--artifacts", "windows", ["ArtifactChecks"]),
         new("--voicecontrol", "windows", ["VoiceControlChecks"]),

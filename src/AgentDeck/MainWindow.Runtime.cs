@@ -411,6 +411,11 @@ public partial class MainWindow
         ImageOnly(needs) && !needs.Explicit && !PrivateRouting.RequestsGpuRender(ask) &&
         !ImageGeneration.NamesCodex(ask) && ComfyUi.IsServer(provider);
 
+    /// <summary>A change asked for by file name or by what is wrong ("fix the login bug", "rename it in Cart.cs"), which has none of the words TaskNeeds looks for.</summary>
+    internal static bool NamesCode(string prompt) => System.Text.RegularExpressions.Regex.IsMatch(prompt,
+        @"\b(fix|edit|change|implement|refactor|rename|remove|add|update|correct)\b.{0,100}(\b(bugs?|unit tests?|failing tests?|methods?|modules?|endpoints?|codebase)\b|[\w-]+\.(cs|xaml|csproj|ts|tsx|js|jsx|py|go|rs|java|kt|swift|c|cpp|h|hpp|rb|php|sql|sh|ps1|json|ya?ml|toml|html|css|md|txt)\b)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
+
     internal static string ChatMode(string mode, string? root, bool edits = true) => mode == "Full" && (root is null || !edits) ? "Ask" : mode;
 
     /// <summary>A message that names its one agent ("/delegate codex fix the test") is not a team run, whatever the mode picker shows.</summary>
@@ -632,7 +637,7 @@ public partial class MainWindow
         }
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!screen && !routineRunning && answerPrompt is null && draft.Count == 0 && !GoingDark.BrowserTor(settings) && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
-        var mode = screen || routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
+        var mode = screen || routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits || !needs.Tools && (NamesCode(prompt) || NativeOpen(project.Id)));
         // "/delegate codex ..." and "have Codex handle this" give one task to the one named agent, so a team mode in the picker steps aside for this message.
         if (TeamModeYields(mode, routed.Pick))
         {
@@ -684,6 +689,7 @@ public partial class MainWindow
         var worktreeRun = mode is "Build" or "Full";
         var delegated = DelegateTask.IsChecked == true || worktreeRun || planOnly;
         string? branch = null;
+        var nativeRun = false; // Claude Code or Codex does the work itself, with its own tools
         var gpuSelected = DarkRental || ChatGpu is not null;
         var preferred = routineRunning || gpuSelected ? null : PreferenceFor(prompt, routed.Pick is not null);
         if (preferred is not null) routeTrace.Ok($"Saved preference: {preferred.Agent} for \"{preferred.Topic}\" (capability checks still apply)");
@@ -910,13 +916,14 @@ public partial class MainWindow
             else if (agent is not null)
             {
                 var single = !delegated && !worktreeRun && !planOnly && agent.Worker == AgentKit.Auto && needs.Tier != Tier.Heavy;
-                route = !worktreeRun && !planOnly && ((needs.Tools || needs.Vision) && agent.Id != "model" || planExhausted) ? default : AgentRoute(single ? agent with { Worker = null } : agent, worktreeRun || planOnly, ref delegated);
+                route = worktreeRun && agent is { Thinker: AgentKit.Auto, Worker: null or AgentKit.Auto } && NativeLead() is { } own ? (own, null)
+                    : !worktreeRun && !planOnly && ((needs.Tools || needs.Vision) && agent.Id != "model" || planExhausted) ? default : AgentRoute(single ? agent with { Worker = null } : agent, worktreeRun || planOnly, ref delegated);
                 ClaudeClient.Model.Value = ClaudeModel(agent);
                 CodexClient.Model.Value = agent.Thinker.StartsWith("Codex · ") ? agent.Thinker[8..] : null;
                 if (!swarm) context = prelude + context; // a swarm member must not also receive the picked agent's profile and private memory
             }
             else if (worktreeRun || planOnly)
-                route = Coordinator.RouteWorktree(Effective(), EffectiveRoster(), usage, images.Length > 0, DateTimeOffset.Now, FittingRoster());
+                route = NativeLead() is { } lead ? (lead, null) : Coordinator.RouteWorktree(Effective(), EffectiveRoster(), usage, images.Length > 0, DateTimeOffset.Now, FittingRoster());
             else
             {
                 // Smart modes: judge the task first (Jev if enabled, local rules otherwise), then route and size the model to it.
@@ -1226,11 +1233,16 @@ public partial class MainWindow
             }
             if (worktreeRun)
             {
-                if (route.Model is not LocalModel worker || !LocalWorker.Supports(worker))
-                    throw new InvalidOperationException("Worktree runs need a local model with tool support. Choose one in Settings.");
+                nativeRun = NativeAgent.Takes(route.Agent) && route.Model is null;
+                var worker = route.Model;
+                if (!nativeRun && (worker is null || !LocalWorker.Supports(worker)))
+                    throw new InvalidOperationException("Worktree runs need Claude Code, Codex or a local model with tool support. Choose one in Settings.");
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 branch = await GitWorkspace.CurrentBranchAsync(project.Root!, timeout.Token);
-                if (mode == "Build" && DeckBox.Show(this, $"Create a new worktree from {branch} and let {worker.Name} edit files there?\n\n" +
+                // A chat already working in a copy goes on there: that was approved with its first message.
+                if (mode == "Build" && !(nativeRun && await NativeGoesOnAsync(project, route.Agent, timeout.Token)) && DeckBox.Show(this,
+                    (nativeRun ? $"Let {ProgramName(route.Agent)} work in its own copy of this project, made from {branch}?\n\nIt uses its own tools, skills and connectors on your plan. Commands and anything outside the copy may ask you first.\n\n"
+                        : $"Create a new worktree from {branch} and let {worker!.Name} edit files there?\n\n") +
                     $"Validation command: {project.Validation ?? "none"}\n\nYour checkout is not changed. You review the diff before anything is kept.",
                     "Approve worktree run", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                     return;
@@ -1262,7 +1274,7 @@ public partial class MainWindow
         var offered = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow, teamAsk);
         const string kitHint = "\nEvery workspace tool is attached for this turn. Use one only when the request calls for it, and answer plain questions directly.";
         if ((offered with { Team = needs.Team }) != needs && !swarm) context += kitHint; // a swarm member gets this line with its own kit
-        var limit = RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : offered); // one limit for the whole run (in a swarm, for each member): resets and "time left" read the same number
+        var limit = nativeRun ? TimeSpan.FromHours(2) : RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : offered); // one limit for the whole run (in a swarm, for each member): resets and "time left" read the same number
         cancellation.CancelAfter(limit);
         WorkspaceSession? session = null;
         session = new WorkspaceSession { RunId = run.Id, Trace = e => Record(run.Id, e), ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(ScopedAgentId(agent?.Id == "model" ? null : agent?.Id, project.Id), project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
@@ -1464,6 +1476,11 @@ public partial class MainWindow
                     answered++;
                 }
                 if (answered == 0) throw new InvalidOperationException("No swarm member could answer.");
+            }
+            else if (nativeRun)
+            {
+                if (!await RunNativeAsync(run, project, branch!, route.Agent, context, images, approved, session, mode == "Full", ShowEvent, cancellation.Token))
+                    status = "Needs review: the project's check did not pass";
             }
             else if (worktreeRun)
             {
@@ -1948,10 +1965,19 @@ public partial class MainWindow
             RecordAssignment, ct, route.Agent == Agent.Ollama ? route.Model : null);
         var plan = new WorkPlan(run.Id, owner.Id, worktree, owner.Validation, tasks, DateTimeOffset.Now);
         SavePlan(plan);
-        plan = await Coordinator.ExecutePlanAsync(plan, box, route.Model!, SavePlan, show, RecordAssignment, ct, PickSenior, Workspace);
-        var complete = plan.Tasks.All(t => t.Status == "Done");
-        var summary = new StringBuilder(string.Join("\n", plan.Tasks.Select(t => $"{t.Status} · {t.Id} · {t.Title}")));
-        if (complete && box.Validation is not null)
+        plan = await Coordinator.ExecutePlanAsync(plan, box, route.Model!, SavePlan, show, RecordAssignment, ct, () => PickSenior(), Workspace);
+        return await FinishWorktreeAsync(run, worktree, box, plan.Tasks.All(t => t.Status == "Done"), new StringBuilder(string.Join("\n", plan.Tasks.Select(t => $"{t.Status} · {t.Id} · {t.Title}"))), autoKeep, ct);
+    }
+
+    private static string NotValidated(string command, string recipe) => $"`{command}` was not run, because the agent changed {recipe}, which that command executes. Look at that file first.";
+
+    /// <summary>Checks finished work with the project's own command, then keeps it (Full mode) or shows it for review.
+    /// recipe: a changed file the command would execute, when the person has not agreed to run such changes.</summary>
+    private async Task<bool> FinishWorktreeAsync(RunRecord run, string worktree, WorkerSandbox box, bool complete, StringBuilder summary, bool autoKeep, CancellationToken ct,
+        string? recipe = null, (string Root, string BaseCommit, string? KeptCommit, string StoreKey)? merge = null)
+    {
+        if (complete && box.Validation is not null && recipe is not null) summary.Append("\n\n" + NotValidated(box.Validation, recipe));
+        else if (complete && box.Validation is not null)
         {
             var (exit, output) = await box.ValidateAsync(ct);
             complete = exit == 0;
@@ -1969,7 +1995,7 @@ public partial class MainWindow
                 : "Validation or a task did not pass, so Full mode left the changes for review.\n\n");
         var review = await GitWorkspace.ReviewAsync(worktree, ct);
         summary.Append($"\n\nWorktree: {worktree}\n\n{review[..Math.Min(12000, review.Length)]}");
-        AddReview(new Entry("AgentDeck · Review worker changes", summary.ToString(), []), worktree, run.Objective, box.Changed);
+        AddReview(new Entry("AgentDeck · Review worker changes", summary.ToString(), []), worktree, run.Objective, box.Changed, merge);
         return complete;
     }
 
@@ -1990,18 +2016,18 @@ public partial class MainWindow
             "Orchestrate" => "Agents plan, delegate and review a text objective",
             "Swarm" => "Your saved agents answer in turn, each reading the thread",
             "Plan" => "Plan tasks for your approval",
-            "Build" => "Workers edit a worktree, you review",
-            "Full" => project?.Root is null ? "Chat in Ask mode until you choose a folder for edits" : "Workers edit, kept if validation passes",
+            "Build" => "Claude Code, Codex or local workers edit a copy, you review",
+            "Full" => project?.Root is null ? "Chat in Ask mode until you choose a folder for edits" : "An agent edits a copy, kept if validation passes",
             _ => "Answers only, no edits"
         };
     }
 
     /// <summary>Escalations go to whichever senior the balanced router picks now, so neither provider is the default fixer.</summary>
-    private Agent? PickSenior()
+    private Agent? PickSenior(Roster? among = null)
     {
         try
         {
-            var senior = Coordinator.Route(Effective(), roster with { Models = [] }, usage, false, false, false, DateTimeOffset.Now).Agent; // Effective: never past local-only or a paused provider
+            var senior = Coordinator.Route(Effective(), (among ?? roster) with { Models = [] }, usage, false, false, false, DateTimeOffset.Now).Agent; // Effective: never past local-only or a paused provider
             return senior == Agent.Ollama ? null : senior;
         }
         catch (InvalidOperationException) { return null; }
@@ -2080,14 +2106,14 @@ public partial class MainWindow
             try
             {
                 var branch = await GitWorkspace.CurrentBranchAsync(proposal.Root, timeout.Token);
-                if (DeckBox.Show(this, $"Fast-forward {branch} to the reviewed mesh commit {commit[..8]}?",
+                if (DeckBox.Show(this, $"Fast-forward {branch} to the reviewed commit {commit[..8]}?",
                     "Merge reviewed changes", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 {
                     merge.IsEnabled = true;
                     return;
                 }
-                await GitWorkspace.MergeReviewedMeshAsync(proposal.Root, branch, worktree, WorktreeStorage, proposal.BaseCommit, commit, timeout.Token);
-                AddEntry(new Entry("AgentDeck", $"Merged mesh commit {commit[..8]} into {branch}.", []));
+                await GitWorkspace.MergeReviewedMeshAsync(proposal.Root, branch, worktree, WorktreeStorage, proposal.BaseCommit, commit, timeout.Token, several: proposal.StoreKey.StartsWith("native-review:", StringComparison.Ordinal));
+                AddEntry(new Entry("AgentDeck", $"Merged reviewed commit {commit[..8]} into {branch}.", []));
                 _ = RefreshEnvironmentAsync();
             }
             catch (Exception ex) { ComposerStatus.Text = ShortError(ex); merge.IsEnabled = true; }

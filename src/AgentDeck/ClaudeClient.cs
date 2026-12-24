@@ -59,16 +59,23 @@ internal static class ClaudeClient
                 RecordLimit(message.Get("rate_limit_info"));
             if (message.Str("type") != "result")
                 continue;
-            var text = message.Str("result") ?? "Claude Code did not return an answer.";
-            if (message.True("is_error") || message.Str("subtype") != "success")
-                throw new InvalidOperationException(TextSafety.Clean(text));
-            if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("Claude Code did not return an answer.");
-            var usage = message.Get("usage");
-            result = new AgentResult(TextSafety.Clean(text), usage.Int("input_tokens"), usage.Int("output_tokens"));
+            result = Answer(message);
         }
         if (await cli.ExitAsync(ct) != 0 || result is null)
             throw await cli.FailureAsync("Claude Code", ct);
         return result;
+    }
+
+    /// <summary>The answer in a stream's closing "result" message, or its error.</summary>
+    internal static AgentResult Answer(JsonElement message)
+    {
+        var text = message.Str("result") ?? message.Get("errors").Items().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString() : null).FirstOrDefault(e => !string.IsNullOrWhiteSpace(e))
+            ?? "Claude Code did not return an answer.";
+        if (message.True("is_error") || message.Str("subtype") != "success")
+            throw new InvalidOperationException(TextSafety.Clean(text));
+        if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("Claude Code did not return an answer.");
+        var usage = message.Get("usage");
+        return new AgentResult(TextSafety.Clean(text), usage.Int("input_tokens"), usage.Int("output_tokens"));
     }
 
     // ponytail: field names follow the Agent SDK rate_limit_event; not yet seen live from this CLI. Unknown shapes are ignored.
