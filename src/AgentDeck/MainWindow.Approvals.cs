@@ -241,7 +241,7 @@ public partial class MainWindow
         // Started from the quick bar over another app: ask in the bar too, so the person never has to find AgentDeck's window.
         if (busyQuick && quickChat is { IsVisible: true }) QuickApprove(title, ok => Answer(ok, ok ? "Allowed" : "Denied"), done.Task);
         var words = new StackPanel();
-        words.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 14 });
+        words.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 14, TextWrapping = TextWrapping.Wrap });
         words.Children.Add(new TextBox
         {
             Text = detail, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = (Brush)FindResource("Text"),
@@ -253,7 +253,8 @@ public partial class MainWindow
             var ring = new System.Windows.Shapes.Ellipse { Width = 34, Height = 34, Stroke = (Brush)FindResource("Mint"), StrokeThickness = 3, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
             var image = new Image { Source = picture, Stretch = Stretch.None };
             System.Windows.Automation.AutomationProperties.SetName(image, "Picture of the place, with a ring where it would press");
-            words.Children.Add(new Border { BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0), Child = new Grid { Children = { image, ring } } });
+            words.Children.Add(new Border { BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0), 
+                Child = new Grid { Width = picture.Width, Height = picture.Height, HorizontalAlignment = HorizontalAlignment.Left, Children = { image, ring } } }); // its own size, so a narrow chat cuts the picture and not the ring's place
         }
         if (note is not null) words.Children.Add(new TextBlock { Text = note, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
         words.Children.Add(buttons);
