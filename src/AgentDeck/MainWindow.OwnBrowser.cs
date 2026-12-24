@@ -34,7 +34,8 @@ public partial class MainWindow
             case "browser_read":
                 var text = await link.ReadAsync(RefArg(args["from"]) ?? 0, Math.Clamp(RefArg(args["max_chars"]) ?? 12_000, 1, 100_000), ct);
                 return text.StartsWith("Error:", StringComparison.Ordinal) ? text : await JevScreenAsync(name, text, ct) + await OwnSignInHint(link, ct);
-            case "browser_elements": return await link.ElementsAsync(args["query"]?.ToString(), RefArg(args["from"]) ?? 0, Math.Clamp(RefArg(args["wait_seconds"]) ?? 3, 0, 30), ct);
+            case "browser_elements": return await link.ElementsAsync(args["query"]?.ToString(), RefArg(args["from"]) ?? 0, Math.Clamp(RefArg(args["wait_seconds"]) ?? 3, 0, 30), ct)
+                + (string.IsNullOrWhiteSpace(args["find"]?.ToString()) ? "" : "\n(find works only in AgentDeck's own Browser tab, so the picture was not looked at.)");
             case "browser_click": return await link.ClickAsync(RefArg(args["ref"]), args["text"]?.ToString(), approved, ct);
             case "browser_type": return await link.TypeAsync(RefArg(args["ref"]), args["field"]?.ToString(), Arg("text"), args["submit"]?.ToString() == "true", approved, ct);
             case "browser_screenshot":

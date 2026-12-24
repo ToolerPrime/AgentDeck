@@ -25,6 +25,10 @@ public partial class MainWindow
         /// <summary>Opened for a task, not by the person, so another task may reuse it once it is free.</summary>
         public bool ForAgent { get; init; }
         public DownloadWatch? Watch { get; set; }
+        /// <summary>Where the finder pointed in this tab's pages. A press there needs the person.</summary>
+        public List<PageGuess> Guesses { get; } = [];
+        /// <summary>The page and the description last looked for, so asking again gets a look at the picture although the page has a control with a fitting name.</summary>
+        public (string Page, string What)? NotNamed { get; set; }
         /// <summary>A click or Enter whose page had not answered when the tool replied. Nothing else is clicked until it is settled, so a slow form is not sent twice.</summary>
         public (string What, NavigationWatch Page)? Unsettled { get; set; }
         /// <summary>An agent's script ran in the page now loaded. It can leave a listener behind, so no password or code is typed there. Kept here, not in the page, where a script could clear it.</summary>

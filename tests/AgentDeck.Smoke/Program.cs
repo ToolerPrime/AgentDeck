@@ -128,6 +128,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--tray")) { TrayChecks.Run(); return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
+        if (args.Contains("--browser-find") || args.Contains("--browser-find-live")) { BrowserFindChecks.Run(live: args.Contains("--browser-find-live")); return 0; } // the finder as a backup in the Browser tab
         if (args.Contains("--browser-live")) { ReleaseBrowserChecks.Run(); return 0; }
         if (args.Contains("--reference")) { await ReferenceChecks.RunAsync(includeLive: false); return 0; }
         if (args.Contains("--rea-video")) { await ReferenceChecks.RunAsync(); return 0; }

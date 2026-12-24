@@ -129,6 +129,13 @@ can press an icon that has no name.
   the target, the action, the coordinates and a cropped picture with a ring. Only the "always allowed" desktop setting skips it.
 - Where a point came from is kept for the whole task, through new screenshots, marks and element lists, and for nearby coordinates. A real
   control at that place clears the question only when its name matches what was looked for and is not risky (delete, pay, send).
+- The Browser tab has it too, as a backup. `browser_elements` takes `find` (`find_controls` for local models). When the page's own list has a control
+  whose name fits, its ref is given and the picture is not looked at; the same `find` a second time does look. The visible part of the page is
+  captured, and the file is deleted right after the look. The place is kept with the tab (`PageGuess`, in page coordinates, so scrolling does not
+  lose it), and `browser_click` or `browser_download` there asks the person by the same rules as on the desktop, by x and y or by ref. The card
+  shows the site and a picture of the place. Only the approval switches that skip every card skip this one. If the page changed while the card
+  waited, nothing is pressed. Not covered: a click made by a page script (`browser_run_js`), and the person's own browser, which has no `find`.
+  `--browser-find` checks this with a stand-in, `--browser-find-live` with the finder on this PC (4 of 4 right on its test page, 3 to 4 s a look).
 - The server belongs to AgentDeck: one per look, checked to be the listener on its port, and stopped on cancel, the stop key and exit. A
   missing or wrong `mtmd.dll` is reported and the ordinary element list still comes back.
 

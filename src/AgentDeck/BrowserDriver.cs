@@ -31,14 +31,16 @@ internal static class BrowserDriver
         function = new { name, description, parameters = new { type = "object", properties = properties ?? new { }, required = required ?? [] } }
     };
 
-    public static readonly object[] Tools =
+    public static object[] Tools =>
     [
         Tool("navigate", "Open a URL in the browser tab.", new { url = new { type = "string" } }, ["url"]),
         Tool("read_page", "Read the current page: title, visible text, then its buttons, links and fields with ref numbers (use them with click, type and download). A long page says where to continue: pass that number as from.",
             new { from = new { type = "integer", description = "Character to continue the page text from." } }),
         Tool("find_controls", "Find buttons, links and fields on the whole page by words in their name or in the text around them (a product, version or platform). Best way to find one control on a long page, and to tell same-named buttons apart.",
-            new { query = new { type = "string" }, from = new { type = "integer", description = "Entry to continue the list from." } }),
-        Tool("click", "Click an element by ref number from read_page or find_controls (best), by CSS selector, or by its visible text. x and y click a spot in the last screenshot, only for a page whose buttons are a picture.",
+            ScreenFinder.Installed
+                ? new { query = new { type = "string" }, from = new { type = "integer", description = "Entry to continue the list from." }, find = new { type = "string", description = "Only for what has no ref (an icon with no name, a button that is part of a picture): how it looks, for example: the gear icon at the top right. Looks in a picture of the visible part of the page and returns x and y for click. Takes a few seconds." } }
+                : new { query = new { type = "string" }, from = new { type = "integer", description = "Entry to continue the list from." } }),
+        Tool("click", "Click an element by ref number from read_page or find_controls (best), by CSS selector, or by its visible text. x and y click a spot in the last screenshot or one that find gave, only for a page whose buttons are a picture.",
             new { ref_ = new { type = "integer", description = "ref number from read_page or find_controls" }, selector = new { type = "string" }, text = new { type = "string", description = "visible text of the link or button" }, x = new { type = "number" }, y = new { type = "number" } }),
         Tool("type", "Type into an input by ref or selector. Set submit true to press Enter afterwards.",
             new { ref_ = new { type = "integer" }, selector = new { type = "string" }, text = new { type = "string" }, submit = new { type = "boolean" } }, ["text"]),
@@ -80,7 +82,7 @@ internal static class BrowserDriver
                 case "read_page":
                     var text = await Agent("browser_read", new() { ["from"] = from, ["max_chars"] = 4500 }, ct);
                     return from > 0 ? text : text + "\n\nControls: " + Hide(await MainWindow.ListControlsAsync((await Open()).CoreWebView2, null, 0, TimeSpan.Zero, 3800, ct));
-                case "find_controls": return await Agent("browser_elements", new() { ["query"] = args.Str("query"), ["from"] = from }, ct);
+                case "find_controls": return await Agent("browser_elements", new() { ["query"] = args.Str("query"), ["from"] = from, ["find"] = args.Str("find") }, ct);
                 case "click":
                     return await Agent("browser_click", new() { ["ref"] = reference, ["text"] = args.Str("selector") ?? args.Str("text"), ["x"] = Number(args, "x"), ["y"] = Number(args, "y") }, ct);
                 case "type":

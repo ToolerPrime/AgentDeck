@@ -230,6 +230,9 @@ public partial class MainWindow
         Directory.CreateDirectory(folder);
         var tab = await AgentTabAsync();
         var core = tab.Web.CoreWebView2;
+        // Pressing a download button is a press like any other, also when it turns out not to save a file.
+        if (address is null && tab.Guesses.Count > 0 && (await FindTargetAsync(core, reference, click)).Target is { } spot
+            && await GuessRefusalAsync(tab, spot.X, spot.Y, spot.Print, spot.Name, listed: true) is { } declined) return declined;
         var before = core.Source;
         var what = address?.AbsoluteUri ?? (reference is { } r ? "ref " + r : click!.Trim());
         // The same click text on another page, or another file name or checksum, is another request (a link is the same request anywhere).

@@ -203,7 +203,10 @@ public partial class MainWindow
         : v.TryGetValue<double>(out var d) && d == Math.Floor(d) && d is >= 0 and < int.MaxValue ? (int)d
         : v.TryGetValue<string>(out var s) && int.TryParse(s.Trim().Trim('[', ']'), out var p) ? p : null;
 
-    private sealed record Target(double X, double Y, string Label, string? Covered, bool Password, bool Disabled, bool Submit, string Print);
+    private sealed record Target(double X, double Y, string Label, string? Covered, bool Password, bool Disabled, bool Submit, string Print)
+    {
+        public string Name => Label[(Label.IndexOf('"') + 1)..].TrimEnd('"');
+    }
 
     private static async Task<(Target? Target, string? Error)> FindTargetAsync(CoreWebView2 core, int? reference, string? text)
     {
@@ -250,11 +253,18 @@ public partial class MainWindow
     /// <summary>A click at a spot in the last screenshot, for a page whose controls are only a picture. Screenshot pixels become page pixels here.</summary>
     internal static async Task<(string? Label, string? Error)> ClickAtAsync(CoreWebView2 core, double x, double y)
     {
+        var (point, outside) = await PagePointAsync(core, x, y);
+        if (outside is not null) return (null, outside);
+        await MouseClickAsync(core, point.X, point.Y);
+        return ($"the page at {x:0},{y:0}", null);
+    }
+
+    private static async Task<((double X, double Y) Point, string? Error)> PagePointAsync(CoreWebView2 core, double x, double y)
+    {
         using var size = JsonDocument.Parse(await core.ExecuteScriptAsync("({ w: innerWidth, h: innerHeight, d: devicePixelRatio || 1 })"));
         var (w, h, scale) = (size.RootElement.GetProperty("w").GetDouble(), size.RootElement.GetProperty("h").GetDouble(), size.RootElement.GetProperty("d").GetDouble());
-        if (x < 0 || y < 0 || x / scale > w || y / scale > h) return (null, $"Error: {x:0},{y:0} is outside the screenshot ({w * scale:0} by {h * scale:0}).");
-        await MouseClickAsync(core, x / scale, y / scale);
-        return ($"the page at {x:0},{y:0}", null);
+        if (x < 0 || y < 0 || x / scale > w || y / scale > h) return (default, $"Error: {x:0},{y:0} is outside the screenshot ({w * scale:0} by {h * scale:0}).");
+        return ((x / scale, y / scale), null);
     }
 
     private static int nextRef = 1000; // ref numbers are handed out in blocks, so no two tabs or documents ever share one
@@ -308,8 +318,13 @@ public partial class MainWindow
         })
         """;
 
-    internal async Task<string> BrowserElementsAsync(string? query = null, int from = 0, double waitSeconds = 3, CancellationToken ct = default) =>
-        await ListControlsAsync((await AgentBrowser()).CoreWebView2, query, from, TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 0, 30)), ct: ct);
+    internal async Task<string> BrowserElementsAsync(string? query = null, int from = 0, double waitSeconds = 3, CancellationToken ct = default, string? find = null)
+    {
+        var tab = await AgentTabAsync();
+        var list = await ListControlsAsync(tab.Web.CoreWebView2, query, from, TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 0, 30)), ct: ct);
+        // The answer goes first, so a long list that is cut short cannot take it along.
+        return ScreenFinder.Installed && ScreenFinder.Phrase(find ?? "") is { Length: > 0 } what ? await FindInPageAsync(tab, what, ct) + "\n\n" + list : list;
+    }
 
     internal async Task<string> BrowserClickAsync(int? reference, string? text, (double X, double Y)? at = null) =>
         await ClickAndSettleAsync(await AgentTabAsync(), reference, text, at);
@@ -437,6 +452,9 @@ public partial class MainWindow
             if (target is null) return missing!;
             if (target.Disabled) return $"Error: {target.Label} is disabled, so it was not clicked. The page may still be working on an earlier action, or something else must be done first. Look with browser_read or browser_elements.";
         }
+        var (point, outside) = target is null ? await PagePointAsync(core, spot!.Value.X, spot.Value.Y) : ((target.X, target.Y), null);
+        if (outside is not null) return outside;
+        if (await GuessRefusalAsync(tab, point.X, point.Y, target?.Print, target?.Name, listed: target is not null) is { } declined) return declined;
         var net = await NetworkAsync(tab);
         var what = "the click on " + (target?.Label ?? $"the page at {spot!.Value.X:0},{spot.Value.Y:0}");
         if (BeginAction(tab, net, ActionLedger.Key(core.Source, target?.Print ?? what), what, target?.Submit == true, out var refused) is not { } action) return refused;

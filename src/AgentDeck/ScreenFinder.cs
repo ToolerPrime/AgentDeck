@@ -32,7 +32,7 @@ internal interface IScreenFinder
 }
 
 /// <summary>
-/// Finds a described thing in a window's picture, so a model that gets only text can still press an icon that has no name. Optional and experimental:
+/// Finds a described thing in the picture of a window or a web page, so a model that gets only text can still press an icon that has no name. Optional and experimental:
 /// on only when the person has put a finder's files on this PC. AgentDeck does not ship or fetch them.
 /// </summary>
 internal static class ScreenFinder
@@ -44,13 +44,16 @@ internal static class ScreenFinder
 
     internal static void Describe(JsonArray tools)
     {
-        if (tools.OfType<JsonObject>().FirstOrDefault(t => t["name"]?.GetValue<string>() == "computer_elements") is not { } tool) return;
-        tool["description"] = tool["description"]!.GetValue<string>() + " If what you need is not in the list (an icon, picture or game button with no name), call it again with find.";
-        tool["inputSchema"]!["properties"]!["find"] = JsonNode.Parse("""{"type":"string","description":"One thing to look for in the window's picture, described by how it looks, for example: the gear icon at the top right. Returns its x, y for computer_action."}""");
+        foreach (var (name, place, press) in new[] { ("computer_elements", "the window's picture", "computer_action"), ("browser_elements", "a picture of the visible part of the page", "browser_click") })
+        {
+            if (tools.OfType<JsonObject>().FirstOrDefault(t => t["name"]?.GetValue<string>() == name) is not { } tool) continue;
+            tool["description"] = tool["description"]!.GetValue<string>() + " If what you need is not in the list (an icon, picture or game button with no name), call it again with find.";
+            tool["inputSchema"]!["properties"]!["find"] = new JsonObject { ["type"] = "string", ["description"] = $"One thing to look for in {place}, described by how it looks, for example: the gear icon at the top right. Returns its x, y for {press}. Takes a few seconds, so only for what the list does not have." };
+        }
     }
 
     /// <summary>Where the described thing is, or why it was not found. Never throws for a finder problem or a stop, so the list of controls itself still arrives.</summary>
-    internal static async Task<FinderReply> FindAsync(string png, string what, int width, int height, CancellationToken ct)
+    internal static async Task<FinderReply> FindAsync(string png, string what, int width, int height, CancellationToken ct, string press = "computer_action")
     {
         what = Phrase(what);
         if (what.Length == 0) return new(FinderStatus.NotFound, [], "");
@@ -61,7 +64,7 @@ internal static class ScreenFinder
             var spots = Provider.Parse(await Provider.AskAsync(png, what, ct), width, height);
             ct.ThrowIfCancellationRequested(); // an answer that arrives after a stop is not used
             return spots.Length == 0 ? new(FinderStatus.NotFound, [], $"\nLooked for \"{what}\" in the picture: not found. Describe it another way or scroll.")
-                : new(FinderStatus.Found, spots, $"\nLooked for \"{what}\" in the picture; best guess for computer_action x, y (it can be wrong when the thing is not there, so check the result after pressing): " + string.Join("; ", spots.Select(s => $"({s.X}, {s.Y})")));
+                : new(FinderStatus.Found, spots, $"\nLooked for \"{what}\" in the picture; best guess for {press} x, y (it can be wrong when the thing is not there, so check the result after pressing): " + string.Join("; ", spots.Select(s => $"({s.X}, {s.Y})")));
         }
         catch (OperationCanceledException) { return ct.IsCancellationRequested ? Without(FinderStatus.Stopped, "it was stopped.") : Without(FinderStatus.Failed, "it took too long."); }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or IOException or UnauthorizedAccessException or JsonException or NotSupportedException or System.ComponentModel.Win32Exception)

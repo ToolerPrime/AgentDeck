@@ -120,8 +120,19 @@ internal sealed class ReleaseFixture : IDisposable
         "POST /order" => "<!doctype html><title>Sent</title><p>Request received</p>",
         "/picture" => "<!doctype html><title>Picture</title><body style=\"margin:0\"><canvas id=c width=600 height=400></canvas><script>const c=document.getElementById('c'),x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,600,400);" +
             "x.fillStyle='#0a0';x.fillRect(200,150,200,80);x.fillStyle='#fff';x.font='28px sans-serif';x.fillText('Continue',245,200);c.addEventListener('mousedown',e=>{document.title=e.offsetX>200&&e.offsetX<400&&e.offsetY>150&&e.offsetY<230?'picture clicked':'missed'})</script>",
+        "/icons" => IconsPage,
         _ => "<!doctype html><title>Page</title><p>Nothing here",
     };
+
+    // Icons with no name, a named button, and a button drawn in a canvas further down. The title says what was pressed last, and data-count how often anything was.
+    private const string IconsPage = """
+        <!doctype html><title>Icons</title><style>body{margin:0;background:#fff;font:16px sans-serif;height:3000px}#bar{height:90px;background:#eef}button{position:absolute;top:20px;width:48px;height:48px;background:#fff;border:1px solid #99a}</style>
+        <div id=bar><button id=gear style="left:40px"><svg viewBox="0 0 24 24" width=30 height=30><path fill="#333" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.600 11a7.500 7.500 0 0 0 0 2l-2.200 1.600 2 3.500 2.500-1a7.600 7.600 0 0 0 1.700 1l.4 2.600h4l.4-2.600a7.600 7.600 0 0 0 1.700-1l2.500 1 2-3.500zM13 15.500a3.500 3.500 0 1 1 0-7 3.500 3.500 0 0 1 0 7z"/></svg></button>
+        <button id=print aria-label="Print" style="left:240px">P</button><button id=bin style="left:440px"><svg viewBox="0 0 24 24" width=30 height=30><path fill="#333" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.500l-1-1h-5l-1 1H5v2h14z"/></svg></button></div>
+        <canvas id=c width=600 height=300 style="display:block"></canvas>
+        <script>let n=0;const say=t=>{document.title=t;document.body.dataset.count=++n};for(const b of document.querySelectorAll('button'))b.addEventListener('click',()=>say(b.id));
+        const c=document.getElementById('c'),x=c.getContext('2d');x.fillStyle='#d22';x.beginPath();x.moveTo(300,60);x.lineTo(380,200);x.lineTo(220,200);x.fill();c.addEventListener('mousedown',e=>say(e.offsetX>220&&e.offsetX<380&&e.offsetY>60&&e.offsetY<200?'triangle':'missed'))</script>
+        """;
 
     private static string ReleasePage()
     {

@@ -10,8 +10,10 @@ internal sealed record DesktopGuess(string Phrase, int X, int Y, long Frame, Des
 internal sealed record GuessedPress(string Phrase, string Action, int X, int Y, string? Control, string Why, BitmapSource? Preview = null, string? Also = null)
 {
     public string Title(string app) => $"{Action switch { "double_click" => "Double-click", "right_click" => "Right-click", "drag" => "Drag", _ => "Click" }} what looks like \"{Phrase}\" in {app}?";
-    public string Detail(string app) => $"App: {app}\nLooked for: {Phrase}\nAction: {Action.Replace('_', ' ')} at ({X}, {Y}) on the screen\n" +
-        $"Windows says this is: {(string.IsNullOrWhiteSpace(Control) ? "nothing with a name" : $"\"{Control}\"")}\n{Why}{(Also is null ? "" : "\nIt also needs your OK because: " + Also)}";
+    public string Detail(string app) => Describe("App", app, "on the screen", "Windows");
+    public string PageDetail(string site) => Describe("Site", site, "in the page", "The page");
+    private string Describe(string kind, string app, string place, string source) => $"{kind}: {app}\nLooked for: {Phrase}\nAction: {Action.Replace('_', ' ')} at ({X}, {Y}) {place}\n" +
+        $"{source} says this is: {(string.IsNullOrWhiteSpace(Control) ? "nothing with a name" : $"\"{Control}\"")}\n{Why}{(Also is null ? "" : "\nIt also needs your OK because: " + Also)}";
 }
 
 /// <summary>
@@ -66,9 +68,7 @@ internal static class DesktopGuesses
         var near = guesses.LastOrDefault(g => Close((g.X, g.Y)) || g.Window is { } w && target?.Handle == w.Handle && Close((g.X + target.Bounds.X - w.Bounds.X, g.Y + target.Bounds.Y - w.Bounds.Y)));
         if (near is not null)
         {
-            var why = DesktopControl.Risky.IsMatch(near.Phrase) || control is not null && DesktopControl.Risky.IsMatch(control) ? "This can send, buy, delete or change something, and the place is a guess from the picture."
-                : string.IsNullOrWhiteSpace(control) ? "The place is a guess from the picture. It may be something else."
-                : Matches(near.Phrase, control) ? null : "The place is a guess from the picture, and the control there has another name.";
+            var why = Doubt(near.Phrase, control);
             return why is null ? null : new(near.Phrase, action, point.X, point.Y, control, why);
         }
         if (listed || !string.IsNullOrWhiteSpace(control)) return null;
@@ -76,6 +76,12 @@ internal static class DesktopGuesses
         var same = guesses.LastOrDefault(g => g.Window is not { } w || target is null || w.Handle == target.Handle || w.Pid == target.Pid && w.Started == target.Started);
         return same is null ? null : new(same.Phrase, action, point.X, point.Y, null, "The last look here was a guess from the picture, and this place has no name either.");
     }
+
+    /// <summary>Why a press on a guess needs the person, or null when the control's own name confirms it and it is nothing risky.</summary>
+    internal static string? Doubt(string phrase, string? control) =>
+        DesktopControl.Risky.IsMatch(phrase) || control is not null && DesktopControl.Risky.IsMatch(control) ? "This can send, buy, delete or change something, and the place is a guess from the picture."
+            : string.IsNullOrWhiteSpace(control) ? "The place is a guess from the picture. It may be something else."
+            : Matches(phrase, control) ? null : "The place is a guess from the picture, and the control there has another name.";
 
     // Words that say where a thing is or what it looks like, not what it does.
     private static readonly HashSet<string> Filler = [.. ("a an the this that my your of in on at to for from with and or by as is it its top bottom left right upper lower middle center centre corner side edge next near above below under over inside outside " +

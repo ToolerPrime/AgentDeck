@@ -525,7 +525,7 @@ public partial class MainWindow
                 return await JevScreenAsync(name, page, ct) + await SignInHint(web);
             }
             case "browser_elements":
-                return await BrowserElementsAsync(args["query"]?.GetValue<string>(), RefArg(args["from"]) ?? 0, args["wait_seconds"] is { } wait ? Num("wait_seconds", 3, 30) : 3, ct);
+                return await BrowserElementsAsync(args["query"]?.GetValue<string>(), RefArg(args["from"]) ?? 0, args["wait_seconds"] is { } wait ? Num("wait_seconds", 3, 30) : 3, ct, args["find"]?.ToString());
             case "browser_run_js" or "browser_sign_in" or "browser_click" or "browser_type":
             {
                 // Your own request asking for the browser is the permission; only saved-password sign-in still asks.
