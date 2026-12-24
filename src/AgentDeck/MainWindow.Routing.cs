@@ -14,6 +14,7 @@ public partial class MainWindow
 
     private void InitializeRouting()
     {
+        ModelLessons.Folder = () => Library;
         try { RouteStats.Current = new(store.Journal<RouteOutcome>("route-outcome", 2000)); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Text.Json.JsonException) { RouteStats.Current = new([]); }
         RouteStats.Current.Policy = SavedPolicy(RoutePolicy.StoreKey) ?? RoutePolicy.Default;

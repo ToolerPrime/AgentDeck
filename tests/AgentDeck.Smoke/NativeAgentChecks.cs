@@ -41,6 +41,7 @@ internal static class NativeAgentChecks
         switch (step)
         {
             case "edit": File.WriteAllText("calc.txt", "2 + 3 = 5\n"); File.WriteAllText("new file.txt", "new\n"); break;
+            case "wrong": File.WriteAllText("calc.txt", "2 + 3 = 7\n"); break;
             case "more": File.WriteAllText("more.txt", "more\n"); break;
             case "remove": File.Delete("old.txt"); break;
             case "output": Directory.CreateDirectory("bin"); File.WriteAllText("bin/out.txt", "x"); break;
@@ -122,7 +123,8 @@ internal static class NativeAgentChecks
                         log($"answer {method} {word}");
                         return word == "accept";
                     }
-                    foreach (var step in Steps(p["input"]![0]!["text"]!.ToString()))
+                    var takesOver = p["input"]![0]!["text"]!.ToString().Contains("worked on this before you");
+                    foreach (var step in takesOver ? ["edit"] : Steps(p["input"]![0]!["text"]!.ToString()))
                     {
                         Work(step);
                         if (step == "command" && Ask("item/commandExecution/requestApproval", new { threadId = "thread-1", itemId = "c1", command = "echo native", reason = "needs the network" })) File.WriteAllText("ran.txt", "ran");
@@ -133,7 +135,7 @@ internal static class NativeAgentChecks
                         }
                         if (step == "connector") Ask("mcpServer/elicitation/request", new { threadId = "thread-1", serverName = "mail", mode = "form", _meta = new { codex_approval_kind = "mcp_tool_call", tool_name = "send_message", tool_params = new { to = "a@example.invalid" } } });
                     }
-                    Item("item/completed", new { type = "agentMessage", id = "m1", text = "All set." });
+                    Item("item/completed", new { type = "agentMessage", id = "m1", text = takesOver ? "Fixed it.\n```model-lesson\nAdd the numbers up yourself before you write the sum.\n```" : "All set." });
                     say(new { method = "turn/completed", @params = new { threadId = "thread-1", turn = new { id = "turn-1", status = "completed" } } });
                     break;
                 default: Reply(new { }); break;
@@ -228,7 +230,7 @@ internal static class NativeAgentChecks
     {
         TestWindow.IdlePc();
         if (part is null or "team") Parts();
-        foreach (var (name, body) in new (string, Func<MainWindow, DeckStore, Chat, string, Task>)[] { ("claude", ClaudeAsync), ("codex", CodexAsync), ("team", TeamAsync) })
+        foreach (var (name, body) in new (string, Func<MainWindow, DeckStore, Chat, string, Task>)[] { ("claude", ClaudeAsync), ("codex", CodexAsync), ("team", TeamAsync), ("handover", HandoverAsync) })
             if (part is null || part == name) RunPart(body);
     }
 
@@ -399,6 +401,92 @@ internal static class NativeAgentChecks
         await GitWorkspace.TryRemoveAsync(root, steps["a"].Worktree, Path.Combine(folder, "worktrees"));
     }
 
+    // One fails, the other finishes in the same copy and leaves a lesson, and the first one reads it the next time.
+    private static async Task HandoverAsync(MainWindow window, DeckStore store, Chat chat, string folder)
+    {
+        string Copy(string id) => store.Load<NativeSession?>("native-session:" + id, null)!.Worktree;
+        string Guide() => Path.Combine(window.Library, ModelLessons.FileName) is var f && File.Exists(f) ? File.ReadAllText(f) : "";
+        var (text, lesson) = ModelLessons.Split("Done.\n```model-lesson\n- Read the file\n  first.\n```");
+        Check(text == "Done." && lesson == "Read the file first." && ModelLessons.Split("Just an answer.") is { Text: "Just an answer.", Lesson: null } && ModelLessons.Split("x\n```model-lesson\none line: what went wrong and what to do instead\n```").Lesson is null,
+            "a lesson is one line, taken out of the answer, and the example line is not a lesson");
+        for (var i = 0; i < 12; i++) ModelLessons.Add("tester:1b", $"Lesson number {i} for this model.", "Codex");
+        ModelLessons.Add("tester:1b", "Lesson number 11 for this model.", "Claude");
+        Check(ModelLessons.For("tester:1b") is var ten && ten.Split("\n- ").Length == 11 && !ten.Contains("number 1 ") && ten.Contains("number 11") && ModelLessons.For("tester") == "", "a model keeps its ten newest lessons, no repeats, and no other model gets them");
+
+        const string check = "git grep -q 5 calc.txt";
+        var root = Repo(folder, "sums");
+        chat.Open("sums", root, check);
+        chat.Roster = new Roster(false, true, []); // so Claude Code is the one that starts: the chat stays with the one it began with
+        await chat.Send("Fix the sum in calc.txt DO:wrong", "Full");
+        Check(chat.Said.Last().Text.Contains("did not pass") && Guide().Contains("[Claude") is false, "with nobody to take over, a failed check still ends in a review");
+        chat.Roster = new Roster(true, true, []);
+        await chat.Send("Fix the sum in calc.txt again DO:wrong", "Full");
+        var starts = chat.Log.Where(l => l.StartsWith("start")).ToArray();
+        Check(starts.Length == 2 && starts[0].StartsWith("start claude") && starts[1].StartsWith("start codex") && starts[1].Contains("cwd=" + Copy("sums")), "when Claude Code's work fails the project's check, Codex takes over in the same copy");
+        var turn = chat.Log.First(l => l.StartsWith("turn"));
+        Check(turn.Contains("worked on this before you") && turn.Contains("git grep -q 5 calc.txt") && turn.Contains("model-lesson"), "Codex is told what failed and is asked for a lesson");
+        Check(chat.Said.Any(e => e.Text.Contains("Codex takes over in the same copy")) && chat.Said.Any(e => e.Text == "Fixed it.") && !chat.Said.Any(e => e.Text.Contains("model-lesson")) && chat.Said.Last().Text.Contains("Validation passed") && File.ReadAllText(Path.Combine(root, "calc.txt")).Contains("6"),
+            "the chat says who took over, the lesson block is not in the answer, and the fixed work is kept in the copy");
+        Check(Guide().Contains("[Claude] Add the numbers up yourself before you write the sum. (from Codex"), "the lesson is saved for Claude: " + Guide().Split('\n').Last(l => l.StartsWith("- [Cl")));
+        var other = Repo(folder, "later");
+        chat.Open("later", other);
+        chat.Roster = new Roster(false, true, []);
+        await chat.Send("Fix the sum in calc.txt DO:edit", "Full");
+        Check(chat.Log.First(l => l.StartsWith("prompt")).Contains("Lessons from tasks you failed") && chat.Log.First(l => l.StartsWith("prompt")).Contains("Add the numbers up yourself"), "Claude reads it before its next task, in another project too");
+
+        root = Repo(folder, "crash");
+        chat.Open("crash", root);
+        await chat.Send("Fix the sum in calc.txt DO:wrong", "Full"); // Claude Code leads this chat
+        chat.Roster = new Roster(true, true, []);
+        await chat.Send("Fix the sum in calc.txt DO:fail", "Full");
+        Check(chat.Log.Count(l => l.StartsWith("start")) == 2 && chat.Said.Any(e => e.Text.Contains("stopped with an error") && e.Text.Contains("it broke")) && chat.Status == "Completed", "after a crash the other one takes over too, and the error is shown");
+        window.Field("settings", window.Field<Settings>("settings") with { AutoEscalation = false });
+        chat.Open("alone", Repo(folder, "alone"));
+        chat.Roster = new Roster(false, true, []);
+        await chat.Send("Fix the sum in calc.txt DO:edit", "Full");
+        chat.Roster = new Roster(true, true, []);
+        await chat.Send("Fix the sum in calc.txt DO:fail", "Full");
+        Check(chat.Log.Count(l => l.StartsWith("start")) == 1 && chat.Status == "Failed", "with hand-over turned off in Settings nobody takes over");
+        window.Field("settings", window.Field<Settings>("settings") with { AutoEscalation = true });
+
+        // An ordinary message.
+        var asked = new List<(Agent Agent, string Prompt)>();
+        Agent? first = null;
+        var words = "Answer color questions in one plain sentence.";
+        Coordinator.Transport = (agent, _, prompt, _, _) =>
+        {
+            lock (asked) asked.Add((agent, prompt));
+            if (first is null) { first = agent; throw new InvalidOperationException("The answer had no usable text."); }
+            return Task.FromResult(new AgentResult("Blue is a color.\n```model-lesson\n" + words + "\n```", 1, 1));
+        };
+        window.SetProjectsForTests(new Project("talk", "talk", null, ""));
+        window.Field<System.Collections.IList>("entries").Clear();
+        await chat.Send("Explain what kind of thing blue is and why people like it", "Ask");
+        Check(asked.Count == 2 && asked[1].Agent != first && asked[1].Prompt.Contains("tried this first and failed") && chat.Said.Last().Text == "Blue is a color.", "a chat message one of them fails is answered by the other: " + string.Join(", ", asked.Select(a => a.Agent)));
+        Check(ModelLessons.For(first.ToString()!).Contains("one plain sentence"), "and it leaves a lesson there too");
+
+        // A lesson from a chat that must stay on this PC never reaches the shared file.
+        window.Invoke("TeachModel", "tester:2b", "Keep this one on the PC only.", "Codex", "talk", true);
+        Check(!Guide().Contains("on the PC only"), "a lesson from a local-only chat stays out of the shared file");
+        window.Field("settings", window.Field<Settings>("settings") with { TestLessons = true });
+        window.Invoke("TeachModel", "tester:2b", "Test this one before it counts.", "Codex", "talk", false);
+        Check(!Guide().Contains("before it counts") && window.Lessons.Any(l => l.Text.Contains("For tester:2b: Test this one")), "with lesson tests on, it waits for its test like any other lesson");
+        window.Field("settings", window.Field<Settings>("settings") with { TestLessons = false });
+
+        // A team task.
+        root = Repo(folder, "crew");
+        var crew = new Project("crew", "crew", root, "");
+        window.SetProjectsForTests(crew);
+        var step = new ObjectiveStep(new WorkTask("a", "Describe it", "Say what calc.txt holds", "One sentence", []), ObjectiveRole.Implementation);
+        var states = new System.Collections.Concurrent.ConcurrentDictionary<string, MainWindow.StepState>();
+        Task<AgentResult> Try(Agent agent, string name) => (Task<AgentResult>)window.Invoke("RunObjectiveStepAsync", crew, "run", false, false, new ObjectiveProvider(agent, name), step, "Say what calc.txt holds", null, new[] { step }, new Dictionary<string, MainWindow.CodeStep>(), states, CancellationToken.None)!;
+        first = null; asked.Clear();
+        words = "Say what the file holds, not what it is for.";
+        try { await Try(AgentDeck.Agent.Codex, "Quill"); } catch (InvalidOperationException) { }
+        var done = await Try(AgentDeck.Agent.Claude, "Ink");
+        Check(asked[^1].Prompt.Contains("Another model, Codex, tried this first") && !done.Text.Contains("model-lesson") && ModelLessons.For("Codex").Contains("Say what the file holds"), "a team task that moves to another worker teaches the model that failed it");
+    }
+
     /// <summary>The installed programs, once each, on a throwaway project. Uses the person's plans.</summary>
     public static async Task LiveAsync()
     {
@@ -423,6 +511,9 @@ internal static class NativeAgentChecks
             Check(File.ReadAllText(Path.Combine(root, "calc.txt")).Contains("= 5") && id is not null, $"LIVE {agent}: fixed the file itself in {clock.Elapsed.TotalSeconds:0} s. Asked: {(asked.Count == 0 ? "nothing" : string.Join(" | ", asked))}. Said: {said.Text.ReplaceLineEndings(" ")}");
             var again = await Ask(Run(id), "Which file did you change earlier in this conversation? Reply with only its name.");
             Check(again.Text.Contains("calc.txt"), $"LIVE {agent}: remembers the conversation: {again.Text.ReplaceLineEndings(" ")}");
+            File.WriteAllText(Path.Combine(root, "calc.txt"), "2 + 3 = 7\n");
+            var (_, lesson) = ModelLessons.Split((await Ask(Run(null), "Correct the sum in calc.txt." + ModelLessons.Ask("qwen3.8:27b", "it finished, but the check `git grep -q 5 calc.txt` exited 1. It had written 2 + 3 = 7 and said the file was correct without reading it again."))).Text);
+            Check(lesson is not null && File.ReadAllText(Path.Combine(root, "calc.txt")).Contains("= 5"), $"LIVE {agent}: finishes a task another model failed and writes it a lesson: {lesson}");
         }
         try { await Task.WhenAll(Task.Run(() => One(Agent.Claude)), Task.Run(() => One(Agent.Codex))); }
         finally { try { foreach (var f in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal); Directory.Delete(folder, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }

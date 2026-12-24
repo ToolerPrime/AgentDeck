@@ -23,6 +23,13 @@ public partial class MainWindow
     /// <summary>The chat already works with Claude Code or Codex, so in Full mode "now the other one too" goes to it, not to a plain chat answer.</summary>
     private bool NativeOpen(string chat) => store.Load<NativeSession?>(NativeKey(chat), null) is not null && NativeLead() is not null;
 
+    /// <summary>The other one of the two, when it may take work now.</summary>
+    private Agent? NativeOther(Agent agent)
+    {
+        var other = agent == Agent.Claude ? Agent.Codex : Agent.Claude;
+        return !PlanExhausted(other == Agent.Claude ? "Claude" : "Codex") && PickSenior(roster with { Codex = roster.Codex && other == Agent.Codex, Claude = roster.Claude && other == Agent.Claude }) == other ? other : null;
+    }
+
     private static string ProgramName(Agent agent) => agent == Agent.Claude ? "Claude Code" : "Codex";
 
     /// <summary>The callbacks of one full run, answered by this chat's own approval cards.</summary>
@@ -78,7 +85,7 @@ public partial class MainWindow
     /// <summary>One message to the chat's Claude Code or Codex. A later message goes on in the same conversation and the same copy of the project, until the
     /// project itself moved on or another agent takes over.</summary>
     private async Task<bool> RunNativeAsync(RunRecord run, Project owner, string branch, Agent agent, string context, Attachment[] images, WorkTask[]? approved,
-        WorkspaceSession session, bool autoKeep, Action<RunEvent> show, CancellationToken ct)
+        WorkspaceSession session, bool autoKeep, bool mayHandOver, Action<Agent> tookOver, Action<RunEvent> show, CancellationToken ct)
     {
         var root = owner.Root!;
         var key = NativeKey(owner.Id);
@@ -89,31 +96,69 @@ public partial class MainWindow
         Log($"{run.Id[..8]} · {(goesOn ? "Going on in" : "Worktree")} {worktree}");
         var from = await GitWorkspace.HeadCommitAsync(worktree, ct);
         var started = false;
-        var said = new StringBuilder();
-        void Delta(string chunk)
+        string? failed = null; // the program that failed this task before the one working now
+        var takeover = "";
+        // The other program, when the person allows a hand-over and it is signed in with room on its plan. Once per message.
+        Agent? Next() => mayHandOver && failed is null && settings.AutoEscalation && settings.MaxTotalAttempts > 1 && NativeOther(agent) is { } other ? other : null;
+        void HandOver(Agent next, string what, string why, bool teach)
         {
-            said.Append(chunk);
-            show(new RunEvent(agent, "Response", TextSafety.Clean(said.ToString())));
+            AddEntry(new Entry("AgentDeck", $"{ProgramName(agent)} {what}. {ProgramName(next)} takes over in the same copy.\n\n{why[^Math.Min(1500, why.Length)..]}", []));
+            takeover = $"\n\n{ProgramName(agent)} worked on this before you and {what}. What it changed so far is in your copy, not committed: look at it with git diff and git status, keep what is right and fix the rest." +
+                (teach ? ModelLessons.Ask(ModelLessons.Key(agent, null), why) : "\nWhat happened: " + why);
+            failed = teach ? ModelLessons.Key(agent, null) : "";
+            Log($"{run.Id[..8]} · {agent} {what}, {next} takes over");
+            agent = next;
+            tookOver(next);
         }
         try
         {
-            show(new RunEvent(agent, "Response"));
-            var native = NativeRunFor(agent, worktree, saved?.Id, session, id =>
+            while (true)
             {
-                started = true;
-                store.Save(key, new NativeSession(agent.ToString(), id, worktree));
-            });
-            AgentResult result;
-            try { result = await RunNativeProgramAsync(agent, native, NativePrompt(context, worktree, root, owner.Validation, approved), images, Delta, ct); }
-            catch { if (started) RecordAssignment(new Assignment(DateTimeOffset.Now, agent, 3, false, null, null)); throw; }
-            RecordAssignment(new Assignment(DateTimeOffset.Now, agent, 3, true, result.InputTokens, result.OutputTokens));
-            show(new RunEvent(agent, "Response", result.Text, true));
-            var changed = await GitWorkspace.CollectAsync(worktree, WorktreeStorage, from, ct);
-            if (changed.Length == 0) return true; // an answer, not a change: nothing to review
-            var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
-            box.Changed.AddRange(changed);
-            return await FinishWorktreeAsync(run, worktree, box, true, new StringBuilder($"Changed {changed.Length} {(changed.Length == 1 ? "file" : "files")}: {string.Join(", ", changed.Take(30))}{(changed.Length > 30 ? ", …" : "")}"),
-                autoKeep, ct, Approvals.AsksIn(session.Permission) ? changed.FirstOrDefault(WorkerSandbox.IsBuildDefinition) : null, (root, await GitWorkspace.HeadCommitAsync(root, ct), null, "native-review:" + owner.Id));
+                var doing = agent;
+                var said = new StringBuilder();
+                show(new RunEvent(doing, "Response"));
+                var native = NativeRunFor(doing, worktree, failed is null ? saved?.Id : null, session, id =>
+                {
+                    started = true;
+                    store.Save(key, new NativeSession(doing.ToString(), id, worktree));
+                });
+                AgentResult result;
+                try
+                {
+                    result = await RunNativeProgramAsync(doing, native, ModelLessons.For(ModelLessons.Key(doing, null)) + NativePrompt(context, worktree, root, owner.Validation, approved) + takeover, images, chunk =>
+                    {
+                        said.Append(chunk);
+                        show(new RunEvent(doing, "Response", TextSafety.Clean(said.ToString())));
+                    }, ct);
+                }
+                catch (Exception ex)
+                {
+                    if (started) RecordAssignment(new Assignment(DateTimeOffset.Now, doing, 3, false, null, null));
+                    var kind = RouteFailure.Classify(ex);
+                    // A refusal or a stop by the person is never worked around with another program.
+                    if (ct.IsCancellationRequested || kind is FailureKind.PermissionDenied or FailureKind.Cancelled || Next() is not { } next) throw;
+                    show(new RunEvent(doing, "Response", said.Length > 0 ? TextSafety.Clean(said.ToString()) : "This run stopped before an answer.", true));
+                    HandOver(next, kind == FailureKind.UsageLimit ? "ran out of plan usage" : "stopped with an error", TextSafety.Clean(ex.Message), RouteFailure.Blames(kind));
+                    continue;
+                }
+                RecordAssignment(new Assignment(DateTimeOffset.Now, doing, 3, true, result.InputTokens, result.OutputTokens));
+                var (answer, lesson) = failed is null ? (result.Text, null) : ModelLessons.Split(result.Text);
+                show(new RunEvent(doing, "Response", answer.Length > 0 ? answer : "Done.", true));
+                var changed = await GitWorkspace.CollectAsync(worktree, WorktreeStorage, from, ct);
+                if (changed.Length == 0) return true; // an answer, not a change: nothing to review
+                var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
+                box.Changed.AddRange(changed);
+                var recipe = Approvals.AsksIn(session.Permission) ? changed.FirstOrDefault(WorkerSandbox.IsBuildDefinition) : null;
+                (int Exit, string Output)? check = box.Validation is not null && recipe is null ? await box.ValidateAsync(ct) : null;
+                if (check is { Exit: not 0 } bad && Next() is { } second)
+                {
+                    HandOver(second, $"finished, but the project's check `{box.Validation}` failed", TextSafety.Clean(bad.Output), teach: true);
+                    continue;
+                }
+                if (failed is { Length: > 0 } && check is not { Exit: not 0 }) TeachModel(failed, lesson, ModelLessons.Key(doing, null), owner.Id, IsLocalOnly(owner.Id));
+                return await FinishWorktreeAsync(run, worktree, box, true, new StringBuilder($"Changed {changed.Length} {(changed.Length == 1 ? "file" : "files")}: {string.Join(", ", changed.Take(30))}{(changed.Length > 30 ? ", …" : "")}"),
+                    autoKeep, ct, recipe, check, (root, await GitWorkspace.HeadCommitAsync(root, ct), null, "native-review:" + owner.Id));
+            }
         }
         catch
         {

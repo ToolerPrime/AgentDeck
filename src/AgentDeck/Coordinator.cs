@@ -320,6 +320,7 @@ internal static class Coordinator
             var skills = LocalSkills.Select(prompt);
             if (skills.Length > 0) stage += " · " + string.Join(", ", skills.Select(x => x.Name));
         }
+        if (schema is null || stage.StartsWith("Objective · ", StringComparison.Ordinal)) prompt = ModelLessons.For(ModelLessons.Key(agent, model)) + prompt; // answers and team tasks, not plans or reviews
         if (Smart.Current.Value is { } smart)
         {
             prompt = Smart.Compact(prompt, aggressive: smart.Aggressive);

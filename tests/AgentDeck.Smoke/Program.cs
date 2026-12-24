@@ -143,7 +143,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--websearch")) { await WebSearchChecks.RunAsync(); return 0; }
         if (args.Contains("--actions")) { await ActionLedgerChecks.RunAsync(); return 0; }
         if (args.Contains("--claude-approval")) { ClaudeApprovalChecks.Run(); return 0; }
-        if (args.Contains("--native")) { NativeAgentChecks.Run(args.FirstOrDefault(a => a is "claude" or "codex" or "team")); return 0; } // Claude Code and Codex as themselves in Build and Full mode
+        if (args.Contains("--native")) { NativeAgentChecks.Run(args.FirstOrDefault(a => a is "claude" or "codex" or "team" or "handover")); return 0; } // Claude Code and Codex as themselves in Build and Full mode
         if (args.Contains("--native-live")) { await NativeAgentChecks.LiveAsync(); return 0; }
         if (args.Contains("--scope")) { await ScopeChecks.RunAsync(args); return 0; }
         if (args.Contains("--voicecontrol")) { VoiceControlChecks.Run(); return 0; }

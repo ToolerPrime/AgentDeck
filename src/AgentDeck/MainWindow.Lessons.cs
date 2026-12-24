@@ -19,6 +19,21 @@ public partial class MainWindow
 
     private static bool SameLesson(Lesson a, Lesson b) => a.File == b.File && a.Text == b.Text;
 
+    /// <summary>Saves what the model that finished a task wrote for the one that failed it, and says so in the chat. A lesson from a local-only chat or a project
+    /// team stays with that project's own notes, and one that must be tested first joins that list, as every lesson does.</summary>
+    private void TeachModel(string failed, string? lesson, string from, string projectId, bool localOnly)
+    {
+        if (lesson is null || failed == from) return;
+        try
+        {
+            if (localOnly || TeamScoped(projectId) || settings.TestLessons) Learn($"```field-guide\n- For {failed}: {lesson}\n```", projectId, localOnly);
+            else ModelLessons.Add(failed, lesson, from);
+            Log($"{from} taught {failed} a lesson");
+            if (project?.Id == projectId) Note($"{from} left a lesson for {failed}: {lesson}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log("Lesson not saved: " + ShortError(ex)); }
+    }
+
     private void QueueLessons(string file, string[] lines)
     {
         var known = Lessons;

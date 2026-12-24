@@ -333,6 +333,7 @@ public partial class MainWindow
         public FailureKind Failure;
         public WorkspaceSession? Last; // whose browser tab the next attempt goes on in
         public string? Executor; // who the failure belongs to
+        public (string Model, string Why)? Missed; // the model behind it and what went wrong, for the lesson the next one writes
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, WorkspaceSession> stepSessions = []; // sessions of team tasks, found by the tool bridge of Codex, Claude and Hermes
@@ -353,6 +354,7 @@ public partial class MainWindow
         var codeStep = code && step is { Role: ObjectiveRole.Implementation } && StepNeeds(code, step) is null;
         var stage = step is null ? "Objective" : $"Objective · {step.Task.Id}";
         var state = step is null ? new StepState() : states.GetOrAdd(step.Task.Id, _ => new());
+        (string Model, string Why)? Missed() => state.Missed is { } last && last.Model != ModelLessons.Key(provider.Agent, provider.Model) ? last : null;
         using var tools = ObjectiveToolSession(owner, code, provider, step, schema, step is null ? "Follow the instructions in the supplied context exactly and return only what they ask for."
             : $"{step.Task.Title}\n{step.Task.Objective}\nAcceptance criteria: {step.Task.Acceptance}", ct, store.Load<string?>(RunModeKey(runId), null), localOnly, runId); // the mode this run started in
         if (tools is not null)
@@ -361,6 +363,7 @@ public partial class MainWindow
             foreach (var file in state.Files.Where(ArtifactLedger.StillValid)) tools.RecordDownload(file);
             foreach (var item in state.Expected) tools.Expect(item);
             ask += state.Handoff;
+            if (Missed() is { } missed) ask += ModelLessons.Ask(missed.Model, missed.Why);
             if (state.Last is { } last)
                 foreach (var tab in browserTabs.Where(t => ReferenceEquals(t.Owner, last)).OrderBy(t => t.Claimed).ToArray()) Claim(tab, tools);
             state.Last = tools;
@@ -388,6 +391,11 @@ public partial class MainWindow
             // Each task proves its own download. A page that was read, or a file another task saved, is not this task's file.
             if (step is not null && OwesDownload(code, step) && tools?.DownloadMissing != false)
                 throw new DownloadVerificationException($"No file was downloaded and verified in this task{(tools is { Downloads.Length: > 0 } ? " (missing: " + string.Join(", ", tools.MissingArtifacts.Select(m => m.ToString())) + ")" : "")}, so it is not done. {provider.Name} answered: {result.Text[..Math.Min(300, result.Text.Length)]}");
+            if (Missed() is { } taught && ModelLessons.Split(result.Text) is { Lesson: not null, Text.Length: > 0 } split)
+            {
+                result = result with { Text = split.Text };
+                await Dispatcher.InvokeAsync(() => TeachModel(taught.Model, split.Lesson, ModelLessons.Key(provider.Agent, provider.Model), owner.Id, localOnly));
+            }
             if (schema is null && provider.AgentId != null && MemoryBlocks().IsMatch(result.Text))
             {
                 var shared = MemoryBlocks().Replace(result.Text, "").Trim();
@@ -411,6 +419,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             (state.Failure, state.Executor) = (RouteFailure.Classify(ex), provider.Name);
+            state.Missed = RouteFailure.Blames(state.Failure) ? (ModelLessons.Key(provider.Agent, provider.Model), ShortError(ex)) : null;
             if (ex is StalledException && tools is not null && !codeStep) state.Handoff = tools.Checkpoint(RouteFailure.Label(FailureKind.Stalled)); // a code task's retry starts from a clean copy, with nothing to continue
             throw;
         }

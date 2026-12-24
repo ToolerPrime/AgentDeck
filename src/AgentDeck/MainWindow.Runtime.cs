@@ -732,6 +732,8 @@ public partial class MainWindow
         string[] followed = []; // the agent's skills whose text really went into this message
         var skillsFailed = new List<(string Name, string Why)>(); // picked or assigned skills that could not be sent, each with the reason
         var autoUltron = false; // Ultron took this as the primary agent, so a failure before any action moves the task on
+        var autoCloud = false; // routing chose Codex or Claude Code, not the person, so a failure may move the task on
+        Taught? teach = null; // the model that failed this task, for the lesson the one that finishes it writes
         var autoCli = false; // Smart routing chose Gemini CLI or Grok Build as a category leader, so a failure may move the task on
         try
         {
@@ -1171,6 +1173,7 @@ public partial class MainWindow
                         }
                     }
                     autoCli = !keepPick && route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
+                    autoCloud = !keepPick && routed.Pick is null && route == eligible.Choice && route.Agent is Agent.Codex or Agent.Claude;
                     routeLine = handoff + (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
                     if (automatic && needs.Tools && !strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, bridgeGb))
                     {
@@ -1479,7 +1482,7 @@ public partial class MainWindow
             }
             else if (nativeRun)
             {
-                if (!await RunNativeAsync(run, project, branch!, route.Agent, context, images, approved, session, mode == "Full", ShowEvent, cancellation.Token))
+                if (!await RunNativeAsync(run, project, branch!, route.Agent, context, images, approved, session, mode == "Full", routed.Pick is null, a => route = (a, null), ShowEvent, cancellation.Token))
                     status = "Needs review: the project's check did not pass";
             }
             else if (worktreeRun)
@@ -1615,19 +1618,23 @@ public partial class MainWindow
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
-                // A leader Smart routing picked (Gemini CLI, Grok Build) that fails before answering, often a lapsed sign-in: the next route takes it.
-                catch (Exception ex) when (canReplay && autoCli && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && partial is null)
+                // A leader routing picked (Gemini CLI, Grok Build, Codex, Claude Code) that fails before answering, often a lapsed sign-in: the next route takes it.
+                catch (Exception ex) when (canReplay && (autoCli || autoCloud && !delegated && session.Calls == 0 && settings.AutoEscalation && settings.MaxTotalAttempts > 1 &&
+                    RouteFailure.Classify(ex) is not (FailureKind.PermissionDenied or FailureKind.Cancelled)) && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && partial is null)
                 {
                     var failed = route.Agent;
-                    capabilityRoster = capabilityRoster with { Gemini = capabilityRoster.Gemini && failed != Agent.Gemini, Grok = capabilityRoster.Grok && failed != Agent.Grok };
+                    capabilityRoster = capabilityRoster with { Gemini = capabilityRoster.Gemini && failed != Agent.Gemini, Grok = capabilityRoster.Grok && failed != Agent.Grok,
+                        Codex = capabilityRoster.Codex && failed != Agent.Codex, Claude = capabilityRoster.Claude && failed != Agent.Claude };
                     CapabilityRoute fallback;
                     try { fallback = CapabilityRouter.Select(Effective(), capabilityRoster, Routing(), access, usage, DateTimeOffset.Now); }
                     catch (InvalidOperationException) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ex); throw; } // nothing else is ready: show why this one failed
                     taskTrace.Fail($"{failed} failed: {ShortError(ex)}");
+                    var blame = RouteFailure.Blames(RouteFailure.Classify(ex)) ? ModelLessons.Key(failed, null) : null;
+                    if (blame is not null) teach = new(blame);
                     route = fallback.Choice; Rekit();
                     routeLine = "Fallback: " + fallback.Describe() + $" · {failed} failed";
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
-                    await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
+                    await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt) + (blame is null ? "" : ModelLessons.Ask(blame, ShortError(ex))), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 catch (Exception ex) when (canReplay && capabilityRoster is not null && route.Model is not null && (session.Calls == 0 || ex is StalledException) && !delegated && settings.Mode != "Manual assignment" &&
                     settings.AutoEscalation && routed.Pick is null && RouteFailure.Next(RouteFailure.Classify(ex), 0, 1, settings.MaxFailedAttemptsPerAgent, settings.MaxTotalAttempts) != NextStep.Stop)
@@ -1690,6 +1697,7 @@ public partial class MainWindow
                                 : "None of your local models could do this with real tools (they answered without acting). " +
                                 "Turn on Codex or Claude Code in Settings, or use a larger local model that supports tools.");
                         }
+                        var prior = route.Agent;
                         route = fallback.Choice; Rekit();
                         if (route.Model is { } next) tried.Add(next.Id);
                         routeLine = "Fallback: " + fallback.Describe() + " · prior model: " + RouteFailure.Label(kind);
@@ -1697,7 +1705,9 @@ public partial class MainWindow
                         if (streaming is not null) { FinishAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
                         tries++;
                         // The next model hears what went wrong, so it does not repeat the same miss (prior attempts travel with the task).
-                        handoff = context + session.Checkpoint($"{RouteFailure.Label(kind)} ({failed?.Label ?? "local model"})", limit - runClock.Elapsed, settings.MaxTotalAttempts - tries) + "\nDo the task with real actions and say what you checked.";
+                        if (RouteFailure.Blames(kind)) teach = new(ModelLessons.Key(prior, failed));
+                        handoff = context + session.Checkpoint($"{RouteFailure.Label(kind)} ({failed?.Label ?? "local model"})", limit - runClock.Elapsed, settings.MaxTotalAttempts - tries) + "\nDo the task with real actions and say what you checked." +
+                            (RouteFailure.Blames(kind) ? ModelLessons.Ask(teach!.Failed, RouteFailure.Label(kind) + ". " + ShortError(error)) : "");
                         try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                         catch (Exception again) when (route.Model is not null && Retryable(again)) { error = again; retried = 0; }
                     }
@@ -1763,6 +1773,7 @@ public partial class MainWindow
                     if (session.Ran is { Length: > 0 } used) taskTrace.Ok("Tools that ran: " + ToolUse.Text(used));
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
                     RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, finished, verified, failure, runClock.Elapsed.TotalSeconds, spent, needs.Work);
+                    if (finished && teach is { Lesson: { } learned } lesson) TeachModel(lesson.Failed, learned, ModelLessons.Key(route.Agent, route.Model), run.Project, IsLocalOnly(run.Project));
                     if (downloadMissing)
                     {
                         // Not a success: the run asked for a file AgentDeck cannot show it has.
@@ -1905,6 +1916,11 @@ public partial class MainWindow
                 return;
             }
             item = item with { Output = WorkspaceSession.DisplayReply(item.Output) };
+            if (teach is not null && ModelLessons.Split(item.Output) is { Lesson: not null, Text.Length: > 0 } taught)
+            {
+                item = item with { Output = taught.Text };
+                teach = teach with { Lesson = taught.Lesson };
+            }
             var lessonOnly = LessonBlocks().Replace(item.Output, "").Trim().Length == 0 && LessonBlocks().IsMatch(item.Output);
             if (lessonOnly) item = item with { Output = LessonBlocks().Replace(item.Output, m => m.Groups[2].Value.Trim()) };
             // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
@@ -1941,6 +1957,9 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>A model that failed the task of this run, and the lesson the one that took over wrote for it.</summary>
+    private sealed record Taught(string Failed, string? Lesson = null);
+
     private async Task<bool> RunInWorktreeAsync(RunRecord run, Project owner, string branch, (Agent Agent, LocalModel? Model) route,
         string context, Attachment[] images, WorkTask[]? approved, bool autoKeep, Action<RunEvent> show, CancellationToken ct)
     {
@@ -1974,12 +1993,12 @@ public partial class MainWindow
     /// <summary>Checks finished work with the project's own command, then keeps it (Full mode) or shows it for review.
     /// recipe: a changed file the command would execute, when the person has not agreed to run such changes.</summary>
     private async Task<bool> FinishWorktreeAsync(RunRecord run, string worktree, WorkerSandbox box, bool complete, StringBuilder summary, bool autoKeep, CancellationToken ct,
-        string? recipe = null, (string Root, string BaseCommit, string? KeptCommit, string StoreKey)? merge = null)
+        string? recipe = null, (int Exit, string Output)? checkedAs = null, (string Root, string BaseCommit, string? KeptCommit, string StoreKey)? merge = null)
     {
         if (complete && box.Validation is not null && recipe is not null) summary.Append("\n\n" + NotValidated(box.Validation, recipe));
         else if (complete && box.Validation is not null)
         {
-            var (exit, output) = await box.ValidateAsync(ct);
+            var (exit, output) = checkedAs ?? await box.ValidateAsync(ct);
             complete = exit == 0;
             summary.Append($"\n\nValidation `{box.Validation}` exited {exit}\n{output[^Math.Min(1500, output.Length)..]}");
         }

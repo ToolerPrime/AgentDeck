@@ -139,7 +139,7 @@ public partial class MainWindow
         var model = Pick(roster.Models.Where(m => m.Source == "local" || m.Id == settings.LocalModel || m.Name == settings.LocalModel).Select(x => x.Label).Prepend("Automatic").ToArray(), roster.Models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel)?.Label ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
         var escalate = new CheckBox { Content = Wrapped("When a model fails at a task, hand it to a better-suited model automatically"), IsChecked = settings.AutoEscalation,
-            ToolTip = "Missing tools, answers without acting, or a context limit move the task on. Permission denials and refusals never do. An agent you named with /delegate is never swapped." };
+            ToolTip = "Missing tools, answers without acting, errors, or code that fails the project's check move the task on, and the model that finishes leaves the other a short lesson in MODEL_LESSONS.md. Permission denials and refusals never do. An agent you named with /delegate is never swapped." };
         var perAgent = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.MaxFailedAttemptsPerAgent, 1, 3));
         var totalTries = Pick(new[] { 2, 3, 4, 5, 6 }, Math.Clamp(settings.MaxTotalAttempts, 2, 6));
         var style = Pick(Smart.OutputStyles, settings.OutputStyle);

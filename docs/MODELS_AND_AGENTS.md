@@ -28,6 +28,18 @@ In **Build** and **Full** mode, and for a team's code tasks, an agent on Claude 
 - An agent with a worker model chosen by name keeps the older split: the agent plans and the local worker edits. Local models also take over when neither program is signed in or has room on its plan.
 - If the agent changed a file that the project's check executes (a build file, for example), Build mode does not run the check by itself.
 
+## When a model fails a task
+
+Another model takes over and leaves the first one a lesson. **Settings** has the switch (on by default) and the attempt limits.
+
+- **Build and Full mode:** if Claude Code or Codex stops with an error, or its work fails the project's check, the other one goes on in the same copy. It is told what failed and what was changed so far. This happens once per message, and only when the other program is signed in and has room on its plan.
+- **Chat:** a local model that answers without acting, lacks a tool or goes in circles hands over to another model. So do Codex and Claude Code when automatic routing picked them and they fail before answering.
+- **Team tasks:** a failed task goes to another worker, as before.
+- **The lesson:** the model that finishes the task ends with one line for the model that failed it: what went wrong and what to do instead. It is saved in `MODEL_LESSONS.md` in the library, and that model reads its ten newest lines before every later task. You can change or delete any line.
+- No lesson is saved when the takeover did not finish the task, or when the cause was a plan limit, a lost connection or a refused permission.
+- A lesson from a local-only chat or a project team stays in that project's own notes. With lesson tests on, a lesson waits for its test first.
+- A model you name with `/delegate` is never swapped, and a refused permission is never worked around by another model.
+
 New agents can start with a name and role left for conversation. “Call you Searchlight” asks for the role next; “Be Searchlight, my SEO and AEO agent” supplies both. Baseline goal/tool-use, research, routines and self-management Markdown skills are provisioned without overwriting owner edits. Role skill matching uses catalog descriptions and lexical relevance, so review matches for specialized roles. Owners can add skills and connections later in the editor or through scoped agent tools.
 
 Drop Markdown into the open agent editor or choose files. SOUL.md and MEMORY.md populate their fields; other Markdown becomes notes or portable skills. Credential-like or oversized input is rejected. Executable/provider-specific skill dependencies are not silently installed. The editor saves before opening account sign-in settings.
