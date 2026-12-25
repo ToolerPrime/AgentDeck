@@ -8,8 +8,9 @@ using System.Windows;
 namespace AgentDeck;
 
 // Phone access: a small page on 127.0.0.1 that `tailscale serve` publishes to your tailnet only (never funnel).
-// Requests must carry Tailscale's identity header, which only the serve proxy adds; a browser page cannot forge it
-// cross-origin without a preflight this server never answers.
+// Requests must carry Tailscale's identity header, which only the serve proxy adds. The proxy adds it to every request from the owner's phone,
+// so a change must also carry X-AgentDeck: another site's page cannot add that without a preflight this server never answers.
+// The page and its API are in MainWindow.Phone.cs.
 public partial class MainWindow
 {
     // Tests and a second copy set AGENTDECK_REMOTE_PORT so they do not fight the installed app for the port.
@@ -108,25 +109,11 @@ public partial class MainWindow
                 response.StatusCode = 403;
                 return;
             }
-            string body, type = "application/json";
-            if (request.HttpMethod == "POST" && request.Url?.AbsolutePath == "/send")
-            {
-                using var reader = new StreamReader(request.InputStream, Encoding.UTF8);
-                var prompt = JsonDocument.Parse(await reader.ReadToEndAsync()).RootElement.GetProperty("prompt").GetString() ?? "";
-                var (started, status) = await await Dispatcher.InvokeAsync(() => RemoteSendAsync(prompt));
-                body = JsonSerializer.Serialize(new { started, status });
-            }
-            else if (request.Url?.AbsolutePath == "/thread")
-                body = await Dispatcher.InvokeAsync(() => JsonSerializer.Serialize(new
-                {
-                    busy = activeRun is not null,
-                    project = project?.Name,
-                    entries = entries.TakeLast(30).Select(e => new { author = e.Author, text = Cap(e.Text, 8000) }),
-                }));
-            else
-                (body, type) = (RemotePage, "text/html; charset=utf-8");
-            var bytes = Encoding.UTF8.GetBytes(body);
+            var (bytes, type) = await AnswerPhoneAsync(request);
             response.ContentType = type;
+            response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            response.Headers["X-Content-Type-Options"] = "nosniff";
+            response.Headers["Referrer-Policy"] = "no-referrer";
             response.Headers["Cache-Control"] = "no-store";
             await response.OutputStream.WriteAsync(bytes);
         }
@@ -172,29 +159,4 @@ public partial class MainWindow
         return TailscaleSelf(await Run("status", "--json"));
     }
 
-    private const string RemotePage = """
-        <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>AgentDeck</title><style>
-        :root{color-scheme:dark;--bg:#111614;--card:#1a211e;--mint:#91e6bc;--muted:#9aa8a2}
-        body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:#e7efec;display:flex;flex-direction:column;height:100dvh}
-        header{padding:12px 16px;font-weight:600;border-bottom:1px solid #26302b}#state{color:var(--muted);font-weight:400;font-size:13px}
-        main{flex:1;overflow:auto;padding:12px 16px}.e{background:var(--card);border-radius:12px;padding:10px 12px;margin:0 0 10px;white-space:pre-wrap;overflow-wrap:anywhere}
-        .a{color:var(--muted);font-size:12px;margin-bottom:4px}form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid #26302b}
-        textarea{flex:1;min-height:44px;max-height:30dvh;background:var(--card);color:inherit;border:1px solid #2c3833;border-radius:12px;padding:10px;font:inherit}
-        button{min-width:64px;min-height:44px;border:0;border-radius:12px;background:var(--mint);color:#111614;font-weight:600}button:disabled{opacity:.5}
-        </style></head><body><header>AgentDeck <span id="state"></span></header><main id="list" aria-live="polite"></main>
-        <form id="f"><textarea id="p" aria-label="Message" placeholder="Ask your agents…"></textarea><button id="b">Send</button></form>
-        <script>
-        const list=document.getElementById('list'),p=document.getElementById('p'),b=document.getElementById('b'),state=document.getElementById('state');
-        let last='',note='';
-        async function load(){try{const r=await fetch('thread',{cache:'no-store'});const d=await r.json();
-        state.textContent=(d.project||'')+(d.busy?' · working…':'')+(note?' · '+note:'');b.disabled=d.busy;const key=JSON.stringify(d.entries);if(key===last)return;last=key;
-        list.replaceChildren(...d.entries.map(e=>{const div=document.createElement('div');div.className='e';const a=document.createElement('div');a.className='a';a.textContent=e.author;div.append(a,document.createTextNode(e.text));return div}));
-        list.scrollTop=list.scrollHeight}catch{state.textContent='offline'}}
-        document.getElementById('f').onsubmit=async ev=>{ev.preventDefault();const prompt=p.value.trim();if(!prompt)return;b.disabled=true;
-        const r=await fetch('send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt})});
-        const s=await r.json();note=s.started?'':(s.status||'Not sent');if(s.started)p.value='';load()};
-        load();setInterval(load,2000);
-        </script></body></html>
-        """;
 }

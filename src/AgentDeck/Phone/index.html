@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#141719">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AgentDeck">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<title>AgentDeck</title>
+<style>
+:root{color-scheme:dark;--canvas:#141719;--panel:#1b2022;--control:#272e31;--line:#384145;--text:#e7efec;--muted:#a6b5b1;--mint:#91e6bc;
+--top:env(safe-area-inset-top,0px);--bottom:env(safe-area-inset-bottom,0px);--ease:cubic-bezier(.22,1,.36,1)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--canvas);overscroll-behavior:none}
+body{font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--text);-webkit-text-size-adjust:100%}
+button,input,textarea{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;transition:transform .12s var(--ease),background-color .15s}
+button:active{transform:scale(.96)}
+button:disabled{opacity:.45}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+#app{position:fixed;inset:0 0 auto;height:var(--h,100dvh);max-width:720px;margin:0 auto;overflow:hidden}
+.view{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--canvas)}
+.scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#chat{animation:in .28s var(--ease)}
+@keyframes in{from{transform:translateX(24px);opacity:0}}
+.round{width:44px;height:44px;border-radius:50%;background:var(--control);display:grid;place-items:center;flex:none}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* Chat list */
+#home header{padding:calc(var(--top) + 14px) 20px 10px}
+h1{font-size:30px;line-height:1.15;letter-spacing:-.02em;margin:0;font-weight:700}
+#link{color:var(--muted);font-size:14px;margin:4px 0 14px;display:flex;align-items:center;gap:7px}
+#link::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mint)}
+#link.off::before{background:var(--line)}
+#find{width:100%;height:44px;border-radius:22px;border:0;background:var(--panel);padding:0 18px}
+#find::placeholder,#text::placeholder{color:var(--muted)}
+#needs{padding:6px 16px 0}
+h2{font-size:14px;font-weight:600;color:var(--muted);margin:10px 4px 8px}
+#rows{padding:4px 8px calc(var(--bottom) + 20px)}
+.row{display:grid;grid-template-columns:48px 1fr auto;gap:0 12px;width:100%;text-align:left;padding:11px 12px;border-radius:18px;align-items:center}
+.row:active{background:var(--panel);transform:none}
+.row .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .last{color:var(--muted);font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .mid{min-width:0}
+.row .end{display:grid;justify-items:end;gap:7px;color:var(--muted);font-size:13px;align-self:start;padding-top:3px}
+.unread .name,.unread .last{color:var(--text)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mint)}
+.row.work .last{color:var(--mint)}
+.face{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:18px;color:#141719;flex:none}
+.face.s{width:28px;height:28px;font-size:12px}
+#new{position:absolute;right:16px;top:calc(var(--top) + 12px);background:var(--mint);color:#141719}
+.none{color:var(--muted);text-align:center;padding:48px 24px}
+
+/* One chat */
+#bar{position:absolute;inset:0 0 auto;z-index:2;display:flex;gap:8px;align-items:center;padding:calc(var(--top) + 8px) 12px 18px;background:linear-gradient(var(--canvas) 62%,transparent);pointer-events:none}
+#bar>*{pointer-events:auto}
+#who{display:flex;align-items:center;gap:9px;height:44px;border-radius:22px;background:var(--control);padding:0 16px 0 8px;min-width:0}
+#who b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#thread{padding:calc(var(--top) + 76px) 14px 16px}
+.when{text-align:center;color:var(--muted);font-size:13px;margin:18px 0 12px}
+.msg{max-width:86%;width:fit-content;border-radius:20px;padding:10px 14px;margin:0 0 8px;overflow-wrap:anywhere;background:var(--panel)}
+.msg.me{margin-left:auto;background:var(--mint);color:#141719;white-space:pre-wrap}
+.by{color:var(--muted);font-size:13px;margin:12px 0 4px 14px}
+.msg>:first-child{margin-top:0}.msg>:last-child{margin-bottom:0}
+.msg p,.msg ul,.msg ol,.msg pre,.msg blockquote{margin:0 0 9px}
+.msg ul,.msg ol{padding-left:21px}.msg li{margin:3px 0}
+.msg h3{font-size:16px;margin:12px 0 6px}
+.msg a{color:var(--mint)}.msg.me a{color:inherit}
+code{font:13.5px/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--control);border-radius:6px;padding:1px 5px}
+pre{background:var(--canvas);border-radius:12px;padding:10px 12px;overflow-x:auto}pre code{background:none;padding:0;white-space:pre}
+.table{overflow-x:auto}table{border-collapse:collapse;font-size:14.5px}td,th{border-bottom:1px solid var(--line);padding:6px 12px 6px 0;text-align:left;vertical-align:top}.msg .table{margin:0 0 9px}
+.files{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}.files.me{justify-content:flex-end}
+.files span{font-size:13px;background:var(--control);border-radius:12px;padding:5px 10px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#live{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:14.5px;padding:8px 14px}
+#live i{width:9px;height:9px;border-radius:50%;background:var(--mint);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+
+/* Something an agent needs from you */
+.ask{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:15px 16px 14px;margin:0 0 10px;max-width:520px}
+.ask .from{color:var(--muted);font-size:13px;margin-bottom:3px;width:100%;text-align:left}
+.ask .title{font-weight:600;overflow-wrap:anywhere}
+.ask pre{margin:10px 0 0;max-height:34dvh;overflow:auto}.ask pre code{white-space:pre-wrap;overflow-wrap:anywhere}
+.ask .note{color:var(--muted);font-size:14px;margin-top:8px}
+.ask .acts{display:flex;gap:8px;margin-top:14px}
+.pill{min-height:44px;border-radius:22px;padding:0 20px;font-weight:600;background:var(--control);flex:1}
+.pill.go{background:var(--mint);color:#141719}
+.pick{display:flex;gap:12px;align-items:center;width:100%;min-height:44px;text-align:left;padding:6px 0}
+.pick span:first-child{width:28px;height:28px;border-radius:9px;background:var(--control);display:grid;place-items:center;font-size:13px;color:var(--muted);flex:none}
+.ask input{width:100%;height:44px;border-radius:22px;border:0;background:var(--control);padding:0 16px;margin-top:10px}
+
+/* Composer */
+#say{padding:8px 12px calc(max(var(--bottom),10px) + 2px)}
+#note{color:var(--muted);font-size:14px;padding:0 14px 8px}
+#box{display:flex;align-items:flex-end;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:26px;padding:4px 4px 4px 16px}
+#text{flex:1;border:0;background:none;resize:none;padding:10px 0;height:44px;max-height:32dvh;outline:0;line-height:24px}
+#box:focus-within{border-color:var(--mint)}
+#go{background:var(--mint);color:#141719}
+#go.stop{background:var(--control);color:var(--text)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <section class="view" id="home">
+    <header>
+      <h1>AgentDeck</h1>
+      <div id="link" class="off" role="status">Connecting</div>
+      <input id="find" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off">
+    </header>
+    <div class="scroll"><div id="needs"></div><div id="rows"></div></div>
+    <button class="round" id="new" aria-label="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  </section>
+  <section class="view" id="chat" hidden>
+    <div id="bar">
+      <button class="round" id="back" aria-label="All chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div id="who"></div>
+    </div>
+    <div class="scroll" id="scroll"><div id="thread"></div><div id="live" hidden><i></i><span></span></div></div>
+    <form id="say">
+      <div id="note" role="status" hidden></div>
+      <div id="box">
+        <textarea id="text" rows="1" aria-label="Message" enterkeyhint="enter"></textarea>
+        <button class="round" id="go" type="submit"></button>
+      </div>
+    </form>
+  </section>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, ...kids) => { const n = document.createElement(tag); if (cls) n.className = cls; n.append(...kids.filter(k => k != null)); return n; };
+const UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+const SQUARE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>';
+const TONES = ['#91e6bc', '#f2c57c', '#8fc7f3', '#f29e8e', '#c9b6f2', '#d5dfa0'];
+let state = { chats: [], asks: [] }, open = null, drawn = '', homeDrawn = '', notes = {}, drafts = {}, sending = false, loadedFor = null;
+
+function face(name, small) {
+  let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const n = el('span', 'face' + (small ? ' s' : ''), (name.match(/[\p{L}\p{N}]/u) || ['A'])[0].toUpperCase());
+  n.style.background = TONES[h % TONES.length]; n.setAttribute('aria-hidden', 'true');
+  return n;
+}
+function when(iso, long) {
+  if (!iso) return '';
+  const d = new Date(iso), now = new Date(), time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+  const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? d.toLocaleDateString([], { weekday: 'long' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return long ? day + ' ' + time : days === 0 ? time : day;
+}
+
+// A small Markdown reader that only ever makes text nodes, so nothing an agent writes can become markup.
+function inline(into, text) {
+  const re = /`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)\]]+)/g;
+  let at = 0, m;
+  while ((m = re.exec(text))) {
+    into.append(text.slice(at, m.index)); at = re.lastIndex;
+    if (m[1]) into.append(el('code', '', m[1]));
+    else if (m[2]) { const b = el('strong'); inline(b, m[2]); into.append(b); }
+    else { const a = el('a', '', m[3] || m[5]); a.href = m[4] || m[5]; a.target = '_blank'; a.rel = 'noopener noreferrer'; into.append(a); }
+  }
+  into.append(text.slice(at));
+  return into;
+}
+function markdown(text) {
+  const out = el('div', 'msg'), lines = text.replace(/\r/g, '').split('\n');
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) {
+      const code = []; i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
+      i++; out.append(el('pre', '', el('code', '', code.join('\n'))));
+    } else if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] || '')) {
+      const table = el('table'), cells = l => l.trim().slice(1, -1).split('|');
+      table.append(el('tr', '', ...cells(line).map(c => inline(el('th'), c.trim())))); i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) table.append(el('tr', '', ...cells(lines[i++]).map(c => inline(el('td'), c.trim()))));
+      out.append(el('div', 'table', table));
+    } else if (/^\s*([-*•]|\d+[.)])\s+/.test(line)) {
+      const numbered = /^\s*\d/.test(line), list = el(numbered ? 'ol' : 'ul');
+      if (numbered) list.start = parseInt(line.trim(), 10);
+      const item = numbered ? /^\s*\d+[.)]\s+/ : /^\s*[-*•]\s+/;
+      while (i < lines.length && item.test(lines[i])) list.append(inline(el('li'), lines[i++].replace(item, '')));
+      out.append(list);
+    } else if (/^#{1,6}\s/.test(line)) { out.append(inline(el('h3'), line.replace(/^#+\s+/, ''))); i++; }
+    else if (!line.trim()) i++;
+    else {
+      const p = el('p');
+      do { if (p.childNodes.length) p.append(el('br')); inline(p, lines[i++]); }
+      while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,6}\s|[-*•]\s|\d+[.)]\s|\|)/.test(lines[i]));
+      out.append(p);
+    }
+  }
+  return out;
+}
+
+async function call(path, body) {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AgentDeck': '1' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+  if (!r.ok) throw new Error(r.status === 403 ? 'refused' : 'failed');
+  return r.json();
+}
+
+function askCard(a, showChat) {
+  const card = el('div', 'ask');
+  if (showChat) { const from = el('button', 'from', a.chatName); from.onclick = () => location.hash = a.chat; card.append(from); }
+  card.append(el('div', 'title', a.title));
+  if (a.detail) card.append(a.kind === 'approval' ? el('pre', '', el('code', '', a.detail)) : inline(el('div', 'note'), a.detail));
+  const problem = el('div', 'note', a.note || ''); problem.setAttribute('role', 'status'); problem.hidden = !a.note;
+  const send = async (choice, text) => {
+    card.querySelectorAll('button,input').forEach(b => b.disabled = true);
+    let status = '';
+    try { status = (await call('/answer', { id: a.id, choice, text })).status; } catch { status = 'Could not reach your PC. Try again.'; }
+    if (status) { problem.textContent = status; problem.hidden = false; card.querySelectorAll('button,input').forEach(b => b.disabled = false); return; }
+    drawn = homeDrawn = ''; load();
+  };
+  const acts = el('div', 'acts');
+  const pill = (label, go, act) => { const b = el('button', 'pill' + (go ? ' go' : ''), label); b.type = 'button'; b.onclick = act; acts.append(b); };
+  if (a.kind === 'approval') {
+    pill('Deny', false, () => send('deny'));
+    if (a.canAllow) pill('Allow', true, () => send('allow'));
+  } else if (a.kind === 'question' && showChat) pill('Answer', true, () => location.hash = a.chat);
+  else if (a.kind === 'question') {
+    a.options.forEach((o, i) => { const b = el('button', 'pick', el('span', '', String.fromCharCode(65 + i)), el('span', '', o)); b.type = 'button'; b.onclick = () => send('option', o); card.append(b); });
+    const box = el('input'); box.placeholder = 'Type an answer'; box.setAttribute('aria-label', 'Your answer'); box.maxLength = 2000; box.enterKeyHint = 'send';
+    box.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); send('text', box.value); } };
+    card.append(box);
+    pill('Skip', false, () => send('skip')); pill('Send answer', true, () => send('text', box.value));
+  }
+  card.append(problem); if (acts.childNodes.length) card.append(acts);
+  return card;
+}
+
+function drawHome() {
+  const find = $('find').value.trim().toLowerCase();
+  const key = JSON.stringify([state.chats, state.asks, find, new Date().toDateString()]);
+  if (key === homeDrawn || $('needs').contains(document.activeElement)) return;
+  homeDrawn = key;
+  $('needs').replaceChildren(...(state.asks.length && !find ? [el('h2', '', 'Needs you'), ...state.asks.map(a => askCard(a, true))] : []));
+  const chats = state.chats.filter(c => !find || (c.name + ' ' + c.group + ' ' + c.last).toLowerCase().includes(find));
+  $('rows').replaceChildren(...chats.map(c => {
+    const row = el('button', 'row' + (c.unread ? ' unread' : '') + (c.busy ? ' work' : ''), face(c.name),
+      el('span', 'mid', el('div', 'name', c.name), el('div', 'last', c.asking ? 'Waiting for you' : c.busy ? c.step || 'Working' : c.last || c.group || 'No messages yet')),
+      el('span', 'end', when(c.at), c.unread || c.asking ? el('span', 'dot') : null));
+    if (c.unread) row.setAttribute('aria-label', c.name + ', unread');
+    row.onclick = () => location.hash = c.id;
+    return row;
+  }));
+  if (!chats.length) $('rows').append(el('div', 'none', find ? 'No chats match that.' : 'No chats yet. Tap + to start one.'));
+}
+
+function drawChat(t) {
+  const title = $('who'); title.replaceChildren(face(t.name, true), el('b', '', t.name));
+  $('text').placeholder = 'Ask ' + (t.agent || 'AgentDeck');
+  const key = JSON.stringify([t.entries, t.asks]);
+  if (key !== drawn && !$('thread').contains(document.activeElement)) {
+    const s = $('scroll'), stick = loadedFor !== open || s.scrollHeight - s.scrollTop - s.clientHeight < 120;
+    drawn = key; loadedFor = open;
+    const nodes = []; let last = 0, by = '';
+    for (const e of t.entries) {
+      const at = e.at ? +new Date(e.at) : 0;
+      if (at && at - last > 36e5) { nodes.push(el('div', 'when', when(e.at, true))); by = ''; }
+      if (at) last = at;
+      const me = e.author === 'You';
+      if (!me && e.author !== by) nodes.push(el('div', 'by', e.author));
+      by = e.author;
+      if (e.text.trim()) nodes.push(me ? el('div', 'msg me', e.text) : markdown(e.text));
+      if (e.files.length) nodes.push(el('div', 'files' + (me ? ' me' : ''), ...e.files.map(f => el('span', '', f))));
+    }
+    if (!t.entries.length && !t.asks.length) nodes.push(el('div', 'none', 'Say what you need. It runs on your PC and the answer shows up here.'));
+    $('thread').replaceChildren(...nodes, ...t.asks.map(a => askCard(a)));
+    if (stick) requestAnimationFrame(() => s.scrollTop = s.scrollHeight);
+  }
+  $('live').hidden = !t.busy;
+  $('live').lastElementChild.textContent = t.asks.length ? 'Waiting for you' : t.held ? 'Waiting for you on the PC' : t.step || 'Working';
+  busy(t.busy);
+}
+function busy(on) {
+  const go = $('go'), mode = on ? 'stop' : 'send';
+  if (go.dataset.mode !== mode) { go.dataset.mode = mode; go.className = 'round' + (on ? ' stop' : ''); go.innerHTML = on ? SQUARE : UP; go.setAttribute('aria-label', on ? 'Stop' : 'Send'); }
+  go.disabled = sending || !on && !$('text').value.trim();
+}
+function say(chat, note) { notes[chat] = note; if (chat === open) { $('note').textContent = note; $('note').hidden = !note; } }
+
+let turn = 0;
+async function load() {
+  const mine = ++turn, chat = open;
+  try {
+    const d = await call(chat ? '/thread?chat=' + encodeURIComponent(chat) : '/chats');
+    if (mine !== turn || chat !== open) return;
+    $('link').className = ''; $('link').textContent = 'Connected' + (d.pc ? ' to ' + d.pc : '');
+    if (!chat) { state = d; drawHome(); }
+    else if (d.missing) location.hash = '';
+    else { drawChat(d); if (notes.offline) { notes.offline = false; say(chat, ''); } }
+  } catch (e) {
+    if (mine !== turn) return;
+    const why = e.message === 'refused' ? 'This phone is not signed in as the owner' : 'Your PC is offline or AgentDeck is closed';
+    $('link').className = 'off'; $('link').textContent = why;
+    if (chat) { notes.offline = true; say(chat, why); }
+  }
+}
+function route() {
+  if (open) drafts[open] = $('text').value;
+  open = decodeURIComponent(location.hash.slice(1)) || null;
+  drawn = homeDrawn = ''; $('home').hidden = !!open; $('chat').hidden = !open;
+  if (open) {
+    const c = state.chats.find(x => x.id === open);
+    $('who').replaceChildren(...(c ? [face(c.name, true), el('b', '', c.name)] : [])); $('thread').replaceChildren(); $('live').hidden = true;
+    $('text').value = drafts[open] || ''; size(); busy(false); say(open, notes[open] || '');
+  }
+  load();
+}
+function size() { const t = $('text'); t.style.height = '44px'; t.style.height = t.scrollHeight + 'px'; }
+
+$('text').oninput = () => { size(); busy($('go').dataset.mode === 'stop'); };
+$('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(hover:hover)').matches) { e.preventDefault(); $('say').requestSubmit(); } };
+$('say').onsubmit = async e => {
+  e.preventDefault();
+  if (sending) return;
+  const chat = open, stop = $('go').dataset.mode === 'stop', prompt = $('text').value.trim();
+  if (!stop && !prompt) return;
+  sending = true; busy(stop); say(chat, '');
+  try {
+    const r = await call(stop ? '/stop' : '/send', stop ? { chat } : { chat, prompt });
+    if (r.status) say(chat, r.status);
+    else if (!stop) { drafts[chat] = ''; if (chat === open) { $('text').value = ''; size(); loadedFor = null; } }
+  } catch { say(chat, 'Could not reach your PC. Your message is still here.'); }
+  sending = false; busy(stop); load();
+};
+$('new').onclick = async () => {
+  $('new').disabled = true;
+  try { const r = await call('/new', {}); if (r.id) location.hash = r.id; else { $('link').textContent = r.status; } }
+  catch { $('link').className = 'off'; $('link').textContent = 'Could not reach your PC'; }
+  $('new').disabled = false;
+};
+$('back').onclick = () => location.hash = '';
+$('find').oninput = drawHome;
+addEventListener('hashchange', route);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+// iOS does not shrink the page for its keyboard; follow the part that is visible.
+if (window.visualViewport) { const fit = () => { document.documentElement.style.setProperty('--h', visualViewport.height + 'px'); scrollTo(0, 0); }; visualViewport.addEventListener('resize', fit); fit(); }
+route();
+setInterval(() => { if (!document.hidden) load(); }, 2000);
+</script>
+</body>
+</html>

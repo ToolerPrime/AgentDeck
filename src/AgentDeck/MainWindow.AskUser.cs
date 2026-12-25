@@ -8,7 +8,7 @@ using System.Windows.Input;
 
 namespace AgentDeck;
 
-// ask_user: an agent asks the person something and waits. The card is completed only by a click or Enter in this window, and passwords and
+// ask_user: an agent asks the person something and waits. The card is completed only by a click or Enter in this window, or by the owner on phone access, and passwords and
 // one-time codes never travel through it: they go to the secure form, or the person types them where they are needed.
 public partial class MainWindow
 {
@@ -109,6 +109,7 @@ public partial class MainWindow
             return button;
         }
 
+        Action SendAnswer = () => { };
         if (secret) Add("Done", true, () => Settle(AskEnd.Done, "", "Done"));
         else
         {
@@ -139,6 +140,7 @@ public partial class MainWindow
                 }
                 Settle(AskEnd.Answered, typed, "Answer sent");
             }
+            SendAnswer = Send;
             Add("Send answer", true, Send);
             if (kind == "help") Add("Done", false, () => Settle(AskEnd.Done, "", "Done"));
             box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Send(); } };
@@ -151,6 +153,20 @@ public partial class MainWindow
         ct.ThrowIfCancellationRequested();
         // The box does not take the focus: someone typing a message must not answer the question by accident.
         var detach = AttachPendingCard(card, session.ProjectId);
+        // Codes and sign-ins are only named on the phone. A typed answer goes through the same Send, so its password and code checks apply.
+        OfferToPhone(session.ProjectId, secret ? "elsewhere" : "question", secret ? who + " needs you at your PC" : question, secret ? question : "", null, options, (choice, text) =>
+        {
+            if (secret) return "Answer this one on your PC.";
+            if (choice == "skip") { Settle(AskEnd.Skipped, "", "Skipped"); return ""; }
+            if (choice == "option" && options.Contains(text)) { Settle(AskEnd.Answered, text!, "You chose: " + text); return ""; }
+            if (choice != "text") return "Choose an answer.";
+            var typed = box.Text;
+            box.Text = text ?? "";
+            SendAnswer();
+            if (done.Task.IsCompleted) return "";
+            box.Text = typed;
+            return status.Text;
+        }, done.Task);
         var resume = HoldRunClock(session.ProjectId, "An agent has a question for you");
         try
         {

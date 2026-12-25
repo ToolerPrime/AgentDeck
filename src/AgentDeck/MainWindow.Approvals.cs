@@ -237,6 +237,14 @@ public partial class MainWindow
         words.Children.Add(buttons);
         card.Child = words;
         chat.PendingCards.Add(card);
+        // "Always allow" stays on this PC: the phone answers one action at a time.
+        OfferToPhone(session.ProjectId, "approval", title, detail, note, [], (choice, _) =>
+        {
+            if (choice == "allow" && detail.Length > PhoneDetail) return "This one is too long to show here. Read it on your PC.";
+            if (choice is not ("allow" or "deny")) return "Choose Allow or Deny.";
+            Answer(choice == "allow", choice == "allow" ? "Allowed from your phone" : "Denied from your phone");
+            return "";
+        }, done.Task);
         session.Stop.Register(() => Dispatcher.BeginInvoke(() => Answer(false, "Stopped")));
         if (project?.Id == session.ProjectId)
         {

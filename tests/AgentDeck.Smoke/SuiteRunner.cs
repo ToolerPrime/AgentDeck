@@ -29,7 +29,7 @@ internal static class SuiteRunner
         new("--browser-live", "windows", ["ReleaseBrowserChecks"]),
         new("--assets", "windows", ["AssetChecks"]),
         new("--team", "unit", ["TeamRoutingChecks"]),
-        new("--teamwork", "windows", ["ModelFitChecks", "OwnBrowserChecks", "ManagedBrowserChecks", "PlanCardChecks", "AskUserChecks", "AgentToolsChecks", "SubAgentChecks"]),
+        new("--teamwork", "windows", ["ModelFitChecks", "OwnBrowserChecks", "ManagedBrowserChecks", "PlanCardChecks", "AskUserChecks", "PhoneChecks", "AgentToolsChecks", "SubAgentChecks"]),
         new("--project-team", "windows", ["ProjectWorkerChecks", "ProjectTeamChecks"]),
         new("--reference", "unit", ["ReferenceChecks"]),
         new("--recovery", "unit", ["RecoveryChecks"]),
