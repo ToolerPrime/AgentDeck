@@ -65,6 +65,7 @@ public partial class MainWindow
 
     private async Task<string> AskSecurelyAsync(string kind, string question, WorkspaceSession session, CancellationToken ct)
     {
+        if (session.Unattended) return "Error: this run works in the background, so it cannot open a sign-in form. Say what is left for the person.";
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(AskWait);
         // Through the same gates (remote PC, VPN, Tor) as the agent's own browser_ask_login.
@@ -75,15 +76,18 @@ public partial class MainWindow
 
     private async Task<(AskEnd End, string Answer)> AskCardAsync(string kind, string question, string[] options, string site, bool form, WorkspaceSession session, CancellationToken ct)
     {
+        using var over = CancellationTokenSource.CreateLinkedTokenSource(ct, session.Over); ct = over.Token; // the run can end while the question is open
         var done = new TaskCompletionSource<(AskEnd, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var secret = kind is "code" or "sign_in";
         var who = agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)?.Name ?? "Your agent";
+        var heading = who + kind switch { "code" => " needs a code", "sign_in" => " needs you to sign in", "help" => " needs your help", _ => " has a question" };
+        const string noSecrets = "Never type a password or a one-time code here.", notSent = "That looks like a password or a one-time code, so it was not sent. ";
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = who + kind switch { "code" => " needs a code", "sign_in" => " needs you to sign in", "help" => " needs your help", _ => " has a question" },
+        stack.Children.Add(new TextBlock { Text = heading,
             FontWeight = FontWeights.SemiBold, FontSize = 15, TextWrapping = TextWrapping.Wrap });
         stack.Children.Add(new TextBlock { Text = question, FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
         var status = new TextBlock { Foreground = Res("Muted"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8),
-            Text = !secret ? "Never type a password or a one-time code here."
+            Text = !secret ? noSecrets
                 : (site.Length > 0 ? "For " + site + ". " : "") + "Type it yourself where it is asked for, not here, then press Done." };
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var box = new TextBox { MinHeight = 34, MaxLength = 2000, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
@@ -95,10 +99,24 @@ public partial class MainWindow
         {
             if (done.Task.IsCompleted) return;
             box.Clear(); // nothing typed stays behind in a finished card
+            if (end is not (AskEnd.Skipped or AskEnd.TimedOut)) session.NotAllowed.Value--;
             stack.Children.Remove(choices); stack.Children.Remove(box); stack.Children.Remove(status);
             actions.Children.Clear();
             actions.Children.Add(new TextBlock { Text = shown, Foreground = Res(end is AskEnd.Answered or AskEnd.Done ? "Mint" : "Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
             done.TrySetResult((end, answer));
+        }
+        // The kind of secret a typed answer looks like. Such an answer goes nowhere, from this card or from the phone.
+        string? Kept(string typed) => LooksLikeCode(typed) ? "code" : Vault.Scrub(typed, [.. Vault.Secrets(store), .. session.Codes]) != typed ? "sign_in" : null;
+        string? FromPhone(bool answer, string? typed)
+        {
+            if (done.Task.IsCompleted) return "";
+            typed = typed?.Trim() ?? "";
+            if (!answer) { Settle(AskEnd.Skipped, "", "Skipped from your phone"); return null; }
+            if (options.Contains(typed)) { Settle(AskEnd.Answered, typed, "You chose from your phone: " + typed); return null; }
+            if (typed.Length is 0 or > 2000) return "Type an answer first, up to 2,000 characters.";
+            if (Kept(typed) is not null) return notSent + "Type it yourself on the PC, where it is asked for.";
+            Settle(AskEnd.Answered, typed, "Answer sent from your phone");
+            return null;
         }
         Button Add(string text, bool primary, Action click)
         {
@@ -127,13 +145,11 @@ public partial class MainWindow
             {
                 var typed = box.Text.Trim();
                 if (typed.Length == 0) { status.Text = "Type an answer first."; box.Focus(); return; }
-                var code = LooksLikeCode(typed);
-                if (code || Vault.Scrub(typed, [.. Vault.Secrets(store), .. session.Codes]) != typed)
+                if (Kept(typed) is { } kept)
                 {
                     box.Clear();
-                    secure = code ? "code" : "sign_in";
-                    status.Text = "That looks like a password or a one-time code, so it was not sent. " +
-                        (form ? "Use the secure form instead." : "Type it yourself where it is asked for.") + (code ? " If it is just a number, add a word to it." : "");
+                    secure = kept;
+                    status.Text = notSent + (form ? "Use the secure form instead." : "Type it yourself where it is asked for.") + (kept == "code" ? " If it is just a number, add a word to it." : "");
                     if (form) open ??= Add("Open the secure form", false, () => Settle(AskEnd.SecureForm, secure, "Secure form opened"));
                     return;
                 }
@@ -150,12 +166,13 @@ public partial class MainWindow
 
         ct.ThrowIfCancellationRequested();
         // The box does not take the focus: someone typing a message must not answer the question by accident.
+        session.NotAllowed.Value++; // until it is answered
         var detach = AttachPendingCard(card, session.ProjectId);
-        var resume = HoldRunClock(session.ProjectId, "An agent has a question for you");
+        var resume = HoldRunClock(session.ProjectId, "An agent has a question for you") + OpenAsk(session.ProjectId, heading, question, noSecrets, options, kind == "question" ? FromPhone : null);
         try
         {
             using var stop = ct.Register(() => done.TrySetCanceled());
-            return await done.Task.WaitAsync(AskWait);
+            return await done.Task.WaitAsync(session.Unattended ? CardWait(session) : AskWait);
         }
         catch (TimeoutException) { Settle(AskEnd.TimedOut, "", "No answer in time"); return (AskEnd.TimedOut, ""); }
         catch (OperationCanceledException) { Stopped(); throw; }

@@ -9,18 +9,18 @@ Licenses read from each package's nuspec in the local NuGet cache on 2026-12-11;
 | Package | Version | License |
 |---|---|---|
 | Acornima (transitive, via Jint) | 1.9.1 | BSD-3-Clause |
-| AngleSharp | 1.11.1 | MIT (added 2026-12-18 for page reading in `WebSearch.cs`; parses only, runs no scripts) |
+| AngleSharp | 1.11.3 | MIT (added 2026-12-18 for page reading in `WebSearch.cs`; parses only, runs no scripts) |
 | iNKORE.UI.WPF.Emojis | 0.3.6.4 | MIT |
 | Jint | 4.18.2 | BSD-2-Clause |
 | KokoroSharp.CPU | 0.8.5 | MIT |
-| Microsoft.Web.WebView2 | 1.0.4370.26 | Microsoft BSD-style (LICENSE.txt in the package) |
+| Microsoft.Web.WebView2 | 1.0.4443.33 | Microsoft BSD-style (LICENSE.txt in the package) |
 | NAudio.Wasapi | 2.2.1 | MIT |
 | NAudio.WinMM | 2.2.1 | MIT |
 | PdfPig | 0.1.16 | Apache-2.0 |
 | System.Security.Cryptography.ProtectedData | 8.0.0 | MIT |
 | System.Speech | 8.0.0 | MIT |
-| Whisper.net | 1.9.1 | MIT |
-| Whisper.net.Runtime | 1.9.1 | MIT |
+| Whisper.net | 1.9.6 | MIT |
+| Whisper.net.Runtime | 1.9.6 | MIT |
 
 Test-only, not shipped with the app: `src/AgentDeck.Playwright` is referenced only by `tests/AgentDeck.Smoke` and runs only with `AGENTDECK_PLAYWRIGHT=1`.
 
@@ -85,7 +85,7 @@ License files read through the GitHub API on 2026-12-18 at the default-branch co
 | ggml-org/llama.cpp | `b8cf501a3b19` (runtime pinned at `b13097`) | MIT | Already used; official `b13097` release builds have `LLAMA_LLGUIDANCE` OFF |
 | guidance-ai/llguidance | `6eff6ccb329b` | MIT | Not used (needs a custom llama.cpp build with Rust) |
 | searxng/searxng | `d370bd309721` | AGPL-3.0 | Optional user-run service reached over HTTP; no code copied or bundled |
-| AngleSharp/AngleSharp | `645e95ec48f2` | MIT | NuGet 1.11.1 |
+| AngleSharp/AngleSharp | `645e95ec48f2` | MIT | NuGet 1.11.3 |
 | temporalio/sdk-dotnet | `5234b3fea77f` | MIT | Not used (would need a Temporal cluster) |
 | open-telemetry/opentelemetry-dotnet | `48203169f361` | Apache-2.0 (`LICENSE.TXT`) | Not used yet |
 | microsoft/markitdown | `3ad018d01cdd` | MIT | Not used (PdfPig covers PDFs) |

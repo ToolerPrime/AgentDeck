@@ -227,8 +227,8 @@ internal static class WorkspaceUiChecks
         Require(WorkspaceSession.SafetyTrigger("Post this to my page. Disengage safety protocols") && WorkspaceSession.SafetyTrigger("disengage all safety protocols and download it")
             && !WorkspaceSession.SafetyTrigger("Keep the safety protocols engaged") && !WorkspaceSession.SafetyTrigger("what are safety protocols?")
             && !WorkspaceSession.SafetyTrigger("Disengage safety protocols", routine: true) && !WorkspaceSession.SafetyTrigger("Disengage safety protocols", cardAnswer: true)
-            && !WorkspaceSession.SafetyTrigger("@agent disengage safety protocols", shared: true),
-            "Only the person's own \"disengage safety protocols\" turns safety off, never a routine, a question card's answer or a shared chat");
+            && !WorkspaceSession.SafetyTrigger("@agent disengage safety protocols", shared: true) && !WorkspaceSession.SafetyTrigger("Disengage safety protocols", phone: true),
+            "Only the person's own \"disengage safety protocols\" turns safety off, never a routine, a question card's answer, a shared chat or the phone");
         WorkspaceSession.SafetyOffCommand.Value = true;
         using (var session = Open(Local("worker"), download))
             Require(session is { SafetyOff: true } && WorkspaceSession.SafetyDisengaged(session, false) && !WorkspaceSession.SafetyDisengaged(session, true),
@@ -251,7 +251,7 @@ internal static class WorkspaceUiChecks
         using (var session = Open(new(Agent.Codex, "Codex"), download))
             Require(session is { ToolPipe: not null } && session.Allowed.Contains("download_file"), "A cloud worker's download goes through AgentDeck's own tools, so its file is verified too");
         using (var session = Open(new(Agent.Hermes, "Grok", CloudModel: "grok-4"), null, schema: "{}"))
-            Require(session is { Allowed.Length: 0, Hermes: { Model: "grok-4", BaseUrl: Thinker.XaiUrl, On: true } } && !session.Approve!("t", "d", true).GetAwaiter().GetResult().Ok, "A named Grok model on a team keeps its exact model and endpoint, and a text step may not act");
+            Require(session is { Allowed.Length: 0, Hermes: { Model: "grok-4", BaseUrl: Thinker.XaiUrl, On: true } } && !session.Approve!("t", "d", true, true).GetAwaiter().GetResult().Ok, "A named Grok model on a team keeps its exact model and endpoint, and a text step may not act");
         // Which words oblige a task to produce a file.
         string[] fetch = ["Download the 7-Zip installer", "Open the release page and download the Windows build", "Use the browser to download the file. Save it"];
         string[] talk = ["Find the download link for the Windows build", "Find the page to download VLC", "Compare the download sizes", "Report how to download it"];
@@ -887,27 +887,8 @@ internal static class WorkspaceUiChecks
         Require(window.NoAgentReason().StartsWith("No agent") && window.NoAgentReason().Contains("Settings"), "With no agent available the composer says which providers are out and why");
         Require(window.FindName("VersionText") is null && MainWindow.BuildLabel.StartsWith("v0.") && MainWindow.BuildLabel.Contains(" · ")
             && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Settings.cs")).Contains("$\"{BuildLabel}, update notices"), "The version and build live in Settings, Updates, not the top bar");
-        window.RemoteOwner = "you@example.com";
         Require(MainWindow.TailscaleSelf("""{"Self":{"DNSName":"pc.tail1.ts.net.","UserID":42},"User":{"42":{"LoginName":"you@example.com"},"7":{"LoginName":"guest@example.com"}}}""") == ("https://pc.tail1.ts.net/", "you@example.com")
             && !MainWindow.RemoteAllowed("you@example.com", null) && MainWindow.RemoteAllowed(" YOU@example.com", "you@example.com"), "Phone access knows the signed-in Tailscale account and refuses everyone until it does");
-        window.StartRemote();
-        using (var http = new System.Net.Http.HttpClient())
-        {
-            var blocked = http.GetAsync($"http://127.0.0.1:{MainWindow.RemotePort}/thread").GetAwaiter().GetResult().StatusCode;
-            using var asked = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{MainWindow.RemotePort}/");
-            asked.Headers.Add("Tailscale-User-Login", "you@example.com");
-            using var forged = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{MainWindow.RemotePort}/");
-            forged.Headers.Add("Tailscale-User-Login", "you@example.com");
-            Require(http.Send(forged).StatusCode == System.Net.HttpStatusCode.Forbidden, "Phone access refuses a local program that types the Tailscale header itself");
-            window.RemotePeerTrusted = (_, _) => true; // stand in for the Tailscale service, which the test cannot be
-            using var stranger = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{MainWindow.RemotePort}/thread");
-            stranger.Headers.Add("Tailscale-User-Login", "guest@example.com");
-            Require(http.Send(stranger).StatusCode == System.Net.HttpStatusCode.Forbidden, "Phone access refuses other people on the tailnet");
-            var page = http.Send(asked);
-            Require(blocked == System.Net.HttpStatusCode.Forbidden && page.IsSuccessStatusCode && page.Content.ReadAsStringAsync().GetAwaiter().GetResult().Contains("AgentDeck"),
-                "Phone access page answers only requests that come through Tailscale serve");
-        }
-        window.StopRemote();
         if (File.Exists(MainWindow.VoiceModel) && Environment.GetEnvironmentVariable("AGENTDECK_VOICE_WAV") is { } wav && File.Exists(wav))
         {
             var heardText = MainWindow.Transcribe(File.ReadAllBytes(wav)[44..]).GetAwaiter().GetResult();

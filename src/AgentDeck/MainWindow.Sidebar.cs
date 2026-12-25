@@ -14,8 +14,8 @@ internal static class SidebarState
     public static readonly HashSet<string> UnreadAgents = [];
     public static readonly Dictionary<string, string> AgentNames = [];
     public static readonly HashSet<string> Folders = [], Sessions = [], Collapsed = [], Empty = [];
-    public static readonly HashSet<string> Running = [];
-    public static readonly Dictionary<string, string> Pulls = [];
+    public static readonly HashSet<string> Running = [], Waiting = [], Failed = []; // Waiting: a card there needs an answer. Failed: a background run failed there and nobody has looked yet
+    public static readonly Dictionary<string, string> Pulls = [], ParentOf = []; // ParentOf: each session's project
 }
 
 public partial class MainWindow
@@ -94,9 +94,9 @@ public partial class MainWindow
             SidebarState.AgentNames[p.Id] = string.Join(", ", ProjectRoster(p).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)?.Name).OfType<string>());
         }
         // Sessions sit right under their project; a session whose project is gone shows as a plain chat.
-        SidebarState.Sessions.Clear(); SidebarState.Folders.Clear();
+        SidebarState.Sessions.Clear(); SidebarState.Folders.Clear(); SidebarState.ParentOf.Clear();
         foreach (var p in projects)
-            if (p.Parent is { } parent && projects.Any(x => x.Id == parent)) SidebarState.Sessions.Add(p.Id);
+            if (p.Parent is { } parent && projects.Any(x => x.Id == parent)) { SidebarState.Sessions.Add(p.Id); SidebarState.ParentOf[p.Id] = parent; }
             else if (ProjectHeader(p, projects.Any(child => child.Parent == p.Id))) SidebarState.Folders.Add(p.Id);
         SidebarState.Empty.Clear();
         foreach (var folder in SidebarState.Folders) if (Current(folder).ProjectName == null && !talked.Contains(folder) && !projects.Any(c => c.Parent == folder && (showArchived || !c.Archived))) SidebarState.Empty.Add(folder);
@@ -197,6 +197,8 @@ public partial class MainWindow
         if (IsActive && project?.Id == projectId) return;
         SidebarState.Unread.Add(projectId);
         if (agent is { Id: not "model" }) SidebarState.UnreadAgents.Add(agent.Id);
+        SaveUnread();
+        BoardChanged();
         RefreshSidebar();
     }
 
@@ -302,12 +304,16 @@ public partial class MainWindow
             if (projects[i].Id == id || projects[i].Parent == id) projects[i] = projects[i] with { Archived = archived };
         store.Save("projects", projects);
         if (archived && project?.Id == id) LeaveProject(id);
+        BoardChanged();
         RefreshSidebar();
     }
 
     // A hidden chat's messages are sealed with DPAPI on disk (DeckStore.Sealed) and it never reaches capture, sharing or team sync.
     internal void HideProject(string id, bool hidden)
     {
+        // The chats of its routines hold its work, so they are hidden and shown with it.
+        foreach (var chat in routines.Where(r => r.ProjectId == id && r.ChatId != id).Select(r => r.ChatId).ToArray())
+            if (projects.Any(p => p.Id == chat && p.Hidden != hidden)) HideProject(chat!, hidden);
         var current = Current(id);
         var next = current with { Hidden = hidden };
         projects[projects.IndexOf(current)] = next;
@@ -316,6 +322,8 @@ public partial class MainWindow
         store.Save($"entries:{id}", id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{id}", [])); // re-seal (or unseal) now, not at the next turn
         SealChat(id, hidden);
         SaveRuns();
+        SaveUnread();
+        BoardChanged();
         if (hidden && !settings.GoingDark && project?.Id == id) LeaveProject(id);
         RefreshSidebar();
     }
@@ -325,6 +333,7 @@ public partial class MainWindow
     {
         if (store.Load($"summary:{id}", "") is { Length: > 0 } summary) store.Save($"summary:{id}", summary);
         if (store.Load<ChatGoal?>($"goal:{id}", null) is { } goal) store.Save($"goal:{id}", goal);
+        if (store.Load<List<ChangeComment>?>(CommentsKey(id), null) is { } comments) store.Save(CommentsKey(id), comments);
         try { DeckStore.SealLines(ArchiveFile(id), hidden); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or FormatException)
         { Log($"A chat's archived messages could not be {(hidden ? "encrypted" : "decrypted")}: " + ex.Message); }
@@ -354,6 +363,7 @@ public partial class MainWindow
         var swarmThread = OwnSwarmFile(id); // read before the record goes: the path depends on the chat's project and team
         projects.Remove(doomed);
         KeepLocal(id, false);
+        foreach (var q in queuedMessages.Where(q => q.Chat == id)) q.Button?.Ended?.Invoke();
         queuedMessages.RemoveAll(q => q.Chat == id);
         spokenQueue.RemoveAll(q => q.Chat == id);
         // Its sessions stay as ordinary chats rather than pointing at a project that no longer exists.
@@ -361,6 +371,10 @@ public partial class MainWindow
             if (projects[i].Parent == id) projects[i] = projects[i] with { Parent = null };
         store.Save("projects", projects);
         store.DeleteFor(id);
+        SidebarState.Unread.Remove(id);
+        SaveUnread();
+        board.RemoveChat(id);
+        ForgetRunText(id);
         RefreshSidebar();
         var archive = ArchiveFile(id);
         try { if (File.Exists(archive)) File.Delete(archive); }

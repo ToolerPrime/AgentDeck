@@ -8,8 +8,9 @@ namespace AgentDeck;
 /// <summary>One saved conversation with the real Claude Code or Codex, and the copy of the project it works in.</summary>
 internal sealed record NativeSession(string Agent, string Id, string Worktree);
 
-/// <summary>Something the program may not do by itself. Always: the person is asked in Full mode too.</summary>
-internal sealed record NativeAsk(string Title, string Detail, bool Always = false);
+/// <summary>Something the program may not do by itself. Always: the person is asked in Full mode too. Once: no "Always allow".
+/// Phone: Detail shows all of one single action, so the paired phone may answer too.</summary>
+internal sealed record NativeAsk(string Title, string Detail, bool Always = false, bool Once = false, bool Phone = false);
 
 /// <summary>What a full run of Claude Code or Codex needs from AgentDeck. Every callback may come from any thread.</summary>
 internal sealed record NativeRun(string Worktree, string? Resume)
@@ -33,7 +34,7 @@ internal static class NativeAgent
     /// <summary>Tests put a recording program here. Null in the app.</summary>
     internal static Func<Agent, (string File, string[] First)>? StandIn { get; set; }
 
-    internal static bool Takes(Agent agent) => agent is Agent.Codex or Agent.Claude;
+    internal static bool Takes(Agent agent) => agent is Agent.Codex or Agent.Claude or Agent.Acp;
 
     internal static ProviderProcess Start(Agent agent, string folder, IEnumerable<string> args)
     {
@@ -150,13 +151,18 @@ internal static class NativeAgent
         string Path() => input.Str("file_path") ?? input.Str("notebook_path") ?? input.Str("path") ?? "";
         return tool switch
         {
-            "Bash" or "PowerShell" or "Monitor" => new("Claude Code wants to run a command", input.Str("command") ?? input.GetRawText()),
+            "Bash" or "PowerShell" or "Monitor" => new("Claude Code wants to run a command", input.Str("command") ?? input.GetRawText(),
+                Phone: tool != "Monitor" && input.Str("command") is { Length: > 0 } && Only(input, "command", "description", "timeout", "run_in_background")),
             "Skill" or "Task" or "Agent" or "WebSearch" or "WebFetch" => null, // reading the web needs no card anywhere in AgentDeck, and what a skill or sub-agent then does is asked about itself
-            "Read" or "Glob" or "Grep" or "LS" => new("Claude Code wants to read outside its copy of the project", Path(), Always: true),
+            "Read" or "Glob" or "Grep" or "LS" => new("Claude Code wants to read outside its copy of the project", Path(), Always: true,
+                Phone: tool == "Read" && Path().Length > 0 && Only(input, "file_path", "offset", "limit", "pages")),
             "Edit" or "Write" or "MultiEdit" or "NotebookEdit" => new(Inside(worktree, Path()) ? "Claude Code wants to change a protected file" : "Claude Code wants to change a file outside its copy of the project", Path(), Always: true),
             _ => new($"Claude Code wants to use {tool}", input.GetRawText() is var raw && raw.Length > 2000 ? raw[..2000] + "…" : raw, Always: true),
         };
     }
+
+    // The card shows one part of a request. Any other part could widen the yes without being seen, so unless each one is known to be harmless only this PC may answer.
+    private static bool Only(JsonElement request, params string[] known) => request.ValueKind == JsonValueKind.Object && request.EnumerateObject().All(p => p.Value.ValueKind == JsonValueKind.Null || known.Contains(p.Name));
 
     internal static bool Inside(string folder, string path)
     {
@@ -190,9 +196,12 @@ internal static class NativeAgent
     }
 
     /// <summary>What to ask the person when Codex wants something its sandbox does not allow.</summary>
-    internal static NativeAsk? CodexAsk(string method, JsonElement p, IReadOnlyCollection<string> files) => method switch
+    internal static NativeAsk? CodexAsk(string method, JsonElement p, IReadOnlyCollection<string> files, string? worktree = null) => method switch
     {
-        "item/commandExecution/requestApproval" => new("Codex wants to run a command outside its sandbox", string.Join("\n\n", new[] { p.Str("command") ?? p.Get("networkApprovalContext").Str("host"), p.Str("reason") }.Where(t => !string.IsNullOrWhiteSpace(t)))),
+        "item/commandExecution/requestApproval" => new("Codex wants to run a command outside its sandbox", string.Join("\n\n", new[] { p.Str("command") ?? p.Get("networkApprovalContext").Str("host"), p.Str("reason") }.Where(t => !string.IsNullOrWhiteSpace(t))),
+            Phone: p.Str("command") is { Length: > 0 } && worktree is not null && Inside(worktree, p.Str("cwd") ?? "") // the card does not name another folder
+                && (p.Str("kind") == "command" || p.Get("kind").ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+                && Only(p, "threadId", "turnId", "itemId", "approvalId", "startedAtMs", "kind", "command", "commandActions", "cwd", "reason", "proposedExecpolicyAmendment", "proposedNetworkPolicyAmendments")),
         "item/fileChange/requestApproval" => new("Codex wants to change files outside its copy of the project", string.Join("\n", files.Append(p.Str("grantRoot")).Append(p.Str("reason")).Where(t => !string.IsNullOrWhiteSpace(t))), Always: true),
         _ => null,
     };

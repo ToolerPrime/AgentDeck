@@ -15,7 +15,7 @@ internal static class GitChanges
 {
     private static async Task<(int Exit, string Text)> Run(string root, CancellationToken ct, params string[] args)
     {
-        using var cli = new ProviderProcess("git", root, ["--no-pager", "--literal-pathspecs", .. args]);
+        using var cli = new ProviderProcess("git", root, ["--no-pager", "--no-optional-locks", "--literal-pathspecs", .. args]);
         var text = await cli.ReadAllAsync(ct);
         var exit = await cli.ExitAsync(ct);
         return (exit, exit == 0 ? text : await cli.Errors);
@@ -27,7 +27,7 @@ internal static class GitChanges
         return result.Text;
     }
 
-    internal static async Task<ChangeSnapshot> ReadAsync(string root, bool upstream, CancellationToken ct)
+    internal static async Task<ChangeSnapshot> ReadAsync(string root, bool upstream, CancellationToken ct, string? against = null)
     {
         var top = Path.TrimEndingDirectorySeparator(Path.GetFullPath((await Required(root, ct, "rev-parse", "--show-toplevel")).Trim()));
         var branchResult = await Run(top, ct, "symbolic-ref", "--quiet", "--short", "HEAD");
@@ -36,7 +36,8 @@ internal static class GitChanges
         var tracking = remote.Exit == 0 ? remote.Text.Trim() : null;
         var head = await Run(top, ct, "rev-parse", "--verify", "HEAD");
         string? baseline = head.Exit == 0 ? "HEAD" : null;
-        if (upstream)
+        if (against is not null) baseline = (await Required(top, ct, "merge-base", "HEAD", against)).Trim(); // the agent's copy against the project's commit
+        else if (upstream)
         {
             if (tracking is null) throw new InvalidOperationException("No upstream branch is configured. Choose Working changes.");
             baseline = (await Required(top, ct, "merge-base", "HEAD", "@{u}")).Trim();
@@ -52,7 +53,7 @@ internal static class GitChanges
                 if (parts.Length == 3) stats[parts[2]] = (int.TryParse(parts[0], out var add) ? add : 0, int.TryParse(parts[1], out var remove) ? remove : 0, parts[0] == "-");
             }
         }
-        if (upstream)
+        if (upstream || against is not null)
         {
             var names = (await Required(top, ct, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-status", "-z", baseline!, "--")).Split('\0', StringSplitOptions.RemoveEmptyEntries);
             status = Enumerable.Range(0, names.Length / 2).Select(i => new ChangedFile(names[i * 2 + 1], null, names[i * 2], 0, 0)).Concat(status.Where(f => f.Status == "??")).ToArray();
@@ -101,13 +102,13 @@ internal static class GitChanges
         return (text, text.Length == 0 ? 0 : text.Count(c => c == '\n') + (text.EndsWith('\n') ? 0 : 1), false);
     }
 
-    internal static async Task<string> DiffAsync(ChangeSnapshot snapshot, ChangedFile file, CancellationToken ct)
+    internal static async Task<string> DiffAsync(ChangeSnapshot snapshot, ChangedFile file, CancellationToken ct, int context = 100000)
     {
         if (snapshot.Base is null || file.Status == "??")
         {
             var preview = NewFile(snapshot.Root, file.Path);
             return preview.Binary ? preview.Text : "--- /dev/null\n+++ " + file.Path + "\n@@ -0,0 +1," + preview.Lines + " @@\n" + string.Join('\n', preview.Text.TrimEnd('\n').Split('\n').Select(line => "+" + line));
         }
-        return await Required(snapshot.Root, ct, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=100000", snapshot.Base, "--", .. (file.Previous is { } previous ? new[] { previous, file.Path } : [file.Path])]);
+        return await Required(snapshot.Root, ct, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=" + context, snapshot.Base, "--", .. (file.Previous is { } previous ? new[] { previous, file.Path } : [file.Path])]);
     }
 }

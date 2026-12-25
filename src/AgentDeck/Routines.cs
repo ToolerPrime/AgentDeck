@@ -4,7 +4,8 @@ namespace AgentDeck;
 
 internal sealed record Routine(string Id, string AgentId, string Title, string Prompt, int EveryMinutes, bool WeekdaysOnly, bool On, DateTimeOffset? LastRun = null,
     string? ProjectId = null, string? TimeZone = null, string? Time = null, DayOfWeek[]? Days = null, DateTimeOffset? NextRun = null, string? LastStatus = null, string? LastResult = null, bool RunOnce = false,
-    string? HookKey = null) // shortcut: webhook key is plain text in the local routines file; move it to DPAPI like the vault if routines ever leave this PC.
+    string? HookKey = null, // shortcut: webhook key is plain text in the local routines file; move it to DPAPI like the vault if routines ever leave this PC.
+    string? ChatId = null) // the routine's own chat, made the first time it runs
 {
     public string Schedule => Time is { } time ? $"{(Days is { Length: > 0 } days ? string.Join(", ", days) : WeekdaysOnly ? "Weekdays" : "Daily")} at {time} · {TimeZone}"
         : $"Every {EveryMinutes} minutes" + (WeekdaysOnly ? " on weekdays" : "");

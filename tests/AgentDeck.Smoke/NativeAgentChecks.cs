@@ -87,8 +87,10 @@ internal static class NativeAgentChecks
                 File.WriteAllText("answer.txt", said["updatedInput"]!["answers"]!["Which color?"]!.ToString());
             if (step == "fail") { Console.Error.Write("it broke"); return 1; }
         }
-        Speak("All set.");
-        say(new { type = "result", subtype = "success", is_error = false, result = "All set.", usage = new { input_tokens = 10, output_tokens = 5 } });
+        if (steps.Contains("ran")) say(new { type = "assistant", message = new { content = new[] { new { type = "tool_use", name = "Bash", input = new { command = "echo deploy" } } } } });
+        var last = steps.Contains("claim") ? "Done." : "All set.";
+        Speak(last);
+        say(new { type = "result", subtype = "success", is_error = false, result = last, usage = new { input_tokens = 10, output_tokens = 5 } });
         if (Console.In.ReadLine() is not null) return 3; // AgentDeck closes the input after the answer
         return 0;
     }

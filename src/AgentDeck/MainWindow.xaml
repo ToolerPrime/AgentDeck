@@ -161,7 +161,8 @@
               <StackPanel Margin="{Binding RowMargin}" ToolTip="{Binding Preview}">
                 <DockPanel MinHeight="30">
                   <Ellipse DockPanel.Dock="Right" Width="8" Height="8" Fill="{DynamicResource Blue}" Visibility="{Binding Dot}" VerticalAlignment="Center" Margin="8,0,4,0"/>
-                  <TextBlock DockPanel.Dock="Right" Text="Working" Visibility="{Binding Working}" FontSize="11.5" Foreground="{DynamicResource Mint}" VerticalAlignment="Center" Margin="6,0,2,0"/>
+                  <TextBlock DockPanel.Dock="Right" Text="{Binding WorkingWord}" Visibility="{Binding Working}" FontSize="11.5" Foreground="{DynamicResource Mint}" VerticalAlignment="Center" Margin="6,0,2,0"/>
+                  <TextBlock DockPanel.Dock="Right" Text="Failed" Visibility="{Binding Broken}" FontSize="11.5" Foreground="#E5484D" VerticalAlignment="Center" Margin="6,0,2,0"/>
                   <Button DockPanel.Dock="Right" Visibility="{Binding FolderVisibility}" Tag="{Binding Id}" Click="NewSessionClick" Style="{StaticResource QuietButton}" Padding="6,3" Margin="4,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" ToolTip="New session in this project" AutomationProperties.Name="New session in this project"><TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"/></Button>
                   <Button DockPanel.Dock="Left" Visibility="{Binding FolderVisibility}" Tag="{Binding Id}" Click="ToggleProjectFolder" Style="{StaticResource QuietButton}" Padding="2" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Show or hide this project's sessions" AutomationProperties.Name="Show or hide sessions"><TextBlock Text="{Binding FolderGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
                   <Border DockPanel.Dock="Left" Visibility="{Binding AvatarVisibility}" Width="24" Height="24" CornerRadius="12" Margin="0,0,10,0" VerticalAlignment="Center" Background="{DynamicResource GlassCard}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1"><TextBlock Text="{Binding Initial}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Mint}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
@@ -296,7 +297,7 @@
             <Border x:Name="ToolIndicator" Height="2" VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="0" Background="{DynamicResource Mint}" CornerRadius="1"><Border.RenderTransform><TranslateTransform x:Name="ToolIndicatorMove"/></Border.RenderTransform></Border>
             <UniformGrid x:Name="ToolTabs" Columns="3" SizeChanged="FitToolTabs" Margin="0,0,0,4">
               <Button Style="{StaticResource ToolTab}" Tag="Activity" Content="Overview" Click="ShowTool"/>
-              <Button Style="{StaticResource ToolTab}" Tag="Mission" Content="Mission" Click="ShowTool" ToolTip="Mission Control: this project's agents, tasks, hardware and memory"/>
+              <Button x:Name="BoardTab" Style="{StaticResource ToolTab}" Tag="Mission" Content="Board" Click="ShowTool" ToolTip="What needs you, what is working and what is done, then this project's Mission Control"/>
               <Button Style="{StaticResource ToolTab}" Tag="Files" Content="Files" Click="ShowTool"/>
               <Button Style="{StaticResource ToolTab}" Tag="Changes" Content="Changes" Click="ShowTool"/>
               <Button Style="{StaticResource ToolTab}" Tag="Browser" Content="Browser" Click="ShowTool"/>

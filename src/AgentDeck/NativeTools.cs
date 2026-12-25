@@ -63,6 +63,14 @@ internal static class NativeTools
     public static DriveSpace[] Drives() => DriveInfo.GetDrives().Where(d => d is { IsReady: true, DriveType: DriveType.Fixed })
         .Select(d => new DriveSpace(d.Name, d.AvailableFreeSpace, d.TotalSize)).ToArray();
 
+    /// <summary>What a download's approval card says: the whole link with its real host name, the name the file gets and the folder.</summary>
+    internal static string DownloadCard(Uri link, string? name, string folder)
+    {
+        // Letters of another alphabet can look like a known site's, so the card shows the name the internet uses (xn--...).
+        var full = link.Host == link.IdnHost ? link.AbsoluteUri : new UriBuilder(link) { Host = link.IdnHost }.Uri.AbsoluteUri;
+        return $"{full}\nSaved as {SafeName(name ?? Uri.UnescapeDataString(Path.GetFileName(link.AbsolutePath)), null)} in {folder}{(name is null ? ", unless the site gives it another name" : "")}. It is saved only, never opened or run.";
+    }
+
     internal static string SafeName(string? name, string? contentType)
     {
         name = Path.GetFileName((name ?? "").Trim().Trim('"').Replace('/', '\\'));

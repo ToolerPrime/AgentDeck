@@ -10,8 +10,8 @@ internal static class Watts
 {
     public const string Name = "Watts";
     /// <summary>An engine or a thinking model choice as people see it.</summary>
-    public static string Shown(string engine) => engine == "Ultron" ? Name : engine;
-    public static string Shown(Agent engine) => Shown(engine.ToString());
+    public static string Shown(string engine) => engine switch { "Ultron" => Name, "Acp" => "Added agents", _ => engine };
+    public static string Shown(Agent engine) => engine == Agent.Acp && AcpClient.Picked.Value is { } pick ? pick.Agent.Name : Shown(engine.ToString());
 
     private static readonly string[] Art = ["watts.png", "clips.js", "player.js"];
     internal static readonly string[] Orbs = ["watts-idle.png", "watts-listening.png", "watts-thinking.png"];

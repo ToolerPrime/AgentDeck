@@ -155,6 +155,9 @@ public partial class MainWindow
             using var cancellation = new CancellationTokenSource();
             objectiveStops[owner.Id] = cancellation;
             var chat = BeginRun(owner, entries, cancellation, true);
+            // A team run is saved like any run, so the board can show how it ended.
+            var asked = context is null ? runs.FirstOrDefault(r => r.Id == current.Id)?.Objective ?? "" : TextSafety.Clean(Prompt.Text.Trim());
+            var record = new RunRecord(current.Id, owner.Id, asked[..Math.Min(180, asked.Length)], "Running", DateTimeOffset.Now, "Team", DateTimeOffset.Now);
             using var runClock = new CardClock(chat, cancellation, TimeSpan.FromMinutes(90)); // a card that waits on the person does not use up the run
             if (localOnly) DelegationChain.LocalOnlyRun.Value = true; // a local-only leadership policy counts like a local-only chat
             WattsEvent("thinking", current.Id);
@@ -162,6 +165,7 @@ public partial class MainWindow
             ProjectsList.IsEnabled = false;
             try
             {
+                UpdateRun(record); // inside the try: a failed save must still end the run
                 if (context is not null)
                 {
                     AddEntry(new Entry("You", TextSafety.Clean(Prompt.Text.Trim()), draft.ToArray()));
@@ -227,7 +231,7 @@ public partial class MainWindow
                             : (RouteStats.Current.Score(executor, capability, now) - 0.5) * 6 + (snapshot.PreferSubscriptions && provider.Agent is Agent.Codex or Agent.Claude ? PlansFirst : 0);
                     },
                     Observed: (worker, step, error, ms, tokens) => { var provider = error?.Contains(CarriesOn) == true ? worker : Seat(worker); RecordOutcome(RouteStats.Key(provider.Agent, provider.Model), SwarmCapability(step.Role),
-                        error is null, error is null && (codeSteps.ContainsKey(step.Task.Id) || states.TryGetValue(step.Task.Id, out var own) && own.Files.Length > 0),
+                        error is null, error is null && (codeSteps.TryGetValue(step.Task.Id, out var made) && made.Changed.Length > 0 || states.TryGetValue(step.Task.Id, out var own) && own.Files.Length > 0),
                         error is null ? FailureKind.None : states.TryGetValue(step.Task.Id, out var failed) && failed.Executor == provider.Name && failed.Failure != FailureKind.None ? failed.Failure
                             : RouteFailure.Classify(new InvalidOperationException(error)), ms / 1000.0, tokens); },
                     Planner: team.Planner,
@@ -238,6 +242,7 @@ public partial class MainWindow
                     Cannot: (provider, step) => CannotDo(code, Seat(provider), step) ?? ReadOnlyBlocker(code, Seat(provider), step), Tooled: (provider, step) => ObjectiveToolNeeds(code, Seat(provider), step) is not null, Workers: team.Workers,
                     // A code task works in its own copy of the project, which has its own record of changed files.
                     ToolsRan: id => codeSteps.ContainsKey(id) ? null : ToolUse.Text(states.TryGetValue(id, out var seen) ? seen.Ran : []), AutoContinue: plan.AutoContinue,
+                    Proved: id => states.TryGetValue(id, out var judged) ? judged.Proof : null,
                     Manual: plan.Execution == "Manual",
                     MaxCalls: plan.MaxCalls, MaxTokens: plan.MaxTokens, MaxCloudCalls: localOnly ? 0 : plan.MaxCloudCalls,
                     Leadership: leadership,
@@ -267,12 +272,17 @@ public partial class MainWindow
                     _ = SaveCheckpointAsync(owner, chat.Entries, null, [], current.AuthorName ?? "agent", current.Status, current);
                 }
                 if (code && current.Status is not ("Interrupted" or "Running" or "Planning" or "Awaiting approval"))
-                    if (await IntegrateCodeStepsAsync(owner, current, codeSteps, family) is { } problem) Save(NotIntegrated(current, problem));
+                {
+                    var proofs = new Dictionary<string, Proof>();
+                    var problem = await IntegrateCodeStepsAsync(owner, current, codeSteps, family, proofs);
+                    if (proofs.Count > 0) Save(current with { Steps = current.Steps.Select(s => proofs.TryGetValue(s.Task.Id, out var p) ? s with { Proof = p } : s).ToArray() });
+                    if (problem is not null) Save(NotIntegrated(current, problem));
+                }
                 Record(current.Id, FlightEvent.Result($"{current.Status} · plan v{current.PlanVersion} · {DescribeRunLeadership(current, policy)}"));
 
                 var status = $"{current.Status} · {current.Calls} calls ({current.CloudCalls} cloud) · {current.ReportedTokens:N0} reported tokens";
                 var details = string.Join("\n", current.Steps.Select(s =>
-                    $"{s.Task.Id} · {s.Task.Status} · {s.Assigned ?? s.Provider?.ToString()}{(s.Tools is { } ran ? " · tools: " + ran : "")}\n{(s.Task.Result is { Length: > 3200 } full ? full[..3200] + " [truncated, the full result is in Mission Control]" : s.Task.Result)}"));
+                    $"{s.Task.Id} · {s.Task.Status} · {s.Assigned ?? s.Provider?.ToString()}{(s.Tools is { } ran ? " · tools: " + ran : "")}{(s.Proof is { } proof ? "\n" + proof.Label : "")}\n{(s.Task.Result is { Length: > 3200 } full ? full[..3200] + " [truncated, the full result is in Mission Control]" : s.Task.Result)}"));
                 var summary = string.Join("\n\n", new[] { status, current.Answer, current.Feedback, details }
                     .Where(part => !string.IsNullOrWhiteSpace(part)));
                 AddEntry(new Entry("AgentDeck · Orchestrate", summary, []));
@@ -281,9 +291,18 @@ public partial class MainWindow
             finally
             {
                 objectiveStops.Remove(owner.Id);
-                WattsEvent(current.Status switch { "Completed" => "done-verified", "Failed" => "error", "Interrupted" => "cancel", _ => "done-unverified" }, current.Id); // completed means another model accepted it
-                EndRun(owner.Id);
-                ProjectsList.IsEnabled = !ChatListLocked;
+                WattsEvent(current.Status switch { "Completed" when current.Steps.Any(s => s.Proof is { Checked: true }) && current.Steps.All(s => s.Proof is null or { Checked: true }) => "done-verified", "Failed" => "error", "Interrupted" => "cancel", _ => "done-unverified" }, current.Id); // another model accepting it is not proof
+                try
+                {
+                    var proofs = current.Steps.Select(s => s.Proof).OfType<Proof>().ToArray();
+                    UpdateRun(record with { Status = current.Status, Updated = DateTimeOffset.Now, Did = BoardRules.Did(chat.Used), Proof = proofs.FirstOrDefault(p => !p.Checked) ?? proofs.LastOrDefault() }); // one task not proven: neither is the run
+                    MarkUnread(owner.Id, null);
+                }
+                finally
+                {
+                    EndRun(owner.Id);
+                    ProjectsList.IsEnabled = !ChatListLocked;
+                }
             }
         }
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); }
@@ -317,7 +336,7 @@ public partial class MainWindow
         var fits = local && model is { Bytes: > 0 } ? ModelMemory.Fits(model, provider.Agent == Agent.Ultron ? [32768, 24576, 16384] : [16384, 8192]) : [];
         // Ollama can keep part of a model in system memory; other servers on this PC decide that for themselves.
         var lease = await ResourceGovernor.Shared.AdmitAsync(new ResourceNeed(provider.Name, local, fits.Length > 0 ? fits[0].VramGb : 0, local ? 2 : 0, model?.Name)
-            { Fits = fits, Layers = model is { ViaOllama: true } ? model.Layers : 0 }, ct);
+            { Fits = fits, Layers = model is { ViaOllama: true } ? model.Layers : 0, Background = unattended.Value }, ct);
         if (model is not null && ResourceGovernor.Shared.FitFor(model.Name) is { GpuLayers: { } layers })
             Log($"{provider.Name} · {model.Name} keeps {layers} of {model.Layers + 1} layers on the graphics card, so the {ResourceGovernor.Shared.Limits.VramReserveGb:0.#} GB reserve stays free. It runs slower; the Performance profile keeps less free.");
         return lease;
@@ -331,6 +350,8 @@ public partial class MainWindow
         public string Handoff = "";
         public List<ToolUse> Ran = []; // every tool of every attempt, so a retry does not hide what was really looked at
         public FailureKind Failure;
+        public Proof? Proof; // what AgentDeck saw of the last attempt
+        public bool SentBack; // a task is sent back for want of proof once at most
         public WorkspaceSession? Last; // whose browser tab the next attempt goes on in
         public string? Executor; // who the failure belongs to
         public (string Model, string Why)? Missed; // the model behind it and what went wrong, for the lesson the next one writes
@@ -391,6 +412,22 @@ public partial class MainWindow
             // Each task proves its own download. A page that was read, or a file another task saved, is not this task's file.
             if (step is not null && OwesDownload(code, step) && tools?.DownloadMissing != false)
                 throw new DownloadVerificationException($"No file was downloaded and verified in this task{(tools is { Downloads.Length: > 0 } ? " (missing: " + string.Join(", ", tools.MissingArtifacts.Select(m => m.ToString())) + ")" : "")}, so it is not done. {provider.Name} answered: {result.Text[..Math.Min(300, result.Text.Length)]}");
+            if (schema is null && step is not null)
+            {
+                var changed = codeStep && codeSteps.TryGetValue(step.Task.Id, out var made) ? made.Changed : null;
+                var answer = changed is null ? result.Text : result.Text.Split("\nChanged files: ")[0];
+                // A code task that changed files is judged later, by the check on the combined result.
+                state.Proof = changed is { Length: > 0 } || changed is null && tools is null ? null
+                    : await ProofOfWork.CheckAsync(new(tools?.ToolNeeds ?? tools?.Needs ?? TextOnly, answer, tools, changed), ct);
+                if (state.Proof is { SendBack: true } owed && !state.SentBack && !ct.IsCancellationRequested && step.Attempts < ObjectiveWorkflow.MaxAttempts
+                    && (changed is not null ? tools is null || ProofOfWork.MaySendBackCopy(tools) : ProofOfWork.MaySendBack(tools!, provider.Agent)))
+                {
+                    state.SentBack = true;
+                    state.Handoff = changed is not null ? "\n\nAn earlier attempt said it was done but changed no file. Make the change, or say plainly why it cannot be made."
+                        : tools!.Checkpoint(owed.Text);
+                    throw new UnexecutedToolTaskException($"Not proven: {owed.Text}.");
+                }
+            }
             if (Missed() is { } taught && ModelLessons.Split(result.Text) is { Lesson: not null, Text.Length: > 0 } split)
             {
                 result = result with { Text = split.Text };
@@ -451,7 +488,7 @@ public partial class MainWindow
             Needs = needs ?? TextOnly, ToolNeeds = WithComputer(code, agent, settings.ComputerUse, provider.Agent, needs), Permission = TeamMode(runMode, settings.PermissionMode, owner.Root), CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
             Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(ScopedAgentId(agent?.Id, owner.Id), owner.Id + (step is null ? "" : ":" + step.Task.Id)) : null,
             Ultron = ultron, UltronHome = ultron is null ? null : UltronHome, UltronPicks = ultron is null ? null : UltronClient.Picks(ultron, settings, (needs ?? TextOnly).Tier),
-            Approve = text ? (_, _, _) => Task.FromResult((false, "Error: this step only writes text, so it may not act.")) : (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session, title, detail, ask)).Task.Unwrap(),
+            Approve = text ? (_, _, _, _) => Task.FromResult((false, "Error: this step only writes text, so it may not act.")) : (title, detail, ask, phone) => Dispatcher.InvokeAsync(() => ApproveForAsync(session, title, detail, ask, phone)).Task.Unwrap(),
             Invoke = (name, args, ict) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session, ict)).Task.Unwrap(),
         };
         return session;
@@ -741,7 +778,7 @@ public partial class MainWindow
     /// <summary>Applies each finished task's commit one at a time in a fresh worktree, so no task overwrites another; a conflicting
     /// task is left out and reported. The project's validation command runs on the combined result before the user reviews it.
     /// Returns why the combined change is not good, or null.</summary>
-    private async Task<string?> IntegrateCodeStepsAsync(Project owner, ObjectiveRun run, Dictionary<string, CodeStep> codeSteps, string family)
+    private async Task<string?> IntegrateCodeStepsAsync(Project owner, ObjectiveRun run, Dictionary<string, CodeStep> codeSteps, string family, Dictionary<string, Proof> proofs)
     {
         var root = owner.Root!;
         var finished = run.Steps.Where(s => s.Task.Status == "Done" && codeSteps.TryGetValue(s.Task.Id, out var c) && c.Commit is not null)
@@ -768,6 +805,7 @@ public partial class MainWindow
                 catch (InvalidOperationException ex)
                 {
                     conflicts.Add($"{step.Task.Id}: {ShortError(ex)}");
+                    proofs[step.Task.Id] = new(false, "its changes clashed with another task and were left out");
                     ProjectMemory.Add(store, family, "issue", $"Swarm task {step.Task.Id} conflicted with other tasks' changes and was left out: {ShortError(ex)}", "AgentDeck", step.Task.Id);
                 }
             }
@@ -777,15 +815,20 @@ public partial class MainWindow
             if (applied.Count > 0)
             {
                 var box = new WorkerSandbox(integration, WorktreeStorage, owner.Validation);
+                int? checkExit = null;
                 if (box.Validation is not null && Approvals.AsksIn(TeamMode(store.Load<string?>(RunModeKey(run.Id), null), Effective().PermissionMode, root)) && changed.FirstOrDefault(WorkerSandbox.IsBuildDefinition) is { } recipe)
                     report.Append("\n\n" + NotValidated(box.Validation, recipe));
                 else if (box.Validation is not null)
                 {
                     var (exit, output) = await box.ValidateAsync(timeout.Token);
+                    checkExit = exit;
                     if (exit != 0) problems.Add($"Validation of the combined changes exited {exit}.");
                     report.Append($"\n\nValidation `{box.Validation}` exited {exit}\n{output[^Math.Min(1500, output.Length)..]}");
                 }
                 else report.Append("\n\nNo validation command is set for this project, so the combined changes were not tested. Set one in the project tools.");
+                foreach (var step in finished.Where(s => applied.Contains(s.Task.Id)))
+                    if (await ProofOfWork.CheckAsync(new(TextOnly, "", Changed: codeSteps[step.Task.Id].Changed, CheckExit: checkExit, Check: owner.Validation), timeout.Token) is { } proof)
+                        proofs[step.Task.Id] = proof;
                 await GitWorkspace.UnstageCommitsAsync(integration, WorktreeStorage, head, timeout.Token);
                 var review = await GitWorkspace.ReviewAsync(integration, timeout.Token);
                 report.Append($"\n\nWorktree: {integration}\n\n{review[..Math.Min(12000, review.Length)]}");

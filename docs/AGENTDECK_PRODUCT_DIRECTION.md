@@ -15,7 +15,7 @@ AgentDeck is an open-source, model-independent agent workspace. Its advantage sh
 - Apply the same routing to any supported task: research, writing, coding, documents, analysis, browser actions, generated media and recurring work. Trevor clarified that YouTube research was an example, not a product boundary or a special workflow.
 - Combine requirements when a task spans tools (for example, research documentation, edit code, run checks and schedule a report). A project folder or coding keyword must not suppress a required browser or force an unrelated request into a worktree.
 - Image-generation work must use a configured generation tool. A text model's ability to describe an image is not image-generation support.
-- Routines can belong to the smart router or a saved agent. Users can request a routine in chat, see and manage schedules in the right panel, and review results and run history. Scheduled work uses the same permissions and model/compute routing as interactive work.
+- Routines can belong to the smart router or a saved agent. Users can request a routine in chat, see and manage schedules in the right panel, and review results and run history. Scheduled work uses the same model/compute routing as interactive work. It runs in its own chat, always asks before a change, and takes no answer within 30 minutes as No.
 
 ## Constraints and facts
 

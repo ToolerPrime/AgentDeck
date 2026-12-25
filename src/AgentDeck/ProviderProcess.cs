@@ -5,13 +5,14 @@ using System.Text.Json;
 
 namespace AgentDeck;
 
-internal sealed class ProviderProcess : IDisposable
+internal sealed partial class ProviderProcess : IDisposable
 {
     private readonly Process process;
     private readonly Task<string> error;
     private readonly bool killTree;
 
-    public ProviderProcess(string command, string cwd, IEnumerable<string> args, IReadOnlyDictionary<string, string>? environment = null, bool withoutConnectorSecrets = false, bool killTree = true)
+    /// <param name="stranger">A program the person added, which AgentDeck knows nothing about: no secret from this PC's settings reaches it, it ends with AgentDeck, and only the start of its error output is kept.</param>
+    public ProviderProcess(string command, string cwd, IEnumerable<string> args, IReadOnlyDictionary<string, string>? environment = null, bool withoutConnectorSecrets = false, bool killTree = true, bool stranger = false)
     {
         this.killTree = killTree; // false for a worker that opens apps for the user: ending it must not close their windows
         var executable = Path.IsPathFullyQualified(command) && File.Exists(command) ? command : ToolPath.Find(command);
@@ -30,6 +31,7 @@ internal sealed class ProviderProcess : IDisposable
                 (withoutConnectorSecrets && key.StartsWith("AGENTDECK_", StringComparison.OrdinalIgnoreCase)))
                 start.Environment.Remove(key);
         }
+        if (stranger) WithoutSecrets(start.Environment);
         // The delegation chain survives the scrub above and names the agent being started, so its own delegate_task calls cannot loop back.
         DelegationChain.Current.Stamp(start.Environment, Path.GetFileNameWithoutExtension(command).ToLowerInvariant());
         if (command == "claude")
@@ -42,7 +44,59 @@ internal sealed class ProviderProcess : IDisposable
         foreach (var arg in args)
             start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {command}.");
-        error = process.StandardError.ReadToEndAsync();
+        if (stranger) ProcessJob.Assign(process);
+        error = stranger ? StartOfAsync(process.StandardError) : process.StandardError.ReadToEndAsync();
+    }
+
+    /// <summary>Takes out every setting that is named or shaped like a secret. shortcut: an agent that signs in with a key kept in a Windows variable cannot see it, upgrade when an added agent can be given its own key.</summary>
+    internal static void WithoutSecrets(IDictionary<string, string?> environment)
+    {
+        foreach (var (key, value) in environment.ToArray())
+            if (SecretName().IsMatch(key) || value is not null && (TextSafety.Clean(value) != value || AddressWithPassword().IsMatch(value))) environment.Remove(key);
+    }
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?i)key|token|secret|passw|passphrase|credential|(?:^|_)(?:pwd|pat|auth|cookie|dsn)(?:_|$)|connection_?string")]
+    private static partial System.Text.RegularExpressions.Regex SecretName();
+    [System.Text.RegularExpressions.GeneratedRegex(@"://[^\s/@:]*:[^\s/@]+@")]
+    private static partial System.Text.RegularExpressions.Regex AddressWithPassword();
+
+    // The rest is read and thrown away, so a program that never stops writing neither waits for us nor fills the memory.
+    private static async Task<string> StartOfAsync(StreamReader from)
+    {
+        var kept = new StringBuilder();
+        var buffer = new char[4096];
+        try
+        {
+            while (await from.ReadAsync(buffer.AsMemory()).ConfigureAwait(false) is > 0 and var read)
+                if (kept.Length < 4000) kept.Append(buffer, 0, read);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+        return kept.ToString();
+    }
+
+    private byte[] bytes = [];
+    private int at, end;
+    /// <summary>The next line, or null at the end. For a program AgentDeck does not know: a line longer than max ends the run instead of filling the memory.</summary>
+    public async Task<string?> ReadLineAsync(int max, CancellationToken ct)
+    {
+        using var kill = ct.Register(Kill);
+        using var line = new MemoryStream();
+        if (bytes.Length == 0) bytes = new byte[32768];
+        while (true)
+        {
+            if (at == end)
+            {
+                (at, end) = (0, 0);
+                end = await process.StandardOutput.BaseStream.ReadAsync(bytes, ct);
+                ct.ThrowIfCancellationRequested();
+                if (end == 0) return line.Length == 0 ? null : Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length);
+            }
+            var found = Array.IndexOf(bytes, (byte)'\n', at, end - at);
+            var until = found < 0 ? end : found;
+            line.Write(bytes, at, until - at);
+            at = found < 0 ? end : found + 1;
+            if (line.Length > max) throw new InvalidOperationException("It sent more at once than AgentDeck reads.");
+            if (found >= 0) return Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length);
+        }
     }
 
     public Task SendAsync(object message, CancellationToken ct) =>

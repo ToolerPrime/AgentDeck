@@ -203,7 +203,7 @@ public partial class MainWindow
         };
         paintButtons();
         Section(body, "Accounts", accountsPill, Words("Connect personal and work accounts. Each repository keeps its selected account."), account, Row(import, signIn, disconnect),
-            new Expander { Header = "Or use an access token", Foreground = (Brush)FindResource("Text"), Content = new StackPanel { Children = { Words("Choose the repositories you need. Contents read permission supports fetch; Contents write is needed to push. Organization SSO may need separate approval."), token, Row(add, help) } } });
+            new Expander { Header = "Or use an access token", Foreground = (Brush)FindResource("Text"), Content = new StackPanel { Children = { Words("Choose the repositories you need. Contents read permission supports fetch; Contents write is needed to push. To see check results, also allow Actions read and Commit statuses read. Organization SSO may need separate approval."), token, Row(add, help) } } });
         var repo = Pick("GitHub repository");
         var search = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "Filter repositories", Margin = new Thickness(0, 4, 0, 8), ToolTip = "Filter loaded repositories" }; System.Windows.Automation.AutomationProperties.SetName(search, "Filter GitHub repositories");
         GitHubRepo[] available = [];
@@ -265,7 +265,7 @@ public partial class MainWindow
         {
             var link = linked.SelectedItem as GitHubLink ?? throw new InvalidOperationException("Choose a connected repository.");
             var owner = GitAccounts.FirstOrDefault(a => a.Login == link.Account) ?? throw new InvalidOperationException("Reconnect " + link.Account + " first.");
-            status.Text = operation + " in progress…"; var state = await GitHubSync.Sync(link, owner, operation, ct); syncState.Text = state.Summary; output.Text = string.Join("\n", state.Dirty); status.Text = operation + " completed for " + link.Repo + "."; RefreshOverview();
+            status.Text = operation + " in progress…"; var state = await GitHubSync.Sync(link, owner, operation, ct); syncState.Text = state.Summary; output.Text = string.Join("\n", state.Dirty); status.Text = operation + " completed for " + link.Repo + "."; RefreshOverview(); _ = WatchChecksAsync(link);
         }
         var linkChat = Action("Link to this chat", async ct => { var link = linked.SelectedItem as GitHubLink ?? throw new InvalidOperationException("Choose a connected repository."); await GitHubSync.State(link, ct); LinkChatRepository(link); status.Text = "This chat now works in " + link.Folder + "."; });
         Section(body, "Sync and chat", linked, Row(Action("Check status", Inspect), Action("Fetch", ct => Sync("fetch", ct)), Action("Pull safely", ct => Sync("pull", ct)), Action("Push commits", ct => Sync("push", ct))), syncState, output,

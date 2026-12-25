@@ -246,7 +246,7 @@ internal static class UltronChecks
         string? asked = null;
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var handOff = new WorkspaceSession { Needs = TaskNeeds.Analyze("ask", null, false), ProjectId = "hand-off", Goal = "Use ask_agent to ask which is larger, 9.11 or 9.9, and tell me its answer.", Ultron = window.UltronSettings, UltronHome = Path.Combine(folder, "ultron"),
-            Invoke = (_, _, _) => Task.FromResult("Error: unexpected"), Approve = (_, _, _) => Task.FromResult((false, "Error: unexpected")), Stop = limit.Token,
+            Invoke = (_, _, _) => Task.FromResult("Error: unexpected"), Approve = (_, _, _, _) => Task.FromResult((false, "Error: unexpected")), Stop = limit.Token,
             Delegate = (task, _) => { asked = task; return Task.FromResult("Stub answered:\n9.9 is larger"); } };
         WorkspaceSession.Current.Value = handOff;
         var handed = UltronClient.RunAsync("", _ => { }, limit.Token);

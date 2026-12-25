@@ -19,7 +19,7 @@ public partial class MainWindow
     /// <summary>Which LLM a routing choice belongs to.</summary>
     internal static string ProviderOfChoice(string choice) =>
         choice.StartsWith("Codex") ? "ChatGPT" : choice.StartsWith("Claude") ? "Claude" : choice.StartsWith("Grok · ") || choice == "Grok Build" ? "Grok" : choice == "Gemini CLI" ? "Gemini"
-        : choice is "Factory droid" or "Hermes" or "Ultron" ? OtherAgents
+        : choice is "Factory droid" or "Hermes" or "Ultron" || AcpClient.IsPick(choice) ? OtherAgents
         : ModelCatalog.ProviderOf(choice.StartsWith("Ollama · ") ? choice[9..] : choice);
 
     internal string[] LlmProviders() => ModelCatalog.Providers
@@ -60,6 +60,7 @@ public partial class MainWindow
                 list.Add(new(provider, "Ultron", "Watts", ["Tools", "Browse", "Files"], 70, UltronClient.Blocker(UltronSettings, s, false)));
                 list.Add(new(provider, "Hermes", "Hermes (your Hermes model)", ["Tools", "Browse"], 60, HermesClient.Installed(HermesSettings) ? null : "Hermes is not set up (Settings, Hermes)"));
                 list.Add(new(provider, "Factory droid", "Factory droid", ["Tools"], 80, ToolPath.Find("droid") is null ? "droid is not installed" : null));
+                list.AddRange(AddedAgents().Select(a => new ModelOption(provider, AcpClient.Prefix + a.Name, a.Name, ["Tools"], 80, File.Exists(a.Command) ? null : "the program is not where it was")));
                 break;
             default:
                 foreach (var m in roster.Models.Where(m => m.Completion && ModelCatalog.ProviderOf(m.Name) == provider).OrderByDescending(ModelCatalog.Score))

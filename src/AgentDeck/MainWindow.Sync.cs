@@ -93,7 +93,7 @@ public partial class MainWindow
         return entry with
         {
             At = entry.At ?? DateTimeOffset.Now, Id = entry.Id ?? Guid.NewGuid().ToString("N"), Origin = entry.Origin ?? machine,
-            Sender = entry.Sender ?? (entry.Author == "You" ? settings.UserName : null)
+            Sender = entry.Sender ?? (entry.Author == "You" ? settings.UserName : null), Phone = entry.Phone || entry.Author == "You" && FromPhone.Value
         };
     }
 

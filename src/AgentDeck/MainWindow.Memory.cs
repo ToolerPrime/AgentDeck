@@ -47,7 +47,7 @@ public partial class MainWindow
     {
         if (freeingMemory) return;
         // Same test as the idle GPU stop: unloading under a running task would only make its next step load the model again.
-        if (routineRunning || preparing || activeRun is not null || teamWorkerBusy || objectivesRunning > 0)
+        if (live.Count > 0 || preparing || teamWorkerBusy || objectivesRunning > 0)
         {
             MemoryButton.ToolTip = "A task is running. Free memory once it finishes.";
             return;

@@ -419,6 +419,11 @@ public partial class MainWindow
                 : $"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
         if (Thinker.Parse(agent.Thinker) is null)
             throw new InvalidOperationException($"{agent.Name} is set to \"{agent.Thinker}\", which is not a model AgentDeck knows, so nothing was sent. Edit the agent and pick a model.");
+        if (AcpClient.IsPick(agent.Thinker))
+        {
+            delegated = false;
+            return PickAddedAgent(agent.Thinker);
+        }
         if (agent.Thinker == AgentKit.Auto)
         {
             delegated = false;
@@ -484,6 +489,7 @@ public partial class MainWindow
         why = ThinkerBlocker(agent.Thinker, localOnly, agent);
         if (why is not null) return false;
         var t = Thinker.Parse(agent.Thinker)!;
+        if (t.Agent == Agent.Acp) { why = "an added agent works in a chat of its own, not in a team"; return false; }
         if (t.Agent == Agent.Codex && !roster.Codex) { why = "Codex is not signed in"; return false; }
         if (t.Agent == Agent.Claude && !roster.Claude) { why = "Claude Code is not signed in"; return false; }
         LocalModel? model = null;

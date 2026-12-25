@@ -100,7 +100,7 @@ public partial class MainWindow
             return (true, "", false);
         }
         var change = ChangeLeadership(chat, directive, catalog);
-        if (change is null) { Prompt.Clear(); return (true, "", false); }
+        if (change is null) { if (!FromPhone.Value) Prompt.Clear(); return (true, "", false); } // the phone gets its message back, with why
         if (task.Length > 0)
             return (false, task, change.Next.Mode != LeadershipMode.Automatic || directive.Decompose);
         Prompt.Clear();
@@ -124,6 +124,7 @@ public partial class MainWindow
         catalog ??= LeadershipCatalog();
         var before = LeadershipFor(owner.Id);
         var change = Leadership.Apply(before, directive, catalog, DateTimeOffset.Now);
+        if (FromPhone.Value && Looser(before, change.Next)) { ComposerStatus.Text = OnlyStricter; return null; }
         if (change.NeedsConfirmation && DeckBox.Show(this, change.Summary + "\n\nSave this for all your projects from now on?", "Standing preference",
                 MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
         {
@@ -173,6 +174,7 @@ public partial class MainWindow
         foreach (var id in runs)
         {
             var engine = liveObjectives[id];
+            if (FromPhone.Value && live.GetValueOrDefault(id) is { } run) run.Phone = true;
             var names = liveProviderNames.TryGetValue(id, out var known) ? known : [];
             void Send(string kind, string? value)
             {

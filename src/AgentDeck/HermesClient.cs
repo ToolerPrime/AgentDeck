@@ -137,7 +137,7 @@ internal static class HermesClient
                 switch (item.Str("type"))
                 {
                     case "text": if (item.Str("text") is { } text) delta(TextSafety.Clean(text)); break;
-                    case "activity": AgentActivity.Report(ActivityKind.Connector, "Hermes · " + (item.Str("name") ?? "tool") + " · " + item.Str("stage")); break;
+                    case "activity": session.Unsafe(); AgentActivity.Report(ActivityKind.Connector, "Hermes · " + (item.Str("name") ?? "tool") + " · " + item.Str("stage")); break;
                     case "error": error = item.Str("message"); break;
                     case "result": final = item.Str("text"); code = item.Int("exit_code") ?? -1; input = item.Int("input"); output = item.Int("output"); break;
                 }

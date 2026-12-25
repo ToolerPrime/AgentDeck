@@ -42,6 +42,7 @@ READS = {
     "read_clipboard",
 }
 DRIVES_PAGE = {"browser_click", "browser_type", "browser_key"}
+PHONE = {"open_website", "browser_open", "open_app", "media_control"}  # one small step each, shown in full: the user's paired phone may allow it too
 def send(**event):
     _out.write(json.dumps(event, ensure_ascii=False) + "\n")
     _out.flush()
@@ -314,13 +315,13 @@ class Host:
             self.model.connect(answer["endpoint"], answer["api_key"])
         return answer
 
-    def ask(self, title, detail="", ask=True):
+    def ask(self, title, detail="", ask=True, phone=False):
         """(allowed, why not). ask=False still lets a read-only agent refuse the action."""
         if title in self.agreed:
             return True, ""
         if (title, detail) in self.refused:  # small models try again; the user should not have to say no twice
             return False, "Error: the user already declined this. Stop and tell the user it was not done."
-        send(type="ask", title=title, detail=detail[:2000], ask=ask)
+        send(type="ask", title=title, detail=detail[:2000], ask=ask, phone=phone and len(detail) <= 2000)
         answer = self.reply()
         if answer.get("ok"):
             return True, ""
@@ -365,7 +366,7 @@ class Host:
                 return ("Error: websites open in AgentDeck's own Browser tab, not an outside browser. "
                         + ("Use browser_open." if "browser_open" in self.deck else "Tell the user to ask again naming the site, e.g. 'open facebook.com in the browser'."))
             ask, title = app.lower().strip() not in said.lower(), f"Open the app {app}?"
-        ok, why = self.ask(title, json.dumps(args, ensure_ascii=False), ask)
+        ok, why = self.ask(title, json.dumps(args, ensure_ascii=False), ask, phone=name in PHONE)
         return None if ok else why
 
     def _once(self, title, said, ask=True):

@@ -90,7 +90,7 @@ public partial class MainWindow
             var remember = false;
             Track(session.ProjectId, new("Gmail", "Waiting for approval"));
             if (!await ReviewToolAction("Read Gmail", "Search Gmail and read matching threads through Composio. Filter results locally using Cloudflare Code Mode. Results go to the selected model, including a rented GPU if selected. No sending or changing mail.",
-                call, ct, () => remember = true) || !session.Active || ct.IsCancellationRequested)
+                call, ct, () => remember = true, phone: true) || !session.Active || ct.IsCancellationRequested)
                 return "Error: Gmail access declined. Stop this task.";
             if (remember) session.AllowGmailReads(grant);
         }

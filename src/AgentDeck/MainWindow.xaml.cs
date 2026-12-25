@@ -39,7 +39,7 @@ public partial class MainWindow : Window
         CliAgent.GrokTools = settings.GrokTools;
         Dispatcher.BeginInvoke(ApplyGoingDark, System.Windows.Threading.DispatcherPriority.Loaded);
         // Plan cards are sealed for every chat, so hiding one has nothing left to re-seal.
-        store.Sealed = key => key.StartsWith(PlanCardKey, StringComparison.Ordinal) || key.Split(':', 2) is ["entries" or "summary" or "goal", var id] && projects?.Any(p => p.Hidden && p.Id == id) == true;
+        store.Sealed = key => key.StartsWith(PlanCardKey, StringComparison.Ordinal) || key.Split(':', 2) is ["entries" or "summary" or "goal" or "change-comments", var id] && projects?.Any(p => p.Hidden && p.Id == id) == true;
         // A copy of the saved folder, not a read of this window's store: routing runs on any thread and may outlive the window.
         var comfySetting = store.Load("comfyui-folder", "");
         VideoGeneration.LocalReady = () => ComfyUi.Folder(comfySetting) is not null;
@@ -107,7 +107,7 @@ public partial class MainWindow : Window
             chatDrafts[previousChat.Id] = (Prompt.Text, [.. draft], [.. selectedSkills]);
         if (changing) routeTrace = null;
         project = selected;
-        if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
+        SeenChat(selected.Id);
         RefreshTeamHeader();
         // A direct conversation restores its owner. Team projects keep their orchestrator.
         if (TeamScoped(selected.Id)) AgentPick.SelectedItem = SmartRouting;
@@ -408,7 +408,7 @@ public partial class MainWindow : Window
             store.Save($"entries:{owner}", background.Entries);
             return;
         }
-        if (project is null)
+        if (project is null || routineRunning && RunChat.Value != project.Id) // a background run that has ended writes nowhere, never into the chat on screen
             return;
         entry = Stamp(entry);
         entries.Add(entry);
@@ -1051,6 +1051,7 @@ public partial class MainWindow : Window
         // Hover anywhere on a message to see exactly when it was sent, like Claude.
         if (entry.At is { } at) System.Windows.Controls.ToolTipService.SetToolTip(bubbleBox, at.ToLocalTime().ToString("MMM d, yyyy, h:mm tt"));
         row.Children.Add(line);
+        if (entry.Proof is { } proof) row.Children.Add(ProofLine(proof));
         void Show() => actions.Opacity = row.IsMouseOver || row.IsKeyboardFocusWithin ? 1 : 0;
         row.MouseEnter += (_, _) => Show();
         row.MouseLeave += (_, _) => Show();
@@ -1077,12 +1078,19 @@ public partial class MainWindow : Window
     private StackPanel EntryToolbar(StackPanel row, Entry entry, TextBox content)
     {
         var current = entry;
+        // By id: the saved reply gains its proof after this toolbar is built.
+        int Find()
+        {
+            var at = entries.FindIndex(e => ReferenceEquals(e, current) || e == current || current.Id is not null && e.Id == current.Id);
+            if (at >= 0) current = entries[at];
+            return at;
+        }
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
         Button Tool(string path, string tip, Action act, bool active = false) => ActionButton(path, tip, act, active);
         string Text() => content.Text.Length > 0 ? content.Text : current.Text;
         bar.Children.Add(Tool("M4,12 A8,8 0 0 1 18,6 M18,2 V6 H14 M20,12 A8,8 0 0 1 6,18 M6,22 V18 H10", "Run this prompt again", () =>
         {
-            var index = entries.FindIndex(e => ReferenceEquals(e, current) || e == current);
+            var index = Find();
             var asked = entries.Take(Math.Max(index, 0)).LastOrDefault(e => e.Author == "You");
             if (asked is null || activeRun is not null) { ComposerStatus.Text = activeRun is not null ? "A run is already in progress." : "No earlier prompt to run again."; return; }
             Prompt.Text = asked.Text;
@@ -1094,7 +1102,7 @@ public partial class MainWindow : Window
         void PinIcon() => pin!.Content = Tool("M12,16 V22 M8,3 H16 L15,10 L18,13 H6 L9,10 Z", "", () => { }, current.Pinned).Content;
         pin = Tool("M12,16 V22 M8,3 H16 L15,10 L18,13 H6 L9,10 Z", "Pin or unpin", () =>
         {
-            var index = entries.FindIndex(e => e == current);
+            var index = Find();
             if (index < 0 || project is null) return;
             current = current with { Pinned = !current.Pinned };
             entries[index] = current;
@@ -1107,7 +1115,7 @@ public partial class MainWindow : Window
             Button? up = null, down = null;
             void Rate(int rating)
             {
-                var index = entries.FindIndex(e => e == current);
+                var index = Find();
                 if (index < 0) return;
                 var why = rating < 0 && current.Rating != rating ? AskWhy() : null;
                 if (why is null && rating < 0 && current.Rating != rating) return; // closed the box: no rating

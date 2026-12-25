@@ -308,7 +308,7 @@ internal sealed class CodexClient : IDisposable
                     await process.SendAsync(new { id = message.Get("id"), result = answer }, ct);
                     continue;
                 }
-                if (native is not null && NativeAgent.CodexAsk(method, message.Get("params"), changes.GetValueOrDefault(message.Get("params").Str("itemId") ?? "") ?? []) is { } wanted)
+                if (native is not null && NativeAgent.CodexAsk(method, message.Get("params"), changes.GetValueOrDefault(message.Get("params").Str("itemId") ?? "") ?? [], native.Worktree) is { } wanted)
                 {
                     var allowed = await native.Approve(wanted, ct);
                     await process.SendAsync(new { id = message.Get("id"), result = new { decision = allowed ? "accept" : "decline" } }, ct);

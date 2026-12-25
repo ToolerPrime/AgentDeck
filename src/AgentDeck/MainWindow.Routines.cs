@@ -11,26 +11,32 @@ public partial class MainWindow
     private string RoutineTool(string name, JsonObject args)
     {
         var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id ?? throw new InvalidOperationException("Choose a project for the routine.");
-        if (name == "routine_list") return JsonSerializer.Serialize(routines.Where(r => r.ProjectId == owner));
+        bool Mine(Routine r) => r.ProjectId == owner || r.ChatId == owner; // also from the routine's own chat
+        // A model gets no webhook key, and no result from a chat that is kept on this PC unless its own chat is too.
+        Routine Shown(Routine r) => r with { HookKey = null, LastResult = r.ChatId is { } chat && ChatLocalOnly(chat) && !StaysLocal(owner) ? null : r.LastResult };
+        if (name == "routine_list") return JsonSerializer.Serialize(routines.Where(Mine).Select(Shown));
+        if (PhoneRun(WorkspaceSession.Current.Value) && args["prompt"]?.GetValue<string>() is { } words && TaskNeeds.Analyze(TextSafety.Clean(words), null, false).SkipDownloadReview)
+            return "Error: a routine asked for from the phone cannot save files without review. Leave that out, or tell the user to change it on the PC.";
         if (name == "routine_update")
         {
             var id = args["id"]?.GetValue<string>();
-            var routine = routines.FirstOrDefault(r => r.Id == id && r.ProjectId == owner) ?? throw new InvalidOperationException("Routine not found in this project.");
+            var routine = routines.FirstOrDefault(r => r.Id == id && Mine(r)) ?? throw new InvalidOperationException("Routine not found in this project.");
             var action = args["action"]?.GetValue<string>();
             routine = action switch
             {
-                "edit" => ParseRoutine(args, owner, routine),
+                "edit" => ParseRoutine(args, routine.ProjectId ?? owner, routine),
                 "pause" => routine with { On = false },
                 "resume" => routine with { On = true, NextRun = routine.Next(DateTimeOffset.Now) },
+                "run_now" when routineStops.ContainsKey(routine.Id) => throw new InvalidOperationException("This routine is already working."), // also keeps a routine from starting itself over and over
                 "run_now" => routine with { RunOnce = true, NextRun = DateTimeOffset.Now, LastStatus = "Queued: run once" },
                 _ => throw new InvalidOperationException("Use edit, pause, resume, or run_now.")
             };
             SaveRoutine(routine); RefreshOverview();
-            return JsonSerializer.Serialize(routine);
+            return JsonSerializer.Serialize(Shown(routine));
         }
         var created = ParseRoutine(args, owner);
         SaveRoutine(created); RefreshOverview();
-        return JsonSerializer.Serialize(new { routine = created, execution = "AgentDeck must be open. Missed runs execute once when it reopens." });
+        return JsonSerializer.Serialize(new { routine = Shown(created), execution = "It runs in its own chat while AgentDeck is open. Missed runs happen once when it reopens." });
     }
 
     private Routine ParseRoutine(JsonObject args, string owner, Routine? previous = null)
@@ -46,7 +52,7 @@ public partial class MainWindow
         var agent = string.IsNullOrWhiteSpace(agentName) || agentName.Equals(SmartRouting, StringComparison.OrdinalIgnoreCase) || agentName.Equals("smart", StringComparison.OrdinalIgnoreCase) ? null
             : agentProfiles.FirstOrDefault(a => a.Name.Equals(agentName, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("The named agent does not exist. Use Smart routing or a saved agent.");
         var created = new Routine(previous?.Id ?? Guid.NewGuid().ToString("N"), agent?.Id ?? "smart", title, prompt, minutes, previous?.WeekdaysOnly ?? false, previous?.On ?? true, previous?.LastRun,
-            owner, zone, time, days, LastStatus: previous?.LastStatus, LastResult: previous?.LastResult, HookKey: previous?.HookKey);
+            owner, zone, time, days, LastStatus: previous?.LastStatus, LastResult: previous?.LastResult, HookKey: previous?.HookKey, ChatId: previous?.ChatId);
         try { return created with { NextRun = created.Next(DateTimeOffset.Now) }; }
         catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException) { throw new InvalidOperationException("Choose a valid time zone before scheduling.", ex); }
     }
@@ -56,8 +62,8 @@ public partial class MainWindow
         SettingsTitle.Text = routine.Title;
         SettingsBody.Children.Clear();
         var content = new TextBox { Text = routine.Prompt, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MinHeight = 100, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var status = new TextBlock { Text = routine.Schedule + "\n" + (routine.LastStatus ?? "No runs yet"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 12) };
-        var run = new Button { Content = "Run now", Style = (Style)FindResource("QuietButton"), IsEnabled = activeRun is null && !preparing };
+        var status = new TextBlock { Text = routine.Schedule + "\n" + (routineStops.ContainsKey(routine.Id) ? RoutineState(routine) : routine.LastStatus ?? "No runs yet"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 12) };
+        var run = new Button { Content = "Run now", Style = (Style)FindResource("QuietButton"), IsEnabled = !routineStops.ContainsKey(routine.Id) };
         run.Click += async (_, _) => { CloseSettings(this, new RoutedEventArgs()); await RunRoutineAsync(routine); };
         var edit = new Button { Content = routine.On ? "Pause" : "Resume", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 8, 0, 8) };
         edit.Click += (_, _) => { var current = routines.First(r => r.Id == routine.Id); SaveRoutine(current with { On = !current.On, NextRun = current.Next(DateTimeOffset.Now) }); CloseSettings(this, new RoutedEventArgs()); RefreshOverview(); };
@@ -65,7 +71,16 @@ public partial class MainWindow
         var result = new TextBox { Text = history.Count > 0 ? string.Join("\n\n", history.AsEnumerable().Reverse()) : routine.LastResult ?? "Results will appear here after the first run.", IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var change = new Button { Content = "Edit task and schedule", Style = (Style)FindResource("QuietButton") };
         change.Click += (_, _) => AddRoutine(agentProfiles.FirstOrDefault(a => a.Id == routine.AgentId), routines.First(r => r.Id == routine.Id));
-        Section(SettingsBody, "Schedule and agent", status, content, run, edit, change);
+        var open = new Button { Content = "Open its chat", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 8, 0, 0), IsEnabled = projects.Any(p => p.Id == routine.ChatId) };
+        open.Click += (_, _) =>
+        {
+            if (preparing || ChatListLocked) status.Text = "Wait for the current step to finish before switching chats.";
+            else if (OpenListedChat(routine.ChatId!)) CloseSettings(this, new RoutedEventArgs());
+            else status.Text = "Its chat is archived, hidden or deleted.";
+        };
+        var stop = new Button { Content = "Stop", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 8, 0, 0), IsEnabled = routineStops.ContainsKey(routine.Id) };
+        stop.Click += (_, _) => { StopRoutine(routine.Id); stop.IsEnabled = false; status.Text = "Stopping"; };
+        Section(SettingsBody, "Schedule and agent", status, content, run, stop, open, edit, change);
         Section(SettingsBody, "Webhook", HookSection(routine));
         Section(SettingsBody, "Run history", result);
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);

@@ -38,7 +38,8 @@ public partial class MainWindow
         var rules = agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)?.BlockRules ?? [];
         if (Approvals.Blocked(rules, server + " " + Connectors.NameOf(server) + " " + tool, parameters))
         {
-            ComposerStatus.Text = $"Not run: {tool} matches one of this agent's Never allow rules.";
+            if (!session.Unattended) ComposerStatus.Text = $"Not run: {tool} matches one of this agent's Never allow rules.";
+            session.Refused(); // no card shows it
             return false;
         }
         if (ct.IsCancellationRequested) return false;
@@ -60,20 +61,30 @@ public partial class MainWindow
         var ok = await ReviewToolAction(title, gmail is null
             ? agent + " requests approval to run " + tool + ". Review this action before allowing it once."
             : "Allow this search once, or let this task search Gmail and read threads through this connection until it finishes. Sending and changing mail still require separate permission.",
-            details, ct, gmail is null ? null : () => grant = true, always: always || rules.Length > 0);
+            details, ct, gmail is null ? null : () => grant = true, always: always || rules.Length > 0, phone: gmail is not null || LooksOnly(server, tool));
         if (!session.Active || ct.IsCancellationRequested || session.Stop.IsCancellationRequested) return false;
         if (ok && grant && gmail is not null) session.AllowGmailReads(gmail);
         if (step is not null) Track(session.ProjectId, ok ? step : new(step.Brand, "Permission declined"));
         return ok;
     }
+    // Going by its name, whether a connector's tool only looks something up. One whose name does not say so could send, buy, share or change something, so only this PC may allow it.
+    private static readonly string[] Looks = ["get", "list", "search", "find", "fetch", "read", "lookup", "view", "describe", "count"],
+        Changes = ["and", "or", "then", "add", "create", "update", "upsert", "write", "save", "send", "delete", "remove", "replace", "move", "mark", "execute", "buy", "pay",
+            "access", "share", "shared", "sharing", "shareable", "post", "publish", "cancel", "reset", "set"];
+    internal static bool LooksOnly(string server, string tool)
+    {
+        var words = System.Text.RegularExpressions.Regex.Matches(tool, "[A-Z]+(?![a-z])|[A-Z]?[a-z]+").Select(m => m.Value.ToLowerInvariant()).ToArray();
+        return server != BrowserTool.Server && Looks.Contains(words.FirstOrDefault()) && !words.Any(Changes.Contains);
+    }
+
     internal static bool NeedsDecisionText(JsonElement question) => !question.True("isSecret") &&
         (question.True("isOther") || !question.Get("options").Items().Any(o => !string.IsNullOrWhiteSpace(o.Str("label"))));
 
     private JsonElement CodexUserInput(WorkspaceSession owner, JsonElement request, CancellationToken ct)
     {
         var answers = new Dictionary<string, object>();
-        if (owner is not { Active: true } session || ct.IsCancellationRequested) return JsonSerializer.SerializeToElement(new { answers });
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, session.Stop);
+        if (owner is not { Active: true, Unattended: false } session || ct.IsCancellationRequested) return JsonSerializer.SerializeToElement(new { answers }); // an unattended run asks with cards: CodexCardInputAsync
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, session.Over);
         var origin = string.Join(" / ", new[] { projects.FirstOrDefault(p => p.Id == session.ProjectId)?.Name,
             agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)?.Name }.Where(n => !string.IsNullOrWhiteSpace(n)));
         foreach (var question in request.Get("questions").Items())
@@ -110,7 +121,7 @@ public partial class MainWindow
             cancel.Click += (_, _) => dialog.Close(); body.Children.Add(cancel);
             using var cancelled = stop.Token.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
             Notify(NotifyEvent.Calling, "Codex needs your decision");
-            var resume = HoldRunClock(session.ProjectId); // the question waits on the person, so its time is not the agent's
+            var resume = HoldRunClock(session.ProjectId) + OpenAsk(session.ProjectId, "Codex needs your decision"); // the question waits on the person, so its time is not the agent's
             try { dialog.ShowDialog(); }
             finally { resume(); }
             if (!session.Active || stop.IsCancellationRequested || selected.Length == 0) { answers.Clear(); break; }
@@ -129,6 +140,7 @@ public partial class MainWindow
     {
         if (ActiveSession(session) is not { } active) return "Error: this task session has ended or is not authorized.";
         RunChat.Value = active.ProjectId; // calls from Codex, Claude and Hermes arrive on a pipe with no chat; results belong to the chat that asked
+        unattended.Value = active.Unattended;
         DelegationChain.LocalOnlyRun.Value = active.LocalOnly || IsLocalOnly(active.ProjectId); // and so does its local-only rule: nothing from it goes to Jev
         return await active.CallAsync(name, args, active.Stop);
     }
@@ -233,6 +245,7 @@ public partial class MainWindow
     {
         if (projects.FirstOrDefault(p => p.Id == session.ProjectId) is not { } owner || owner.Root != session.Root) throw new UnauthorizedAccessException("This chat's project folder changed. Restart the task before using workspace tools.");
         var previous = WorkspaceSession.Current.Value; WorkspaceSession.Current.Value = session;
+        var routeTrace = session.Unattended ? null : this.routeTrace; // the route notes are about the message sent on screen
         try
         {
             if (session.Needs.Target == ToolTarget.RemoteComputer && name is "browser_sign_in" or "browser_ask_login") return "Error: saved logins only fill in this PC's own Browser tab, never on another computer.";
@@ -241,6 +254,9 @@ public partial class MainWindow
             if (GoingDark.NetworkRefusal(settings, name, GoingDark.VpnUp) is { } refused) return "Error: " + refused;
             if (GoingDark.TorBypass(settings, name) is { } bypass) return "Error: " + bypass;
             if (session.DrivesOwnBrowser && name.StartsWith("browser_", StringComparison.Ordinal) && name != "browser_ask_login") return await OwnBrowserToolAsync(name, args, session, ct);
+            // Changes to routines and agents outlive the run, so they ask too when nobody watches it.
+            if (session.Unattended && name is "routine_create" or "routine_update" or "agent_update" or "agent_add_skill" or "agent_connect" &&
+                !await ReviewToolAction("Change your routines or agents?", "A background run wants to make this change, and it stays after the run. Allow it?", args, ct)) return "Error: the person declined this change, so nothing was changed.";
             switch (name)
             {
                 case "communications": return await CommunicationTool(args, session, ct);
@@ -262,14 +278,14 @@ public partial class MainWindow
                     var relative = Path.GetRelativePath(root, folder);
                     if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar) || !CapabilityRegistry.SafePath(folder)) throw new UnauthorizedAccessException("Choose a direct path inside this task's project.");
                     AgentActivity.Report(ActivityKind.File, relative);
-                    ShowTool("Files");
+                    if (!session.Unattended) ShowTool("Files"); // the side panel stays on what the person is looking at
                     return string.Join('\n', Directory.EnumerateFileSystemEntries(folder).Where(p => !Path.GetFileName(p).StartsWith('.') && !Path.GetFileName(p).Contains("secret", StringComparison.OrdinalIgnoreCase) && !Path.GetFileName(p).Contains("credential", StringComparison.OrdinalIgnoreCase)).Take(200).Select(p => Path.GetRelativePath(root, p) + (Directory.Exists(p) ? "/" : "")));
                 }
                 case "file_read":
                 {
                     var root = session.Root ?? throw new InvalidOperationException("No project folder was selected.");
                     var path = ProjectFiles.VerifyTextFile(root, Path.Combine(root, args["path"]?.GetValue<string>() ?? ""));
-                    AgentActivity.Report(ActivityKind.File, Path.GetRelativePath(root, path)); ShowTool("Files"); OpenFile(path);
+                    AgentActivity.Report(ActivityKind.File, Path.GetRelativePath(root, path)); if (!session.Unattended) { ShowTool("Files"); OpenFile(path); }
                     return await File.ReadAllTextAsync(path, ct);
                 }
                 case "gmail_lookup":
@@ -326,17 +342,22 @@ public partial class MainWindow
                 case "github_status" or "github_sync":
                 {
                     // Nothing linked yet: connect the chat's own folder now instead of sending the user to the GitHub panel.
-                    var link = session.Repository ?? ChatRepository;
+                    GitHubLink? Linked() => session.Unattended ? GitLinks.FirstOrDefault(r => r.Id == owner.Repository) : ChatRepository; // a background run has its own chat's repository, not that of the chat on screen
+                    var link = session.Repository ?? Linked();
+                    if (link is null && session.Unattended) return "Error: no repository is linked to this chat. The person can link one in the GitHub panel.";
                     if (link is null) { var (found, note) = await ConnectChatGitAsync(ct); link = found ?? throw new InvalidOperationException(note); }
-                    if (ChatRepository != link) throw new UnauthorizedAccessException("The repository or account changed. Start a new task before syncing.");
+                    if (Linked() != link) throw new UnauthorizedAccessException("The repository or account changed. Start a new task before syncing.");
                     if (link.Folder != session.Root) throw new UnauthorizedAccessException("This task is outside the linked repository.");
                     if (name == "github_status") return JsonSerializer.Serialize(await GitHubSync.State(link, ct));
                     var action = args["action"]?.GetValue<string>() ?? "";
                     if (action is not ("fetch" or "pull" or "push")) throw new InvalidOperationException("Choose fetch, pull or push.");
-                    if (action != "fetch" && session.Permission != "Full" && !await ReviewToolAction("GitHub " + action, $"{action} {link.Repo} with account {link.Account} in {link.Folder}", args, ct)) return "Error: GitHub action was declined.";
+                    var afterFix = action == "push" && ChecksMemory(link.Id).FixFrom is not null; // a push after Fix it asks even in Full mode
+                    if (PushNeedsCard(action, session.Permission, afterFix) && !await ReviewToolAction("GitHub " + action, $"{action} {link.Repo} with account {link.Account} in {link.Folder}", args, ct, always: afterFix, phone: action == "pull")) return "Error: GitHub action was declined."; // a push sends work out, so only this PC may allow it
                     var account = GitAccounts.FirstOrDefault(a => a.Login == link.Account) ?? throw new InvalidOperationException("Reconnect the repository's GitHub account first.");
                     AgentActivity.Report(ActivityKind.File, "GitHub " + action + " · " + link.Repo);
-                    var state = await GitHubSync.Sync(link, account, action, ct); RefreshOverview(); return JsonSerializer.Serialize(state);
+                    var state = await GitHubSync.Sync(link, account, action, ct); RefreshOverview();
+                    if (action == "push") { SaveChecksMemory(link.Id, ChecksMemory(link.Id) with { FixFrom = null }); _ = WatchChecksAsync(link); }
+                    return JsonSerializer.Serialize(state);
                 }
                 case "download_file":
                 {
@@ -344,7 +365,8 @@ public partial class MainWindow
                     var folder = NativeTools.DownloadFolder(session.Root);
                     // The shared gate: "Always allow" covers the whole site, and agent rules and auto review apply.
                     var site = DownloadSite(link.AbsoluteUri);
-                    if (!session.DownloadsUnreviewed && !TrustedSite(site, settings.TrustedDownloadSites) && await ApproveAsync($"Download from {link.Host}?", $"{args["file_name"]?.GetValue<string>() ?? Path.GetFileName(link.LocalPath)} to {folder}. It is saved only, never opened or run.", session.Permission != "Full", also: site.Length == 0 ? null : ("Always allow from " + site, () => TrustDownloads(site))) is { Ok: false } no) return no.Why;
+                    if (!Unreviewed(session) && !TrustedSite(site, settings.TrustedDownloadSites) && await ApproveAsync($"Download from {link.Host}?", $"{args["file_name"]?.GetValue<string>() ?? Path.GetFileName(link.LocalPath)} to {folder}. It is saved only, never opened or run.", session.Permission != "Full", also: site.Length == 0 ? null : ("Always allow from " + site, () => TrustDownloads(site)), phone: true,
+                        shown: NativeTools.DownloadCard(link, args["file_name"]?.GetValue<string>(), folder)) is { Ok: false } no) return no.Why;
                     AgentActivity.Report(ActivityKind.File, "Download · " + link.Host);
                     try
                     {
@@ -376,7 +398,7 @@ public partial class MainWindow
                     }
                     var folder = Path.Combine(NativeTools.DownloadFolder(session.Root), into);
                     var site = DownloadSite(resolved.Uri.AbsoluteUri);
-                    if (!session.DownloadsUnreviewed && !TrustedSite(site, settings.TrustedDownloadSites) && await ApproveAsync($"Download {resolved.FileName} from {resolved.Uri.Host}?", $"{resolved.FileName}{(resolved.Version.Length > 0 ? " (" + resolved.Version + ")" : "")} to {folder}. It is saved only, never opened or run.", session.Permission != "Full", also: site.Length == 0 ? null : ("Always allow from " + site, () => TrustDownloads(site))) is { Ok: false } no) return no.Why;
+                    if (!Unreviewed(session) && !TrustedSite(site, settings.TrustedDownloadSites) && await ApproveAsync($"Download {resolved.FileName} from {resolved.Uri.Host}?", $"{resolved.FileName}{(resolved.Version.Length > 0 ? " (" + resolved.Version + ")" : "")} to {folder}. It is saved only, never opened or run.", session.Permission != "Full", also: site.Length == 0 ? null : ("Always allow from " + site, () => TrustDownloads(site)), phone: true) is { Ok: false } no) return no.Why;
                     AgentActivity.Report(ActivityKind.File, "Nexus download · " + resolved.FileName);
                     try
                     {

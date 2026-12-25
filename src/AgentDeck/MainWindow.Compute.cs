@@ -51,20 +51,24 @@ public partial class MainWindow
         catch (Exception ex) { ComposerStatus.Text = "Device sharing: " + ShortError(ex); }
     }
 
-    private async Task<bool> ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct, Action? allowReads = null, bool always = false, bool persistent = false)
+    private async Task<bool> ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct, Action? allowReads = null, bool always = false, bool persistent = false, bool phone = false)
     {
         var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        var alone = WorkspaceSession.Current.Value is { Unattended: true }; // a run nobody watches always asks, as a card in its own chat and never as a window over the person's work
         if (detail.Length > 32000)
         {
             // Never approve what cannot be shown, but say so: callers only hear "declined".
-            ComposerStatus.Text = $"Not run: {title} is too large to review ({detail.Length:N0} characters).";
-            Log(ComposerStatus.Text);
+            var large = $"Not run: {title} is too large to review ({detail.Length:N0} characters).";
+            if (!alone) ComposerStatus.Text = large;
+            else WorkspaceSession.Current.Value!.NotAllowed.Value++;
+            Log(large);
             return false;
         }
-        if (!always && (settings.BypassPermissions || WorkspaceSession.SafetyDisengaged(WorkspaceSession.Current.Value, persistent))) return true; // Bypass permissions: no approval cards, except a request from another computer and a message or call that costs money
+        if (!always && !alone && (settings.BypassPermissions || WorkspaceSession.SafetyDisengaged(WorkspaceSession.Current.Value, persistent) && !PhoneRun(WorkspaceSession.Current.Value))) return true; // Bypass permissions: no approval cards, except a request from another computer and a message or call that costs money
         // In the task's own chat the request is a card in the conversation (an editable draft for an email or text), like Grok's;
         // anywhere else it stays a dialog so it is never missed.
-        if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return await ReviewCard(title, prompt, args, detail, ct, allowReads);
+        if (alone || WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return await ReviewCard(title, prompt, args, detail, ct, allowReads, phone);
+        using var over = WorkspaceSession.UntilOver(ct); ct = over.Token; // the run can end while the question is open
         var body = new StackPanel { Margin = new Thickness(22) };
         body.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, FontSize = 15, Margin = new Thickness(0, 0, 0, 12) });
         body.Children.Add(new TextBox { Text = detail, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
@@ -77,8 +81,10 @@ public partial class MainWindow
         allow.Click += (_, _) => dialog.DialogResult = true; deny.Click += (_, _) => dialog.DialogResult = false;
         using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
         if (ct.IsCancellationRequested) return false;
-        var resume = HoldRunClock(WorkspaceSession.Current.Value?.ProjectId); // the review waits on the person, so its time is not the agent's
-        try { return dialog.ShowDialog() == true; }
+        var chat = WorkspaceSession.Current.Value?.ProjectId;
+        var resume = HoldRunClock(chat) // the review waits on the person, so its time is not the agent's
+            + OpenAsk(chat, title, prompt + "\n\n" + detail, take: !phone ? null : (yes, _) => { if (!dialog.IsVisible) return ""; dialog.DialogResult = yes; return null; });
+        try { return dialog.ShowDialog() == true && !ct.IsCancellationRequested; }
         finally { resume(); }
     }
 
@@ -93,8 +99,9 @@ public partial class MainWindow
         ReviewCard(title, prompt, args, detail, ct, null);
 
     // Each card waits on its own task, never a nested frame: nested frames unwind last in, first out, so one open card held back another's answer.
-    private async Task<bool> ReviewCard(string title, string prompt, JsonObject args, string detail, CancellationToken ct, Action? allowReads)
+    private async Task<bool> ReviewCard(string title, string prompt, JsonObject args, string detail, CancellationToken ct, Action? allowReads, bool phone = false)
     {
+        using var over = WorkspaceSession.UntilOver(ct); ct = over.Token;
         var draft = args["to"] is not null && args["text"] is not null;
         var body = new StackPanel();
         body.Children.Add(new TextBlock { Text = draft ? (args["service"]?.ToString() == "phone" ? "Text message" : "Email") : title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
@@ -139,7 +146,11 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(card, title);
         var detach = AttachPendingCard(card, WorkspaceSession.Current.Value?.ProjectId ?? project?.Id);
         Notify(NotifyEvent.Question, title);
-        var resume = HoldRunClock(WorkspaceSession.Current.Value?.ProjectId); // the review waits on the person, so its time is not the agent's
+        var resume = HoldRunClock(WorkspaceSession.Current.Value?.ProjectId) // the review waits on the person, so its time is not the agent's
+            + OpenAsk(WorkspaceSession.Current.Value?.ProjectId, title, prompt + "\n\n" + detail, take: !phone || draft ? null : (yes, _) => done.TrySetResult(yes) ? null : ""); // never allowReads: from the phone it is this once
+        var asking = WorkspaceSession.Current.Value;
+        if (asking is not null) asking.NotAllowed.Value++; // until it is allowed
+        SayNoLater(asking, () => Decide(false));
         bool ok;
         using (ct.Register(() => Dispatcher.BeginInvoke(() => Decide(false))))
             ok = await done.Task;
@@ -147,6 +158,7 @@ public partial class MainWindow
         detach();
         Conversation.Children.Remove(card);
         if (!ok || ct.IsCancellationRequested) return false;
+        if (asking is not null) asking.NotAllowed.Value--;
         foreach (var (key, box) in fields) args[key] = box.Text; // what the owner edited is what goes out
         return true;
     }
@@ -212,9 +224,9 @@ public partial class MainWindow
         var previous = args["previous"] is JsonObject last ? last.Deserialize<ImagePrompts>() : null;
         if (localOnly && ComfyUi.IsServer(provider) && !ComputeDevices.Endpoint(provider.Url).IsLoopback)
             throw new InvalidOperationException("This image requires a local renderer. The configured ComfyUI server is remote.");
-        if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(entries), ComfyFolder is not null, CodexImages && !localOnly, preferLocal: !session.Attachments.Any(a => a.Width > 0)))
+        if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(live.GetValueOrDefault(session.ProjectId)?.Entries ?? entries), ComfyFolder is not null, CodexImages && !localOnly, preferLocal: !session.Attachments.Any(a => a.Width > 0)))
             try { return await ComfyImageAsync(provider, prompt, args["negative_prompt"]?.GetValue<string>(), model, previous, session, folder, ct); }
-            finally { ComposerStatus.Text = ""; } // "Rendering" must not outlive a stopped or failed picture
+            finally { if (!session.Unattended) ComposerStatus.Text = ""; } // "Rendering" must not outlive a stopped or failed picture
         var codex = ImageGeneration.UsesCodex(provider, session.Goal, model);
         if (localOnly && (codex || ComputeDevices.Endpoint(provider.Url) is not { IsLoopback: true }))
             throw new InvalidOperationException("This image requires a local renderer. The selected provider runs off this PC.");
@@ -239,7 +251,7 @@ public partial class MainWindow
         if (ModelCatalog.Minor().IsMatch(all) && ModelCatalog.Explicit().IsMatch(all)) throw new InvalidOperationException("AgentDeck does not make sexual content involving minors.");
         void Say(string text)
         {
-            if (project?.Id == session.ProjectId) ComposerStatus.Text = text;
+            if (project?.Id == session.ProjectId && !session.Unattended) ComposerStatus.Text = text;
             Track(session.ProjectId, new("Tools", text));
         }
         var model = args["model"]?.GetValue<string>() is "wan" or "ltx" or "higgsfield" ? args["model"]!.GetValue<string>() : "auto";
@@ -265,7 +277,7 @@ public partial class MainWindow
                 var clip = await Higgsfield.GenerateAsync(id, secret, prompts, System.IO.Path.Combine(data, "generated"), Say, ct);
                 return AddGenerated(clip, $"Generated video · Higgsfield · Kling 4.5\n\nPrompt: {prompt}\n\nLength: {Math.Max(seconds, 3)} s · {aspect}");
             }
-            finally { ComposerStatus.Text = ""; }
+            finally { if (!session.Unattended) ComposerStatus.Text = ""; }
         }
         var provider = store.Load("image-provider", new ImageProvider());
         var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;
@@ -296,7 +308,7 @@ public partial class MainWindow
             var path = await VideoGeneration.ComfyAsync(server, wan, prompts, folder, ct);
             return AddGenerated(path, $"Generated video · ComfyUI · Wan 2.2\n\nPrompt: {prompt}\n\nLength: {seconds} s · {aspect} · Seed: {prompts.Seed}");
         }
-        finally { ComposerStatus.Text = ""; }
+        finally { if (!session.Unattended) ComposerStatus.Text = ""; }
     }
 
     private string AddGenerated(string path, string text)
@@ -323,7 +335,7 @@ public partial class MainWindow
     {
         void Say(string text)
         {
-            if (project?.Id == session.ProjectId) ComposerStatus.Text = text;
+            if (project?.Id == session.ProjectId && !session.Unattended) ComposerStatus.Text = text;
             Track(session.ProjectId, new("Tools", text));
         }
         var server = ComfyUi.IsServer(provider) ? ComputeDevices.Endpoint(provider.Url) : ComfyUi.Local;

@@ -1,7 +1,7 @@
 using System.IO;
 using AgentDeck;
 
-var exitCode = await ProviderChecks.StandInAsync(args) ?? FakeDevTools.StandIn(args) ?? NativeAgentChecks.StandIn(args) ?? await RunAsync(args);
+var exitCode = await ProviderChecks.StandInAsync(args) ?? FakeDevTools.StandIn(args) ?? NativeAgentChecks.StandIn(args) ?? AcpChecks.StandIn(args) ?? await RunAsync(args);
 TestWindow.Stop();
 return exitCode;
 
@@ -68,6 +68,7 @@ static async Task<int> RunAsync(string[] args)
         }
         if (Array.IndexOf(args, "--comfy") is var at and >= 0) { await ComfyChecks.RunAsync(args.ElementAtOrDefault(at + 1)?.Split(',')); return 0; }
         if (args.Contains("--github")) { await GitHubChecks.RunAsync(); await ModelInstallChecks.RunAsync(); return 0; }
+        if (args.Contains("--remote-checks")) { await RemoteCheckChecks.RunAsync(); return 0; }
         if (args is ["--live-tools", var engine, var localName, var testCase])
         {
             LiveToolChecks.Run(engine, localName, testCase);
@@ -124,6 +125,7 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--desktopbench") is var bench and >= 0) { if (args.ElementAtOrDefault(bench + 1) == "fixture") DesktopBenchmark.RunFixture(); else DesktopBenchmark.Run(args.ElementAtOrDefault(bench + 1) ?? "native", args.ElementAtOrDefault(bench + 2)); return 0; }
         if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--builder")) { BuilderChecks.Run(); return 0; }
+        if (args.Contains("--board")) { BoardChecks.Run(); return 0; }
         if (args.Contains("--builder-live")) { await BuilderChecks.Live(); return 0; }
         if (args.Contains("--tray")) { TrayChecks.Run(); return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
@@ -144,8 +146,11 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--actions")) { await ActionLedgerChecks.RunAsync(); return 0; }
         if (args.Contains("--claude-approval")) { ClaudeApprovalChecks.Run(); return 0; }
         if (args.Contains("--native")) { NativeAgentChecks.Run(args.FirstOrDefault(a => a is "claude" or "codex" or "team" or "handover")); return 0; } // Claude Code and Codex as themselves in Build and Full mode
+        if (args.Contains("--change-comments")) { ChangeCommentChecks.Run(); return 0; }
         if (args.Contains("--native-live")) { await NativeAgentChecks.LiveAsync(); return 0; }
+        if (args.Contains("--acp")) { AcpChecks.Run(); return 0; } // added agents over the Agent Client Protocol, with a stand-in agent
         if (args.Contains("--scope")) { await ScopeChecks.RunAsync(args); return 0; }
+        if (args.Contains("--phone")) { PhoneApprovalChecks.Run(); return 0; }
         if (args.Contains("--voicecontrol")) { VoiceControlChecks.Run(); return 0; }
         if (args.Contains("--watts")) { var wattsFolder = Directory.CreateTempSubdirectory("agentdeck-watts-").FullName; WattsChecks.Run(wattsFolder); Directory.Delete(wattsFolder, true); return 0; }
         if (Array.IndexOf(args, "--watts-live") is var wl and >= 0) { WattsChecks.Live(args[wl + 1], args.Contains("--codex-once")); return 0; }
@@ -178,6 +183,8 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--arena-live") is var al and >= 0) { var arenaOk = await ArenaChecks.LiveAsync(args[al + 1]); return args.Contains("--strict") && !arenaOk ? 1 : 0; }
         if (args.Contains("--swarm")) { using var swarmLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await SchedulerChecks.RunAsync(swarmLimit.Token); await OrchestrationChecks.RunAsync(swarmLimit.Token); return 0; }
         if (args.Contains("--lifecycle")) { LifecycleChecks.Run(); return 0; }
+        if (args.Contains("--proof")) { await ProofChecks.RunAsync(); return 0; }
+        if (args.Contains("--background")) { BackgroundChecks.Run(); return 0; }
         if (args.Contains("--swarm-live"))
         {
             var liveFolder = Path.Combine(Path.GetTempPath(), "AgentDeck-swarm-live", Guid.NewGuid().ToString("N"));

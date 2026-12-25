@@ -23,7 +23,7 @@ public partial class MainWindow
     {
         routines = store.Load<List<Routine>>("routines", []).Select(r =>
         {
-            if (r.LastStatus == "Running") r = r with { LastStatus = "Interrupted during a previous session" };
+            if (r.LastStatus == "Running") r = r with { LastStatus = "Stopped part way when AgentDeck closed. It was not run again." };
             try
             {
                 var next = r.Next(DateTimeOffset.Now);
@@ -40,14 +40,6 @@ public partial class MainWindow
         RefreshOverview();
     }
 
-    private bool routineRunning;
-    internal async void RunDueRoutine()
-    {
-        if (routineRunning || teamWorkersOpen || teamWorkerBusy || preparing || activeRun is not null || project is null) return;
-        var routine = routines.FirstOrDefault(r => r.Due(DateTimeOffset.Now));
-        if (routine is not null) await RunRoutineAsync(routine);
-    }
-
     /// <summary>Opens a chat even when the search box or a collapsed folder hides it: the list ignores selecting a row it does not show. False when it stays hidden (archived, or hidden outside Going Dark).</summary>
     private bool OpenListedChat(string id)
     {
@@ -60,79 +52,11 @@ public partial class MainWindow
         return project?.Id == id;
     }
 
-    /// <summary>The draft from before a routine plus what was typed while it ran. loaded is the routine's own prompt, still in the composer when the run never started.</summary>
+    /// <summary>The draft from before AgentDeck sent a prompt of its own, plus what was typed while that ran. loaded is that prompt, still in the composer when the run never started.</summary>
     internal static string DraftAfterRoutine(string before, string loaded, string now)
     {
         var typed = now.StartsWith(loaded, StringComparison.Ordinal) ? now[loaded.Length..] : now;
         return typed.Length == 0 ? before : before.Length == 0 ? typed : before + Environment.NewLine + typed;
-    }
-
-    private readonly Dictionary<string, int> routineRetries = [];
-
-    /// <summary>promptOverride runs the routine once with a different prompt (a webhook body) without saving it.</summary>
-    private async Task RunRoutineAsync(Routine routine, string? promptOverride = null)
-    {
-        if (routineRunning || preparing || activeRun is not null) return;
-        var owner = projects.FirstOrDefault(p => p.Id == routine.ProjectId);
-        if (owner is null) { SaveRoutine(routine with { On = false, LastStatus = "Project unavailable" }); RefreshOverview(); return; }
-        if (routine.AgentId is not ("" or "smart") && !agentProfiles.Any(a => a.Id == routine.AgentId && !a.Archived))
-        {
-            SaveRoutine(routine with { On = false, RunOnce = false, LastStatus = "Agent unavailable: choose another" }); RefreshOverview(); return;
-        }
-        routineRunning = preparing = true;
-        var previous = project; var prompt = Prompt.Text; var attachments = draft.ToArray();
-        var agentName = AgentPick.SelectedItem; var skills = selectedSkills; var runMode = RunMode.SelectedItem;
-        var previousPlan = approvedPlan; var previousFresh = freshContext;
-        var now = DateTimeOffset.Now;
-        var before = runs.Select(r => r.Id).ToHashSet();
-        string? loaded = null; // set once the composer holds the routine's prompt instead of the person's draft
-        try
-        {
-            SaveRoutine(routine with { LastRun = now, NextRun = routine.Next(now), LastStatus = "Running", RunOnce = false });
-            if (!OpenListedChat(owner.Id))
-            {
-                SaveRoutine(routines.First(r => r.Id == routine.Id) with { LastStatus = "Not started: its chat is archived or hidden" });
-                return;
-            }
-            AgentPick.SelectedItem = agentProfiles.FirstOrDefault(a => a.Id == routine.AgentId)?.Name ?? SmartRouting;
-            RunMode.SelectedItem = "Ask";
-            Prompt.Text = loaded = promptOverride ?? routine.Prompt;
-            freshContext = true;
-            draft.Clear(); selectedSkills = []; RefreshDraft();
-            ProjectsList.IsEnabled = false;
-            await SubmitPromptAsync();
-            var result = runs.FirstOrDefault(r => !before.Contains(r.Id));
-            var status = result?.Status ?? "Not started: " + ComposerStatus.Text;
-            var output = result is null ? ComposerStatus.Text : entries.LastOrDefault(e => e.Author != "You")?.Text ?? status;
-            var finished = routines.First(r => r.Id == routine.Id) with { LastStatus = status, LastResult = output[..Math.Min(2000, output.Length)] };
-            // A due run that never started (its prompt is still in the composer) did not use up its slot: try again soon, three times at most.
-            var tries = routineRetries.GetValueOrDefault(routine.Id);
-            if (result is null && promptOverride is null && routine.Due(now) && Prompt.Text.StartsWith(loaded, StringComparison.Ordinal) && tries < 3)
-            {
-                routineRetries[routine.Id] = tries + 1;
-                var soon = now.AddMinutes(10);
-                finished = finished with { LastRun = routine.LastRun, RunOnce = routine.RunOnce, NextRun = finished.NextRun < soon ? finished.NextRun : soon };
-            }
-            else routineRetries.Remove(routine.Id);
-            SaveRoutine(finished);
-            store.Save("routine-history:" + routine.Id, store.Load<List<string>>("routine-history:" + routine.Id, []).Append($"{now:O} · {status} · {output[..Math.Min(1000, output.Length)]}").TakeLast(30).ToList());
-        }
-        catch (Exception ex) { SaveRoutine(routines.First(r => r.Id == routine.Id) with { LastStatus = "Failed", LastResult = ShortError(ex) }); }
-        finally
-        {
-            if (loaded is not null) // read before switching back, which empties the composer
-            {
-                prompt = DraftAfterRoutine(prompt, loaded, Prompt.Text);
-                attachments = [.. attachments, .. draft];
-            }
-            if (previous is not null) OpenListedChat(previous.Id);
-            AgentPick.SelectedItem = agentName; RunMode.SelectedItem = runMode;
-            if (Prompt.Text != prompt) { Prompt.Text = prompt; Prompt.CaretIndex = prompt.Length; }
-            draft.Clear(); draft.AddRange(attachments); selectedSkills = skills; approvedPlan = previousPlan; freshContext = previousFresh; RefreshDraft(); RefreshSkillsLabel();
-            routineRunning = preparing = false;
-            ProjectsList.IsEnabled = RunButton.IsEnabled = true;
-            RefreshOverview();
-        }
     }
 
     internal void SaveRoutine(Routine routine)
@@ -199,6 +123,7 @@ public partial class MainWindow
 
         body.Children.Add(Head("GitHub"));
         body.Children.Add(Line("brand:GitHub", ChatRepository?.Repo ?? "Connect a repository", ChatRepository is { } github ? github.Account + " · " + github.Folder : "Optional, only for code you keep on GitHub", () => ShowGitHub(this, new RoutedEventArgs())));
+        AddCheckRows(body);
         body.Children.Add(Head("Routines"));
         var routineList = new StackPanel();
         foreach (var routine in routines.OrderByDescending(r => r.On).ThenBy(r => r.Title).Take(routinesExpanded ? int.MaxValue : RoutineCap))
@@ -207,13 +132,13 @@ public partial class MainWindow
             System.Windows.Automation.AutomationProperties.SetName(toggle, routine.Title);
             toggle.Click += (_, _) => { var current = routines.First(r => r.Id == routine.Id); SaveRoutine(current with { On = toggle.IsChecked == true, NextRun = current.Next(DateTimeOffset.Now) }); RefreshOverview(); };
             var runner = agentProfiles.FirstOrDefault(a => a.Id == routine.AgentId)?.Name ?? SmartRouting;
-            var detail = (projects.FirstOrDefault(p => p.Id == routine.ProjectId)?.Name ?? "Missing project") + " · " + runner + " · " + (routine.On ? "Next " + routine.NextRun?.ToLocalTime().ToString("g") : "Paused") + "\n" + (routine.LastStatus ?? "Ready");
+            var detail = (projects.FirstOrDefault(p => p.Id == routine.ProjectId)?.Name ?? "Missing project") + " · " + runner + " · " + (routine.On ? "Next " + routine.NextRun?.ToLocalTime().ToString("g") : "Paused") + "\n" + RoutineState(routine);
             routineList.Children.Add(Line("", routine.Title, detail, () => ShowRoutine(routines.First(r => r.Id == routine.Id)), toggle));
         }
         if (routines.Count > RoutineCap)
             routineList.Children.Add(Line(routinesExpanded ? "\uE70E" : "\uE70D", routinesExpanded ? "Show less" : $"Show more ({routines.Count - RoutineCap})", null, () => { routinesExpanded = !routinesExpanded; RefreshOverview(); }));
         routineList.Children.Add(Line("", "Add a routine", "Smart routing or a saved agent", () => AddRoutine(agent)));
-        routineList.Children.Add(new TextBlock { Text = "Runs while AgentDeck is open. Missed runs execute once when it reopens.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8) });
+        routineList.Children.Add(new TextBlock { Text = "Each routine runs in its own chat while AgentDeck is open. Missed runs happen once when it reopens.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8) });
         body.Children.Add(Card(routineList));
 
         // Environment: where the agent works.
@@ -314,6 +239,7 @@ public partial class MainWindow
     // Branch, repository and a diff summary for the project folder; cheap git calls, refreshed after each run.
     internal async Task RefreshEnvironmentAsync()
     {
+        _ = WatchChecksAsync(ChatRepository);
         if (project?.Root is not { } root)
         {
             (environmentLine, changesLine) = ("", "");
@@ -360,7 +286,8 @@ public partial class MainWindow
                 var interval = daily.IsChecked == true ? 0 : int.TryParse(minutes.Text, out var parsed) ? parsed : throw new InvalidOperationException("Enter an interval in minutes.");
                 var selectedDays = days.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(d => Enum.TryParse<DayOfWeek>(d, true, out var day) && Enum.IsDefined(day) ? day : throw new InvalidOperationException("Use full weekday names, separated by commas.")).Distinct().ToArray();
                 var routine = new Routine(existing?.Id ?? Guid.NewGuid().ToString("N"), agentProfiles.FirstOrDefault(a => a.Name == runner.SelectedItem as string)?.Id ?? "smart", title.Text.Trim(), prompt.Text.Trim(), interval, weekdays.IsChecked == true, existing?.On ?? true,
-                    existing?.LastRun, (owner.SelectedItem as Project)?.Id ?? throw new InvalidOperationException("Choose a project for this routine."), zone.Text.Trim(), daily.IsChecked == true ? time.Text.Trim() : null, selectedDays, LastStatus: existing?.LastStatus, LastResult: existing?.LastResult, HookKey: existing?.HookKey);
+                    existing?.LastRun, (owner.SelectedItem as Project)?.Id ?? throw new InvalidOperationException("Choose a project for this routine."), zone.Text.Trim(), daily.IsChecked == true ? time.Text.Trim() : null, selectedDays, LastStatus: existing?.LastStatus, LastResult: existing?.LastResult, HookKey: existing?.HookKey,
+                    ChatId: routines.FirstOrDefault(r => r.Id == existing?.Id) is { } saved && saved.ProjectId == (owner.SelectedItem as Project)?.Id ? saved.ChatId : null); // moved to another project: a new chat there
                 routine = routine with { NextRun = routine.Next(DateTimeOffset.Now) };
                 SaveRoutine(routine); CloseSettings(this, new RoutedEventArgs()); RefreshOverview();
             }
@@ -368,7 +295,7 @@ public partial class MainWindow
         };
         Section(body, "Task", Label("Name"), title, Label("What to do each time"), prompt, Label("Project"), owner, Label("Agent"), runner);
         Section(body, "Schedule", daily, Label("Interval in minutes"), minutes, Label("Local time (HH:mm)"), time, Label("Time zone"), zone, Label("Days (blank means every day)"), days, weekdays,
-            Label("Bound to this project. Runs while AgentDeck is open; your chat draft is preserved. Browser and terminal actions may need your approval."));
+            Label("Runs in its own chat in this project while AgentDeck is open. What you are typing is not touched. Commands, downloads and messages ask you first, and no answer within 30 minutes (2 for Watts or a local Hermes model) means No."));
         body.Children.Add(save); body.Children.Add(error);
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
     }

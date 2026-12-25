@@ -21,7 +21,8 @@ public partial class MainWindow
     }
 
     /// <summary>The chat already works with Claude Code or Codex, so in Full mode "now the other one too" goes to it, not to a plain chat answer.</summary>
-    private bool NativeOpen(string chat) => store.Load<NativeSession?>(NativeKey(chat), null) is not null && NativeLead() is not null;
+    private bool NativeOpen(string chat) => store.Load<NativeSession?>(NativeKey(chat), null) is { } saved &&
+        (NativeLead() is not null || AddedAgent(AgentPick.SelectedItem as string) is { } added && saved.Agent == "Acp:" + added.Id);
 
     /// <summary>The other one of the two, when it may take work now.</summary>
     private Agent? NativeOther(Agent agent)
@@ -30,31 +31,51 @@ public partial class MainWindow
         return !PlanExhausted(other == Agent.Claude ? "Claude" : "Codex") && PickSenior(roster with { Codex = roster.Codex && other == Agent.Codex, Claude = roster.Claude && other == Agent.Claude }) == other ? other : null;
     }
 
-    private static string ProgramName(Agent agent) => agent == Agent.Claude ? "Claude Code" : "Codex";
+    private static string ProgramName(Agent agent) => agent == Agent.Acp ? Watts.Shown(agent) : agent == Agent.Claude ? "Claude Code" : "Codex";
+    /// <summary>Whose conversation a chat has. Every added agent has its own.</summary>
+    private static string SessionOwner(Agent agent) => agent == Agent.Acp ? "Acp:" + AcpClient.Picked.Value?.Agent.Id : agent.ToString();
+
+    /// <summary>What the person agrees to before a run in a copy of the project. worker is the local model that does it, or null when the program itself does.</summary>
+    internal static string CopyQuestion(Agent agent, LocalModel? worker, string branch, string? validation) =>
+        (worker is not null ? $"Create a new worktree from {branch} and let {worker.Name} edit files there?"
+            : $"Let {ProgramName(agent)} work in its own copy of this project, made from {branch}?\n\n" +
+                (agent == Agent.Acp ? AcpClient.Honest : "It uses its own tools, skills and connectors on your plan. Commands and anything outside the copy may ask you first.")) +
+        $"\n\nValidation command: {validation ?? "none"}\n\n{(agent == Agent.Acp ? "It is told to leave your checkout alone." : "Your checkout is not changed.")} You review the diff before anything is kept.";
 
     /// <summary>The callbacks of one full run, answered by this chat's own approval cards.</summary>
-    private NativeRun NativeRunFor(Agent agent, string worktree, string? resume, WorkspaceSession session, Action<string>? started = null) => new(worktree, resume)
+    private NativeRun NativeRunFor(Agent agent, string worktree, string? resume, WorkspaceSession session, Action<string>? started = null) => new((session.WriteRoot = worktree)!, resume)
     {
         Started = started ?? (_ => { }),
-        Approve = async (ask, _) => (await Dispatcher.InvokeAsync(() => ApproveForAsync(session, ask.Title, TextSafety.Clean(ask.Detail), ask.Always || Approvals.AsksIn(session.Permission))).Task.Unwrap()).Ok,
+        // Anything it has to ask about is more than a read or a write in its copy.
+        Approve = async (ask, ct) =>
+        {
+            session.Unsafe();
+            var ok = (await Dispatcher.InvokeAsync(() => ApproveForAsync(session, ask.Title, TextSafety.Clean(ask.Detail), ask.Always || Approvals.AsksIn(session.Permission), ask.Phone, ask.Once, ct)).Task.Unwrap()).Ok;
+            if (!ok) session.Refused();
+            return ok;
+        },
         // Its own connectors reach the person's accounts, not the copy of the project, so Full mode does not cover them.
         ApproveTool = (server, tool, input, ct) => Dispatcher.InvokeAsync(async () =>
         {
-            if (!session.Active || session.IsReadOnly?.Invoke() == true) return false;
+            session.Unsafe();
+            if (!session.Active || session.IsReadOnly?.Invoke() == true) { session.Refused(); return false; }
             WorkspaceSession.Current.Value = session; RunChat.Value = session.ProjectId;
-            return await ConnectorApproval(session, ProgramName(agent), server, tool, input, ct);
+            var ok = await ConnectorApproval(session, ProgramName(agent), server, tool, input, ct);
+            if (!ok) session.Refused();
+            return ok;
         }).Task.Unwrap(),
         Question = (question, options, ct) => Dispatcher.InvokeAsync(async () =>
         {
             if (!session.Active) return null;
             WorkspaceSession.Current.Value = session; RunChat.Value = session.ProjectId;
-            var (end, answer) = await AskCardAsync("question", AskText(question, 1000), options.Select(o => AskText(o, 200)).Take(5).ToArray(), "", false, session, ct);
+            var (end, answer) = await AskCardAsync("question", AskText(question, 4000), options.Select(o => AskText(o, 200)).Take(5).ToArray(), "", false, session, ct);
             return end == AskEnd.Answered ? TextSafety.Clean(answer) : null;
         }).Task.Unwrap(),
     };
 
     private static async Task<AgentResult> RunNativeProgramAsync(Agent agent, NativeRun run, string prompt, Attachment[] images, Action<string> delta, CancellationToken ct)
     {
+        if (agent == Agent.Acp) return await AcpClient.RunAsync(AcpClient.Picked.Value!.Agent, run, WorkspaceSession.Current.Value, prompt, images, delta, ct);
         if (agent == Agent.Claude)
             try { return await NativeAgent.RunClaudeAsync(run, prompt, images, delta, ct); }
             catch (InvalidOperationException ex) when (run.Resume is not null && ex.Message.Contains("No conversation found", StringComparison.OrdinalIgnoreCase))
@@ -79,7 +100,7 @@ public partial class MainWindow
 
     /// <summary>The chat's saved conversation, when this agent can go on with it.</summary>
     private async Task<NativeSession?> NativeSessionAsync(Project owner, Agent agent, CancellationToken ct) =>
-        store.Load<NativeSession?>(NativeKey(owner.Id), null) is { } saved && saved.Agent == agent.ToString() && await GitWorkspace.ContinuesAsync(owner.Root!, saved.Worktree, WorktreeStorage, ct) ? saved : null;
+        store.Load<NativeSession?>(NativeKey(owner.Id), null) is { } saved && saved.Agent == SessionOwner(agent) && await GitWorkspace.ContinuesAsync(owner.Root!, saved.Worktree, WorktreeStorage, ct) ? saved : null;
     private async Task<bool> NativeGoesOnAsync(Project owner, Agent agent, CancellationToken ct) => await NativeSessionAsync(owner, agent, ct) is not null;
 
     /// <summary>One message to the chat's Claude Code or Codex. A later message goes on in the same conversation and the same copy of the project, until the
@@ -95,6 +116,11 @@ public partial class MainWindow
         var worktree = saved is not null ? saved.Worktree : await GitWorkspace.CreateAsync(root, branch, WorktreeStorage, ct);
         Log($"{run.Id[..8]} · {(goesOn ? "Going on in" : "Worktree")} {worktree}");
         var from = await GitWorkspace.HeadCommitAsync(worktree, ct);
+        // Earlier turns left uncommitted files in the same copy: only what this turn changes is proof of this turn's work.
+        var held = goesOn ? await GitWorkspace.CollectAsync(worktree, WorktreeStorage, from, ct) : [];
+        var before = await Task.Run(() => ProofOfWork.Snapshot(worktree, held), ct); // hashing stays off the window's thread
+        var resume = saved?.Id;
+        if (agent == Agent.Acp) session.Unsafe(); // it may do more than it reports, so its work is never sent back
         var started = false;
         string? failed = null; // the program that failed this task before the one working now
         var takeover = "";
@@ -117,10 +143,11 @@ public partial class MainWindow
                 var doing = agent;
                 var said = new StringBuilder();
                 show(new RunEvent(doing, "Response"));
-                var native = NativeRunFor(doing, worktree, failed is null ? saved?.Id : null, session, id =>
+                var native = NativeRunFor(doing, worktree, failed is null ? resume : null, session, id =>
                 {
                     started = true;
-                    store.Save(key, new NativeSession(doing.ToString(), id, worktree));
+                    resume = id;
+                    store.Save(key, new NativeSession(SessionOwner(doing), id, worktree));
                 });
                 AgentResult result;
                 try
@@ -145,7 +172,24 @@ public partial class MainWindow
                 var (answer, lesson) = failed is null ? (result.Text, null) : ModelLessons.Split(result.Text);
                 show(new RunEvent(doing, "Response", answer.Length > 0 ? answer : "Done.", true));
                 var changed = await GitWorkspace.CollectAsync(worktree, WorktreeStorage, from, ct);
-                if (changed.Length == 0) return true; // an answer, not a change: nothing to review
+                var turn = await Task.Run(() => ProofOfWork.ChangedSince(before, worktree, changed), ct);
+                // True when the work was sent back: once, never after a hand-over, and never when that could repeat an action.
+                async Task<bool> SendBackAsync(int? exit)
+                {
+                    var proof = turn is null ? new Proof(false, "a changed file could not be read")
+                        : await ProofOfWork.CheckAsync(new(session.Needs, answer, session, turn, exit, owner.Validation), ct);
+                    if (proof is null) runProofs.Remove(run.Id); else runProofs[run.Id] = proof;
+                    if (proof is not { SendBack: true } || failed is not null || !ProofOfWork.MaySendBackCopy(session)) return false;
+                    session.SentBack = true;
+                    takeover = session.Checkpoint(proof.Text) + "\nFix it in this same copy, or say plainly why it cannot be done.";
+                    Log($"{run.Id[..8]} · Sent back once: {proof.Text}");
+                    return true;
+                }
+                if (changed.Length == 0)
+                {
+                    if (await SendBackAsync(null)) continue;
+                    return true; // an answer, not a change: nothing to review
+                }
                 var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
                 box.Changed.AddRange(changed);
                 var recipe = Approvals.AsksIn(session.Permission) ? changed.FirstOrDefault(WorkerSandbox.IsBuildDefinition) : null;
@@ -155,9 +199,10 @@ public partial class MainWindow
                     HandOver(second, $"finished, but the project's check `{box.Validation}` failed", TextSafety.Clean(bad.Output), teach: true);
                     continue;
                 }
+                if (await SendBackAsync(check?.Exit)) continue;
                 if (failed is { Length: > 0 } && check is not { Exit: not 0 }) TeachModel(failed, lesson, ModelLessons.Key(doing, null), owner.Id, IsLocalOnly(owner.Id));
                 return await FinishWorktreeAsync(run, worktree, box, true, new StringBuilder($"Changed {changed.Length} {(changed.Length == 1 ? "file" : "files")}: {string.Join(", ", changed.Take(30))}{(changed.Length > 30 ? ", …" : "")}"),
-                    autoKeep, ct, recipe, check, (root, await GitWorkspace.HeadCommitAsync(root, ct), null, "native-review:" + owner.Id));
+                    autoKeep, ct, recipe, check, judged: true, merge: (root, await GitWorkspace.HeadCommitAsync(root, ct), null, "native-review:" + owner.Id));
             }
         }
         catch

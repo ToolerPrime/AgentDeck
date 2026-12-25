@@ -74,19 +74,19 @@ internal static class DraftCardChecks
             Press(card, "Allow Gmail reads for this task");
         };
         timer.Start();
-        var consent = Wait(Ask(reviewCard, "Read Gmail", "Read for this task?", new JsonObject(), "{}", CancellationToken.None, (Action)(() => grant = true)));
+        var consent = Wait(Ask(reviewCard, "Read Gmail", "Read for this task?", new JsonObject(), "{}", CancellationToken.None, (Action)(() => grant = true), false));
         Require(consent && grant, "Gmail read access for this task has a separate explicit approval button");
         var gate = typeof(MainWindow).GetMethod("ReviewToolAction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         var huge = new JsonObject { ["text"] = new string('a', 33000) };
-        Require(!Wait(Ask(gate, "Big action", "Review", huge, CancellationToken.None, null, false, false))
+        Require(!Wait(Ask(gate, "Big action", "Review", huge, CancellationToken.None, null, false, false, false))
             && ((TextBlock)window.FindName("ComposerStatus")).Text.Contains("too large to review"), "An action too large to review is refused and the owner is told");
         // A stopped task answers no where a card would have been asked, so yes here means the approval was skipped.
         var stopped = new CancellationToken(true);
         WorkspaceSession.Current.Value = new WorkspaceSession { ProjectId = "safety", Goal = "post it", Needs = TaskNeeds.Analyze("post it", null, false), Invoke = (_, _, _) => Task.FromResult(""), SafetyOff = true };
         try
         {
-            Require(Wait(Ask(gate, "Ordinary action", "Review", new JsonObject(), stopped, null, false, false)), "With safety off an ordinary action does not ask");
-            Require(!Wait(Ask(gate, "Paid message", "Review", new JsonObject(), stopped, null, true, false)) && !Wait(Ask(gate, "Install a skill", "Review", new JsonObject(), stopped, null, false, true)),
+            Require(Wait(Ask(gate, "Ordinary action", "Review", new JsonObject(), stopped, null, false, false, false)), "With safety off an ordinary action does not ask");
+            Require(!Wait(Ask(gate, "Paid message", "Review", new JsonObject(), stopped, null, true, false, false)) && !Wait(Ask(gate, "Install a skill", "Review", new JsonObject(), stopped, null, false, true, false)),
                 "With safety off, paid messages, requests from another computer, and skill or connector installs still ask");
         }
         finally { WorkspaceSession.Current.Value = null; }

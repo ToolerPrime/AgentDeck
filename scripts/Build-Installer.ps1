@@ -9,7 +9,7 @@ dotnet publish (Join-Path $root 'src\AgentDeck') -c Release -r win-x64 --self-co
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 & (Join-Path $PSScriptRoot 'Test-Assets.ps1') -Folder $publish
 # Whisper.net looks for its native DLLs beside the exe, not inside the single-file bundle.
-$whisper = Join-Path $env:USERPROFILE '.nuget/packages/whisper.net.runtime/1.9.1/build/win-x64'
+$whisper = Join-Path $env:USERPROFILE '.nuget/packages/whisper.net.runtime/1.9.6/build/win-x64'
 New-Item -ItemType Directory -Force (Join-Path $publish 'runtimes\win-x64') | Out-Null
 Copy-Item (Join-Path $whisper '*.dll') (Join-Path $publish 'runtimes\win-x64') -Force
 $version = (Get-Item (Join-Path $publish 'AgentDeck.exe')).VersionInfo.ProductVersion -replace '\+.*$', ''

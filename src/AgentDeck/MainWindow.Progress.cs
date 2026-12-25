@@ -42,6 +42,7 @@ public partial class MainWindow
         if (!live.TryGetValue(id, out var chat)) return;
         if (step.Label != "Waiting for approval" && chat.Checklist.Update(step.Brand, step.Label == "Permission declined" ? "blocked" : "active")
             && project?.Id == id) DrawChecklist(chat);
+        if (!chat.Used.Any(u => u.Brand == step.Brand)) chat.Used.Add(step);
         if (chat.Steps.LastOrDefault() == step)
         {
             if (project?.Id == id) ThinkingLabel.Text = step.Label;

@@ -25,11 +25,11 @@ public partial class MainWindow
     private void ShowUltron(object sender, RoutedEventArgs e) => EditSettings("Watts");
 
     /// <summary>The approval gate for an engine's own tools. The session is set here because the call comes from the engine's reader, not the chat's flow.</summary>
-    private async Task<(bool Ok, string Why)> ApproveForAsync(WorkspaceSession session, string title, string detail, bool ask)
+    private async Task<(bool Ok, string Why)> ApproveForAsync(WorkspaceSession session, string title, string detail, bool ask, bool phone = false, bool once = false, CancellationToken closed = default)
     {
         if (!session.Active) return (false, "Error: this task has ended.");
         WorkspaceSession.Current.Value = session;
-        return await ApproveAsync(title, detail, ask);
+        return await ApproveAsync(title, detail, ask || session.Unattended, once: once, closed: closed, phone: phone); // nobody watches: what would pass on the person's own words asks too
     }
 
     /// <summary>Claude Code or Codex, when signed in, not paused and allowed in this delegation chain.</summary>

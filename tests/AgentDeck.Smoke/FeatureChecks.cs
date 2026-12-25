@@ -12,6 +12,9 @@ using System.Windows.Interop;
 
 internal static class FeatureChecks
 {
+    /// <summary>The messages waiting their turn. Shared with --remote-checks, which runs this cast while the default group is blocked.</summary>
+    internal static List<(string Chat, string Text, Attachment[] Files, MainWindow.ButtonSend? Button)> Queued(MainWindow window) =>
+        (List<(string Chat, string Text, Attachment[] Files, MainWindow.ButtonSend? Button)>)typeof(MainWindow).GetField("queuedMessages", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
     private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
     public static void Run(string folder)
     {
@@ -109,7 +112,7 @@ internal static class FeatureChecks
         var brief = new Attachment("faq.txt", "C:/x/faq.txt", 10, 0, 0);
         tray.Add(brief);
         ((Task)typeof(MainWindow).GetMethod("SubmitAsync", Flags)!.Invoke(window, null)!).GetAwaiter().GetResult();
-        var queued = (List<(string Chat, string Text, Attachment[] Files)>)typeof(MainWindow).GetField("queuedMessages", Flags)!.GetValue(window)!;
+        var queued = Queued(window);
         Check(queued.Count == 1 && queued[0].Chat == fork.Id && queued[0].Text == "also add a FAQ" && queued[0].Files.SequenceEqual([brief]) && tray.Count == 0 && prompt.Text.Length == 0 && ((TextBlock)window.FindName("ComposerStatus")).Text.StartsWith("Queued"),
             "Enter while the agent works queues the message and its files for that chat instead of dropping it");
         queued.Clear();
@@ -610,9 +613,9 @@ internal static class FeatureChecks
         Check(codeLines.Items.IndexOf(keepRow) + 1 == codeLines.Items.IndexOf(codeLines.Items.OfType<ListBoxItem>().Single(i => i.Tag as string == "line-actions")), "Clicking a code line opens a comment and edit box right under it");
         box.Text = "Explain why this stays";
         box.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(window) ?? new HwndSource(0, 0, 0, 0, 0, "smoke", IntPtr.Zero), 0, System.Windows.Input.Key.Enter) { RoutedEvent = UIElement.PreviewKeyDownEvent });
-        var prompt = ((TextBox)window.FindName("Prompt")).Text;
-        Check(prompt.Contains("notes.md:1") && prompt.Contains("`keep`") && prompt.Contains("Explain why this stays") && !codeLines.Items.OfType<ListBoxItem>().Any(i => i.Tag as string == "line-actions"),
-            "A line comment goes into the chat message with the file, line number and code");
+        Check(store.Load<List<ChangeComment>>("change-comments:general", []) is [{ Path: "notes.md", Text: "Explain why this stays", Code: [{ Text: "keep", New: 1 }] }] &&
+            codeLines.Items.OfType<ListBoxItem>().Any(i => i.Tag is ChangeComment) && !codeLines.Items.OfType<ListBoxItem>().Any(i => i.Tag as string == "line-actions"),
+            "A line comment is pinned under its line and saved with the file, line number and code");
         var notesPath = Path.Combine(repo, "notes.md");
         MainWindow.ReplaceLine(notesPath, 4, "later", "later, edited");
         Check(await File.ReadAllTextAsync(notesPath) == "keep\nnew\nextra\nlater, edited\n", "Editing a line rewrites only that line of the file");

@@ -149,7 +149,7 @@ public partial class MainWindow
     // Keyboard shortcuts never animate: they run hundreds of times a day.
     private void WorkspaceKeys(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && ChangesOverlay.Visibility == Visibility.Visible) { ToggleChangesExpanded(); e.Handled = true; return; }
+        if (e.Key == Key.Escape && ChangesOverlay.Visibility == Visibility.Visible && Keyboard.FocusedElement is not TextBox { Tag: "change-comment" }) { ToggleChangesExpanded(); e.Handled = true; return; }
         if (Keyboard.Modifiers != ModifierKeys.Control) return;
         switch (e.Key)
         {
@@ -437,11 +437,15 @@ public partial class MainWindow
             {
                 var command = Arg("command");
                 var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
-                if (await ApproveAsync("Run in the Terminal?", command, Approvals.AsksIn(permission)) is { Ok: false } no) return no.Why;
+                var alone = WorkspaceSession.Current.Value is { Unattended: true };
+                var root = WorkspaceSession.Current.Value?.Root ?? (alone ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : Root);
+                if (await ApproveAsync("Run in the Terminal?", command, Approvals.AsksIn(permission), phone: true, shown: $"Folder: {root}\n{command}") is { Ok: false } no) return no.Why;
                 // Runs in AgentDeck's own terminal without switching panels; the Terminal tab shows the command when you look.
                 Log("Agent ran a command in the Terminal"); // never the command itself: the log is a file, and a command can hold a path, a name or a key
-                var root = WorkspaceSession.Current.Value?.Root ?? Root;
-                return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)), ct);
+                var seconds = TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600));
+                if (alone) return await RunHiddenCommandAsync(command, root, seconds, ct);
+                // Stop: when the folder on the card is gone, nothing runs in another one.
+                return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "' -ErrorAction Stop; " + command, seconds, ct);
             }
             case "terminal_read":
                 var all = TerminalText;
@@ -488,13 +492,13 @@ public partial class MainWindow
                 // The approval runs in the browser's download event, which does not carry this task: decide and remember the chat now,
                 // or the card loses its chat and becomes a separate dialog.
                 var task = WorkspaceSession.Current.Value;
-                var unreviewed = task?.DownloadsUnreviewed == true;
                 async Task<bool> Approve(string question)
                 {
                     if (task is { Active: false }) return false; // a slow site started the file after its task had ended
+                    var unreviewed = Unreviewed(task); // asked when the file is there: the phone may have changed the run since
                     if (unreviewed || TrustedSite(from, settings.TrustedDownloadSites)) { Log(unreviewed ? "Download saved without review, as asked for this task" : "Download from a trusted site saved without asking"); return true; }
                     WorkspaceSession.Current.Value = task;
-                    return (await ApproveAsync("Save this file?", question, Approvals.AsksIn(permission), also: from.Length == 0 ? null : ("Always allow from " + from, () => TrustDownloads(from)))).Ok;
+                    return (await ApproveAsync("Save this file?", question, Approvals.AsksIn(permission), also: from.Length == 0 ? null : ("Always allow from " + from, () => TrustDownloads(from)), phone: true)).Ok;
                 }
                 var sub = args["folder"]?.GetValue<string>() ?? "";
                 if (sub.Length > 0 && !AssetRequest.SafeFolder(sub)) return "Error: folder must be a plain folder name inside the download folder.";

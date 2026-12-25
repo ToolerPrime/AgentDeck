@@ -99,7 +99,11 @@ public partial class MainWindow
         planBuilding.Add(entryId);
         RefreshPlanRow(chat, entryId);
         // Saved the moment the run starts, so closing the app during a build cannot bring the button back.
-        planStarted = () => SavePlanCards(chat, PlanCards(chat).Select(p => p.EntryId == entryId ? p with { State = PlanCard.Used } : p));
+        planStarted = () =>
+        {
+            SavePlanCards(chat, PlanCards(chat).Select(p => p.EntryId == entryId ? p with { State = PlanCard.Used } : p));
+            ClosePlans(r => r.Project == chat && r.Status == "Plan ready for review", "Plan approved");
+        };
         try
         {
             // The composer goes back to what was being written, also when the build could not start: the card can still build it.

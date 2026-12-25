@@ -331,7 +331,8 @@ internal static class UltronClient
                     {
                         // The reviewer model and the agents below need the GPU that Ultron's model is holding.
                         slot?.Dispose(); slot = null; hold?.Pause();
-                        var (ok, why) = session.Approve is null ? (false, "Error: this task cannot ask for approval.") : await session.Approve(item.Str("title") ?? "Watts", item.Str("detail") ?? "", item.True("ask"));
+                        var (ok, why) = session.Approve is null ? (false, "Error: this task cannot ask for approval.") : await session.Approve(item.Str("title") ?? "Watts", item.Str("detail") ?? "", item.True("ask"), item.True("phone"));
+                        if (!ok) session.Refused();
                         if (ollama) slot = await OllamaClient.AcquireInferenceSlotAsync(ct);
                         var moved = hold is null ? null : await hold.ResumeAsync(options, ct);
                         await process.SendAsync(new { type = "reply", ok, why, endpoint = moved?.Endpoint.AbsoluteUri.TrimEnd('/'), api_key = moved?.RevealKey() }, ct);
@@ -350,6 +351,7 @@ internal static class UltronClient
                             else
                             {
                                 AgentActivity.Report(ActivityKind.Connector, "Watts · " + AskAgent);
+                                session.Unsafe();
                                 hold?.Yield(); // that agent's own tool calls come back over a pipe, where Mine is not set
                                 text = session.Delegate is null ? "Error: no other agent is available." : await session.Delegate(args["task"]?.ToString() ?? "", ct);
                             }

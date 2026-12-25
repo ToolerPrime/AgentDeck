@@ -27,7 +27,7 @@ internal enum LeadRole { Lead, Worker, Advisor, Verifier }
 internal sealed record ModelCandidate(string Choice, Agent Harness, string? ModelId, string Label, bool Cloud,
     PickStatus Status = PickStatus.Available, string? Reason = null, double Parameters = 0, bool Premium = false)
 {
-    /// <summary>Provider family used for "stop using Claude" style rules: claude, codex, gemini, grok, droid, ultron, hermes, local.</summary>
+    /// <summary>Provider family used for "stop using Claude" style rules: claude, codex, gemini, grok, droid, ultron, hermes, added agents, local.</summary>
     public string Family => Leadership.FamilyOf(Harness);
     public bool Usable => Status == PickStatus.Available;
 }
@@ -74,7 +74,7 @@ internal static partial class Leadership
     public static string FamilyOf(Agent harness) => harness switch
     {
         Agent.Claude => "claude", Agent.Codex => "codex", Agent.Gemini => "gemini", Agent.Grok => "grok", Agent.Droid => "droid",
-        Agent.Ultron => "ultron", Agent.Hermes => "hermes", _ => "local",
+        Agent.Ultron => "ultron", Agent.Hermes => "hermes", Agent.Acp => "added agents", _ => "local",
     };
 
     /// <summary>Maps a family word the user typed ("Claude", "anthropic", "GPT", "OpenAI", "cloud") to provider families.</summary>
@@ -84,7 +84,7 @@ internal static partial class Leadership
         "codex" or "gpt" or "openai" or "chatgpt" => ["codex"],
         "gemini" or "google" => ["gemini"],
         "grok" or "xai" => ["grok"],
-        "cloud" or "cloud models" or "paid" or "premium" => ["claude", "codex", "gemini", "grok", "droid"],
+        "cloud" or "cloud models" or "paid" or "premium" => ["claude", "codex", "gemini", "grok", "droid", "added agents"],
         _ => [],
     };
 

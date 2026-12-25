@@ -21,7 +21,7 @@ public partial class MainWindow
     internal string[] RoutingChoices() => agentProfiles.Where(a => !a.Archived).Select(a => a.Name).Concat(ModelChoices()).Distinct().ToArray();
 
     internal static bool IsCloudPick(string pick) =>
-        pick.StartsWith("Codex") || pick.StartsWith("Claude") || pick is "Gemini CLI" or "Grok Build" or "Factory droid" || pick.StartsWith("Grok · ");
+        pick.StartsWith("Codex") || pick.StartsWith("Claude") || pick is "Gemini CLI" or "Grok Build" or "Factory droid" || pick.StartsWith("Grok · ") || AcpClient.IsPick(pick);
 
     private AgentProfile ProfileFor(string pick) =>
         agentProfiles.FirstOrDefault(a => a.Name == pick) ?? new AgentProfile("model", pick.Replace("Ollama · ", ""), pick);
@@ -57,6 +57,7 @@ public partial class MainWindow
             "Gemini CLI" => Missing("gemini", "Gemini CLI"),
             "Grok Build" => Missing("grok", "Grok Build"),
             "Factory droid" => Missing("droid", "Factory droid"),
+            _ when t.Agent == Agent.Acp => AddedAgentBlocker(thinker),
             "Ultron" => UltronClient.Blocker(UltronFor(agent), s, localOnly),
             _ when t.XaiApi => !HermesClient.Installed(HermesSettings) ? $"{thinker} runs on xAI's API through Hermes, and Hermes is not set up yet (Settings, Hermes). Grok Build is the one that uses a Grok subscription."
                 : store.Load<string?>("xai-key", null) is null ? $"{thinker} runs on xAI's API, which needs its own xAI API key and is billed separately from a Grok subscription. Add the key from the Grok menu under the chat, or pick Grok Build." : null,
@@ -79,6 +80,11 @@ public partial class MainWindow
     internal (bool Stop, string Prompt, string? Pick, bool ReadOnly) ApplyRoutingIntent(string prompt)
     {
         if (project is not { } chat || RoutingIntent.Parse(prompt, RoutingChoices()) is not { } intent) return (false, prompt, null, false);
+        if (FromPhone.Value && Looser(intent))
+        {
+            ComposerStatus.Text = OnlyStricter;
+            return (true, "", null, false);
+        }
         Prompt.Clear();
         CloseSuggest();
         (bool, string, string?, bool) Done(string note) { Note(note); return (true, "", null, false); }

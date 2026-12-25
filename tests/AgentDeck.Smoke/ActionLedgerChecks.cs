@@ -260,6 +260,7 @@ internal sealed class ActionFixture : IDisposable
         var what = context.Request.HttpMethod + " " + path;
         Asked.Enqueue(what);
         var response = context.Response;
+        response.Headers["Cache-Control"] = "no-store"; // or the browser answers a repeated search itself, and the count here is one short
         try
         {
             // The server has the request now; when it answers is up to the page under test.

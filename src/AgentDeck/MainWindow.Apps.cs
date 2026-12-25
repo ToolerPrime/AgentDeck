@@ -464,10 +464,11 @@ public partial class MainWindow
 
     private async Task<string> AppConnectToolAsync(JsonObject args, CancellationToken ct)
     {
+        using var over = WorkspaceSession.UntilOver(ct); ct = over.Token;
         var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
         var asked = args["app"]?.GetValue<string>()?.Trim() ?? "";
         if (asked.Length == 0) return "Error: say which app to connect.";
-        if (!Connectors.Personal && !await EnsureSignedInAsync()) return "Error: no Composio key is saved yet. Ask the person to open Connect apps (the Apps button in the top bar) and paste their Composio key, then try again.";
+        if (!Connectors.Personal && (unattended.Value ? Cloud.Session is null : !await EnsureSignedInAsync())) return "Error: no Composio key is saved yet. Ask the person to open Connect apps (the Apps button in the top bar) and paste their Composio key, then try again.";
         List<AppInfo> catalog;
         try { catalog = await Connectors.CatalogAsync(ct); }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException) { return "Error: " + ShortError(ex); }
@@ -512,7 +513,7 @@ public partial class MainWindow
         };
         ct.ThrowIfCancellationRequested();
         var detach = AttachPendingCard(card, owner);
-        var resume = HoldRunClock(owner, "An agent asks you to connect an app");
+        var resume = HoldRunClock(owner, "An agent asks you to connect an app") + OpenAsk(owner, "An agent asks you to connect an app");
         try
         {
             var connected = await WaitForAccountAsync(done.Task,
@@ -541,6 +542,7 @@ public partial class MainWindow
     // browser_hand_off: the Computer card. Its preview follows the page; Take over gives the person the whole window.
     private async Task<string> HandOffBrowserAsync(JsonObject args, CancellationToken ct)
     {
+        using var over = WorkspaceSession.UntilOver(ct); ct = over.Token;
         var reason = args["reason"]?.GetValue<string>() is { Length: > 0 } r ? TextSafety.Clean(r) : "Take a look in the browser, then hand it back when you're done.";
         var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
         var web = await OpenBrowserForAgentAsync(show: true);
@@ -588,7 +590,7 @@ public partial class MainWindow
         var detach = AttachPendingCard(card, owner);
         try { await Snap(); } catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or NotSupportedException) { }
         live.Start();
-        var resume = HoldRunClock(owner, "An agent needs you in the Browser");
+        var resume = HoldRunClock(owner, "An agent needs you in the Browser") + OpenAsk(owner, "An agent needs you in the Browser");
         try
         {
             using var stop = ct.Register(() => done.TrySetCanceled());

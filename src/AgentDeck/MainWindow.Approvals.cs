@@ -114,16 +114,20 @@ public partial class MainWindow
         return Dispatcher.CheckAccess() ? Read() : Dispatcher.Invoke<string?>(Read);
     }
 
-    /// <summary>The one gate for agent actions. wouldAsk is whether the chat's run mode asks for this action at all.</summary>
+    /// <summary>The one gate for agent actions. wouldAsk is whether the chat's run mode asks for this action at all. phone: a yes covers one action that title and detail
+    /// show in full, so the paired phone may give it too. shown: the card's words when detail leaves something out, such as the folder; saved rules and the
+    /// reviewers still go by detail.</summary>
     private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk, AgentProfile? agentOverride = null, (string Label, Func<string> Allow)? also = null, bool persistent = false, bool once = false,
-        bool personOnly = false, ImageSource? picture = null)
+        bool personOnly = false, ImageSource? picture = null, bool phone = false, string? shown = null, CancellationToken closed = default)
     {
         var session = WorkspaceSession.Current.Value;
         var agent = agentOverride ?? agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId);
         var mode = Approvals.Of(agent);
+        var alone = session?.Unattended == true; // nobody watches this run: only the person or a rule they saved says yes, never a switch or a reviewer
+        if (alone && mode != Approvals.ReadOnly) mode = Approvals.Ask;
         var key = Approvals.AlwaysKey(title, detail);
         // once: this card is for this time only, so a saved rule neither skips it nor is offered.
-        var first = Approvals.Before(mode, wouldAsk, settings.BypassPermissions || WorkspaceSession.SafetyDisengaged(session, persistent),
+        var first = Approvals.Before(mode, wouldAsk, !alone && settings.BypassPermissions || WorkspaceSession.SafetyDisengaged(session, persistent) && !PhoneRun(session),
             agent?.AllowRules?.Contains(key) == true || session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key), once, personOnly);
         if (first == Approvals.First.Deny) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
         if (first == Approvals.First.Allow) return (true, "");
@@ -131,21 +135,21 @@ public partial class MainWindow
         var reviewer = first == Approvals.First.Review ? mode : null;
         if (reviewer == Approvals.AutoReview)
         {
-            var (allow, reason) = await AutoReviewAsync(Approvals.ReviewPrompt(session?.Goal ?? "", title, detail, once ? null : agent?.AllowRules, agent?.BlockRules), session?.Stop ?? default);
+            var (allow, reason) = await AutoReviewAsync(Approvals.ReviewPrompt(session?.Goal ?? "", title, detail, once ? null : agent?.AllowRules, agent?.BlockRules), session?.Over ?? default);
             if (allow) { Log($"Auto review allowed {title}: {reason}"); return (true, ""); }
             note = "Auto review didn't allow this: " + reason;
         }
         else if (reviewer == Approvals.JevReview && DelegationChain.LocalOnlyRun.Value) note = "This chat stays on this PC, so Jev was not asked.";
         else if (reviewer == Approvals.JevReview)
         {
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(session?.Stop ?? default);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(session?.Over ?? default);
             limit.CancelAfter(TimeSpan.FromSeconds(8));
             var secrets = Vault.Secrets(store);
             var (allow, verdict) = await Jev.ReviewActionAsync(Vault.Scrub(session?.Goal ?? "", secrets), title, Vault.Scrub(detail, secrets), limit.Token);
             if (allow) { Log($"Jev review allowed {title}: {verdict}"); return (true, ""); }
             note = verdict;
         }
-        return await AskInChatAsync(title, detail, note, once || personOnly ? null : key, also, picture) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
+        return await AskInChatAsync(title, shown ?? detail, note, once || personOnly ? null : key, also, picture, phone && !persistent && !personOnly && picture is null, closed) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
     }
 
     // "Always allow" in a chat with no saved agent: remembered for that chat until AgentDeck closes. Agent chats save a rule instead.
@@ -187,16 +191,23 @@ public partial class MainWindow
     }
 
     /// <summary>Allow / Deny card inside the chat that asked, like Grok Bot's inline approvals. It stays with the chat when you switch away and back.</summary>
-    internal Task<bool> AskInChatAsync(string title, string detail, string? note = null, string? alwaysKey = null, (string Label, Func<string> Allow)? also = null, ImageSource? picture = null)
+    internal Task<bool> AskInChatAsync(string title, string detail, string? note = null, string? alwaysKey = null, (string Label, Func<string> Allow)? also = null, ImageSource? picture = null, bool phone = false, CancellationToken closed = default)
     {
         var session = WorkspaceSession.Current.Value;
         if (session is null || !live.TryGetValue(session.ProjectId, out var chat))
-            return Task.FromResult(DeckBox.Show(this, detail, title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes);
+        {
+            if (session?.Unattended == true) return Task.FromResult(false); // nobody is there to answer a box
+            // No card to draw, so the box is the question. The board still says the chat is waiting, and the phone that something needs the person.
+            var asked = HoldRunClock(RunChat.Value) + OpenAsk(session?.ProjectId, title);
+            try { return Task.FromResult(DeckBox.Show(this, detail, title, MessageBoxButton.YesNo, MessageBoxImage.Question, close: session?.Over ?? default) == MessageBoxResult.Yes && session?.Over.IsCancellationRequested != true); }
+            finally { asked(); }
+        }
         Notify(NotifyEvent.Question, title);
         chat.Waiting?.Invoke(true);
         var cardId = Guid.NewGuid().ToString("N");
         WattsEvent("approval-open", session.RunId is { Length: > 0 } run ? run : null, cardId);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.NotAllowed.Value++; // until it is allowed
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
         var card = new Border
         {
@@ -206,9 +217,14 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(card, "Approval needed: " + title);
         // A card in a chat that is not on screen is named in the status line, or nobody knows where to answer it.
         var waiting = project?.Id == session.ProjectId ? null : $"Waiting for your approval in {projects.FirstOrDefault(p => p.Id == session.ProjectId)?.Name ?? "another chat"}: {title}";
-        void Answer(bool allow, string word)
+        Action answered = () => { };
+        bool Open() => !done.Task.IsCompleted && !session.Over.IsCancellationRequested && !closed.IsCancellationRequested;
+        bool Answer(bool allow, string word)
         {
-            if (!done.TrySetResult(allow)) return;
+            if (allow && !Open()) return false; // a yes that comes after the run ended starts nothing; the card is about to say so
+            if (!done.TrySetResult(allow)) return false;
+            if (allow) session.NotAllowed.Value--;
+            answered();
             chat.Waiting?.Invoke(false);
             WattsEvent("approval-close", null, cardId);
             session.Trace?.Invoke(FlightEvent.Approve("approval card", allow ? "allowed" : word.ToLowerInvariant()));
@@ -218,6 +234,7 @@ public partial class MainWindow
             buttons.Children.Add(new TextBlock { Text = word, Foreground = (Brush)FindResource(allow ? "Mint" : "Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 });
             card.BorderBrush = (Brush)FindResource("Line");
             System.Windows.Automation.AutomationProperties.SetName(card, $"{word}: {title}");
+            return true;
         }
         var allow = new Button { Content = "Allow", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0) };
         var deny = new Button { Content = "Deny", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6) };
@@ -227,19 +244,19 @@ public partial class MainWindow
         if (alwaysKey is not null)
         {
             var always = new Button { Content = "Always allow", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0), ToolTip = "Allow this every time: saved to the agent's rules, or for this chat when it has no agent" };
-            always.Click += (_, _) => { if (!done.Task.IsCompleted) Answer(true, RememberAlways(session, alwaysKey)); };
+            always.Click += (_, _) => { if (Open()) Answer(true, RememberAlways(session, alwaysKey)); };
             buttons.Children.Add(always);
         }
         // A wider "always" the caller defines, such as trusting a site for downloads; it allows this action and returns the line for the card.
         if (also is { } extra)
         {
             var wider = new Button { Content = extra.Label, Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0) };
-            wider.Click += (_, _) => { if (!done.Task.IsCompleted) Answer(true, extra.Allow()); };
+            wider.Click += (_, _) => { if (Open()) Answer(true, extra.Allow()); };
             buttons.Children.Add(wider);
         }
         buttons.Children.Add(deny);
         // Started from the quick bar over another app: ask in the bar too, so the person never has to find AgentDeck's window.
-        if (busyQuick && quickChat is { IsVisible: true }) QuickApprove(title, ok => Answer(ok, ok ? "Allowed" : "Denied"), done.Task);
+        if (busyQuick && !session.Unattended && quickChat is { IsVisible: true }) QuickApprove(title, ok => Answer(ok, ok ? "Allowed" : "Denied"), done.Task);
         var words = new StackPanel();
         words.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 14, TextWrapping = TextWrapping.Wrap });
         words.Children.Add(new TextBox
@@ -260,16 +277,24 @@ public partial class MainWindow
         words.Children.Add(buttons);
         card.Child = words;
         chat.PendingCards.Add(card);
-        session.Stop.Register(() => Dispatcher.BeginInvoke(() => Answer(false, "Stopped")));
+        // A picture cannot be shown on the board or a phone, so that card can only be answered here.
+        answered = BoardWait(session.ProjectId, title, cardId, detail, picture is not null ? null
+            : ok => live.GetValueOrDefault(session.ProjectId) == chat && Answer(ok, ok ? "Allowed" : "Denied"))
+            // A yes from the phone is for this one action: it never reaches the wider buttons above.
+            + OpenAsk(session.ProjectId, title, detail, note ?? "", take: !phone ? null : (yes, _) => Answer(yes, yes ? "Allowed once from your phone" : "Denied from your phone") ? null : "");
+        session.Over.Register(() => Dispatcher.BeginInvoke(() => Answer(false, session.Stop.IsCancellationRequested ? "Stopped" : "The task has ended")));
+        SayNoLater(session, () => Answer(false, "No answer in time, so the answer was No"));
+        // The run that asked is over: the card closes, so a late yes cannot look as if it did something.
+        closed.Register(() => Dispatcher.BeginInvoke(() => Answer(false, "Closed. That run has ended, so nothing was done")));
         if (project?.Id == session.ProjectId)
         {
             Conversation.Children.Add(card);
             WelcomePanel.Visibility = Visibility.Collapsed;
             Motion.Enter(card);
             ConversationScroll.ScrollToEnd();
-            allow.Focus();
+            if (!session.Unattended) allow.Focus(); // a background card can come up while the person types, and their next space or Enter must not press Allow
         }
-        else ComposerStatus.Text = waiting ?? "";
+        else if (!session.Unattended) ComposerStatus.Text = waiting ?? ""; // a background run is marked in the chat list instead
         return done.Task;
     }
 }

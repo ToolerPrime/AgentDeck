@@ -76,14 +76,16 @@ public partial class MainWindow
         routeTrace!.Skip("Models not needed: a direct link is fetched by AgentDeck itself");
         routeTrace.Ok("Built-in download selected · saving to " + folder);
         string? reply = null;
+        var status = "Failed";
         try
         {
             // The same gate as the download tool: read-only agents are refused and the card is shown. ChatMode turns Full into Ask for a task
             // without edits, so the agent's download tool asks here too.
-            if (await ApproveAsync($"Download from {url.Host}?", $"{Path.GetFileName(url.LocalPath)} to {folder}. It is saved only, never opened or run.", true, ActiveAgent) is { Ok: false } no)
+            if (await ApproveAsync($"Download from {url.Host}?", $"{Path.GetFileName(url.LocalPath)} to {folder}. It is saved only, never opened or run.", true, ActiveAgent, phone: true, shown: NativeTools.DownloadCard(url, null, folder)) is { Ok: false } no)
             {
                 routeTrace.Fail("Download not approved: " + no.Why);
                 routeTrace.Finish("NOT COMPLETED: " + RouteFailure.Label(FailureKind.PermissionDenied));
+                status = "Not approved";
                 reply = "Nothing was downloaded. " + TextSafety.Clean(no.Why.Replace("Error: ", "", StringComparison.Ordinal));
                 return true;
             }
@@ -96,6 +98,7 @@ public partial class MainWindow
                     routeTrace.Ok("Verified: transfer complete, real file content, SHA-256 recorded");
                     RecordOutcome(RouteStats.Native, "download", true, true, FailureKind.None, clock.Elapsed.TotalSeconds, 0);
                     routeTrace.Finish("COMPLETED and verified", 0);
+                    status = "Completed";
                     reply = saved.Describe() + "\n\nAgentDeck downloaded this itself, so no model tokens were used.";
                     return true;
                 }
@@ -124,11 +127,21 @@ public partial class MainWindow
         catch (OperationCanceledException)
         {
             routeTrace.Finish("CANCELLED");
+            status = "Stopped";
             reply = "The download was cancelled. A partly downloaded file is not kept.";
             return true;
         }
         finally
         {
+            if (reply is not null) // otherwise an agent takes over and saves its own run
+            {
+                try
+                {
+                    UpdateRun(new RunRecord(Guid.NewGuid().ToString("N"), owner.Id, prompt[..Math.Min(180, prompt.Length)], status, DateTimeOffset.Now));
+                    MarkUnread(owner.Id, null);
+                }
+                catch (InvalidOperationException ex) { Log(ShortError(ex)); } // a failed save must not keep the run open or lose the reply
+            }
             EndRun(owner.Id);
             ProjectsList.IsEnabled = !ChatListLocked;
             if (reply is not null)
@@ -174,7 +187,7 @@ public partial class MainWindow
                 Foreground = (Brush)FindResource(rested ? "Muted" : "Mint"), FontSize = 12, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(score, Dock.Right);
             row.Children.Add(score);
-            row.Children.Add(new TextBlock { Text = $"{group.Key.Executor} · {group.Key.Capability}", TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = group.Key.Executor });
+            row.Children.Add(new TextBlock { Text = $"{Watts.Shown(group.Key.Executor)} · {group.Key.Capability}", TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = Watts.Shown(group.Key.Executor) });
             record.Children.Add(row);
         }
         Section(body, $"Track record on this PC, last {days} days", record,

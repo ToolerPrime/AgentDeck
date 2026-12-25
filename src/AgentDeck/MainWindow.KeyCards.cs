@@ -54,6 +54,7 @@ public partial class MainWindow
     // The key card. save gets the pasted key and returns null when done, or what to show and an optional next step (for a phone with no number).
     private async Task<bool> KeyCardAsync(string title, string why, string? url, Func<string, CancellationToken, Task<(bool Done, string Message, UIElement? Next)>> save, CancellationToken ct)
     {
+        using var over = WorkspaceSession.UntilOver(ct); ct = over.Token;
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var card = new Border { Background = Res("Control"), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 14, 16, 14), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 16) };
         var stack = new StackPanel();
@@ -99,13 +100,17 @@ public partial class MainWindow
         };
         ct.ThrowIfCancellationRequested();
         var owner = WorkspaceSession.Current.Value?.ProjectId ?? project?.Id;
+        var asking = WorkspaceSession.Current.Value;
+        if (asking is not null) asking.NotAllowed.Value++; // until the key is saved
         var detach = AttachPendingCard(card, owner);
-        var resume = HoldRunClock(owner, "An agent needs a key from you");
-        if (owner == project?.Id) key.Focus();
+        var resume = HoldRunClock(owner, "An agent needs a key from you") + OpenAsk(owner, "An agent needs a key from you");
+        if (owner == project?.Id && !unattended.Value) key.Focus(); // the person may be typing when a background run asks
         try
         {
             using var stop = ct.Register(() => done.TrySetCanceled());
-            return await done.Task.WaitAsync(TimeSpan.FromMinutes(9));
+            var saved = await done.Task.WaitAsync(unattended.Value ? CardWait(asking) : TimeSpan.FromMinutes(9));
+            if (saved && asking is not null) asking.NotAllowed.Value--;
+            return saved;
         }
         catch (TimeoutException) { Settle(false, "Timed out"); return false; }
         catch (OperationCanceledException) { Settle(false, "Stopped"); throw; }

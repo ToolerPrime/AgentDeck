@@ -63,7 +63,7 @@ public partial class MainWindow
         var browserFirst = Pick(new[] { "AgentDeck's browser", "My own browser" }, settings.OwnBrowserFirst ? "My own browser" : "AgentDeck's browser");
         AutomationProperties.SetName(browserFirst, "Default browser for tasks");
         var browserFirstNote = Note("With My own browser, a chat task that needs a web page runs there, and the agent acts as you in every account you are signed in to. " +
-            "Say \"in the AgentDeck browser\" to keep one task out of it. Routines, teams, read-only agents and local-only chats always use AgentDeck's browser.");
+            "Say \"in the AgentDeck browser\" to keep one task out of it. Teams, read-only agents and local-only chats always use AgentDeck's browser, and routines use no browser.");
         ownBrowser.SelectionChanged += (_, _) => ShowOwnBrowser();
         ShowOwnBrowser();
         var control = new CheckBox { Content = Wrapped("Let agents control the browser (click, type, navigate in the Browser tab)"),
@@ -552,6 +552,7 @@ public partial class MainWindow
         var providersPage = Page("Providers", "\uE99A", () => $"Codex {(codex.IsChecked == true ? "paused" : "on")}, Claude {(claude.IsChecked == true ? "paused" : "on")}, local models {(local.IsChecked == true ? "paused" : "on")}");
         providersPage.Children.Add(intro);
         Section(providersPage, "Cloud agents", [.. AgentSignInRows(), codex, claude, credits, local, grokTools, llm[0], llm[1], llm[2]]);
+        Section(providersPage, "Added agents", AddedAgentRows());
         var openRouterNote = Note("Amazon Ergo, Kimi, DeepSeek, GLM, MiniMax and Qwen Max. Sign in, no key to copy.");
         Section(providersPage, "More cloud models", OpenRouterRow(openRouterNote, RefreshKeys), openRouterNote,
             new TextBlock { Text = "Venice", Margin = new Thickness(0, 8, 0, 4) }, veniceKey);

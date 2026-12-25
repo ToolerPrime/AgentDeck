@@ -82,6 +82,7 @@ internal sealed record RoutingIntent(string Action, string? Target, string Task,
         var alias = name.ToLowerInvariant() switch { "gemini" => "Gemini CLI", "grok" => "Grok Build", "droid" or "factory" => "Factory droid", "gpt" or "openai" or "chatgpt" => "Codex", "watts" or "jarvis" => "Ultron", _ => name };
         return choices.FirstOrDefault(c => c.Equals(name, StringComparison.OrdinalIgnoreCase)) // an agent of your own called Watts or Gemini comes first
             ?? choices.FirstOrDefault(c => c.Equals(alias, StringComparison.OrdinalIgnoreCase))
+            ?? choices.FirstOrDefault(c => c.Equals(AcpClient.Prefix + name, StringComparison.OrdinalIgnoreCase))
             ?? choices.FirstOrDefault(c => c.StartsWith(alias + " ", StringComparison.OrdinalIgnoreCase))
             ?? choices.FirstOrDefault(c => (c.StartsWith("Ollama · ") || c.StartsWith("GGUF · ")) && c.Contains(alias, StringComparison.OrdinalIgnoreCase));
     }

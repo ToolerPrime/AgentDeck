@@ -39,6 +39,23 @@ internal static class ToolPath
         return null;
     }
 
+    /// <summary>The exact file a program name means on this PC, for a program AgentDeck does not know. Null: not found.</summary>
+    internal static string? Resolve(string program)
+    {
+        program = program.Trim().Trim('"');
+        if (program.Length == 0 || program.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return null;
+        if (Path.IsPathFullyQualified(program)) return Starts(program) && File.Exists(program) ? Path.GetFullPath(program) : null;
+        if (program.IndexOfAny(['\\', '/', ':']) >= 0) return null; // a path that depends on the folder AgentDeck runs in could mean another file tomorrow
+        var name = Starts(program) ? Path.GetFileNameWithoutExtension(program) : program;
+        return Find(name) ?? (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(f => Path.Combine(f.Trim('"'), name + ".cmd"))
+            .FirstOrDefault(p => Path.IsPathFullyQualified(p) && File.Exists(p));
+    }
+    private static bool Starts(string file) => Path.GetExtension(file).ToLowerInvariant() is ".exe" or ".cmd" or ".bat";
+
+    /// <summary>Whether these arguments reach the program as written. cmd.exe runs a .cmd or .bat file and reads its arguments again, so there a few characters would start something else.</summary>
+    internal static bool Carries(string file, IEnumerable<string> args) =>
+        args.All(a => a.IndexOfAny(['\0', '\r', '\n']) < 0) && (Path.GetExtension(file).ToLowerInvariant() is not (".cmd" or ".bat") || args.All(a => a.IndexOfAny(['"', '&', '|', '<', '>', '^', '%', '!', '(', ')']) < 0));
+
     // npm i -g @openai/codex: the shim runs codex.js, which starts the native codex.exe shipped in the package's vendor folder.
     private static string? NpmCodex(string[] folders)
     {

@@ -13,8 +13,10 @@ internal sealed record ResourceNeed(string Label, bool Local, double VramGb = 0,
 {
     public ModelFit[] Fits { get; init; } = [];
     public int Layers { get; init; }
+    /// <summary>A run nobody watches. It waits behind everyone, and the person's own work never waits for it.</summary>
+    public bool Background { get; init; }
 }
-internal sealed record ResourceLease(string Label, bool Local, double VramGb, double RamGb, string? Model, DateTimeOffset At, ModelFit? Fit = null); // what Mission Control lists
+internal sealed record ResourceLease(string Label, bool Local, double VramGb, double RamGb, string? Model, DateTimeOffset At, ModelFit? Fit = null, bool Background = false); // what Mission Control lists
 
 /// <summary>Admits agent work against this PC's limits: how many tasks and local models run at once, and the CPU, RAM and
 /// GPU memory a local model may take while keeping the profile's reserve free. Waiters are served first come, first served.</summary>
@@ -78,7 +80,7 @@ internal sealed class ResourceGovernor
     {
         lock (gate)
         {
-            var ahead = queue.Count(q => q.Local == need.Local && !ReferenceEquals(q, need));
+            var ahead = queue.Count(q => q.Local == need.Local && !ReferenceEquals(q, need) && (need.Background || !q.Background));
             return ahead > 0 ? $"Queue: waiting behind {ahead} earlier {(need.Local ? "local " : "")}task{(ahead == 1 ? "" : "s")}" : RefusalLocked(need);
         }
     }
@@ -98,12 +100,12 @@ internal sealed class ResourceGovernor
                 {
                     if (Impossible(need) is { } never) throw new InvalidOperationException(never);
                     // References, not record equality: two identical needs are still two waiters.
-                    if (ReferenceEquals(queue.First(q => q.Local == need.Local), need) && RefusalLocked(need) is null)
+                    if (ReferenceEquals(queue.First(q => q.Local == need.Local && (need.Background || !q.Background)), need) && RefusalLocked(need) is null)
                     {
                         Dequeue(need);
                         var fit = need.Local && !Loaded(need) ? FitLocked(need) : null;
                         var spill = fit?.GpuLayers is null ? 0 : need.Fits[^1].VramGb - fit.VramGb; // the layers that go to system memory
-                        var lease = new ResourceLease(need.Label, need.Local, Loaded(need) ? 0 : fit?.VramGb ?? need.VramGb, need.RamGb + spill, need.Model, DateTimeOffset.Now, fit);
+                        var lease = new ResourceLease(need.Label, need.Local, Loaded(need) ? 0 : fit?.VramGb ?? need.VramGb, need.RamGb + spill, need.Model, DateTimeOffset.Now, fit, need.Background);
                         active.Add(lease);
                         admitted = new Release(this, lease);
                     }
@@ -125,9 +127,10 @@ internal sealed class ResourceGovernor
     private string? RefusalLocked(ResourceNeed need)
     {
         var limits = LimitsFor(profile);
-        if (active.Count >= limits.MaxParallel) return $"Parallel limit: {active.Count} of {limits.MaxParallel} tasks already running";
+        var counted = active.Where(l => need.Background || !l.Background).ToArray(); // the person's own work does not queue for background runs
+        if (counted.Length >= limits.MaxParallel) return $"Parallel limit: {counted.Length} of {limits.MaxParallel} tasks already running";
         if (!need.Local) return null;
-        var locals = active.Count(l => l.Local);
+        var locals = counted.Count(l => l.Local);
         if (locals >= limits.MaxLocal) return $"Local model limit: {locals} of {limits.MaxLocal} local models already running";
         if (Latest is not { } s) return null;
         if (s.CpuPercent >= limits.CpuCeiling) return $"CPU: {s.CpuPercent:0}% busy, the ceiling is {limits.CpuCeiling:0}%";

@@ -4,5 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Whisper.net 1.9.6 needs Microsoft.Bcl.AsyncInterfaces 11.0.1, which warns on every .NET 8 build. .NET 8 runs its .NET Standard 2.1 build. Remove with the move to .NET 9 or later. -->
+    <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
   </PropertyGroup>
 </Project>

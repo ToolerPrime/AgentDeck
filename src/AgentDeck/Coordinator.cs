@@ -4,10 +4,10 @@ using System.Text.Json;
 
 namespace AgentDeck;
 
-internal enum Agent { Codex, Claude, Ollama, Droid, Hermes, Gemini, Grok, Ultron }
+internal enum Agent { Codex, Claude, Ollama, Droid, Hermes, Gemini, Grok, Ultron, Acp }
 internal sealed record Roster(bool Codex, bool Claude, LocalModel[] Models, bool Gemini = false, bool Grok = false);
 internal sealed record Assignment(DateTimeOffset At, Agent Agent, int Weight, bool Succeeded, int? Input, int? Output);
-internal sealed record RunRecord(string Id, string Project, string Objective, string Status, DateTimeOffset Updated);
+internal sealed record RunRecord(string Id, string Project, string Objective, string Status, DateTimeOffset Updated, string Agent = "", DateTimeOffset? Started = null, string Did = "", Proof? Proof = null);
 internal sealed record RunEvent(Agent Agent, string Stage, string? Output = null, bool Final = false);
 internal sealed record Handoff(string Objective, string Acceptance, string? ExactResponse);
 
@@ -349,7 +349,7 @@ internal static class Coordinator
             AgentResult result;
             switch (agent)
             {
-                case var _ when Transport is { } stand:
+                case var _ when Transport is { } stand && agent != Agent.Acp: // in checks an added agent is a stand-in program already
                     dispatched = true;
                     result = await stand(agent, model, prompt, schema, ct);
                     break;
@@ -372,7 +372,7 @@ internal static class Coordinator
                     if (schema is not null)
                         result = result with { Text = UnwrapJson(result.Text) };
                     break;
-                case Agent.Droid or Agent.Hermes or Agent.Gemini or Agent.Grok or Agent.Ultron:
+                case Agent.Droid or Agent.Hermes or Agent.Gemini or Agent.Grok or Agent.Ultron or Agent.Acp:
                     dispatched = true;
                     var plain = schema is null ? prompt :
                         $"{prompt}\n\nRespond with only one JSON object, no prose or code fences, matching this JSON schema:\n{JsonSerializer.Serialize(schema)}";
@@ -384,6 +384,7 @@ internal static class Coordinator
                             ? await CliAgent.Grok.RunToolsAsync(TextSafety.Clean(plain), Delta, ct)
                             : await CliAgent.Grok.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
                         Agent.Ultron => await UltronClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
+                        Agent.Acp => await AcpClient.AskAsync(plain, images, Delta, ct),
                         _ => await HermesClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
                     };
                     if (schema is not null)

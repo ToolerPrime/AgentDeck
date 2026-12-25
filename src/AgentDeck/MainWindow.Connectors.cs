@@ -25,12 +25,23 @@ public partial class MainWindow
         if (Connectors.OnPath(Connectors.PhoneHarness) && store.Load<bool?>("phone-harness", null) is null) _ = PhoneHarnessCheck();
         if (Cloud.Session is not null || Connectors.Personal) _ = RefreshAppsAsync();
         remoteOwner = store.Load<string?>("remote-owner", null);
+        remoteAddress = store.Load<string?>("remote-address", null);
+        phone = store.Load<PairedPhone?>("paired-phone", null);
         if (store.Load("remote", false))
         {
             try { StartRemote(); }
             catch (System.Net.HttpListenerException ex) { Log("Phone access could not start: " + ex.Message); }
-            if (RemoteOwner is null) // turned on before owner checks existed: learn the account, and refuse everyone until then
-                _ = Task.Run(async () => { try { var owner = (await TailscaleServeAsync(null)).Owner; await Dispatcher.InvokeAsync(() => RemoteOwner = owner); } catch (Exception ex) { Log("Phone access could not read your Tailscale account: " + ex.Message); } });
+            // Learn the account and the address if phone access was turned on before they were saved, and refuse everyone until then. The PC can also have
+            // a new name in Tailscale since; the account it was turned on for never changes here.
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var (address, owner) = await TailscaleServeAsync(null);
+                    await Dispatcher.InvokeAsync(() => { if (Uri.TryCreate(address, UriKind.Absolute, out _)) RemoteAddress = address; RemoteOwner ??= owner; });
+                }
+                catch (Exception ex) { Log("Phone access could not read your Tailscale account: " + ex.Message); }
+            });
         }
     }
 
@@ -58,14 +69,15 @@ public partial class MainWindow
             : brief;
     }
 
-    internal string ConnectorHint()
+    internal string ConnectorHint() => ConnectorHint(ActiveAgent);
+    private string ConnectorHint(AgentProfile? agent)
     {
-        var on = Connectors.Active.Where(a => ActiveAgent?.Connections is not { } ids || ids.Contains(a.Id)).Select(a => Connectors.NameOf(a.Id)).ToList();
+        var on = Connectors.Active.Where(a => agent?.Connections is not { } ids || ids.Contains(a.Id)).Select(a => Connectors.NameOf(a.Id)).ToList();
         var hint = on.Count == 0 ? "" : $"Configured MCP services for Codex and Claude: {string.Join(", ", on)}. Use available tools when the task needs them.\n";
         if (Cloud.Session is not null || Connectors.Personal)
             hint += (Connectors.Connected.Count > 0 ? $"Connected apps (use them through the {Connectors.AppsServer} server's tools): {string.Join(", ", Connectors.ConnectedNames)}. " : "")
                 + "When a task needs an app that is not connected, call app_connect with its name; it shows the person a Connect card and waits. Never paste connect links.\n";
-        if (PhoneHarnessOn && (ActiveAgent?.Connections is not { } ids || ids.Contains(Connectors.PhoneHarness)))
+        if (PhoneHarnessOn && (agent?.Connections is not { } ids || ids.Contains(Connectors.PhoneHarness)))
             hint += "The user's Android phone is reachable with the phone-harness CLI (run it with terminal_run; start with `phone-harness doctor`). Ask before sending messages or calls from the phone.\n";
         return hint;
     }
@@ -376,9 +388,12 @@ public partial class MainWindow
             else Section(body, def.Name, items.ToArray());
         }
         var remoteOn = store.Load("remote", false);
-        var remoteState = Muted(remoteOn ? "Open the address below on any device signed in to your tailnet." : "");
+        string RemoteWhere() => RemoteAddress is null ? "Asking Tailscale for the address. Open this page again in a moment." : $"{RemoteAddress} (only {RemoteOwner} can open it)";
+        var remoteState = Muted(remoteOn ? RemoteWhere() : "");
         var remotePill = StatusPill.Make(remoteOn ? ConnState.Connected : ConnState.NotConnected, remoteOn ? "On" : "Off", "Phone access");
         var remoteButton = new Button { Content = remoteOn ? "Turn off phone access" : "Turn on phone access", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 4, 8, 4) };
+        var phoneCard = PhoneCard();
+        phoneCard.Visibility = remoteOn ? Visibility.Visible : Visibility.Collapsed;
         remoteButton.Click += async (_, _) =>
         {
             remoteButton.IsEnabled = false;
@@ -389,10 +404,12 @@ public partial class MainWindow
                 var (address, owner) = await TailscaleServeAsync(turnOn);
                 if (turnOn && owner is null) throw new InvalidOperationException("Tailscale did not say which account it is signed in with. Sign in to Tailscale and try again.");
                 RemoteOwner = owner;
+                RemoteAddress = turnOn ? address : null;
                 store.Save("remote", turnOn);
-                remoteState.Text = turnOn ? $"{address} (only {owner} can open it)" : "";
+                remoteState.Text = turnOn ? RemoteWhere() : "";
                 StatusPill.Set(remotePill, turnOn ? ConnState.Connected : ConnState.NotConnected, turnOn ? "On" : "Off", "Phone access");
                 remoteButton.Content = turnOn ? "Turn off phone access" : "Turn on phone access";
+                phoneCard.Visibility = turnOn ? Visibility.Visible : Visibility.Collapsed;
                 Log(turnOn ? $"Phone access on at {address}" : "Phone access off");
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or System.Net.HttpListenerException or System.Text.Json.JsonException or KeyNotFoundException)
@@ -403,7 +420,7 @@ public partial class MainWindow
             }
             finally { remoteButton.IsEnabled = true; }
         };
-        Section(body, "Phone access (Tailscale)", Muted("Chat with your agents from your phone over Tailscale serve: private to your tailnet, never public."), remotePill, remoteState, remoteButton);
+        Section(body, "Phone access (Tailscale)", Muted("Chat with your agents from your phone over Tailscale serve: private to your tailnet, never public."), remotePill, remoteState, remoteButton, phoneCard);
         body.Children.Add(CustomServers());
         // On by itself once a phone answers, unless the owner turned it off; the tick only saves when it is changed.
         var phone = new CheckBox { Content = new TextBlock { Text = "Let agents use phone-harness", FontWeight = FontWeights.SemiBold }, IsChecked = PhoneHarnessOn };

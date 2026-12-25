@@ -11,7 +11,7 @@ internal static class DeckBox
     public static MessageBoxResult Show(string text, string caption = "AgentDeck", MessageBoxButton buttons = MessageBoxButton.OK, MessageBoxImage image = MessageBoxImage.None) =>
         Show(null, text, caption, buttons, image);
 
-    public static MessageBoxResult Show(Window? owner, string text, string caption = "AgentDeck", MessageBoxButton buttons = MessageBoxButton.OK, MessageBoxImage image = MessageBoxImage.None, MessageBoxResult defaultResult = MessageBoxResult.None)
+    public static MessageBoxResult Show(Window? owner, string text, string caption = "AgentDeck", MessageBoxButton buttons = MessageBoxButton.OK, MessageBoxImage image = MessageBoxImage.None, MessageBoxResult defaultResult = MessageBoxResult.None, CancellationToken close = default)
     {
         var app = Application.Current;
         // Before the theme loads (a startup failure) there is nothing to draw with, so Windows' box is the only option.
@@ -73,6 +73,7 @@ internal static class DeckBox
         window.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) window.DragMove(); };
         window.KeyDown += (_, e) => { if (e.Key == Key.Escape && buttons != MessageBoxButton.YesNo) window.Close(); else if (e.Key == Key.Escape) { result = MessageBoxResult.No; window.Close(); } };
         window.Loaded += (_, _) => focus?.Focus();
+        using var gone = close.Register(() => window.Dispatcher.BeginInvoke(window.Close));
         window.ShowDialog();
         return result;
     }

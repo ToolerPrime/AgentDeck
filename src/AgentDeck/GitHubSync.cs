@@ -124,6 +124,28 @@ internal static class GitHubSync
         if (!(await Git(link.Folder, ct, null, "ls-remote", "--get-url", link.Url)).Equals(link.Url, StringComparison.Ordinal)) throw new InvalidOperationException("A Git URL rewrite changes this connection. Remove the rewrite before syncing through AgentDeck.");
     }
     private static string Ref(GitHubLink link, string branch) => "refs/remotes/agentdeck/" + link.Id + "/" + branch;
+    /// <summary>The checked-out branch's commit as GitHub last had it, from local records only.</summary>
+    internal static async Task<(string Branch, string Commit)?> PushedCommit(GitHubLink link, CancellationToken ct)
+    {
+        if (!Directory.Exists(link.Folder)) return null;
+        try
+        {
+            var branch = await Git(link.Folder, ct, null, "symbolic-ref", "--quiet", "--short", "HEAD");
+            var found = new List<string>();
+            foreach (var name in new[] { Ref(link, branch), "refs/remotes/origin/" + branch })
+                try { found.Add(await Git(link.Folder, ct, null, "rev-parse", "--verify", "--quiet", name + "^{commit}")); }
+                catch (InvalidOperationException) { }
+            if (found.Count == 0) return null;
+            // shortcut: newest by commit date, so a forced push back to an older commit is missed until the next fetch.
+            var newest = found.Distinct().Count() == 1 ? found[0] : (await Git(link.Folder, ct, null, ["log", "--no-walk=sorted", "--format=%H", .. found])).Split('\n')[0].Trim();
+            return (branch, newest);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { return null; }
+    }
+    /// <summary>Git's push error, with the one refusal people cannot act on said plainly.</summary>
+    internal static string PushRefusal(string error) => error.Contains("refusing to allow", StringComparison.Ordinal) && error.Contains("workflow", StringComparison.Ordinal)
+        ? "GitHub refused the push because it changes a workflow file, and this sign-in is not allowed to change those. Push it with your own Git program, or use a token with Workflows write access. GitHub said: " + error
+        : error;
     // owner/repo of a folder's github.com origin, or null when it is not a GitHub checkout.
     internal static async Task<string?> OriginRepo(string folder, CancellationToken ct)
     {
@@ -160,7 +182,8 @@ internal static class GitHubSync
             if (action == "push")
             {
                 if (state.Dirty.Length > 0) throw new InvalidOperationException("Local files have changes. Review and commit them first. Push publishes commits only.");
-                await Git(link.Folder, ct, env, "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "push", "--", link.Url, "HEAD:refs/heads/" + state.Branch);
+                try { await Git(link.Folder, ct, env, "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "push", "--", link.Url, "HEAD:refs/heads/" + state.Branch); }
+                catch (InvalidOperationException ex) { throw new InvalidOperationException(PushRefusal(ex.Message)); }
             }
             else if (action is not ("fetch" or "pull")) throw new InvalidOperationException("Choose fetch, pull or push.");
             await Git(link.Folder, ct, env, "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "fetch", "--no-tags", "--", link.Url, "+refs/heads/" + state.Branch + ":" + Ref(link, state.Branch));

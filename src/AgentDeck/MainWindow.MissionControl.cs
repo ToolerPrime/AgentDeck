@@ -30,12 +30,13 @@ public partial class MainWindow
         missionTimer.Tick += async (_, _) =>
         {
             if (closed || tool != "Mission" || !IsVisible) return;
+            RefreshBoard(); // step names and "2 min ago" move on their own
             try { await ResourceGovernor.Shared.RefreshAsync(CancellationToken.None); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
             RefreshMission(dynamicOnly: true);
         };
         missionTimer.Start();
         return new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(8, 0, 4, 0),
-            Content = new StackPanel { Margin = new Thickness(0, 0, 8, 12), Children = { missionStatic, missionDynamic } } };
+            Content = new StackPanel { Margin = new Thickness(0, 0, 8, 12), Children = { boardView, missionStatic, missionDynamic } } };
     }
 
     private TextBlock Heading(string text) => new() { Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 16, 0, 6) };
@@ -59,6 +60,7 @@ public partial class MainWindow
     internal void RefreshMission(bool dynamicOnly = false)
     {
         if (missionStatic is null || missionDynamic is null) return;
+        if (!dynamicOnly) RefreshBoard();
         if (project is null)
         {
             missionStatic.Children.Clear();
@@ -338,6 +340,7 @@ public partial class MainWindow
             $"{(step.Task.DependsOn.Length > 0 ? " · after " + string.Join(", ", step.Task.DependsOn) : "")} · attempt {step.Attempts}" +
             $"{(elapsed is { } s ? $" · {s:0}s" : "")}{(used > 0 ? $" · {used:N0} tokens" : "")}{(step.TriedNames is { Length: > 0 } tried ? " · replaced: " + string.Join(", ", tried) : "")}"));
         if (step.Tools is { } ran) body.Children.Add(MissionNote(ran == "none" ? "No tool ran: this result is what the model already knew or was given." : "Tools that ran: " + ran));
+        if (step.Proof is { } proof) body.Children.Add(MissionNote(proof.Label));
         var actions = new WrapPanel();
         if (status is "Pending" or "Running") actions.Children.Add(Small("Cancel", () => ControlObjective(owner.Id, new("cancel", step.Task.Id))));
         if (status is "Failed" or "Cancelled" or "Blocked" or "Interrupted") actions.Children.Add(Small("Retry", () => ControlObjective(owner.Id, new("retry", step.Task.Id))));

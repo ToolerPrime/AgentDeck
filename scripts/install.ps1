@@ -144,7 +144,7 @@ try {
   Copy-Item (Join-Path $root 'publish\voices\bm_*.npy') (Join-Path $target 'voices') -Force
   Copy-Item (Join-Path $root 'publish\Terminal'), (Join-Path $root 'publish\Hermes'), (Join-Path $root 'publish\Ultron'), (Join-Path $root 'publish\Voice'), (Join-Path $root 'publish\Jarvis'), (Join-Path $root 'publish\SecondBrain'), (Join-Path $root 'publish\GodsEye'), (Join-Path $root 'publish\WorldMonitor'), (Join-Path $root 'publish\Blender') $target -Recurse -Force
   # Whisper.net looks for its native DLLs beside the exe, not inside the single-file bundle.
-  $whisper = Join-Path $env:USERPROFILE '.nuget/packages/whisper.net.runtime/1.9.1/build/win-x64'
+  $whisper = Join-Path $env:USERPROFILE '.nuget/packages/whisper.net.runtime/1.9.6/build/win-x64'
   New-Item -ItemType Directory -Force (Join-Path $target 'runtimes\win-x64') | Out-Null
   Copy-Item (Join-Path $whisper '*.dll') (Join-Path $target 'runtimes\win-x64') -Force
   $exe = Join-Path $target 'AgentDeck.exe'

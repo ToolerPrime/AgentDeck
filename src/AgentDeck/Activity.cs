@@ -20,6 +20,9 @@ internal static class AgentActivity
     {
         // Anything that is not plain conversation counts, so an item type added later is never read as "no tool ran".
         if (item.Str("type") is not ("userMessage" or "hookPrompt" or "agentMessage" or "plan" or "reasoning" or "contextCompaction")) WorkspaceSession.Current.Value?.NativeCall();
+        if (item.Str("type") is not ("userMessage" or "hookPrompt" or "agentMessage" or "plan" or "reasoning" or "contextCompaction") && !(item.Str("type") == "mcpToolCall" && item.Str("server") == DeckTools.Server))
+            WorkspaceSession.Current.Value?.OwnCall(item.Str("type") == "webSearch",
+                item.Str("type") == "fileChange" && item.Get("changes") is { ValueKind: JsonValueKind.Array } written ? written.EnumerateArray().Select(c => c.Str("path")).ToArray() : null);
         switch (item.Str("type"))
         {
             case "mcpToolCall" when item.Str("server") is { } server:
@@ -48,6 +51,9 @@ internal static class AgentActivity
                 continue;
             }
             WorkspaceSession.Current.Value?.NativeCall();
+            if (!name.StartsWith("mcp__" + DeckTools.Server + "__"))
+                WorkspaceSession.Current.Value?.OwnCall(name is "Read" or "Glob" or "Grep" or "LS" or "NotebookRead" or "WebSearch" or "WebFetch" or "ToolSearch",
+                    name is "Edit" or "Write" or "MultiEdit" or "NotebookEdit" ? [block.Get("input").Str("file_path") ?? block.Get("input").Str("notebook_path")] : null);
             if (!name.StartsWith("mcp__"))
             {
                 if (name is "Bash" or "PowerShell" && block.Get("input").Str("command") is { } ran) Report(ActivityKind.Command, ran);

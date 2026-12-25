@@ -16,6 +16,7 @@ public partial class MainWindow
     // saves the login to the vault for the page's site, types it into the page, and tells the agent only that it is done.
     private async Task<string> AskLoginAsync(JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
+        using var over = CancellationTokenSource.CreateLinkedTokenSource(ct, session.Over); ct = over.Token;
         var kind = args["kind"]?.GetValue<string>() == "code" ? "code" : "login";
         BrowserTab? tab = null;
         string? host;
@@ -31,7 +32,7 @@ public partial class MainWindow
         if (tab is not null && FillRefusal(tab) is { } unsafePage) return unsafePage;
         var typed = tab?.SecretTyped == true;
         if (tab is not null) tab.SecretTyped = tab.EverSecret = true; // before the form, so no script runs on the page while the person types
-        var resume = HoldRunClock(session.ProjectId); // the form waits on the person, so its time is not the agent's
+        var resume = HoldRunClock(session.ProjectId) + OpenAsk(session.ProjectId, "An agent needs you to sign in"); // the form waits on the person, so its time is not the agent's
         LoginForm? form;
         try { form = ShowLoginForm(kind, host, TextSafety.Clean(args["reason"]?.GetValue<string>() ?? ""), saved?.Username ?? "", ct); }
         finally { resume(); }
@@ -122,7 +123,7 @@ public partial class MainWindow
         using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
         Notify(NotifyEvent.Calling, kind == "code" ? "Agent needs a sign-in code" : "Agent needs you to sign in to " + host);
         dialog.ShowDialog();
-        return result;
+        return ct.IsCancellationRequested ? null : result;
     }
 
     // Added to browser_open and browser_read replies, so every model notices a sign-in page and knows which tool to call.

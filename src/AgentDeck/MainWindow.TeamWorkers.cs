@@ -189,6 +189,8 @@ public partial class MainWindow
             if (result is not null)
             {
                 preview.AppendText($"\n\nResult{(result.Model is null ? "" : " · " + result.Model)}\n{result.Text}");
+                if (result.Edits is { Length: > 0 })
+                    preview.AppendText("\n\nNot proven here: this PC has not checked these changes.");
                 if (result.Edits is { Length: > 0 } edits)
                     preview.AppendText("\n\nProposed files\n" + string.Join("\n", edits.Select(edit => edit.Path)) +
                         (imported ? "\n\nAlready opened in a review worktree on this PC." : ""));

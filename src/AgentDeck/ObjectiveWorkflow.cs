@@ -9,7 +9,8 @@ internal enum ObjectiveRole { Planning, Routine, Implementation, Review, Synthes
 internal sealed record ObjectiveStep(WorkTask Task, ObjectiveRole Role, int Attempts = 0,
     Agent? Provider = null, Agent[]? Tried = null, string? Assigned = null, string[]? TriedNames = null, string? Pinned = null,
     DateTimeOffset? Started = null, DateTimeOffset? Finished = null, string? Proposed = null, // Proposed: the planner's suggested worker (advisory)
-    string? Tools = null); // the tools AgentDeck saw run for this task, or "none"; null when it was not watched
+    string? Tools = null, // the tools AgentDeck saw run for this task, or "none"; null when it was not watched
+    Proof? Proof = null);
 internal sealed record ObjectiveEvent(DateTimeOffset At, string Stage, Agent Provider, string Detail,
     int? InputTokens = null, int? OutputTokens = null, long? ElapsedMs = null, string? Name = null);
 internal sealed record ObjectiveRun(string Id, string Context, ObjectiveStep[] Steps, ObjectiveEvent[] Events,
@@ -52,6 +53,7 @@ internal sealed record ObjectiveOptions(
     Func<ObjectiveProvider, ObjectiveStep, string?>? Cannot = null, // why a provider is unable to do this task at all (no tools for a download); never tried
     Func<ObjectiveProvider, ObjectiveStep, bool>? Tooled = null, // whether this provider gets AgentDeck tools for this task
     Func<string, string?>? ToolsRan = null, // the tools that really ran for a task, by its id
+    Func<string, Proof?>? Proved = null, // what AgentDeck saw of a finished task, by its id
     int AutoContinue = 0, // how many more allowances a run may take by itself when its calls or tokens run out
     string[]? Workers = null); // the only providers that may take tasks (an assigned team); others can still lead, advise or review
 
@@ -63,7 +65,7 @@ internal sealed partial class ObjectiveWorkflow(
     internal const int MaxCalls = 24;
     internal const int MaxReportedTokens = 100_000;
     internal const int MaxConcurrency = 8;
-    private const int MaxAttempts = 3;
+    internal const int MaxAttempts = 3;
     private const int ResultLength = 24_000, EvidenceLength = 16_000, HandoffLength = 6_000; // characters; the last two are shared by the tasks in one prompt
     internal const int MaxPivots = 2; // a lead or advisor may re-route a blocked task at most twice per run
     private readonly ObjectiveOptions opts = options ?? new();
@@ -134,7 +136,7 @@ internal sealed partial class ObjectiveWorkflow(
         {
             Status = "Running", Answer = null, Author = null, AuthorName = null, CorrectionRequested = false,
             Steps = Reblock(run.Steps.Select(x => x.Task.Id == s.Task.Id
-                ? x with { Task = x.Task with { Status = "Pending", Result = null }, Attempts = 0, TriedNames = null, Pinned = pinned, Started = null, Finished = null }
+                ? x with { Task = x.Task with { Status = "Pending", Result = null }, Attempts = 0, TriedNames = null, Pinned = pinned, Started = null, Finished = null, Proof = null }
                 : x).ToArray())
         };
         return control.Kind switch
@@ -462,7 +464,7 @@ internal sealed partial class ObjectiveWorkflow(
                 var tokens = (outcome.Result?.InputTokens ?? 0) + (outcome.Result?.OutputTokens ?? 0);
                 opts.Observed?.Invoke(provider2, current, outcome.Result is { Text.Length: > 0 } ? null : outcome.Error ?? "Empty response.", outcome.ElapsedMs, tokens);
                 if (outcome.Result is { } output && !string.IsNullOrWhiteSpace(output.Text))
-                    SetStep(current with { Finished = DateTimeOffset.Now, Tools = opts.ToolsRan?.Invoke(done.Task.Id) }, "Done", Bound(output.Text, ResultLength));
+                    SetStep(current with { Finished = DateTimeOffset.Now, Tools = opts.ToolsRan?.Invoke(done.Task.Id), Proof = opts.Proved?.Invoke(done.Task.Id) }, "Done", Bound(output.Text, ResultLength));
                 else
                 {
                     var tried = (current.TriedNames ?? []).Append(provider2.Name).ToArray();

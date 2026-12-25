@@ -10,7 +10,7 @@ namespace AgentDeck;
 
 // The composer's shortcuts: "/" commands, "@" connectors with a Connect card, the goal question at the start of
 // a chat, and compaction so long chats stay cheap. One-off chats end with "finished?" and archive themselves.
-internal sealed record ChatGoal(string Kind, string? EndGoal);
+internal sealed record ChatGoal(string Kind, string? EndGoal, bool Phone = false); // Phone: written on the phone page
 
 public partial class MainWindow
 {
@@ -263,7 +263,7 @@ public partial class MainWindow
     private void SetGoal(ChatGoal goal)
     {
         if (project is null) return;
-        store.Save($"goal:{project.Id}", goal);
+        store.Save($"goal:{project.Id}", goal with { Phone = FromPhone.Value });
         WelcomeGoal.Children.Clear();
         AddEntry(new Entry("AgentDeck", goal.Kind == "recurring" ? "Recurring agent: it keeps this chat and can run routines on a schedule." : $"End goal: {goal.EndGoal}", []));
         RefreshOverview();
