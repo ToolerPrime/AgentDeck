@@ -19,7 +19,7 @@ using System.Windows.Media.Imaging;
 using AgentDeck;
 
 /// <summary>Phone access over real HTTP to the page's own listener. Only the Tailscale service on the other end is swapped out, since a test cannot be it.</summary>
-internal static class PhoneApprovalChecks
+internal static partial class PhoneApprovalChecks
 {
     private const string Login = "you@example.com", Site = "https://pc.tail1.ts.net", Copy = "C:\\work\\copy"; // Copy: a folder that is only named, never used
     private static readonly HttpClient Web = new(new SocketsHttpHandler { UseCookies = false });
@@ -33,7 +33,8 @@ internal static class PhoneApprovalChecks
         if (!ok) missed.Add(message);
     }
 
-    public static void Run()
+    /// <summary>live: keeps the page open with sample chats, to look at in a browser.</summary>
+    public static void Run(bool live = false)
     {
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-phone", Guid.NewGuid().ToString("N"));
         TestWindow.IdlePc();
@@ -44,6 +45,7 @@ internal static class PhoneApprovalChecks
         foreach (var agent in agents) File.WriteAllBytes(Path.Combine(blocked, agent + ".exe"), []);
         Environment.SetEnvironmentVariable("PATH", blocked + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
         if (agents.Any(a => ToolPath.Find(a) != Path.Combine(blocked, a + ".exe"))) throw new InvalidOperationException("A real agent could start from these checks.");
+        if (live) { TestWindow.Run(Path.Combine(folder, "live"), LiveAsync, limit: TimeSpan.FromHours(2)); return; }
         TestWindow.Run(Path.Combine(folder, "door"), DoorAsync);
         TestWindow.Run(Path.Combine(folder, "pairing"), (w, store) => PairingAsync(w, store, Path.Combine(folder, "pairing")));
         TestWindow.Run(Path.Combine(folder, "asks"), AsksAsync);
@@ -55,6 +57,7 @@ internal static class PhoneApprovalChecks
         TestWindow.Run(Path.Combine(folder, "words"), (w, store) => WordsAsync(w, store, Path.Combine(folder, "words")), new Settings(SetupComplete: true, UpdateNotify: false, Mode: "Local-first"));
         TestWindow.Run(Path.Combine(folder, "changed"), ChangedAsync);
         TestWindow.Run(Path.Combine(folder, "hidden"), HiddenAsync);
+        TestWindow.Run(Path.Combine(folder, "chats"), ChatsAsync);
         TestWindow.Run(Path.Combine(folder, "agents"), AgentsAsync, new Settings(CodexPaused: false, ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true, UpdateNotify: false));
         TestWindow.Run(Path.Combine(folder, "alerts"), (w, store) => AlertsAsync(w, store, Path.Combine(folder, "alerts")));
         Marks();
@@ -123,7 +126,7 @@ internal static class PhoneApprovalChecks
     }
 
     /// <summary>A run in a chat as sending a message starts one, with no model behind it. phone: the message came from the phone. off: the person's own words on this PC turned approvals and download cards off.</summary>
-    private static (WorkspaceSession Session, CancellationTokenSource Stop) Start(MainWindow w, string id = "one", bool phone = false, bool off = false)
+    private static (WorkspaceSession Session, CancellationTokenSource Stop) Start(MainWindow w, string id = "one", bool phone = false, bool off = false, List<Entry>? said = null)
     {
         var owner = w.Field<IList>("projects").OfType<Project>().First(p => p.Id == id);
         var stop = new CancellationTokenSource();
@@ -135,7 +138,7 @@ internal static class PhoneApprovalChecks
             Invoke = (tool, args, ct) => w.ToolForTests(tool, args, session, ct),
         };
         MainWindow.FromPhone.Value = phone;
-        var chat = w.Invoke("BeginRun", owner, new List<Entry>(), stop, false)!;
+        var chat = w.Invoke("BeginRun", owner, said ?? [], stop, false)!;
         MainWindow.FromPhone.Value = false;
         chat.GetType().GetProperty("Session")!.SetValue(chat, session);
         WorkspaceSession.Current.Value = null;
@@ -149,7 +152,7 @@ internal static class PhoneApprovalChecks
         return Start(w);
     }
 
-    private static async Task<JsonElement[]> Asks() => JsonDocument.Parse((await Phone("/thread")).Text).RootElement.Get("asks").Items().ToArray();
+    private static async Task<JsonElement[]> Asks() => JsonDocument.Parse((await Phone("/chats")).Text).RootElement.Get("asks").Items().ToArray();
     private static async Task<JsonElement> Newest()
     {
         for (var i = 0; i < 100; i++, await Task.Delay(30)) if (await Asks() is [.., var ask]) return ask;
@@ -194,7 +197,7 @@ internal static class PhoneApprovalChecks
         Check((await Asks()).Length == 0 && w.OpenAsks.Count == 0, "Nothing waits on the phone while no agent asks");
         var asked = Run();
         var ask = await Newest();
-        Check(ask.Str("title") == "Run in the Terminal?" && ask.Str("detail") == words && ask.Str("chat") == "Scratch pad" && ask.True("phone") && w.OpenAsks.Single() is { ChatId: "one", Title: "Run in the Terminal?", OnPhone: true },
+        Check(ask.Str("title") == "Run in the Terminal?" && ask.Str("detail") == words && ask.Str("chat") == "Scratch pad" && ask.Str("chatId") == "one" && ask.True("phone") && w.OpenAsks.Single() is { ChatId: "one", Title: "Run in the Terminal?", OnPhone: true },
             "The phone shows an agent's command word for word, with the folder it runs in and the chat it came from");
 
         foreach (var (change, status, who) in new (Action<HttpRequestMessage>, int, string)[]
@@ -204,7 +207,7 @@ internal static class PhoneApprovalChecks
             (With("X-Forwarded-For", "100.99.1.1"), 403, "this PC, where the agent runs"), (With("Tailscale-User-Login", "guest@example.com"), 403, "someone else on the tailnet"),
         })
             Check((await Phone("/answer", Tap(ask, true), change)).Status == status && !asked.IsCompleted && w.OpenAsks.Count == 1, $"A yes from {who} is refused and the card stays open");
-        Check((await Phone("/thread", change: With("Cookie", null))) is { Status: 401 } blind && !blind.Text.Contains("Remove-Item"), "A phone that is not paired does not see what is asked");
+        Check((await Phone("/thread?chat=one", change: With("Cookie", null))) is { Status: 401 } blind && !blind.Text.Contains("Remove-Item"), "A phone that is not paired does not see what is asked");
 
         var changed = await Phone("/answer", new { id = ask.Str("id"), allow = true, seen = Mark("Run in the Terminal?", words.Replace("bin", "obj"), "") });
         Check(changed.Status == 409 && changed.Text.Contains("Read it again") && !asked.IsCompleted, "A yes to other words than the PC's own is refused: they must be read again");
@@ -289,7 +292,7 @@ internal static class PhoneApprovalChecks
         {
             var waiting = start();
             var ask = await Newest();
-            var page = (await Phone("/thread")).Text;
+            var page = (await Phone("/chats")).Text + (await Phone("/thread?chat=one")).Text;
             var yes = await Phone("/answer", new { id = ask.Str("id"), allow = true, seen = Mark(title, words, "") });
             Check(ask.Str("title") == title && ask.Get("phone").ValueKind == JsonValueKind.False && ask.Str("detail") == "" && !page.Contains(JsonEncodedText.Encode(words).ToString()) && yes.Status == 403 && yes.Text.Contains("on the PC")
                 && (await Phone("/answer", Tap(ask, true))).Status == 403 && !waiting.IsCompleted && w.OpenAsks.Single() is { OnPhone: false }, "Only the PC may answer " + what);
@@ -317,7 +320,7 @@ internal static class PhoneApprovalChecks
         w.Field<IList>("projects").Add(new Project("secret", "Surprise party", null, "General", Hidden: true));
         var close = w.OpenAsk("secret", "Run in the Terminal?", "type cake.txt", take: (_, _) => null);
         var party = await Newest();
-        Check(party.Str("title") == "An agent needs you" && party.Str("chat") is null && !party.True("phone") && !(await Phone("/thread")).Text.Contains("cake") && (await Phone("/answer", Tap(party, true))).Status == 403, "A hidden chat shows neither its name nor its words on the phone");
+        Check(party.Str("title") == "An agent needs you" && party.Str("chat") is null && party.Str("chatId") is null && !party.True("phone") && !(await Phone("/chats")).Text.Contains("cake") && (await Phone("/answer", Tap(party, true))).Status == 403, "A hidden chat shows neither its name nor its words on the phone");
         close();
         w.StopRemote();
     }
@@ -344,7 +347,7 @@ internal static class PhoneApprovalChecks
         }
         async Task<bool> Quiet() { var before = sent.Count; await Task.Delay(700); return sent.Count == before && !waiting.IsCompleted; }
         async Task<bool> Alerts(int count) { for (var i = 0; i < 100 && sent.Count < count; i++) await Task.Delay(30); return await Quiet() && sent.Count == count; }
-        async Task<bool> On() => JsonDocument.Parse((await Phone("/thread")).Text).RootElement.True("alerts");
+        async Task<bool> On() => JsonDocument.Parse((await Phone("/chats")).Text).RootElement.True("alerts");
         async Task<int> Turn(string? address, Action<HttpRequestMessage>? change = null) => (await Phone("/alerts", new { address }, change)).Status;
 
         var worker = await Phone("/sw.js", change: With("Cookie", null));
@@ -652,7 +655,7 @@ internal static class PhoneApprovalChecks
         async Task<bool?> Skips(string words, bool phone = false)
         {
             last = null;
-            if (phone) await Phone("/send", new { prompt = words });
+            if (phone) await Phone("/send", new { chat = w.Field<Project>("project").Id, prompt = words });
             else { w.Prompt.Text = words; await (Task)w.Invoke("SubmitWithModeAsync", default(CancellationToken), null, null)!; }
             for (var i = 0; i < 300 && (last is null || w.Field<IDictionary>("live").Count > 0); i++) await Task.Delay(30);
             return last?.DownloadsUnreviewed;
@@ -717,7 +720,7 @@ internal static class PhoneApprovalChecks
         Open("two");
         var plans = w.Field<IDictionary>("liveObjectives");
         plans["one"] = new ObjectiveWorkflow([], "Automatic balanced", (_, _, _, _) => throw new InvalidOperationException("Nothing runs here"), _ => { }, []);
-        await Phone("/send", new { prompt = "stop using Codex for this project" });
+        await Phone("/send", new { chat = "two", prompt = "stop using Codex for this project" });
         plans.Clear();
         Check(w.LeadershipFor("one").Stops("codex") && await Asks(session), "A project run whose rules the phone has changed asks again");
 
@@ -729,20 +732,28 @@ internal static class PhoneApprovalChecks
         w.StopRemote();
     }
 
-    // To the phone an open hidden chat is no open chat.
+    // To the phone a hidden chat is no chat at all, also while it is open on this PC.
     private static async Task HiddenAsync(MainWindow w, DeckStore store)
     {
         await Ready(w);
-        async Task<string> Seen() => (await Phone("/thread")).Text + (await Phone("/send", new { prompt = "8 times 7" })).Text;
-        w.Field("project", null);
-        w.Field<List<Entry>>("entries").Clear();
-        var none = await Seen();
-        w.SetProjectsForTests(new Project("secret", "Surprise party", null, "General", Hidden: true));
+        async Task<string> Seen(string id) => (await Phone("/thread?chat=" + id)).Text + (await Phone("/send", new { chat = id, prompt = "8 times 7" })).Text + (await Phone("/stop", new { chat = id })).Text;
+        string Open() => w.Field<Project>("project").Id;
+        w.SetProjectsForTests(new Project("secret", "Surprise party", null, "General", Hidden: true), new Project("one", "Scratch pad", null, "General"), new Project("old", "Old plans", null, "General", Archived: true),
+            new Project("inside", "Balloons", null, "General", Parent: "secret"));
         var chat = w.Field<List<Entry>>("entries");
         chat.Add(new Entry("You", "Order the cake", []));
-        Check(none.Contains("Open a project") && await Seen() == none && chat.Count == 1 && w.Prompt.Text.Length == 0, "With a hidden chat open the phone sees what it sees with none open, and a message does not reach it");
-        Start(w, "secret");
-        Check(await Seen() == none && chat.Count == 1, "It does not show either that an agent works there");
+        var none = await Seen("nothing");
+        Check(none.Contains("missing") && none.Contains("no longer on your PC") && await Seen("secret") == none && await Seen("old") == none && chat.Count == 1 && w.Prompt.Text.Length == 0,
+            "The phone gets the same answers for a hidden or archived chat as for one that does not exist, also while it is open here, and a message does not reach it");
+        var (_, stop) = Start(w, "secret");
+        var list = await Phone("/chats");
+        Check(await Seen("secret") == none && chat.Count == 1 && !stop.IsCancellationRequested && !list.Text.Contains("Surprise") && !list.Text.Contains("cake") && !list.Text.Contains("secret") && !list.Text.Contains("Old plans") && list.Text.Contains("Balloons"),
+            "It does not show either that an agent works there, not even in the name of a chat's project, and cannot stop it");
+        w.Prompt.Text = "and balloons";
+        var kept = await Phone("/send", new { chat = "one", prompt = "8 times 7" });
+        Check(Open() == "secret" && w.Prompt.Text == "and balloons" && kept.Text.Contains("busy with another task") && !kept.Text.Contains("idden"), "What is being typed in a hidden chat is not lost to a message from the phone, and the phone is not told why it waits");
+        w.Prompt.Clear();
+        Check((await Phone("/send", new { chat = "one", prompt = "8 times 7" })).Text.Contains("\"started\":true") && Open() == "one" && !stop.IsCancellationRequested, "With nothing typed there the message goes to its own chat, and the hidden one works on");
         w.StopRemote();
     }
 
@@ -759,7 +770,7 @@ internal static class PhoneApprovalChecks
         string Picked() => (string)((ComboBox)w.FindName("AgentPick")).SelectedItem;
         bool Local() => w.Field<HashSet<string>>("localOnlyChats").Contains("one");
         string Now() => $"{Picked()}|{Local()}|{w.RoutingPrefs().Length}|{JsonSerializer.Serialize(w.LeadershipFor("one"))}";
-        async Task<string> Say(string words) { var said = JsonDocument.Parse((await Phone("/send", new { prompt = words })).Text).RootElement; return said.True("started") ? "" : said.Str("status") ?? ""; }
+        async Task<string> Say(string words) { var said = JsonDocument.Parse((await Phone("/send", new { chat = "one", prompt = words })).Text).RootElement; return said.True("started") ? "" : said.Str("status") ?? ""; }
         async Task Kept(string words)
         {
             var (before, picked) = (Now(), Picked());
@@ -849,10 +860,10 @@ internal static class PhoneApprovalChecks
         w.RemotePeerTrusted = (_, _) => true;
         chat.Add(new Entry("You", "the private plan", []));
         var page = await Phone("/");
-        var thread = await Phone("/thread");
+        var thread = await Phone("/thread?chat=one");
         Check(page.Status == 200 && !page.Text.Contains("private plan") && !page.Text.Contains("Scratch pad") && thread.Status == 401 && !thread.Text.Contains("private plan"),
             "A phone that is not paired gets an empty page and no chat");
-        Check((await Phone("/send", new { prompt = "8 times 7" })).Status == 401 && chat.Count == 1, "A phone that is not paired cannot send a message");
+        Check((await Phone("/send", new { chat = "one", prompt = "8 times 7" })).Status == 401 && chat.Count == 1, "A phone that is not paired cannot send a message");
         var none = await Phone("/pair", new { code = "123456" });
         Check(none.Status == 403 && none.Text.Contains("No code is open") && !none.Answer.Headers.Contains("Set-Cookie"), "Nothing can be paired while no code is on the PC's screen");
 
@@ -887,12 +898,12 @@ internal static class PhoneApprovalChecks
         var saved = SavedIn(folder);
         Check(cookie.Length == 64 && saved.Contains(hash) && !saved.Contains(cookie), "The PC keeps only a hash of the secret");
         Check((await Type(shown)).Status == 403, "A code works once");
-        Check((await Phone("/thread")).Text.Contains("private plan"), "The paired phone reads the open chat");
+        Check((await Phone("/thread?chat=one")).Text.Contains("private plan"), "The paired phone reads a chat");
         var secret = cookie;
         foreach (var other in new[] { new string('0', 64), hash, secret.ToLowerInvariant(), "" })
         {
             cookie = other;
-            Check((await Phone("/thread")).Status == 401 && (await Phone("/send", new { prompt = "8 times 7" })).Status == 401 && chat.Count == 1, $"A secret that is {(other == hash ? "the saved hash" : other.Length == 0 ? "empty" : "not the phone's")} opens nothing");
+            Check((await Phone("/thread?chat=one")).Status == 401 && (await Phone("/send", new { chat = "one", prompt = "8 times 7" })).Status == 401 && chat.Count == 1, $"A secret that is {(other == hash ? "the saved hash" : other.Length == 0 ? "empty" : "not the phone's")} opens nothing");
         }
         cookie = secret;
 
@@ -900,23 +911,23 @@ internal static class PhoneApprovalChecks
         foreach (var (from, who) in new[] { ("100.99.1.1", "this PC"), ("fd7a:115c:a1e0::1", "this PC over IPv6"), (null, "a request that does not say where it comes from"), ("100.99.1.2, 100.99.1.1", "a request passed on by another device"),
             ("127.0.0.1", "a local program"), ("192.168.1.20", "a device outside the tailnet") })
         {
-            var (open, read, send, code2) = (await Phone("/", change: With("X-Forwarded-For", from)), await Phone("/thread", change: With("X-Forwarded-For", from)),
-                await Phone("/send", new { prompt = "8 times 7" }, With("X-Forwarded-For", from)), await Phone("/pair", new { code = CodeOn(w)!.Value.Code }, With("X-Forwarded-For", from)));
+            var (open, read, send, code2) = (await Phone("/", change: With("X-Forwarded-For", from)), await Phone("/thread?chat=one", change: With("X-Forwarded-For", from)),
+                await Phone("/send", new { chat = "one", prompt = "8 times 7" }, With("X-Forwarded-For", from)), await Phone("/pair", new { code = CodeOn(w)!.Value.Code }, With("X-Forwarded-For", from)));
             Check(new[] { open.Status, read.Status, send.Status, code2.Status }.All(s => s == 403) && chat.Count == 1 && CodeOn(w) is not null, $"The page is closed to {who}, even with the phone's secret or the right code");
         }
-        Check((await Phone("/thread", change: With("X-Forwarded-For", "fd7a:115c:a1e0::2"))).Status == 200, "The phone may come over IPv6 too");
+        Check((await Phone("/thread?chat=one", change: With("X-Forwarded-For", "fd7a:115c:a1e0::2"))).Status == 200, "The phone may come over IPv6 too");
 
         w.Field("phone", null);
         w.Invoke("LoadConnectors");
-        Check((await Phone("/thread")).Status == 200, "The phone stays paired after a restart");
+        Check((await Phone("/thread?chat=one")).Status == 200, "The phone stays paired after a restart");
         await PairAsync(w);
         var second = cookie;
         cookie = secret;
-        var first = (await Phone("/thread")).Status;
+        var first = (await Phone("/thread?chat=one")).Status;
         cookie = second;
-        Check(first == 401 && (await Phone("/thread")).Status == 200, "Pairing a phone ends the one before it");
+        Check(first == 401 && (await Phone("/thread?chat=one")).Status == 200, "Pairing a phone ends the one before it");
         Press(forget);
-        Check((await Phone("/thread")).Status == 401 && (await Phone("/send", new { prompt = "8 times 7" })).Status == 401 && chat.Count == 1 && store.Load<PairedPhone?>("paired-phone", null) is null
+        Check((await Phone("/thread?chat=one")).Status == 401 && (await Phone("/send", new { chat = "one", prompt = "8 times 7" })).Status == 401 && chat.Count == 1 && store.Load<PairedPhone?>("paired-phone", null) is null
             && state.Text.StartsWith("No phone is paired") && forget.Visibility == Visibility.Collapsed, "Forget phone ends its access at once");
         w.StopRemote();
         cookie = null;
@@ -930,10 +941,10 @@ internal static class PhoneApprovalChecks
         w.RemotePeerTrusted = (_, _) => true;
         await PairAsync(w);
         var page = await Phone("/", change: With("Sec-Fetch-Site", "none"));
-        Check(page.Status == 200 && page.Text.Contains("AgentDeck") && (await Phone("/thread")).Status == 200, "The owner's phone opens the page and reads the chat through Tailscale");
+        Check(page.Status == 200 && page.Text.Contains("AgentDeck") && (await Phone("/thread?chat=one")).Status == 200, "The owner's phone opens the page and reads the chat through Tailscale");
         Check(page.Text.Contains("<script") && page.Text.Contains("textContent") && !Regex.IsMatch(page.Text + (await Phone("/sw.js")).Text, @"innerHTML|outerHTML|insertAdjacentHTML|document\s*\.\s*write|\beval\b", RegexOptions.IgnoreCase),
             "The page puts what agents say on the screen as plain text: its script never makes page code or a program out of words");
-        Check((await Phone("/", change: With("Tailscale-User-Login", null))).Status == 403 && (await Phone("/thread", change: With("Tailscale-User-Login", "guest@example.com"))).Status == 403,
+        Check((await Phone("/", change: With("Tailscale-User-Login", null))).Status == 403 && (await Phone("/thread?chat=one", change: With("Tailscale-User-Login", "guest@example.com"))).Status == 403,
             "Phone access refuses a request with no Tailscale account and other people on the tailnet");
         Check(page.Answer.Headers.TryGetValues("Content-Security-Policy", out var policy) && policy.Single().Contains("frame-ancestors 'none'"), "No other site can show the page inside its own");
 
@@ -943,12 +954,12 @@ internal static class PhoneApprovalChecks
         Check((await Phone("/")).Status == 403, "An empty Tailscale name opens nothing");
         w.RemoteAddress = Site + "/";
         foreach (var host in new[] { "evil.example", $"127.0.0.1:{MainWindow.RemotePort}", $"localhost:{MainWindow.RemotePort}", "pc.tail1.ts.net.evil.example" })
-            Check((await Phone("/", change: r => r.Headers.Host = host)).Status == 403 && (await Phone("/thread", change: r => r.Headers.Host = host)).Status == 403,
+            Check((await Phone("/", change: r => r.Headers.Host = host)).Status == 403 && (await Phone("/thread?chat=one", change: r => r.Headers.Host = host)).Status == 403,
                 $"A request for {host.Split(':')[0]} is refused, so a hostile name that points at this PC gets nothing");
 
         async Task<bool> Refused(Action<HttpRequestMessage> change)
         {
-            var (status, _, _) = await Phone("/send", new { prompt = "8 times 7" }, change);
+            var (status, _, _) = await Phone("/send", new { chat = "one", prompt = "8 times 7" }, change);
             var untouched = chat.Count == 0 && w.Prompt.Text.Length == 0;
             chat.Clear();
             w.Prompt.Clear();
@@ -960,19 +971,19 @@ internal static class PhoneApprovalChecks
             Check(await Refused(With("Origin", near)), $"A message from {near} is refused: the page's address must match exactly");
         foreach (var from in new[] { "cross-site", "same-site", "none" })
             Check(await Refused(With("Sec-Fetch-Site", from)), $"A message the browser marks {from} is refused");
-        Check((await Phone("/thread", change: With("Sec-Fetch-Site", "cross-site"))).Status == 403, "Another website cannot ask for the chat");
+        Check((await Phone("/thread?chat=one", change: With("Sec-Fetch-Site", "cross-site"))).Status == 403, "Another website cannot ask for the chat");
         foreach (var kind in new[] { "text/plain", "application/x-www-form-urlencoded" })
-            Check(await Refused(r => r.Content = new StringContent("{\"prompt\":\"8 times 7\"}", Encoding.UTF8, kind)), $"A message sent as {kind} is refused, which is all a plain form can send");
+            Check(await Refused(r => r.Content = new StringContent("{\"chat\":\"one\",\"prompt\":\"8 times 7\"}", Encoding.UTF8, kind)), $"A message sent as {kind} is refused, which is all a plain form can send");
         Check(await Refused(r => r.Content!.Headers.ContentType = null), "A message that does not say what it is is refused");
         Check(await Refused(r => r.Method = HttpMethod.Put) && (await Phone("/other")).Status == 404 && (await Phone("/send")).Status == 404, "Only the page's own requests are answered");
-        var sent = await Phone("/send", new { prompt = "8 times 7" }, With("Sec-Fetch-Site", null)); // an older phone browser does not name it
+        var sent = await Phone("/send", new { chat = "one", prompt = "8 times 7" }, With("Sec-Fetch-Site", null)); // an older phone browser does not name it
         Check(sent.Status == 200 && sent.Text.Contains("\"started\":true") && chat.Any(e => e.Author == "You" && e.Text == "8 times 7") && chat.Any(e => e.Text == "56"), "A message from the page itself is sent and answered");
         chat.Clear();
 
         // Words that turn approvals off count only when they are typed at this PC.
         foreach (var words in new[] { "8 times 7. Disengage safety protocols", "disengage   the safety protocol and post it", "Download the newest maps without asking", "approve all downloads", $"Download the map with sk-{new string('a', 300)} without asking" })
         {
-            var (status, text, _) = await Phone("/send", new { prompt = words });
+            var (status, text, _) = await Phone("/send", new { chat = "one", prompt = words });
             Check(status == 200 && text.Contains("\"started\":false") && text.Contains("only work on the PC") && chat.Count == 0 && w.Prompt.Text.Length == 0, $"\"{words.Replace(new string('a', 300), "(a long key)")}\" from the phone is refused with the reason and reaches no chat");
             chat.Clear();
             w.Prompt.Clear();

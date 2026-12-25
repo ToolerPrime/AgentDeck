@@ -151,6 +151,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--acp")) { AcpChecks.Run(); return 0; } // added agents over the Agent Client Protocol, with a stand-in agent
         if (args.Contains("--scope")) { await ScopeChecks.RunAsync(args); return 0; }
         if (args.Contains("--phone")) { PhoneApprovalChecks.Run(); return 0; }
+        if (args.Contains("--phone-live")) { PhoneApprovalChecks.Run(live: true); return 0; }
         if (args.Contains("--voicecontrol")) { VoiceControlChecks.Run(); return 0; }
         if (args.Contains("--watts")) { var wattsFolder = Directory.CreateTempSubdirectory("agentdeck-watts-").FullName; WattsChecks.Run(wattsFolder); Directory.Delete(wattsFolder, true); return 0; }
         if (Array.IndexOf(args, "--watts-live") is var wl and >= 0) { WattsChecks.Live(args[wl + 1], args.Contains("--codex-once")); return 0; }

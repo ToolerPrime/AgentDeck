@@ -263,13 +263,19 @@ public partial class MainWindow
     internal void NewChat()
     {
         if (preparing || activeRun is not null) return;
+        SidebarSearch.Clear();
+        ProjectsList.SelectedItem = AddChat();
+    }
+
+    /// <summary>Puts an empty chat at the top of the list and leaves the open one open.</summary>
+    private Project AddChat()
+    {
         var chat = new Project(Guid.NewGuid().ToString("N"), $"Chat {DateTime.Now:MMM d, h:mm tt}", null, "General", Agents: ActiveAgent is { Id: not "model" } a ? [a.Id] : null);
         if (GitLinks.FirstOrDefault(r => r.Id == ActiveAgent?.Repository) is { } repository) chat = chat with { Repository = repository.Id, Root = repository.Folder };
-        SidebarSearch.Clear();
         projects.Insert(0, chat);
         store.Save("projects", projects);
         RefreshSidebar();
-        ProjectsList.SelectedItem = chat;
+        return chat;
     }
 
     private void ToggleSidebarExtras(object sender, RoutedEventArgs e) =>

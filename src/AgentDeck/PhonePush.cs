@@ -13,10 +13,10 @@ internal static class PhonePush
     /// <summary>Runs in the phone's browser when a push arrives. It never looks at what came with it.</summary>
     internal const string Worker = """
         addEventListener('push',e=>e.waitUntil(registration.showNotification('AgentDeck needs you.',{body:'Open it to see what.',tag:'ask',renotify:true})));
-        addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(open=>open[0]?open[0].focus():clients.openWindow('/')))});
+        addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(open=>{if(!open[0])return clients.openWindow('/');open[0].postMessage('ask');return open[0].focus()}))});
         """;
     // An iPhone gives alerts only to a page that was added to the Home Screen and opens on its own.
-    internal const string Manifest = """{"name":"AgentDeck","start_url":"/","display":"standalone","background_color":"#111614","theme_color":"#111614"}""";
+    internal const string Manifest = """{"name":"AgentDeck","start_url":"/","display":"standalone","background_color":"#141719","theme_color":"#141719","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"}]}""";
 
     private static readonly HttpClient Http = new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
     internal static async Task<HttpStatusCode> SendAsync(HttpRequestMessage request) { using var answer = await Http.SendAsync(request); return answer.StatusCode; }

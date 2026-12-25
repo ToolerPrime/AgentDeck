@@ -220,7 +220,7 @@ public partial class MainWindow
             code.Text = seconds > 0 ? pairing!.Value.Code.Insert(3, " ") : "";
             code.Visibility = seconds > 0 ? Visibility.Visible : Visibility.Collapsed;
             state.Text = seconds > 0 ? $"Open the address above on your phone and type this code. It works for {seconds} more seconds. On an iPhone, add the page to the Home Screen first and open it from there."
-                : phone is { } p ? $"A phone is paired since {p.At:d MMMM yyyy}. It can read the open chat, send messages to it and answer what agents ask." + (p.Push is null ? "" : " It gets an alert when something waits longer than 20 seconds.")
+                : phone is { } p ? $"A phone is paired since {p.At:d MMMM yyyy}. It can read your chats, start and stop work in them and answer what agents ask. It never sees hidden chats." + (p.Push is null ? "" : " It gets an alert when something waits longer than 20 seconds.")
                 : "No phone is paired yet, so the page shows nothing.";
             pair.Content = phone is null ? "Pair a phone" : "Pair a different phone";
             forget.Visibility = phone is null ? Visibility.Collapsed : Visibility.Visible;
