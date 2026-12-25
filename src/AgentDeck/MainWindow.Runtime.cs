@@ -522,6 +522,12 @@ public partial class MainWindow
         if (!jarvisWorking && !routineRunning) StopVoice(); // a new typed message ends an answer still being read out
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; ClaudeClient.Effort.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(source.Trim());
+        if (!screen && !routineRunning && !jarvisWorking && answerPrompt is null &&
+            (prompt.Equals("/watch", StringComparison.OrdinalIgnoreCase) || prompt.StartsWith("/watch ", StringComparison.OrdinalIgnoreCase)))
+        {
+            await PrepareWatchAsync(source, prompt[6..].Trim().Trim('"'));
+            return;
+        }
         using var darkTurn = new GoingDark.Turn(project.Id, settings.GoingDark);
         if (settings.GoingDark && !string.IsNullOrEmpty(project.Team))
         {

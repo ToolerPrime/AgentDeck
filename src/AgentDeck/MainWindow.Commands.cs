@@ -31,6 +31,7 @@ public partial class MainWindow
         ("/delegate", "Give one task to one agent: /delegate codex fix the failing test"),
         ("/switch", "Change who answers in this chat: /switch claude"),
         ("/review", "Have another agent check the last answer: /review gemini"),
+        ("/watch", "Prepare timestamped frames and audio from a social video URL or local clip"),
         ("/image", "Write your own positive and negative prompts for ComfyUI"),
         ("/model", "Suggest a local model for what you are doing"),
     ];

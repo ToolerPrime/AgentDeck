@@ -21,6 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Zephyr-guide.md" LogicalName="Zephyr-guide.md" />
+    <Content Include="Watch\watch.py;Watch\install.ps1" ExcludeFromSingleFile="true" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Blender\*.py;Blender\*.json;Blender\*.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\bridge.py" CopyToOutputDirectory="PreserveNewest" />

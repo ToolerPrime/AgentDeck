@@ -4,7 +4,7 @@
 # Provenance: refuses a dirty git tree (-AllowDirty overrides), backs up the installed program and AgentDeck's data to
 # %LOCALAPPDATA%\AgentDeck\backups\<timestamp> first, stops (never kills) if AgentDeck is running unless -CloseRunning, and
 # checks that the installed exe reports the commit it was built from.
-param([switch]$SkipEngines, [switch]$WithOllama, [switch]$WithHermes, [switch]$AllowDirty, [switch]$CloseRunning)
+param([switch]$SkipEngines, [switch]$WithWatch, [switch]$WithOllama, [switch]$WithHermes, [switch]$AllowDirty, [switch]$CloseRunning)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $target = Join-Path $env:LOCALAPPDATA 'Programs\AgentDeck'
@@ -45,6 +45,7 @@ dotnet publish (Join-Path $root 'src\AgentDeck') -c Release -r win-x64 --self-co
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o (Join-Path $root 'publish')
 if ($LASTEXITCODE -ne 0) { throw 'Build failed; the installed AgentDeck was not changed.' }
 # AgentDeck's own llama.cpp runtime runs .gguf files from %LOCALAPPDATA%\AgentDeck\models without Ollama.
+if ($WithWatch) { & (Join-Path $root 'src\AgentDeck\Watch\install.ps1') }
 if (-not $SkipEngines) { try { & (Join-Path $PSScriptRoot 'Install-LocalRuntime.ps1') } catch { Write-Warning "Local GGUF runtime not installed: $_" } }
 # -CloseRunning: ask the window to close and give it time to save, and only then stop what is left.
 # /T takes Jarvis's voice server down with it; left running, it locks the voice file and the copy below fails.
@@ -140,7 +141,7 @@ try {
   # Jarvis's voice-server scripts and HUD page too, and his British Kokoro voices; without voices he can't speak.
   New-Item -ItemType Directory -Force (Join-Path $target 'voices') | Out-Null
   Copy-Item (Join-Path $root 'publish\voices\bm_*.npy') (Join-Path $target 'voices') -Force
-  Copy-Item (Join-Path $root 'publish\Terminal'), (Join-Path $root 'publish\Hermes'), (Join-Path $root 'publish\Ultron'), (Join-Path $root 'publish\Voice'), (Join-Path $root 'publish\Jarvis'), (Join-Path $root 'publish\SecondBrain'), (Join-Path $root 'publish\GodsEye'), (Join-Path $root 'publish\WorldMonitor'), (Join-Path $root 'publish\Blender') $target -Recurse -Force
+  Copy-Item (Join-Path $root 'publish\Watch'), (Join-Path $root 'publish\Terminal'), (Join-Path $root 'publish\Hermes'), (Join-Path $root 'publish\Ultron'), (Join-Path $root 'publish\Voice'), (Join-Path $root 'publish\Jarvis'), (Join-Path $root 'publish\SecondBrain'), (Join-Path $root 'publish\GodsEye'), (Join-Path $root 'publish\WorldMonitor'), (Join-Path $root 'publish\Blender') $target -Recurse -Force
   # Whisper.net looks for its native DLLs beside the exe, not inside the single-file bundle.
   $whisper = Join-Path $env:USERPROFILE '.nuget/packages/whisper.net.runtime/1.9.1/build/win-x64'
   New-Item -ItemType Directory -Force (Join-Path $target 'runtimes\win-x64') | Out-Null
