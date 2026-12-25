@@ -108,7 +108,7 @@
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
             <StackPanel HorizontalAlignment="Center" Margin="0,0,0,18">
-              <Border Width="64" Height="64" CornerRadius="20" Background="#141719" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1" HorizontalAlignment="Center"><Viewbox Width="34" Height="34"><Canvas Width="32" Height="32"><Path Data="M2,9 L30,2 V7 L2,14 Z M2,17 L30,10 V15 L2,22 Z M2,25 L30,18 V23 L2,30 Z" Fill="{DynamicResource Mint}"/></Canvas></Viewbox></Border>
+              <Border Width="64" Height="64" CornerRadius="20" Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1" HorizontalAlignment="Center"><Viewbox Width="34" Height="34"><Canvas Width="32" Height="32"><Path Data="M2,9 L30,2 V7 L2,14 Z M2,17 L30,10 V15 L2,22 Z M2,25 L30,18 V23 L2,30 Z" Fill="{DynamicResource Mint}"/></Canvas></Viewbox></Border>
               <TextBlock Text="AgentDeck" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,8,0,0"/>
             </StackPanel>
             <DockPanel Margin="0,0,0,6"><Button Style="{StaticResource QuietButton}" Click="NewChatClick" HorizontalAlignment="Left" Padding="6,5" ToolTip="Start a chat with no project folder" AutomationProperties.Name="New chat"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE70F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Margin="0,0,10,0"/><TextBlock Text="New chat" FontSize="13.5" VerticalAlignment="Center"/></StackPanel></Button>
@@ -133,9 +133,9 @@
             </UniformGrid>
             <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,12"/>
             <DockPanel Margin="8,0,0,10"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="Find" Click="FindModels" ToolTip="Search Hugging Face for models that fit this PC" AutomationProperties.Name="Find models"/><TextBlock Text="Models" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
-            <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E7EFEC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cx" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="CodexHealth" MouseLeftButtonUp="SignInProvider" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
-            <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E8A27C" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cl" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="ClaudeHealth" MouseLeftButtonUp="SignInProvider" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
-            <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#91E6BC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="O" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="LocalHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
+            <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E7EFEC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cx" FontSize="11" Foreground="#141719" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="CodexHealth" MouseLeftButtonUp="SignInProvider" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
+            <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E8A27C" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cl" FontSize="11" Foreground="#141719" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="ClaudeHealth" MouseLeftButtonUp="SignInProvider" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
+            <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#91E6BC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="O" Foreground="#141719" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="LocalHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
             <Expander x:Name="LocalModelsSection" Header="Local models" Foreground="{DynamicResource Text}" IsExpanded="True" Margin="4,0,0,12">
               <ItemsControl x:Name="LocalModelsList" Margin="20,4,0,0" AutomationProperties.Name="Local models">
                 <ItemsControl.ItemTemplate><DataTemplate>
@@ -158,7 +158,7 @@
             <ListBox.Template><ControlTemplate TargetType="ListBox"><Border Background="{TemplateBinding Background}"><ItemsPresenter/></Border></ControlTemplate></ListBox.Template>
             <ListBox.ContextMenu><ContextMenu/></ListBox.ContextMenu>
             <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-              <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+              <Setter Property="AutomationProperties.Name" Value="{Binding ShownName}"/><Setter Property="AutomationProperties.HelpText" Value="{Binding DotLine}"/>
               <Setter Property="Padding" Value="8,1"/><Setter Property="Margin" Value="0,0,0,1"/>
               <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
                 <Border x:Name="Row" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
@@ -175,15 +175,20 @@
             <ListBox.ItemTemplate><DataTemplate>
               <StackPanel Margin="{Binding RowMargin}" ToolTip="{Binding Preview}">
                 <DockPanel MinHeight="30">
-                  <Ellipse DockPanel.Dock="Right" Width="8" Height="8" Fill="{DynamicResource Blue}" Visibility="{Binding Dot}" VerticalAlignment="Center" Margin="8,0,4,0"/>
-                  <TextBlock DockPanel.Dock="Right" Text="Working" Visibility="{Binding Working}" FontSize="11.5" Foreground="{DynamicResource Mint}" VerticalAlignment="Center" Margin="6,0,2,0"/>
+                  <Ellipse DockPanel.Dock="Right" Width="8" Height="8" VerticalAlignment="Center" Margin="8,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#2F80FF"/><Style.Triggers>
+                    <DataTrigger Binding="{Binding Dot}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Dot}" Value="yellow"><Setter Property="Fill" Value="#F5B301"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Dot}" Value="red"><Setter Property="Fill" Value="#F04438"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse>
                   <Button DockPanel.Dock="Right" Visibility="{Binding FolderVisibility}" Tag="{Binding Id}" Click="NewSessionClick" Style="{StaticResource QuietButton}" Padding="6,3" Margin="4,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" ToolTip="New session in this project" AutomationProperties.Name="New session in this project"><TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"/></Button>
                   <Button DockPanel.Dock="Left" Visibility="{Binding FolderVisibility}" Tag="{Binding Id}" Click="ToggleProjectFolder" Style="{StaticResource QuietButton}" Padding="2" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Show or hide this project's sessions" AutomationProperties.Name="Show or hide sessions"><TextBlock Text="{Binding FolderGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
                   <Border DockPanel.Dock="Left" Visibility="{Binding AvatarVisibility}" Width="24" Height="24" CornerRadius="12" Margin="0,0,10,0" VerticalAlignment="Center" Background="{DynamicResource GlassCard}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1"><TextBlock Text="{Binding Initial}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Mint}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-                  <TextBlock Text="{Binding SidebarTitle}" FontWeight="{Binding TitleWeight}" FontSize="13.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                  <Border Background="Transparent" OpacityMask="{StaticResource FadeRight}" ClipToBounds="True"><TextBlock Text="{Binding SidebarTitle}" FontWeight="{Binding TitleWeight}" FontSize="13.5" VerticalAlignment="Center"/></Border>
                 </DockPanel>
+                <Border Background="Transparent" OpacityMask="{StaticResource FadeRight}" ClipToBounds="True" Margin="0,0,0,6"><Border.Style><Style TargetType="Border"><Style.Triggers>
+                  <DataTrigger Binding="{Binding DotLine}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Border.Style>
+                  <TextBlock Text="{Binding DotLine}" FontSize="12" Foreground="{DynamicResource Muted}"/></Border>
                 <TextBlock Text="{Binding TagLine}" Visibility="{Binding TagVisibility}" FontSize="11" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" Margin="2,0,0,5"/>
-                <TextBlock Text="{Binding MainChatTitle}" Visibility="{Binding MainChatVisibility}" FontSize="13" Foreground="{DynamicResource Text}" TextTrimming="CharacterEllipsis" Margin="30,2,0,6"/>
+                <Border Visibility="{Binding MainChatVisibility}" Background="Transparent" OpacityMask="{StaticResource FadeRight}" ClipToBounds="True" Margin="30,2,0,6"><TextBlock Text="{Binding MainChatTitle}" FontSize="13" Foreground="{DynamicResource Text}"/></Border>
                 <TextBlock Text="Start a chat with +" Visibility="{Binding EmptyVisibility}" FontSize="13" Foreground="{DynamicResource Muted}" Margin="30,2,0,6"/>
               </StackPanel>
             </DataTemplate></ListBox.ItemTemplate>

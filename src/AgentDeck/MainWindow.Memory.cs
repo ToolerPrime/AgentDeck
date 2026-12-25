@@ -8,7 +8,6 @@ namespace AgentDeck;
 // RAM button in the header: free memory at a glance, amber when low. A click frees AgentDeck's own memory; the right-click menu offers the whole PC.
 public partial class MainWindow
 {
-    private static readonly Brush LowMemory = (SolidColorBrush)new SolidColorBrush(Color.FromRgb(0xFF, 0xB3, 0x47)).GetAsFrozen(); // a static may be created on another thread; only a frozen brush can be used from both
     private DispatcherTimer? memoryClock;
     private bool freeingMemory;
 
@@ -37,7 +36,7 @@ public partial class MainWindow
         var (total, free) = ComputeHost.Memory();
         MemoryButton.Content = MemoryOptimizer.Label(free);
         MemoryButton.ToolTip = MemoryOptimizer.Tip(free, total, ResourceGovernor.Shared.Latest?.LoadedModels ?? []);
-        if (MemoryOptimizer.Low(free)) MemoryButton.Foreground = LowMemory;
+        if (MemoryOptimizer.Low(free)) MemoryButton.SetResourceReference(ForegroundProperty, "Warn");
         else MemoryButton.ClearValue(ForegroundProperty);
     }
 

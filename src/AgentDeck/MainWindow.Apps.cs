@@ -486,7 +486,7 @@ public partial class MainWindow
         DockPanel.SetDock(actions, Dock.Right); line.Children.Add(actions);
         var logo = AppLogo(app, 42); logo.Margin = new Thickness(0, 0, 14, 0); DockPanel.SetDock(logo, Dock.Left); line.Children.Add(logo);
         var title = new StackPanel { Orientation = Orientation.Horizontal, Children = { new TextBlock { Text = app.Name, FontWeight = FontWeights.SemiBold, FontSize = 15 },
-            new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 9, Foreground = Brushes.White, Background = Res("Blue"), Padding = new Thickness(3), Margin = new Thickness(6, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Verified app" } } };
+            new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 9, Foreground = Res("Canvas"), Background = Res("Blue"), Padding = new Thickness(3), Margin = new Thickness(6, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Verified app" } } };
         var why = args["reason"]?.GetValue<string>() is { Length: > 0 } reason ? reason : "Let AgentDeck use " + app.Name;
         line.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, new TextBlock { Text = why, Foreground = Res("Muted"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) } } });
         stack.Children.Add(line);

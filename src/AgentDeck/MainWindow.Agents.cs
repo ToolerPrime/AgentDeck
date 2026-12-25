@@ -94,9 +94,10 @@ public partial class MainWindow
         else
         {
             var hue = (byte)(Math.Abs(agent.Name.GetHashCode()) % 200 + 40);
-            grid.Children.Add(new Ellipse { Fill = new SolidColorBrush(Color.FromRgb(hue, (byte)(255 - hue / 2), 200)) });
+            var disc = Color.FromRgb(hue, (byte)(255 - hue / 2), 200);
+            grid.Children.Add(new Ellipse { Fill = new SolidColorBrush(disc) });
             grid.Children.Add(new TextBlock { Text = agent.Name[..1].ToUpperInvariant(), FontWeight = FontWeights.SemiBold, FontSize = size * 0.42,
-                Foreground = (Brush)FindResource("Canvas"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+                Foreground = Appearance.ReadableOn(disc), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         }
         // The thinking model's mark sits on the avatar, like a status badge.
         var badge = size * 0.46;
@@ -127,7 +128,7 @@ public partial class MainWindow
         });
         if (SidebarState.UnreadAgents.Contains(agent.Id))
         {
-            var dot = new System.Windows.Shapes.Ellipse { Width = 9, Height = 9, Fill = (Brush)FindResource("Blue"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+            var dot = new System.Windows.Shapes.Ellipse { Width = 9, Height = 9, Fill = new SolidColorBrush(Color.FromRgb(0x2F, 0x80, 0xFF)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
             DockPanel.SetDock(dot, Dock.Right);
             line.Children.Insert(0, dot);
         }
@@ -318,7 +319,7 @@ public partial class MainWindow
         Section(more, "Skills", Hint("Skills this agent always gets, on top of any you pick for one run."), new ScrollViewer { MaxHeight = 220, Content = skills, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Section(more, "Library files", Hint("Notes from the shared library this agent always reads. Extra .md files in its own folder are read too. MAIN.md goes to every agent."),
             new ScrollViewer { MaxHeight = 220, Content = files, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, openLibrary);
-        var error = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
+        var error = new TextBlock { Foreground = (Brush)FindResource("Bad"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
         var save = new Button { Content = onProjectSave != null ? "Create and add to team" : existing is null ? "Create and chat" : "Save agent", Background = (Brush)FindResource("Mint"),
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
         bool SaveDraft(bool beginChat)

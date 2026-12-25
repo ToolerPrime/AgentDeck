@@ -16,13 +16,31 @@ public partial class MainWindow
     internal const int PhoneDetail = 20000; // an action longer than this cannot be allowed from the phone, which would not show all of it
     private readonly ConcurrentDictionary<string, PhoneCard> phoneCards = new();
     private readonly Dictionary<string, (string Preview, DateTimeOffset? At)> phoneTimes = [];
-    private static readonly Lazy<byte[]> PhonePage = new(() =>
+    private static readonly Lazy<string> PhoneTemplate = new(() =>
     {
         using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("AgentDeck.Phone.html")!;
-        using var copy = new MemoryStream();
-        stream.CopyTo(copy);
-        return copy.ToArray();
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
     });
+
+    /// <summary>The page in the theme the PC shows. An open page takes a new theme when it reloads.</summary>
+    internal static string PhonePage(string theme)
+    {
+        var c = Appearance.Palette(theme);
+        var light = Appearance.ReadableOn(Appearance.Parse(c[0])!.Value) == System.Windows.Media.Brushes.Black;
+        var ink = Appearance.ReadableOn(Appearance.Parse(c[6])!.Value) == System.Windows.Media.Brushes.Black ? "#000" : "#fff";
+        var (bubble, bubbleInk) = Appearance.IsGrok(theme) ? (Appearance.Bubble(theme).Fill, Appearance.Bubble(theme).Text) : (Appearance.Parse(c[6])!.Value, Appearance.Parse(ink)!.Value);
+        static string Hex(System.Windows.Media.Color x) => $"#{x.R:X2}{x.G:X2}{x.B:X2}";
+        return PhoneTemplate.Value.Replace("/*theme*/", $"color-scheme:{(light ? "light" : "dark")};--canvas:{c[0]};--panel:{c[1]};--control:{c[2]};--line:{c[3]};--text:{c[4]};--muted:{c[5]};--mint:{c[6]};--ink:{ink};--bubble:{Hex(bubble)};--bubble-ink:{Hex(bubbleInk)};--font:{(Appearance.IsGrok(theme) ? "Inter," : "")}")
+            .Replace("{canvas}", c[0]).Replace("{statusbar}", light ? "default" : "black-translucent");
+    }
+    private static byte[] PhoneFont(string weight)
+    {
+        using var font = System.Windows.Application.GetResourceStream(new Uri($"pack://application:,,,/AgentDeck;component/Fonts/Inter-{weight}.ttf")).Stream;
+        using var copy = new MemoryStream();
+        font.CopyTo(copy);
+        return copy.ToArray();
+    }
     private static readonly Lazy<byte[]> PhoneIcon = new(() =>
     {
         using var icon = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/AgentDeck;component/AgentDeck.ico")).Stream;
@@ -47,7 +65,7 @@ public partial class MainWindow
 
     private object[] PhoneAsks(string? chat = null) => phoneCards.Values.Where(c => chat is null ? PhoneChat(c.Chat) is not null : c.Chat == chat).Select(c => (object)new
     {
-        id = c.Id, chat = c.Chat, chatName = PhoneChat(c.Chat)?.Name, kind = c.Kind, title = c.Title, detail = Cap(c.Detail, PhoneDetail), options = c.Options,
+        id = c.Id, chat = c.Chat, chatName = PhoneChat(c.Chat)?.ShownName, kind = c.Kind, title = c.Title, detail = Cap(c.Detail, PhoneDetail), options = c.Options,
         canAllow = c.Detail.Length <= PhoneDetail, note = c.Detail.Length > PhoneDetail ? "Too long to show in full. Read it on your PC to allow it." : c.Note,
     }).ToArray();
 
@@ -69,7 +87,7 @@ public partial class MainWindow
             return new
             {
                 id = p.Id, name = p.SidebarTitle, group = projects.FirstOrDefault(x => x.Id == p.Parent)?.SidebarTitle ?? "", last = preview, at = seen.At,
-                busy = run is not null, step = run?.Steps.LastOrDefault()?.Label, asking = run is { Held: > 0 }, unread = SidebarState.Unread.Contains(p.Id),
+                busy = run is not null, step = run?.Steps.LastOrDefault()?.Label, asking = run is { Held: > 0 }, unread = SidebarState.Unread.Contains(p.Id), failed = SidebarState.Failed.Contains(p.Id),
             };
         }).OrderByDescending(c => c.asking).ThenByDescending(c => c.busy).ThenByDescending(c => c.at ?? DateTimeOffset.MinValue).ToArray(),
     });
@@ -77,7 +95,7 @@ public partial class MainWindow
     internal string PhoneThread(string? id)
     {
         if (PhoneChat(id) is not { } chat) return """{"missing":true}""";
-        if (SidebarState.Unread.Remove(chat.Id)) ProjectsList.Items.Refresh();
+        if (SidebarState.Seen(chat.Id)) ProjectsList.Items.Refresh();
         var run = live.GetValueOrDefault(chat.Id);
         return JsonSerializer.Serialize(new
         {
@@ -129,9 +147,11 @@ public partial class MainWindow
             {
                 "/chats" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneChats)), json),
                 "/thread" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(() => PhoneThread(request.QueryString["chat"]))), json),
+                "/inter-400.ttf" => (PhoneFont("Regular"), "font/ttf"),
+                "/inter-600.ttf" => (PhoneFont("SemiBold"), "font/ttf"),
                 "/icon.png" => (PhoneIcon.Value, "image/png"),
-                "/manifest.webmanifest" => (Encoding.UTF8.GetBytes("""{"name":"AgentDeck","short_name":"AgentDeck","start_url":"/","display":"standalone","background_color":"#141719","theme_color":"#141719","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"}]}"""), "application/manifest+json"),
-                "/" => (PhonePage.Value, "text/html; charset=utf-8"),
+                "/manifest.webmanifest" => (Encoding.UTF8.GetBytes("""{"name":"AgentDeck","short_name":"AgentDeck","start_url":"/","display":"standalone","background_color":"{canvas}","theme_color":"{canvas}","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"}]}""".Replace("{canvas}", Appearance.Palette(ShownTheme)[0])), "application/manifest+json"),
+                "/" => (Encoding.UTF8.GetBytes(PhonePage(ShownTheme)), "text/html; charset=utf-8"),
                 _ => throw new InvalidOperationException("Unknown page."),
             };
         const int max = 256 * 1024;

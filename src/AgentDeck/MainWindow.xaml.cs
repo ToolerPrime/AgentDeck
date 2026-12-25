@@ -61,6 +61,7 @@ public partial class MainWindow : Window
         InitComposer();
         StartUpdateWatch();
         InitializeRuntime();
+        Activated += (_, _) => { if (project is { } shown && SidebarState.Seen(shown.Id)) ProjectsList.Items.Refresh(); }; // back at the window with this chat open
         RunMode.ItemsSource = RunModes;
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
         LoadAgents();
@@ -106,7 +107,7 @@ public partial class MainWindow : Window
             chatDrafts[previousChat.Id] = (Prompt.Text, [.. draft], [.. selectedSkills]);
         if (changing) routeTrace = null;
         project = selected;
-        if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
+        if (SidebarState.Seen(selected.Id)) ProjectsList.Items.Refresh();
         RefreshTeamHeader();
         // A direct conversation restores its owner. Team projects keep their orchestrator.
         if (TeamScoped(selected.Id)) AgentPick.SelectedItem = SmartRouting;
@@ -129,7 +130,7 @@ public partial class MainWindow : Window
         else if (selected.Agents is { Length: > 0 } && ActiveAgent?.Id is { } active && !selected.Agents.Contains(active))
             AgentPick.SelectedItem = SmartRouting;
         ObjectiveTasks.Text = "";
-        ProjectTitle.Text = selected.Name;
+        ProjectTitle.Text = selected.ShownName;
         ShowPony(store.Load("pony-open:" + selected.Id, ActiveAgent?.Skills?.Any(PonyPath) == true || GlobalSkillPaths.Any(PonyPath)), false);
         RefreshChips();
         RefreshModeHint();
@@ -348,7 +349,7 @@ public partial class MainWindow : Window
         {
             var (badge, color) = FileBadge(attachment.Name);
             label.Children.Add(new Border { Width = 36, Height = 40, CornerRadius = new CornerRadius(8), Background = (Brush)new BrushConverter().ConvertFromString(color)!, Margin = new Thickness(0, 0, 12, 0),
-                Child = new TextBlock { Text = badge, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+                Child = new TextBlock { Text = badge, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = Appearance.ReadableOn((Color)ColorConverter.ConvertFromString(color)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
         }
         var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
@@ -414,6 +415,7 @@ public partial class MainWindow : Window
         SaveEntries();
         // Someone reading earlier messages stays there: only their own message, or already being at the end, follows the new entry.
         var follow = entry.Author == "You" || AtEnd;
+        if (project.IsDated && entry.Author == "You") RefreshSidebar(); // the first message names the chat
         RenderEntry(entry);
         Motion.Enter(Conversation.Children[^1]);
         if (follow) ConversationScroll.ScrollToEnd();
@@ -636,7 +638,7 @@ public partial class MainWindow : Window
         var card = (Panel)content.Parent;
         foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "work-plan").ToArray()) card.Children.Remove(old);
         if (plan is not null) card.Children.Add(WorkPlanCard(plan));
-        var open = card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").SelectMany(x => ((Panel)x).Children.OfType<FrameworkElement>())
+        var open = card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").SelectMany(x => ((Panel)(x is Border { Child: Panel inside } ? inside : x)).Children.OfType<FrameworkElement>())
             .Where(x => x.Visibility == Visibility.Visible && x.Tag is string).Select(x => (string)x.Tag).ToHashSet();
         foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").ToArray())
             card.Children.Remove(old);
@@ -692,8 +694,11 @@ public partial class MainWindow : Window
             }
             AddSection(details, "images", "Images", images.Count.ToString(), open, strip);
         }
+        // In your own bubble the sections sit on the normal surface: their text is in theme colors, which a solid bubble would hide.
         if (details.Children.Count > 0)
-            card.Children.Add(details);
+            card.Children.Add(content.Tag is RichTextBox own && own.Resources.Contains("Mint")
+                ? new Border { Tag = "details", Child = details, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 0, 10, 6), Margin = new Thickness(0, 10, 0, 0), Background = (Brush)FindResource("Control") }
+                : details);
         foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "question").ToArray())
             card.Children.Remove(old);
         if (question is { Text.Length: > 0 })
@@ -1019,7 +1024,7 @@ public partial class MainWindow : Window
         }
         Brush? bubble = custom is { } own ? new SolidColorBrush(own) : null;
         if (custom is { } fixedColor) content.Foreground = Appearance.ReadableOn(fixedColor);
-        else content.SetResourceReference(Control.ForegroundProperty, "Text");
+        else content.SetResourceReference(Control.ForegroundProperty, mine ? "BubbleText" : "Text");
         card.Children.Add(content);
         var rich = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, FontSize = ChatSize, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
             Padding = new Thickness(0), Visibility = Visibility.Collapsed, Focusable = true };
@@ -1032,14 +1037,15 @@ public partial class MainWindow : Window
         foreach (var attachment in entry.Attachments)
             files.Children.Add(AttachmentButton(attachment, !human && entry.Attachments.Length == 1 && attachment.IsImage));
         card.Children.Add(files);
-        var openReply = !human && custom is null;
+        var openReply = !human && custom is null && !Appearance.IsGrok(ShownTheme); // Grok Bot puts replies in a bubble too
         var bubbleBox = new Border { Child = card, Tag = content, MaxWidth = openReply ? ReplyWidth : bubbleMax,
             Padding = openReply ? new Thickness(0, 4, 0, 4) : new Thickness(16, 12, 16, 12),
             Background = bubble, BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
-        if (bubble is null && !openReply) bubbleBox.SetResourceReference(Border.BackgroundProperty, "Control");
+            CornerRadius = new CornerRadius(mine && !Appearance.IsGrok(ShownTheme) ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
+        if (bubble is null && !openReply) bubbleBox.SetResourceReference(Border.BackgroundProperty, mine ? "Bubble" : "Control");
         // Formatted replies use the rich box; it must follow the same live text color, or a theme switch left dark text on a dark bubble.
-        if (custom is { } richColor) rich.Foreground = Appearance.ReadableOn(richColor); else rich.SetResourceReference(Control.ForegroundProperty, "Text");
+        if (custom is { } richColor) rich.Foreground = Appearance.ReadableOn(richColor); else rich.SetResourceReference(Control.ForegroundProperty, mine ? "BubbleText" : "Text");
+        if (mine && custom is null) rich.Resources["Mint"] = FindResource("BubbleLink"); // links use the accent, which can be the bubble itself
         // Copy, reply and the rest sit under the bubble and appear on hover or keyboard focus.
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = row.HorizontalAlignment, Margin = new Thickness(8, 2, 8, 0), Opacity = 0 };
         actions.Children.Add(MessageActions(entry));

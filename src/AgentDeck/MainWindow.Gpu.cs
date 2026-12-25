@@ -9,7 +9,6 @@ namespace AgentDeck;
 // Click with none rented opens Find compute; click while renting stops it and ends billing.
 public partial class MainWindow
 {
-    private static readonly Brush GpuOn = (SolidColorBrush)new SolidColorBrush(Color.FromRgb(0x41, 0xCB, 0x7E)).GetAsFrozen(); // Grok green; a static brush must be frozen to cross threads
     private DispatcherTimer? gpuClock;
 
     private void InitGpu()
@@ -34,7 +33,7 @@ public partial class MainWindow
         var cost = rentals.Sum(r => (DateTimeOffset.Now - r.Started).TotalHours * r.PerHour);
         var rate = rentals.Sum(r => r.PerHour);
         GpuButton.Content = $"GPU \u25CF ${rate:0.00}/hr";
-        GpuButton.Foreground = GpuOn;
+        GpuButton.SetResourceReference(ForegroundProperty, "Good");
         GpuButton.ToolTip = $"{string.Join(", ", rentals.Select(r => r.Gpu))} running \u00B7 about ${cost:0.00} so far. Click for GPU Manager and stop controls.";
     }
 

@@ -36,7 +36,7 @@ internal static class Glass
     }
 
     /// <summary>The theme colors as see-through brushes, plus the light rim that makes an edge look like glass.</summary>
-    public static void Brushes(Color canvas, Color panel, Color control, Color accent, bool glow)
+    public static void Brushes(Color canvas, Color panel, Color control, Color accent, bool glow, Color? flat = null)
     {
         Color Alpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
         var light = (canvas.R * 299 + canvas.G * 587 + canvas.B * 114) / 1000 > 140;
@@ -49,6 +49,15 @@ internal static class Glass
         r["GlassPanel"] = new SolidColorBrush(Alpha(panel, light ? (byte)0xE6 : (byte)0x9C));
         r["GlassCard"] = new SolidColorBrush(Alpha(control, light ? (byte)0xCC : (byte)0x8C));
         Color rim = glow ? accent : light ? Color.FromRgb(0, 0, 0) : Color.FromRgb(255, 255, 255);
+        if (flat is { } edge)
+        {
+            // No glass: solid panes, cards on the page color (a step lighter in the dark), and one hairline edge.
+            r["GlassCanvas"] = new SolidColorBrush(canvas);
+            r["GlassPanel"] = new SolidColorBrush(panel);
+            r["GlassCard"] = new SolidColorBrush(light ? canvas : control);
+            r["GlassRim"] = new SolidColorBrush(edge);
+            return;
+        }
         r["GlassRim"] = new LinearGradientBrush(
             new GradientStopCollection { new(Alpha(rim, glow ? (byte)0xA0 : light ? (byte)0x30 : (byte)0x55), 0), new(Alpha(rim, glow ? (byte)0x40 : light ? (byte)0x10 : (byte)0x14), 0.5), new(Alpha(rim, glow ? (byte)0x80 : light ? (byte)0x22 : (byte)0x30), 1) },
             new Point(0, 0), new Point(1, 1));

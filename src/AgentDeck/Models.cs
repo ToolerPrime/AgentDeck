@@ -3,8 +3,11 @@ namespace AgentDeck;
 internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null, string[]? Tags = null, bool Hidden = false)
 {
     public string? ProjectName { get; init; }
-    [System.Text.Json.Serialization.JsonIgnore] public string SidebarTitle => ProjectName ?? Name;
-    [System.Text.Json.Serialization.JsonIgnore] public string MainChatTitle => ProjectName == null ? "" : "Main chat   " + Name;
+    [System.Text.Json.Serialization.JsonIgnore] public string SidebarTitle => ProjectName ?? ShownName;
+    // A chat is named by its first message; until there is one it is a new chat, never a date.
+    [System.Text.Json.Serialization.JsonIgnore] public string ShownName => IsDated ? "New chat" : Name;
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsDated => System.Text.RegularExpressions.Regex.IsMatch(Name, @"^Chat [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M( \(fork\))*$");
+    [System.Text.Json.Serialization.JsonIgnore] public string MainChatTitle => ProjectName == null ? "" : "Main chat   " + ShownName;
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility MainChatVisibility =>
         ProjectName != null && !SidebarState.Collapsed.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     // Projects are folders: a top-level chat with a folder lists its sessions (chats with Parent set) under it.
@@ -14,7 +17,6 @@ internal sealed record Project(string Id, string Name, string? Root, string Prof
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Thickness RowMargin => SidebarState.Sessions.Contains(Id) ? new(30, 0, 2, 0) : new(2, 0, 2, 0);
     [System.Text.Json.Serialization.JsonIgnore] public string FolderGlyph => SidebarState.Collapsed.Contains(Id) ? "\uE8B7" : "\uE838";
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.FontWeight TitleWeight => SidebarState.Folders.Contains(Id) ? System.Windows.FontWeights.Medium : System.Windows.FontWeights.Normal;
-    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility Working => SidebarState.Running.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     [System.Text.Json.Serialization.JsonIgnore] public string Section => SidebarState.Folders.Contains(Id) || SidebarState.Sessions.Contains(Id) ? "Projects" : "Chats";
     // Read by the sidebar list; not stored.
     [System.Text.Json.Serialization.JsonIgnore] public string Preview => SidebarState.Preview.GetValueOrDefault(Id, Root ?? Profile);
@@ -23,7 +25,9 @@ internal sealed record Project(string Id, string Name, string? Root, string Prof
     // Tags the person set, then the newest pull request the chat links to (like Grok Bot's task tags and PR pills).
     [System.Text.Json.Serialization.JsonIgnore] public string TagLine => string.Join("   ", (Tags ?? []).Select(t => "#" + t).Concat(SidebarState.Pulls.TryGetValue(Id, out var pr) ? [pr] : []));
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility TagVisibility => TagLine.Length > 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
-    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility Dot => SidebarState.Unread.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    // Yellow: waiting on a response, yours or the agent's. Red: the last run went wrong. Blue: a reply you have not opened.
+    [System.Text.Json.Serialization.JsonIgnore] public string Dot => SidebarState.Asking.Contains(Id) || SidebarState.Running.Contains(Id) ? "yellow" : SidebarState.Failed.Contains(Id) ? "red" : SidebarState.Unread.Contains(Id) ? "blue" : "";
+    [System.Text.Json.Serialization.JsonIgnore] public string DotLine => SidebarState.Asking.Contains(Id) ? "Waiting for your answer" : SidebarState.Running.Contains(Id) ? "Waiting for a response" : Dot.Length > 0 ? Preview : "";
 }
 internal sealed record Attachment(string Name, string Path, long Bytes, int Width, int Height)
 {

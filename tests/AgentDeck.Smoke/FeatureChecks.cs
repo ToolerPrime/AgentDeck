@@ -103,7 +103,7 @@ internal static class FeatureChecks
         CancellationTokenSource? Active() => (CancellationTokenSource?)typeof(MainWindow).GetProperty("activeRun", Flags)!.GetValue(window);
         var forkEntries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
         begin.Invoke(window, [fork, forkEntries, new CancellationTokenSource(), false]);
-        Check(Active() is not null && list.IsEnabled && fork.Working == Visibility.Visible, "A running chat shows Working and leaves the chat list usable");
+        Check(Active() is not null && list.IsEnabled && fork is { Dot: "yellow", DotLine: "Waiting for a response" }, "A running chat shows a yellow dot and leaves the chat list usable");
         prompt.Text = "also add a FAQ";
         var tray = (List<Attachment>)typeof(MainWindow).GetField("draft", Flags)!.GetValue(window)!;
         var brief = new Attachment("faq.txt", "C:/x/faq.txt", 10, 0, 0);
@@ -128,7 +128,22 @@ internal static class FeatureChecks
             "Coming back to a running chat shows what it did meanwhile and lets you stop it");
         endRun.Invoke(window, [fork.Id]); endRun.Invoke(window, ["loose"]);
         runChat.Value = null;
-        Check(SidebarState.Running.Count == 0 && fork.Working == Visibility.Collapsed && Active() is null, "Finished runs clear their Working marks");
+        Check(SidebarState.Running.Count == 0 && fork.Dot == "" && Active() is null, "Finished runs clear their yellow dots");
+        // Dots and names in the chat list.
+        store.Save("entries:loose", new List<Entry> { new("You", "hello", []), new("Codex", "**Two** listings changed price today.", []) });
+        window.MarkUnread("loose", null);
+        var row = projects.Single(p => p.Id == "loose");
+        Check(row is { Dot: "blue", DotLine: "Two listings changed price today." }, "A new reply shows a blue dot and its first words");
+        window.MarkUnread("loose", null, failed: true);
+        Check(row.Dot == "red", "A run that went wrong shows a red dot");
+        window.MarkUnread("loose", null);
+        Check(row.Dot == "blue", "A later good reply turns the red dot blue");
+        list.SelectedItem = projects.Single(p => p.Id == "loose");
+        Check(row is { Dot: "", DotLine: "" }, "Opening the chat clears its dot");
+        list.SelectedItem = projects.Single(p => p.Id == fork.Id);
+        Check(MainWindow.AutoTitle("Can you check the comps on 123 Main St. for me? Then draft an offer.") == "Check the comps on 123 Main St. for me" &&
+            new Project("n", "Chat Dec 25, 3:04 PM", null, "").SidebarTitle == "New chat" && new Project("n", "Chat Dec 25, 3:04 PM (fork)", null, "").SidebarTitle == "New chat",
+            "A chat is named by its first sentence, and never by a date");
         SidebarState.Collapsed.Add("site");
         window.RefreshSidebar();
         Check(!System.Windows.Data.CollectionViewSource.GetDefaultView(list.ItemsSource).Cast<Project>().Any(p => p.Id == session.Id), "Collapsing a project folder hides its sessions");

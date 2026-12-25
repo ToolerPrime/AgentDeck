@@ -1050,7 +1050,15 @@ internal static class WorkspaceUiChecks
             .All(type => Application.Current.TryFindResource(type) is Style), "Tabs, grids, tooltips, expanders and sliders take the theme");
         Require(MainWindow.VisualPage(new("svg", "<svg/>")).Contains("fill:currentColor"), "An SVG with no colors of its own draws in the text color");
         Appearance.Apply(window, "Claude", null);
-        Require(((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"]).Color != before && ((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Mint"]).Color.ToString() == "#FFD97757", "Claude theme repaints the window colors live");
+        Require(((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"]).Color != before && ((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Mint"]).Color == Appearance.Parse(Appearance.Palette("Claude")[6]), "Claude theme repaints the window colors live");
+        foreach (var grok in new[] { "Grok Bot Light", "Grok Bot Dark" })
+        {
+            Appearance.Apply(window, grok, null);
+            System.Windows.Media.Color Of(string key) => ((System.Windows.Media.SolidColorBrush)Application.Current.Resources[key]).Color;
+            Require(Application.Current.Resources["GlassRim"] is System.Windows.Media.SolidColorBrush && Of("GlassPanel") == Of("Panel") &&
+                new System.Windows.Media.Typeface((System.Windows.Media.FontFamily)Application.Current.Resources["UiFont"], FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal).TryGetGlyphTypeface(out var glyphs) &&
+                glyphs.FontUri.ToString().Contains("Inter-SemiBold", StringComparison.OrdinalIgnoreCase), grok + " is flat and uses its bundled font");
+        }
         Appearance.Apply(window, "AgentDeck", null);
         Require(Appearance.Parse("#2F6FEB") is not null && Appearance.Parse("nonsense") is null && Appearance.ReadableOn(System.Windows.Media.Colors.White) == System.Windows.Media.Brushes.Black, "Bubble colors parse and pick readable text");
         // Composer chips and usage ring replace the big dropdown row; commands agents run show as collapsible rows.

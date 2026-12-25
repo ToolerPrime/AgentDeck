@@ -38,15 +38,15 @@ internal static class StatusPill
         label.Text = text;
         pill.Tag = state;
         pill.ToolTip = text; // a long reason is trimmed in the chip
-        Color? tint = state switch
+        var (ink, tint) = state switch
         {
-            ConnState.Connected => Color.FromRgb(0x41, 0xCB, 0x7E),
-            ConnState.Failed => Color.FromRgb(0xFF, 0x61, 0x61),
-            ConnState.Saved or ConnState.Checking => Color.FromRgb(0xE5, 0xB5, 0x67),
-            _ => null,
+            ConnState.Connected => ("Good", Color.FromArgb(31, 0x41, 0xCB, 0x7E)),
+            ConnState.Failed => ("Bad", Color.FromArgb(31, 0xFF, 0x61, 0x61)),
+            ConnState.Saved or ConnState.Checking => ("Warn", Color.FromArgb(31, 0xE5, 0xB5, 0x67)),
+            _ => ("Muted", (Color?)null),
         };
-        if (tint is { } c) { label.Foreground = new SolidColorBrush(c); pill.Background = new SolidColorBrush(Color.FromArgb(31, c.R, c.G, c.B)); }
-        else { label.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); pill.Background = new SolidColorBrush(Color.FromArgb(15, 255, 255, 255)); }
+        label.SetResourceReference(TextBlock.ForegroundProperty, ink);
+        if (tint is { } wash) pill.Background = new SolidColorBrush(wash); else pill.SetResourceReference(Border.BackgroundProperty, "Control");
         // "OpenRouter: not connected"; a reason that starts with the service's own name keeps its capital.
         AutomationProperties.SetName(pill, $"{subject}: {(text.Length == 0 || text.StartsWith(subject, StringComparison.Ordinal) ? text : char.ToLowerInvariant(text[0]) + text[1..])}");
     }

@@ -46,6 +46,10 @@ internal static class PhoneChecks
         {
             using (var page = await http.SendAsync(Request("/")))
                 Check(page.IsSuccessStatusCode && page.Headers.GetValues("Content-Security-Policy").Single().Contains("frame-ancestors 'none'"), "The phone page cannot be framed by another site");
+            foreach (var theme in Appearance.Themes)
+                if (MainWindow.PhonePage(theme) is var html && (!html.Contains("--mint:" + Appearance.Palette(theme)[6]) || html.Contains("/*theme*/") || html.Contains("{canvas}") || html.Contains("{statusbar}")))
+                    throw new InvalidOperationException("The phone page is not in the colors of " + theme);
+            Check(MainWindow.PhonePage("Grok Bot Light").Contains("color-scheme:light") && MainWindow.PhonePage("Grok Bot Dark").Contains("color-scheme:dark"), "The phone page takes every theme, light or dark");
             using (var icon = await http.SendAsync(Request("/icon.png")))
                 Check((await icon.Content.ReadAsByteArrayAsync()).AsSpan(1, 3).SequenceEqual("PNG"u8), "The home screen icon is a PNG");
             var chats = (await Call(Request("/chats"))).Json.GetProperty("chats").EnumerateArray().ToArray();
@@ -123,8 +127,9 @@ internal static class PhoneChecks
         store.Save("entries:books", new List<Entry> { new("You", "Sort last month's receipts", [], now.AddDays(-1)), new("Ledger", "Sorted 48 receipts. Two have no date.", [], now.AddDays(-1)) });
         store.Save("entries:notes", new List<Entry> { new("You", "Summarize the meeting notes", [], now.AddDays(-3)), new("AgentDeck", "Four decisions and two open questions.", [], now.AddDays(-3)) });
         window.SetProjectsForTests(new Project("empty", "New idea", null, ""), new Project("site", "Pricing page speed", null, ""), new Project("trip", "Austin weekend", null, ""), new Project("books", "Receipts", null, ""), new Project("notes", "Meeting notes", null, ""));
-        SidebarState.Unread.Add("trip");
+        SidebarState.Unread.Add("trip"); SidebarState.Failed.Add("books");
         window.RefreshSidebar();
+        if (Environment.GetEnvironmentVariable("AGENTDECK_PHONE_THEME") is { Length: > 0 } theme) typeof(MainWindow).GetField("settings", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(window, window.Field<Settings>("settings") with { Theme = theme });
         window.RemoteOwner = Owner;
         window.RemotePeerTrusted = (_, _) => true;
         window.StartRemote();

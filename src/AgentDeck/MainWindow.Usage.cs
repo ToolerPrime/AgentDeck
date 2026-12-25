@@ -160,7 +160,7 @@ public partial class MainWindow
         var track = new Border { Background = (Brush)FindResource("Control"), CornerRadius = new CornerRadius(2) };
         Grid.SetColumnSpan(track, 2);
         bar.Children.Add(track);
-        bar.Children.Add(new Border { Background = used >= 90 ? Brushes.IndianRed : (Brush)FindResource("Mint"), CornerRadius = new CornerRadius(2),
+        bar.Children.Add(new Border { Background = used >= 90 ? (Brush)FindResource("Bad") : (Brush)FindResource("Mint"), CornerRadius = new CornerRadius(2),
             Visibility = window.UsedPercent is null ? Visibility.Collapsed : Visibility.Visible });
         row.Children.Add(bar);
         System.Windows.Automation.AutomationProperties.SetName(row, $"{window.Label}, {detail}");

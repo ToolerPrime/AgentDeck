@@ -8,7 +8,16 @@
     <SolidColorBrush x:Key="Text" Color="#E7EFEC"/>
     <SolidColorBrush x:Key="Muted" Color="#A6B5B1"/>
     <SolidColorBrush x:Key="Mint" Color="#91E6BC"/>
+    <LinearGradientBrush x:Key="FadeRight" StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#FF000000" Offset="0.8"/><GradientStop Color="#00000000" Offset="1"/></LinearGradientBrush>
+    <TextFormattingMode x:Key="TextMode">Display</TextFormattingMode>
+    <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI</FontFamily>
+    <SolidColorBrush x:Key="Bubble" Color="#272E31"/>
+    <SolidColorBrush x:Key="BubbleText" Color="#E7EFEC"/>
+    <SolidColorBrush x:Key="BubbleLink" Color="#91E6BC"/>
     <SolidColorBrush x:Key="Blue" Color="#4F8DFF"/>
+    <SolidColorBrush x:Key="Good" Color="#41CB7E"/>
+    <SolidColorBrush x:Key="Warn" Color="#FFB347"/>
+    <SolidColorBrush x:Key="Bad" Color="#FF6161"/>
     <SolidColorBrush x:Key="GlassCanvas" Color="#B4141719"/>
     <SolidColorBrush x:Key="GlassPanel" Color="#9C1B2022"/>
     <SolidColorBrush x:Key="GlassCard" Color="#8C272E31"/>
@@ -16,7 +25,7 @@
     <Style TargetType="Window">
       <Setter Property="Background" Value="{DynamicResource Canvas}"/>
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+      <Setter Property="FontFamily" Value="{DynamicResource UiFont}"/>
       <Setter Property="UseLayoutRounding" Value="True"/>
       <Setter Property="SnapsToDevicePixels" Value="True"/>
       <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
@@ -24,7 +33,7 @@
       <Setter Property="RenderOptions.BitmapScalingMode" Value="HighQuality"/>
       <Setter Property="FontSize" Value="13"/>
       <Setter Property="UseLayoutRounding" Value="True"/>
-      <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+      <Setter Property="TextOptions.TextFormattingMode" Value="{DynamicResource TextMode}"/>
       <EventSetter Event="Loaded" Handler="FrameLoaded"/>
     </Style>
     <Style x:Key="KeyboardFocus" TargetType="Control">

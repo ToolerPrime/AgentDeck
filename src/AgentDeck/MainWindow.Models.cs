@@ -263,7 +263,7 @@ public partial class MainWindow
         {
             "Runs on your GPU" => ((Brush)FindResource("Mint"), "Runs on your GPU"),
             "Fits in RAM (slower, CPU)" => (new SolidColorBrush(Color.FromRgb(0xE8, 0xC2, 0x7C)), "Fits in RAM, slower"),
-            _ => (Brushes.IndianRed, pick.Fit),
+            _ => ((Brush)FindResource("Bad"), pick.Fit),
         };
         var stack = new StackPanel();
         var heading = new DockPanel();

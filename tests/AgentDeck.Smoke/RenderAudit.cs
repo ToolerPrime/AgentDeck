@@ -24,7 +24,10 @@ internal static class RenderAudit
         store.Save("tour-done", true);
         store.Save("agents", new List<AgentProfile> { new("felix01", "Felix", "Claude Opus", "qwen3.5:9b", "Full-stack coding agent with a long role line to test wrapping"), new("vic01", "Victoria · Social media manager", "Codex", null, "Social media manager") });
         // Seven routines so the right column shows its "Show more" row; none is on, so nothing runs.
-        store.Save("projects", new List<Project> { new("audit", "Audit chat", null, "General") });
+        store.Save("projects", new List<Project> { new("audit", "Audit chat", null, "General"), new("reply", "Chat Dec 24, 9:02 AM", null, "General"), new("wrong", "Chat Dec 24, 9:05 AM", null, "General"), new("wait", "Chat Dec 24, 9:09 AM", null, "General"), new("fresh", "Chat Dec 24, 9:12 AM", null, "General") });
+        store.Save("entries:reply", new List<Entry> { new("You", "Compare the three roofing quotes and tell me which one to take", []), new("Codex", "Take the second quote. It includes the decking the others left out.", []) });
+        store.Save("entries:wrong", new List<Entry> { new("You", "Pull this week's new listings in San Antonio", []), new("AgentDeck", "The listing site refused the request. Sign in again and retry.", []) });
+        store.Save("entries:wait", new List<Entry> { new("You", "Draft the follow-up email to the title company", []) });
         store.Save("routines", Enumerable.Range(1, 7).Select(i => new Routine("r" + i, "felix01", $"Routine {i}: check the inbox and summarize", "Summarize", 60, false, false, ProjectId: "audit")).ToList());
         var window = new MainWindow(store, folder) { Width = 1320, Height = 820 };
         var root = (FrameworkElement)window.Content;
@@ -41,12 +44,17 @@ internal static class RenderAudit
             var part = (FrameworkElement)typeof(MainWindow).GetMethod(step, Flags)!.Invoke(window, null)!;
             Snap(new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0D, 0x22)), Padding = new Thickness(48, 0, 48, 24), Child = part }, 800, 420, Path.Combine(output, $"setup-{step.ToLowerInvariant()}.png"));
         }
+        SidebarState.Unread.Add("reply"); SidebarState.Failed.Add("wrong"); SidebarState.Running.Add("wait");
+        window.RefreshSidebar();
         // Chat bubbles follow the theme: one shot per theme family, no custom colors set.
-        typeof(MainWindow).GetMethod("AddEntry", Flags)?.Invoke(window, [new Entry("You", "Check the comps on 123 Main St", [])]);
-        typeof(MainWindow).GetMethod("AddEntry", Flags)?.Invoke(window, [new Entry("Hermes", "Hello. **How can I assist** you today?", [])]);
-        foreach (var theme in new[] { "Light", "Claude", "Dracula" })
+        foreach (var theme in new[] { "Light", "Claude", "Dracula", "Grok Bot Light", "Grok Bot Dark" })
         {
-            Appearance.Apply(window, theme, null);
+            var field = typeof(MainWindow).GetField("settings", Flags)!;
+            field.SetValue(window, (Settings)field.GetValue(window)! with { Theme = theme });
+            window.ApplyAppearance();
+            ((Panel)window.FindName("Conversation")).Children.Clear();
+            Call("AddEntry", new Entry("You", "Check the comps on 123 Main St and https://example.com/listing", []));
+            Call("AddEntry", new Entry("Hermes", "Hello. **How can I assist** you today?", []));
             Snap(root, 1320, 820, Path.Combine(output, $"bubbles-{theme.ToLowerInvariant()}.png"));
         }
         Appearance.Apply(window, "AgentDeck", null);
@@ -112,7 +120,7 @@ internal static class RenderAudit
         window.Close();
     }
 
-    private static void Press(Panel panel, string? name) => panel.Children.OfType<Button>()
+    internal static void Press(Panel panel, string? name) => panel.Children.OfType<Button>()
         .First(b => name is null || System.Windows.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static IEnumerable<Button> Buttons(DependencyObject parent)

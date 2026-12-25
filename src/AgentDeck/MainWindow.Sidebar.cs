@@ -14,28 +14,32 @@ internal static class SidebarState
     public static readonly HashSet<string> UnreadAgents = [];
     public static readonly Dictionary<string, string> AgentNames = [];
     public static readonly HashSet<string> Folders = [], Sessions = [], Collapsed = [], Empty = [];
-    public static readonly HashSet<string> Running = [];
+    public static readonly HashSet<string> Running = [], Asking = [], Failed = [];
+
+    /// <summary>The person opened this chat. True when a dot went away.</summary>
+    public static bool Seen(string chat) => Unread.Remove(chat) | Failed.Remove(chat);
     public static readonly Dictionary<string, string> Pulls = [];
 }
 
 public partial class MainWindow
 {
     internal static string PreviewOf(Entry entry) =>
-        (entry.Author == "You" ? "You: " : "") + Cap(TextSafety.Answer(entry.Text).Replace('\n', ' ').Trim(), 90);
+        (entry.Author == "You" ? "You: " : "") + Cap(Markup.Replace(TextSafety.Answer(entry.Text), "").Replace('\n', ' ').Trim(), 90);
+    private static readonly System.Text.RegularExpressions.Regex Markup = new(@"\*\*|`|^\s*#+\s+", System.Text.RegularExpressions.RegexOptions.Multiline);
 
     // Chats keep room for up to six rows; with fewer chats the agents and models below get the space.
     private void SizeSidebar() => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 112 - Math.Clamp(ProjectsList.Items.Count * 48, 64, 288));
 
-    private static readonly System.Text.RegularExpressions.Regex DatedName = new(@"^Chat [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M$");
-
-    /// <summary>A short title from the first message, the way Codex and Claude name a session.</summary>
+    /// <summary>The first sentence of the first message, the way Codex and Claude name a session. The sidebar fades out what does not fit.</summary>
     internal static string AutoTitle(string text)
     {
         var line = TextSafety.Answer(text).Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
         line = System.Text.RegularExpressions.Regex.Replace(line, @"^(please|pls|can you|could you|hey|hi|hello)[ ,]+", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim(' ', '.', '?', '!');
         if (line.Length == 0) return "";
         line = char.ToUpper(line[0]) + line[1..];
-        return line.Length <= 42 ? line : line[..42].TrimEnd(' ', ',', ';', ':') + "…";
+        var sentence = System.Text.RegularExpressions.Regex.Match(line, @"^.{12,}?([a-z]{3}(?=\.\s)|(?=[?!]\s))");
+        if (sentence.Success) line = sentence.Value;
+        return line.Length <= 80 ? line : line[..80].TrimEnd(' ', ',', ';', ':');
     }
 
     internal static bool ProjectHeader(Project p, bool hasSessions) =>
@@ -73,13 +77,15 @@ public partial class MainWindow
     {
         Dispatcher.BeginInvoke(SizeSidebar, System.Windows.Threading.DispatcherPriority.Loaded);
         var renamed = false;
-        foreach (var named in projects.Where(p => DatedName.IsMatch(p.Name)).ToList())
+        foreach (var named in projects.Where(p => p.IsDated).ToList())
         {
-            var first = (named.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{named.Id}", [])).FirstOrDefault(e => e.Author == "You" && e.Text.Trim().Length > 0);
+            var said = (named.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{named.Id}", [])).Where(e => e.Text.Trim().Length > 0 && !e.Author.StartsWith("AgentDeck")).ToList();
+            var first = said.FirstOrDefault(e => e.Author == "You") ?? said.FirstOrDefault();
             if (first is null || AutoTitle(first.Text) is not { Length: > 0 } title) continue;
+            if (named.Name.IndexOf(" (fork)", StringComparison.Ordinal) is var mark and > 0) title += named.Name[mark..]; // a copy still says it is one
             var next = named with { Name = title };
             projects[projects.IndexOf(named)] = next;
-            if (project?.Id == named.Id) project = next;
+            if (project?.Id == named.Id) { project = next; ProjectTitle.Text = title; }
             renamed = true;
         }
         if (renamed) store.Save("projects", projects);
@@ -191,10 +197,12 @@ public partial class MainWindow
         finally { keepingSelection = false; }
     }
 
-    // A reply that lands while you're elsewhere gets a blue dot on its chat and its agent.
-    internal void MarkUnread(string projectId, AgentProfile? agent)
+    // A reply that lands while you're elsewhere gets a blue dot on its chat and its agent; a run that went wrong gets a red one.
+    internal void MarkUnread(string projectId, AgentProfile? agent, bool failed = false)
     {
+        SidebarState.Failed.Remove(projectId);
         if (IsActive && project?.Id == projectId) return;
+        if (failed) SidebarState.Failed.Add(projectId);
         SidebarState.Unread.Add(projectId);
         if (agent is { Id: not "model" }) SidebarState.UnreadAgents.Add(agent.Id);
         RefreshSidebar();
@@ -282,7 +290,7 @@ public partial class MainWindow
 
     private void SidebarFilter(object sender, TextChangedEventArgs e) => ApplySidebarFilter();
 
-    internal static readonly SolidColorBrush DangerBrush = (SolidColorBrush)new SolidColorBrush(Color.FromRgb(0xE5, 0x48, 0x4D)).GetAsFrozen();
+    internal static Brush DangerBrush => (Brush)Application.Current.FindResource("Bad");
     private bool showArchived;
 
     private void ToggleArchived(object sender, RoutedEventArgs e)
@@ -534,7 +542,7 @@ public partial class MainWindow
         // A folder project stays a project after a rename: it no longer depends on its name matching the folder.
         projects[projects.IndexOf(current)] = current with { Name = box.Text.Trim(), ProjectName = current.ProjectName ?? (wasProject ? box.Text.Trim() : null) };
         store.Save("projects", projects);
-        if (project?.Id == id) { project = projects.First(p => p.Id == id); ProjectTitle.Text = project.Name; }
+        if (project?.Id == id) { project = projects.First(p => p.Id == id); ProjectTitle.Text = project.ShownName; }
         RefreshSidebar();
     }
 

@@ -251,7 +251,7 @@ public partial class MainWindow
             System.Windows.Automation.AutomationProperties.SetName(key, def.KeyLabel);
             // The row's state, and Disconnect while something is saved; both repaint after any sign-in, save or disconnect.
             var pill = StatusPill.Make(ConnState.Checking, StatusPill.Checking, def.Name);
-            var problem = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 4) };
+            var problem = new TextBlock { Foreground = (Brush)FindResource("Bad"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 4) };
             var disconnect = new Button { Content = "Disconnect", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(8, 0, 0, 0) };
             void Paint()
             {
@@ -417,7 +417,7 @@ public partial class MainWindow
         Section(body, "Phone (phone-harness)", phonePill, phone,
             Muted("Agents drive your own Android phone over adb (iPhone needs a Mac). Plug it in with USB debugging on; AgentDeck finds it by itself."),
             new WrapPanel { Children = { phoneAgain, Link("Install guide", "https://github.com/phone-harness/phone-harness") } });
-        var error = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
+        var error = new TextBlock { Foreground = (Brush)FindResource("Bad"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
         var save = new Button { Content = "Save connectors", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
         save.Click += async (_, _) =>
         {

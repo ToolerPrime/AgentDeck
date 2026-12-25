@@ -43,6 +43,8 @@
     <EmbeddedResource Include="Phone\index.html" LogicalName="AgentDeck.Phone.html" />
     <EmbeddedResource Include="CodeMode/runtime.js" LogicalName="AgentDeck.CodeMode.js" />
     <Resource Include="AgentDeck.ico" />
+    <Resource Include="Fonts\*.ttf" />
+    <Content Include="Fonts\Inter-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Resource Include="artwork\codex.png" />
     <Resource Include="artwork\local-models.png" />
     <Resource Include="artwork\model-icons-local.png" />

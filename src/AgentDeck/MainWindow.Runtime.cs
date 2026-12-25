@@ -48,7 +48,7 @@ public partial class MainWindow
     private LiveChat BeginRun(Project owner, List<Entry> chatEntries, CancellationTokenSource stop, bool locked)
     {
         var chat = live[owner.Id] = new LiveChat(stop, chatEntries, locked);
-        chat.Waiting = asking => chat.Held += asking ? 1 : -1;
+        chat.Waiting = asking => { chat.Held += asking ? 1 : -1; Dispatcher.BeginInvoke(MarkRunning); };
         RunChat.Value = owner.Id;
         stoppedByHand.Remove(owner.Id); // a late Stop click from the last run
         if (GoingDark.Turn.Dark(settings.GoingDark)) darkRuns[owner.Id] = 0;
@@ -1775,7 +1775,7 @@ public partial class MainWindow
                 if (status == "Completed" && !jarvisWorking && !routineRunning && !needs.ImageGeneration && Visible() && UltronClient.ReadsTyped(route.Agent, settings.Jarvis, UltronSettings) is { } reader && entries.LastOrDefault(e => e.Author != "You") is { Text.Length: > 0 } said)
                     _ = SayAsync(Spoken(said.Text), who: reader, show: false);
                 if (status is "Completed" or "Failed" && !routineRunning) _ = SuggestModelAsync(needs, prompt);
-                MarkUnread(run.Project, agent);
+                MarkUnread(run.Project, agent, status is "Failed" or "Timed out");
                 RefreshSidebar();
                 if (Visible())
                 {
@@ -2348,6 +2348,7 @@ public partial class MainWindow
     private void MarkRunning()
     {
         SidebarState.Running.Clear(); SidebarState.Running.UnionWith(live.Keys);
+        SidebarState.Asking.Clear(); SidebarState.Asking.UnionWith(live.Where(c => c.Value.Held > 0).Select(c => c.Key));
         if (ProjectsList.ItemsSource is { } items) System.Windows.Data.CollectionViewSource.GetDefaultView(items).Refresh();
     }
 

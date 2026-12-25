@@ -3,22 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#141719">
+<meta name="theme-color" content="{canvas}">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="{statusbar}">
 <meta name="apple-mobile-web-app-title" content="AgentDeck">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="icon" href="/icon.png">
 <title>AgentDeck</title>
 <style>
-:root{color-scheme:dark;--canvas:#141719;--panel:#1b2022;--control:#272e31;--line:#384145;--text:#e7efec;--muted:#a6b5b1;--mint:#91e6bc;
+@font-face{font-family:Inter;font-weight:400 500;font-display:swap;src:url(/inter-400.ttf)}
+@font-face{font-family:Inter;font-weight:600 700;font-display:swap;src:url(/inter-600.ttf)}
+:root{/*theme*/;
 --top:env(safe-area-inset-top,0px);--bottom:env(safe-area-inset-bottom,0px);--ease:cubic-bezier(.22,1,.36,1)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;background:var(--canvas);overscroll-behavior:none}
-body{font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--text);-webkit-text-size-adjust:100%}
+body{font:16px/1.45 var(--font) -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--text);-webkit-text-size-adjust:100%}
 button,input,textarea{font:inherit;color:inherit}
 button{border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;transition:transform .12s var(--ease),background-color .15s}
 button:active{transform:scale(.96)}
@@ -45,16 +47,18 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:10px 4px 8px}
 #rows{padding:4px 8px calc(var(--bottom) + 20px)}
 .row{display:grid;grid-template-columns:48px 1fr auto;gap:0 12px;width:100%;text-align:left;padding:11px 12px;border-radius:18px;align-items:center}
 .row:active{background:var(--panel);transform:none}
-.row .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.row .last{color:var(--muted);font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .name,.row .last{overflow:hidden;white-space:nowrap;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
+.row .name{font-weight:600}
+.row .last{color:var(--muted);font-size:14.5px}
 .row .mid{min-width:0}
 .row .end{display:grid;justify-items:end;gap:7px;color:var(--muted);font-size:13px;align-self:start;padding-top:3px}
 .unread .name,.unread .last{color:var(--text)}
-.dot{width:10px;height:10px;border-radius:50%;background:var(--mint)}
-.row.work .last{color:var(--mint)}
+.dot{width:10px;height:10px;border-radius:50%;background:#2F80FF}
+.dot.yellow{background:#F5B301}
+.dot.red{background:#F04438}
 .face{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:18px;color:#141719;flex:none}
 .face.s{width:28px;height:28px;font-size:12px}
-#new{position:absolute;right:16px;top:calc(var(--top) + 12px);background:var(--mint);color:#141719}
+#new{position:absolute;right:16px;top:calc(var(--top) + 12px);background:var(--mint);color:var(--ink)}
 .none{color:var(--muted);text-align:center;padding:48px 24px}
 
 /* One chat */
@@ -65,7 +69,7 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:10px 4px 8px}
 #thread{padding:calc(var(--top) + 76px) 14px 16px}
 .when{text-align:center;color:var(--muted);font-size:13px;margin:18px 0 12px}
 .msg{max-width:86%;width:fit-content;border-radius:20px;padding:10px 14px;margin:0 0 8px;overflow-wrap:anywhere;background:var(--panel)}
-.msg.me{margin-left:auto;background:var(--mint);color:#141719;white-space:pre-wrap}
+.msg.me{margin-left:auto;background:var(--bubble);color:var(--bubble-ink);white-space:pre-wrap}
 .by{color:var(--muted);font-size:13px;margin:12px 0 4px 14px}
 .msg>:first-child{margin-top:0}.msg>:last-child{margin-bottom:0}
 .msg p,.msg ul,.msg ol,.msg pre,.msg blockquote{margin:0 0 9px}
@@ -89,7 +93,7 @@ pre{background:var(--canvas);border-radius:12px;padding:10px 12px;overflow-x:aut
 .ask .note{color:var(--muted);font-size:14px;margin-top:8px}
 .ask .acts{display:flex;gap:8px;margin-top:14px}
 .pill{min-height:44px;border-radius:22px;padding:0 20px;font-weight:600;background:var(--control);flex:1}
-.pill.go{background:var(--mint);color:#141719}
+.pill.go{background:var(--mint);color:var(--ink)}
 .pick{display:flex;gap:12px;align-items:center;width:100%;min-height:44px;text-align:left;padding:6px 0}
 .pick span:first-child{width:28px;height:28px;border-radius:9px;background:var(--control);display:grid;place-items:center;font-size:13px;color:var(--muted);flex:none}
 .ask input{width:100%;height:44px;border-radius:22px;border:0;background:var(--control);padding:0 16px;margin-top:10px}
@@ -100,7 +104,7 @@ pre{background:var(--canvas);border-radius:12px;padding:10px 12px;overflow-x:aut
 #box{display:flex;align-items:flex-end;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:26px;padding:4px 4px 4px 16px}
 #text{flex:1;border:0;background:none;resize:none;padding:10px 0;height:44px;max-height:32dvh;outline:0;line-height:24px}
 #box:focus-within{border-color:var(--mint)}
-#go{background:var(--mint);color:#141719}
+#go{background:var(--mint);color:var(--ink)}
 #go.stop{background:var(--control);color:var(--text)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -241,10 +245,12 @@ function drawHome() {
   $('needs').replaceChildren(...(state.asks.length && !find ? [el('h2', '', 'Needs you'), ...state.asks.map(a => askCard(a, true))] : []));
   const chats = state.chats.filter(c => !find || (c.name + ' ' + c.group + ' ' + c.last).toLowerCase().includes(find));
   $('rows').replaceChildren(...chats.map(c => {
-    const row = el('button', 'row' + (c.unread ? ' unread' : '') + (c.busy ? ' work' : ''), face(c.name),
-      el('span', 'mid', el('div', 'name', c.name), el('div', 'last', c.asking ? 'Waiting for you' : c.busy ? c.step || 'Working' : c.last || c.group || 'No messages yet')),
-      el('span', 'end', when(c.at), c.unread || c.asking ? el('span', 'dot') : null));
-    if (c.unread) row.setAttribute('aria-label', c.name + ', unread');
+    // Yellow: waiting on a response, yours or the agent's. Red: something went wrong. Blue: a reply you have not opened.
+    const dot = c.asking || c.busy ? 'yellow' : c.failed ? 'red' : c.unread ? 'blue' : '';
+    const row = el('button', 'row' + (c.unread ? ' unread' : ''), face(c.name),
+      el('span', 'mid', el('div', 'name', c.name), el('div', 'last', c.asking ? 'Waiting for your answer' : c.busy ? c.step || 'Waiting for a response' : c.last || c.group || 'No messages yet')),
+      el('span', 'end', when(c.at), dot ? el('span', 'dot ' + dot) : null));
+    if (dot) row.setAttribute('aria-label', c.name + ', ' + { yellow: c.asking ? 'waiting for your answer' : 'waiting for a response', red: 'something went wrong', blue: 'new reply' }[dot]);
     row.onclick = () => location.hash = c.id;
     return row;
   }));

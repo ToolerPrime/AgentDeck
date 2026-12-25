@@ -103,7 +103,7 @@ public partial class MainWindow
             changeSummary.Inlines.Add(new LineBreak());
             changeSummary.Inlines.Add(new Run($"{snapshot.Files.Length} changed files   "));
             changeSummary.Inlines.Add(new Run($"+{snapshot.Files.Sum(f => f.Added):N0}") { Foreground = (Brush)FindResource("Mint") });
-            changeSummary.Inlines.Add(new Run($" −{snapshot.Files.Sum(f => f.Removed):N0}") { Foreground = Brushes.IndianRed });
+            changeSummary.Inlines.Add(new Run($" −{snapshot.Files.Sum(f => f.Removed):N0}") { Foreground = (Brush)FindResource("Bad") });
             FilterChanges();
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
@@ -125,7 +125,7 @@ public partial class MainWindow
             var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
             var counts = new TextBlock { FontSize = 11, Margin = new Thickness(8, 0, 0, 0), Foreground = (Brush)FindResource("Muted") };
             if (file.Binary) counts.Text = file.Counts;
-            else { counts.Inlines.Add(new Run($"+{file.Added}") { Foreground = (Brush)FindResource("Mint") }); counts.Inlines.Add(new Run($" −{file.Removed}") { Foreground = Brushes.IndianRed }); }
+            else { counts.Inlines.Add(new Run($"+{file.Added}") { Foreground = (Brush)FindResource("Mint") }); counts.Inlines.Add(new Run($" −{file.Removed}") { Foreground = (Brush)FindResource("Bad") }); }
             DockPanel.SetDock(counts, Dock.Right); row.Children.Add(counts);
             row.Children.Add(new TextBlock { Text = file.Status.Trim() + "  " + file.Path, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12 });
             var item = new ListBoxItem { Tag = file, Content = row, ToolTip = file.Path, HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -199,7 +199,7 @@ public partial class MainWindow
         {
             var color = line.Kind == '+' ? ((SolidColorBrush)FindResource("Mint")).Color : Colors.IndianRed;
             item.Background = new SolidColorBrush(Color.FromArgb(34, color.R, color.G, color.B));
-            text.Foreground = line.Kind == '+' ? (Brush)FindResource("Mint") : Brushes.IndianRed;
+            text.Foreground = line.Kind == '+' ? (Brush)FindResource("Mint") : (Brush)FindResource("Bad");
         }
         System.Windows.Automation.AutomationProperties.SetName(item, (line.Kind switch { '+' => "Added", '-' => "Removed", _ => "Line" }) + $" {line.New ?? line.Old}: {line.Text}");
         return item;

@@ -18,6 +18,9 @@ internal static class Appearance
         ["Space"] = ["#070B1A", "#0E1428", "#18203D", "#2A3358", "#E8ECFF", "#9AA3C7", "#8FD3FF"],
         ["Codex"] = ["#121212", "#1B1B1B", "#2A2A2A", "#3A3A3A", "#F2F2F2", "#A3A3A3", "#8AB4FF"],
         ["Claude"] = ["#262624", "#30302E", "#3B3B38", "#4A4944", "#F5F4EE", "#B0AEA5", "#D97757"],
+        // Grok Bot: the colors its own desktop app uses. Its flat cards, message bubbles and font follow in Apply.
+        ["Grok Bot Light"] = ["#FFFFFF", "#F5F5F5", "#F1F1F1", "#E4E4E4", "#1C1C1C", "#656565", "#1C1C1C"],
+        ["Grok Bot Dark"] = ["#161616", "#0E0E0E", "#1F1F1F", "#2C2C2C", "#F5F5F5", "#A9A9A9", "#F5F5F5"],
         // Editor classics
         ["Dracula"] = ["#1E1F29", "#282A36", "#343746", "#44475A", "#F8F8F2", "#A3A8C3", "#BD93F9"],
         ["Nord"] = ["#2E3440", "#3B4252", "#434C5E", "#4C566A", "#ECEFF4", "#A7B0C3", "#88C0D0"],
@@ -56,8 +59,61 @@ internal static class Appearance
     };
     private static readonly string[] Keys = ["Canvas", "Panel", "Control", "Line", "Text", "Muted", "Mint"];
 
-    /// <summary>The seven theme colors: canvas, panel, control, line, text, muted, accent.</summary>
-    public static string[] Palette(string theme) => Palettes.GetValueOrDefault(theme) ?? Palettes["AgentDeck"];
+    /// <summary>The seven theme colors: canvas, panel, control, line, text, muted, accent.
+    /// Text, muted text and the accent are moved just far enough to be readable on every surface of their own theme.</summary>
+    public static string[] Palette(string theme) => Readable.Value.GetValueOrDefault(theme) ?? Readable.Value["AgentDeck"];
+
+    private static readonly Lazy<Dictionary<string, string[]>> Readable = new(() => Palettes.ToDictionary(p => p.Key, p =>
+    {
+        var surfaces = p.Value[..3].Select(h => Parse(h)!.Value).ToArray();
+        return p.Value.Select((hex, i) => i < 4 ? hex : Legible(Parse(hex)!.Value, 4.5, surfaces).ToString().Remove(1, 2)).ToArray();
+    }));
+
+    // Status colors, readable on the theme's surfaces (with room for the faint tint behind a status label). Never color text with a fixed color.
+    private static readonly (string Key, Color Color)[] Signals =
+        [("Good", Color.FromRgb(0x41, 0xCB, 0x7E)), ("Warn", Color.FromRgb(0xFF, 0xB3, 0x47)), ("Bad", Color.FromRgb(0xFF, 0x61, 0x61)), ("Blue", Color.FromRgb(0x4F, 0x8D, 0xFF))];
+
+    internal static Color Signal(string theme, string key) =>
+        Legible(Signals.First(s => s.Key == key).Color, 5.5, [.. Palette(theme)[..3].Select(h => Parse(h)!.Value)]);
+
+    /// <summary>This color, moved toward black or white only as far as it takes to read on all of these backgrounds.</summary>
+    internal static Color Legible(Color ink, double least, params Color[] backs)
+    {
+        var end = ReadableOn(backs[0]) == Brushes.Black ? Colors.Black : Colors.White;
+        for (var step = 0; step <= 50; step++)
+        {
+            byte Mix(byte a, byte b) => (byte)Math.Round(a + (b - a) * step / 50d);
+            var color = Color.FromRgb(Mix(ink.R, end.R), Mix(ink.G, end.G), Mix(ink.B, end.B));
+            if (backs.All(b => Contrast(color, b) >= least)) return color;
+        }
+        return end;
+    }
+
+    /// <summary>WCAG contrast ratio, 1 (invisible) to 21.</summary>
+    internal static double Contrast(Color a, Color b)
+    {
+        static double Light(Color c)
+        {
+            static double L(byte v) { var x = v / 255d; return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+            return 0.2126 * L(c.R) + 0.7152 * L(c.G) + 0.0722 * L(c.B);
+        }
+        var (x, y) = (Light(a), Light(b));
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+
+    public static bool IsGrok(string theme) => theme.StartsWith("Grok Bot");
+    // Grok Bot's own font is X's property, so this is Inter, the closest free one.
+    private static readonly Lazy<FontFamily> Inter = new(() => new(new Uri("pack://application:,,,/AgentDeck;component/Fonts/"), "./#Inter, Segoe UI"));
+
+    /// <summary>Text on an accent button.</summary>
+    public static Color OnAccent(string theme) => Parse(Palette(theme)[0])!.Value;
+
+    /// <summary>Your message bubble without a custom color: its fill, text and links.</summary>
+    public static (Color Fill, Color Text, Color Link) Bubble(string theme)
+    {
+        Color C(int i) => Parse(Palette(theme)[i])!.Value;
+        return theme switch { "Grok Bot Light" => (C(6), C(0), C(0)), "Grok Bot Dark" => (Color.FromRgb(0x3E, 0x3E, 0x3E), C(4), C(4)), _ => (C(2), C(4), C(6)) };
+    }
 
     /// <summary>A theme brush that never fails: the app dictionary, else the AgentDeck palette. A miss is logged.</summary>
     public static Brush Brush(string key)
@@ -77,9 +133,9 @@ internal static class Appearance
     /// <param name="detached">Views built earlier that are in no window now (a running chat's row and cards while another chat is open).</param>
     public static void Apply(Window window, string theme, string? backgroundImage, params DependencyObject[] detached)
     {
-        var colors = (Palettes.GetValueOrDefault(theme) ?? Palettes["AgentDeck"]).Select(h => (Color)ColorConverter.ConvertFromString(h)).ToArray();
+        var colors = Palette(theme).Select(h => (Color)ColorConverter.ConvertFromString(h)).ToArray();
         var picture = Picture(backgroundImage);
-        string[] swapped = [.. Keys, "GlassCanvas", "GlassPanel", "GlassCard", "GlassRim"];
+        string[] swapped = [.. Keys, "GlassCanvas", "GlassPanel", "GlassCard", "GlassRim", "Bubble", "BubbleText", "BubbleLink", .. Signals.Select(s => s.Key)];
         var old = swapped.Select(k => Application.Current.Resources[k] as Brush).ToArray();
         for (var i = 0; i < Keys.Length; i++)
         {
@@ -88,7 +144,14 @@ internal static class Appearance
             if (picture is not null && Keys[i] == "Panel") color.A = 0xD0;
             Application.Current.Resources[Keys[i]] = new SolidColorBrush(color);
         }
-        Glass.Brushes(colors[0], colors[1], colors[2], colors[6], theme.StartsWith("Glow"));
+        Glass.Brushes(colors[0], colors[1], colors[2], colors[6], theme.StartsWith("Glow"), IsGrok(theme) ? colors[3] : null);
+        Application.Current.Resources["TextMode"] = IsGrok(theme) ? TextFormattingMode.Ideal : TextFormattingMode.Display; // Inter has no pixel hints, so Display mode bends its round letters
+        Application.Current.Resources["UiFont"] = IsGrok(theme) ? Inter.Value : new FontFamily("Segoe UI Variable Text, Segoe UI");
+        foreach (var (key, _) in Signals) Application.Current.Resources[key] = new SolidColorBrush(Signal(theme, key));
+        var mine = Bubble(theme);
+        Application.Current.Resources["Bubble"] = new SolidColorBrush(mine.Fill);
+        Application.Current.Resources["BubbleText"] = new SolidColorBrush(mine.Text);
+        Application.Current.Resources["BubbleLink"] = new SolidColorBrush(mine.Link);
         var swap = new Dictionary<Brush, Brush>();
         for (var i = 0; i < swapped.Length; i++)
             if (old[i] is { } was) swap[was] = (Brush)Application.Current.Resources[swapped[i]];
@@ -167,5 +230,5 @@ internal static class Appearance
 
     /// <summary>Black or white, whichever reads better on this background.</summary>
     public static Brush ReadableOn(Color background) =>
-        0.299 * background.R + 0.587 * background.G + 0.114 * background.B > 150 ? Brushes.Black : Brushes.White;
+        Contrast(Colors.Black, background) > Contrast(Colors.White, background) ? Brushes.Black : Brushes.White;
 }

@@ -35,6 +35,7 @@ Test-only, not shipped with the app: `src/AgentDeck.Playwright` is referenced on
 | File | Origin | License |
 |---|---|---|
 | `src/AgentDeck/Terminal/xterm.js`, `xterm.css`, `addon-fit.js` | xterm.js | MIT (`src/AgentDeck/Terminal/LICENSE-xterm.txt`) |
+| `src/AgentDeck/Fonts` Inter 4.001, cut to four weights and to Latin, Greek and Cyrillic | The Inter Project | SIL OFL 1.1 (`src/AgentDeck/Fonts/Inter-LICENSE.txt`) |
 | `site/assets/Instrument Serif` font | Instrument Serif Project | SIL OFL 1.1 (`site/assets/Instrument-Serif-LICENSE.txt`) |
 | `site/assets/Space Grotesk` font | Space Grotesk Project | SIL OFL 1.1 (`site/assets/Space-Grotesk-LICENSE.txt`) |
 

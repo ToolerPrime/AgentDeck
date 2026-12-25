@@ -92,7 +92,7 @@ public partial class MainWindow
         var pass = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
         var totp = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
         var code = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
-        var error = new TextBlock { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap };
+        var error = new TextBlock { Foreground = (Brush)FindResource("Bad"), TextWrapping = TextWrapping.Wrap };
         if (kind == "code") { body.Children.Add(new TextBlock { Text = "Code" }); body.Children.Add(code); }
         else
         {

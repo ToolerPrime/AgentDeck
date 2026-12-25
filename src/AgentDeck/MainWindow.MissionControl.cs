@@ -47,13 +47,12 @@ public partial class MainWindow
         return button;
     }
 
-    private static Brush StatusBrush(string status) => new SolidColorBrush(status switch
+    private static Brush StatusBrush(string status) => (Brush)Application.Current.FindResource(status switch
     {
-        "Done" or "Completed" => Color.FromRgb(0x6F, 0xD6, 0xA6),
-        "Running" or "Planning" => Color.FromRgb(0xE5, 0xC0, 0x7B),
-        "Failed" or "Cancelled" or "Interrupted" => Color.FromRgb(0xE0, 0x6C, 0x75),
-        "Blocked" => Color.FromRgb(0x9A, 0x9A, 0x9A),
-        _ => Color.FromRgb(0x8C, 0xA0, 0xB8),
+        "Done" or "Completed" => "Good",
+        "Running" or "Planning" => "Warn",
+        "Failed" or "Cancelled" or "Interrupted" => "Bad",
+        _ => "Muted",
     });
 
     internal void RefreshMission(bool dynamicOnly = false)

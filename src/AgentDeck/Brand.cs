@@ -91,7 +91,7 @@ internal static partial class Brand
         var n = name.ToLowerInvariant();
         var hex = Fixed.FirstOrDefault(f => n.Contains(f.Key)).Value ?? Hue(name);
         tile.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        tile.Child = new TextBlock { Text = Initials(name), Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, FontSize = size * 0.42, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        tile.Child = new TextBlock { Text = Initials(name), Foreground = Appearance.ReadableOn(((SolidColorBrush)tile.Background).Color), FontWeight = FontWeights.SemiBold, FontSize = size * 0.42, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         return tile;
     }
 

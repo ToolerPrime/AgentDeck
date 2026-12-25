@@ -14,6 +14,7 @@ static async Task RunTeamwork()
     PlanCardChecks.Run();
     await AskUserChecks.RunAsync();
     PhoneChecks.Run();
+    ContrastChecks.Run();
     await AgentToolsChecks.RunAsync();
     await SubAgentChecks.RunAsync();
 }
@@ -32,6 +33,7 @@ static async Task<int> RunAsync(string[] args)
             return 0;
         }
         if (args.Contains("--phone")) { PhoneChecks.Run(); return 0; }
+        if (args.Contains("--contrast")) { ContrastChecks.Run(); return 0; }
         if (args.Contains("--phone-live")) { PhoneChecks.Run(live: true); return 0; }
         if (args.Contains("--agent-chats")) { AgentChatChecks.Run(); return 0; }
         // Live check against this PC: static init order once left Ollama with no address and nothing else caught it.
