@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  preview:
+  focused:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,17 +16,67 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Build standalone Windows preview
+      - name: Run companion and parallel session checks on a Windows UI thread
         shell: pwsh
         run: |
-          dotnet publish src/AgentDeck -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
-          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-          New-Item -ItemType Directory -Force publish/runtimes/win-x64 | Out-Null
-          Copy-Item "$env:USERPROFILE/.nuget/packages/whisper.net.runtime/1.9.1/build/win-x64/*.dll" publish/runtimes/win-x64 -Force
-          Get-FileHash publish/AgentDeck.exe | Format-List
-      - uses: actions/upload-artifact@v4
+          $path = "tests/AgentDeck.Smoke/Program.cs"
+          $entry = @'
+          if (args.Contains("--check-companions"))
+          {
+              Exception? problem = null;
+              var thread = new Thread(() =>
+              {
+                  try
+                  {
+                      var app = new App { IsTestHost = true, ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                      app.InitializeComponent();
+                      var folder = Directory.CreateTempSubdirectory().FullName;
+                      var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+                      typeof(FeatureChecks).GetMethod("CompanionChecks",flags)!.Invoke(null,null);
+                      Console.WriteLine("PASS companion state and profile checks");
+                      typeof(FeatureChecks).GetMethod("ProjectSessions",flags)!.Invoke(null,[folder]);
+                      Console.WriteLine("PASS parallel agent ownership checks");
+                      using var store = new DeckStore(Path.Combine(folder,"render.db"));
+                      store.Save("settings",new Settings(SetupComplete:true, CodexPaused:true, ClaudePaused:true, LocalPaused:true, AutoSkills:false));
+                      var window = new MainWindow(store,folder);
+                      foreach (var color in MainWindow.BotColors)
+                      {
+                          var profile = new AgentProfile("a","Test","Codex",BotColor:color);
+                          var view = window.Avatar(profile,64);
+                          view.Measure(new System.Windows.Size(64,64));
+                          view.Arrange(new System.Windows.Rect(0,0,64,64));
+                          var image = new System.Windows.Media.Imaging.RenderTargetBitmap(64,64,96,96,System.Windows.Media.PixelFormats.Pbgra32);
+                          image.Render(view);
+                          var pixels = new int[4096];
+                          image.CopyPixels(pixels,256,0);
+                          if(pixels.Count(p => p!=0)<900) throw new Exception("Blank bot: "+color);
+                          window.EditAgent(profile);
+                          Console.WriteLine("PASS WPF render and editor: "+color);
+                      }
+                      window.Close();
+                  }
+                  catch(Exception ex){problem=ex;}
+              });
+              thread.SetApartmentState(ApartmentState.STA);
+              thread.Start();
+              thread.Join();
+              if(problem!=null) throw problem;
+              return 0;
+          }
+          '@
+          $source = Get-Content $path -Raw
+          Set-Content $path ($source.Replace('var exitCode = await', $entry + "`nvar exitCode = await"))
+          dotnet run --project tests/AgentDeck.Smoke -c Release -- --check-companions
+  baseline:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: AgentDeck-Companions-win-x64
-          path: publish/
-          if-no-files-found: error
-          retention-days: 14
+          ref: 8362bcbeb2cc3c2cab4da19d6249a367c3680d4b
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet run --project tests/AgentDeck.Smoke -c Release -- --all --only default
