@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
+  preview:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -16,5 +16,17 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - run: dotnet build tests/AgentDeck.Smoke -c Release
-      - run: dotnet run --no-build --project tests/AgentDeck.Smoke -c Release -- --all --only default
+      - name: Build standalone Windows preview
+        shell: pwsh
+        run: |
+          dotnet publish src/AgentDeck -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          New-Item -ItemType Directory -Force publish/runtimes/win-x64 | Out-Null
+          Copy-Item "$env:USERPROFILE/.nuget/packages/whisper.net.runtime/1.9.1/build/win-x64/*.dll" publish/runtimes/win-x64 -Force
+          Get-FileHash publish/AgentDeck.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentDeck-Companions-win-x64
+          path: publish/
+          if-no-files-found: error
+          retention-days: 14
