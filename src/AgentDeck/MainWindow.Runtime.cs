@@ -27,6 +27,7 @@ public partial class MainWindow
         public bool Locked { get; } = locked; // modes whose review cards live on screen keep the chat list locked
         public WorkspaceSession? Session { get; set; }
         public UIElement? Row { get; set; } // the streaming reply, re-attached when you come back to the chat
+        public long BotOutputUntil, BotToolUntil;
         public long Tokens;
         public int Reports;
         public WorkChecklist Checklist { get; } = new();
@@ -1418,6 +1419,7 @@ public partial class MainWindow
                 foreach (var member in swarmRoster)
                 {
                     agent = member;
+                    chat.BotOutputUntil = chat.BotToolUntil = 0;
                     var said = "";
                     // A member that runs out of time is named and skipped, and the others still get their turn.
                     using var turn = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
@@ -1443,6 +1445,7 @@ public partial class MainWindow
                         var why = turn.IsCancellationRequested ? $"{member.Name} did not answer within {limit.TotalMinutes:0} minutes and was skipped." : $"{member.Name} could not answer: {ShortError(ex)}";
                         if (streaming is not null) { FinishAnswer(streaming, why); streaming = null; }
                         else AddEntry(new Entry("AgentDeck", why, []));
+                        FinishBot(member.Id, "Failed");
                         SwarmPost(project.Id, member.Name, "error", why);
                         continue;
                     }
@@ -1453,6 +1456,7 @@ public partial class MainWindow
                         if (workspaceSession == memberSession) workspaceSession = session;
                         WorkspaceSession.Current.Value = session; chat.Session = session;
                     }
+                    FinishBot(member.Id, "Completed");
                     SwarmPost(project.Id, member.Name, "result", TeamScoped(project.Id) ? MemoryBlocks().Replace(said, "") : said);
                     answered++;
                 }
@@ -1792,6 +1796,7 @@ public partial class MainWindow
                 WorkChecklist.ConnectorFinished.Value = null;
                 WorkChecklist.Updates.Value = null;
                 ToolProgress.Current.Value = null; session.Dispose(); if (workspaceSession == session) workspaceSession = null; Smart.Current.Value = null; CodexClient.UserInput.Value = null; CodexClient.McpApproval.Value = null;
+                if (!swarm || status is "Stopped" or "Timed out") FinishBot(agent?.Id, status);
                 EndRun(project.Id);
                 // A one-run rule ("for this task, local only") does not bind the next message, unless this run only planned or asked back: the task is still ahead.
                 if (status != "Plan ready for review" && !(status == "Completed" && chat.Entries.LastOrDefault() is { Author: not "You" } asked && asked.Text.Contains("```question")))
@@ -1825,6 +1830,7 @@ public partial class MainWindow
 
         void ShowEvent(RunEvent item)
         {
+            chat.BotOutputUntil = !string.IsNullOrWhiteSpace(item.Output) ? Environment.TickCount64 + 900 : 0;
             // Engine and the model actually used (Smart routing's size pick, the agent's own model, or the CLI default).
             var label = ModelLabel(item.Agent, route.Model, agent, Smart.Current.Value, item.Agent == Agent.Hermes ? HermesSettings.Model : item.Agent == Agent.Ultron ? ultronOptions.Model : null) is { Length: > 0 } used ? $"{item.Agent} / {used}" : item.Agent.ToString();
             if (agent is { Id: not "model" } && agent.Name != label) label = $"{agent.Name} · {label}";
