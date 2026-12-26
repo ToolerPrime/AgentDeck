@@ -13,7 +13,7 @@ namespace AgentDeck;
 // Thinker is shown as stored: "Claude Opus", "Claude Sonnet", "Claude", "Codex" or "Ollama · <model>".
 internal sealed record AgentProfile(string Id, string Name, string Thinker, string? Worker = null, string Role = "", string[]? Skills = null, string[]? Files = null,
     string[]? Connections = null, bool Onboarding = false, string? Repository = null, string? EmailInbox = null, string? PhoneNumber = null, bool Archived = false, string Approvals = AgentDeck.Approvals.Ask,
-    string[]? AllowRules = null, string[]? BlockRules = null, bool Zephyr = false, string? Starter = null, bool UseComputer = false);
+    string[]? AllowRules = null, string[]? BlockRules = null, bool Zephyr = false, string? Starter = null, bool UseComputer = false, string? BotColor = null);
 
 // Agents, in the Grok Bot sense: a named persona with its own avatar, SOUL.md, MEMORY.md and a model stack
 // (a thinker that plans and answers, plus an optional local worker that does the routine writing).
@@ -89,7 +89,10 @@ public partial class MainWindow
     internal FrameworkElement Avatar(AgentProfile agent, double size)
     {
         var grid = new Grid { Width = size, Height = size };
-        if (LoadImage(AgentFolder(agent)) is { } image)
+        var color = Array.IndexOf(BotColors, agent.BotColor ?? "");
+        if (color >= 0)
+            grid.Children.Add(new Companion(this, agent, color, size));
+        else if (LoadImage(AgentFolder(agent)) is { } image)
             grid.Children.Add(new Ellipse { Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill }, Stroke = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)), StrokeThickness = 1 });
         else
         {
@@ -100,7 +103,7 @@ public partial class MainWindow
                 Foreground = Appearance.ReadableOn(disc), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         }
         // The thinking model's mark sits on the avatar, like a status badge.
-        var badge = size * 0.46;
+        var badge = size * (color >= 0 ? 0.32 : 0.46);
         var logo = Brand.Badge(agent.Thinker, badge);
         logo.HorizontalAlignment = HorizontalAlignment.Right; logo.VerticalAlignment = VerticalAlignment.Bottom;
         logo.Margin = new Thickness(0, 0, -badge * 0.2, -badge * 0.2); logo.ToolTip = agent.Thinker;
@@ -208,6 +211,13 @@ public partial class MainWindow
         var role = Field(draftAgent.Role);
         string? picture = null;
         var preview = new ContentControl { Content = Avatar(draftAgent, 56), Margin = new Thickness(0, 0, 16, 0) };
+        const string standard = "Picture or initials";
+        var botPick = Pick([standard, .. BotColors], BotColors.Contains(draftAgent.BotColor ?? "") ? draftAgent.BotColor! : standard);
+        botPick.SelectionChanged += (_, _) =>
+        {
+            picture = null;
+            preview.Content = Avatar(draftAgent with { BotColor = botPick.SelectedIndex > 0 ? botPick.SelectedItem as string : null }, 56);
+        };
         var choose = new Button { Content = "Choose picture…", Style = (Style)FindResource("QuietButton"), VerticalAlignment = VerticalAlignment.Center };
         choose.Click += (_, _) =>
         {
@@ -216,6 +226,7 @@ public partial class MainWindow
             BitmapImage image;
             try { image = Decode(dialog.FileName); }
             catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException) { DeckBox.Show(this, "AgentDeck cannot read that picture. Try a PNG or JPEG.", "Agent picture"); return; }
+            botPick.SelectedIndex = 0;
             picture = dialog.FileName;
             preview.Content = new Ellipse { Width = 56, Height = 56, Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill } };
         };
@@ -250,6 +261,7 @@ public partial class MainWindow
         bool zephyr = draftAgent.Zephyr;
         if (zephyr) BidControls(bidPanel, draftAgent);
         Section(body, "Profile", new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 12), Children = { preview, choose } },
+            Label("Animated bot"), botPick, Hint("Pick a color to show live activity. Switch back to restore your picture."),
             Label("Name"), name, Label("Role"), role, Hint("One line, for example: full-stack coding agent for Clozr."));
         // Name is all a new agent needs; the rest stays folded so creating one is one field and one button.
         var more = new StackPanel();
@@ -341,7 +353,8 @@ public partial class MainWindow
                 File.Delete(skillPath);
                 paths.RemoveAll(p => p.Equals(skillPath, StringComparison.OrdinalIgnoreCase));
             }
-            var saved = draftAgent with { Zephyr = zephyr, Starter = starter.Text.Trim(), Name = title, Role = role.Text.Trim(), Thinker = (string)thinker.Tag,
+            var saved = draftAgent with { BotColor = botPick.SelectedIndex > 0 ? botPick.SelectedItem as string : null,
+                Zephyr = zephyr, Starter = starter.Text.Trim(), Name = title, Role = role.Text.Trim(), Thinker = (string)thinker.Tag,
                 Onboarding = (existing?.Onboarding ?? true) && (role.Text.Trim().Length == 0 || title.StartsWith("New agent", StringComparison.OrdinalIgnoreCase)),
                 Worker = worker.Tag as string is "None" or null ? null : (string)worker.Tag,
                 Skills = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), Files = Chosen(files), Connections = Chosen(connections), Repository = (repository.SelectedItem as GitHubLink)?.Id,
