@@ -40,6 +40,8 @@ public partial class MainWindow
     private void Track(string id, ToolProgress step)
     {
         if (!live.TryGetValue(id, out var chat)) return;
+        chat.BotOutputUntil = 0;
+        chat.BotToolUntil = Environment.TickCount64 + 2000;
         if (step.Label != "Waiting for approval" && chat.Checklist.Update(step.Brand, step.Label == "Permission declined" ? "blocked" : "active")
             && project?.Id == id) DrawChecklist(chat);
         if (chat.Steps.LastOrDefault() == step)
