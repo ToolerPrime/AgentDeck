@@ -1,0 +1,20 @@
+name: Verify Windows companions
+on:
+  push:
+    branches: [feature/agent-companions-2d]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet build tests/AgentDeck.Smoke -c Release
+      - run: dotnet run --no-build --project tests/AgentDeck.Smoke -c Release -- --all --only default
