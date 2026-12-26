@@ -18,6 +18,7 @@ internal static class FeatureChecks
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var dispatcher = Dispatcher.CurrentDispatcher;
+        CompanionChecks();
         ChatCopyChecks.Run(folder);
         OrchestrationChecks.RunUi(folder);
         DraftCardChecks.Run(folder);
@@ -32,6 +33,24 @@ internal static class FeatureChecks
         SynchronizationContext.SetSynchronizationContext(previous);
         task.GetAwaiter().GetResult();
     }
+    private static void CompanionChecks()
+    {
+        var before = JsonSerializer.Deserialize<AgentProfile>("""{"Id":"a","Name":"Legacy","Thinker":"Codex"}""")!;
+        Check(before.BotColor == null, "Existing pictures and initials remain the default");
+        var profiles = MainWindow.BotColors.Select((color, i) => before with { Id = i.ToString(), BotColor = color }).ToArray();
+        var saved = JsonSerializer.Deserialize<AgentProfile[]>(JsonSerializer.Serialize(profiles))!;
+        Check(saved.Length == 6 && saved.Select(p => p.BotColor).SequenceEqual(MainWindow.BotColors), "Bot colors survive a profile reload");
+        Check(MainWindow.RunFace(0, 0, 0, 100) == MainWindow.BotState.Thinking &&
+              MainWindow.RunFace(0, 0, 101, 100) == MainWindow.BotState.Working &&
+              MainWindow.RunFace(0, 101, 0, 100) == MainWindow.BotState.Replying &&
+              MainWindow.RunFace(1, 101, 101, 100) == MainWindow.BotState.Waiting &&
+              MainWindow.RunFace(0, 101, 101, 102) == MainWindow.BotState.Thinking, "Run activity priority and expiry");
+        Check(MainWindow.ResultFace("Stopped") == MainWindow.BotState.Idle &&
+              MainWindow.ResultFace("Completed") == MainWindow.BotState.Done &&
+              MainWindow.ResultFace("Timed out") == MainWindow.BotState.Attention &&
+              MainWindow.ResultFace("Needs review: no answer") == MainWindow.BotState.Attention, "Only success celebrates");
+    }
+
     private static void Check(bool value, string message)
     {
         if (!value) throw new InvalidOperationException(message);
@@ -102,7 +121,7 @@ internal static class FeatureChecks
         var runChat = (AsyncLocal<string?>)typeof(MainWindow).GetField("RunChat", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
         CancellationTokenSource? Active() => (CancellationTokenSource?)typeof(MainWindow).GetProperty("activeRun", Flags)!.GetValue(window);
         var forkEntries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
-        begin.Invoke(window, [fork, forkEntries, new CancellationTokenSource(), false]);
+        var forkRun = begin.Invoke(window, [fork, forkEntries, new CancellationTokenSource(), false])!;
         Check(Active() is not null && list.IsEnabled && fork is { Dot: "yellow", DotLine: "Waiting for a response" }, "A running chat shows a yellow dot and leaves the chat list usable");
         prompt.Text = "also add a FAQ";
         var tray = (List<Attachment>)typeof(MainWindow).GetField("draft", Flags)!.GetValue(window)!;
@@ -121,7 +140,25 @@ internal static class FeatureChecks
         Check(looseEntries.All(e => e.Text != "FAQ section added") && store.Load<List<Entry>>($"entries:{fork.Id}", []).Any(e => e.Text == "FAQ section added"),
             "A background run's reply lands in its own chat, not the one on screen");
         runChat.Value = null;
-        begin.Invoke(window, [projects.Single(p => p.Id == "loose"), looseEntries, new CancellationTokenSource(), false]);
+        var looseRun = begin.Invoke(window, [projects.Single(p => p.Id == "loose"), looseEntries, new CancellationTokenSource(), false])!;
+        var sessionProperty = forkRun.GetType().GetProperty("Session")!;
+        var outputField = forkRun.GetType().GetField("BotOutputUntil")!;
+        var resolve = typeof(MainWindow).GetMethod("CompanionFace", Flags)!;
+        MainWindow.BotState FaceFor(string id) => (MainWindow.BotState)resolve.Invoke(window, [id, 100L, 0L])!;
+        WorkspaceSession BotSession(string id) => new() { AgentId = id, Needs = (TaskNeeds)typeof(MainWindow).GetField("TextOnly", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!,
+            Invoke = (_, _, _) => throw new InvalidOperationException() };
+        using (var first = BotSession("bot-a"))
+        using (var second = BotSession("bot-b"))
+        {
+            sessionProperty.SetValue(forkRun, first);
+            sessionProperty.SetValue(looseRun, second);
+            outputField.SetValue(forkRun, 200L);
+            Check(FaceFor("bot-a") == MainWindow.BotState.Replying && FaceFor("bot-b") == MainWindow.BotState.Thinking &&
+                  FaceFor("bot-c") == MainWindow.BotState.Idle, "Parallel chat animations follow the session owner");
+            sessionProperty.SetValue(forkRun, null);
+            sessionProperty.SetValue(looseRun, null);
+            outputField.SetValue(forkRun, 0L);
+        }
         Check(SidebarState.Running.SetEquals([fork.Id, "loose"]) && Active() is not null, "Two chats run at the same time");
         list.SelectedItem = projects.Single(p => p.Id == fork.Id);
         Check(((List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!).Any(e => e.Text == "FAQ section added") && ((Button)window.FindName("CancelButton")).IsEnabled,
