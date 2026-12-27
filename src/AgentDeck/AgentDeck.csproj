@@ -48,7 +48,7 @@
     <EmbeddedResource Include="CodeMode/runtime.js" LogicalName="AgentDeck.CodeMode.js" />
     <Resource Include="AgentDeck.ico" />
     <Resource Include="Fonts\*.ttf" />
-    <Content Include="Fonts\Inter-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Fonts\Inter-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Resource Include="artwork\watts-face.png" />
     <Resource Include="artwork\codex.png" />
     <Resource Include="artwork\local-models.png" />

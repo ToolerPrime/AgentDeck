@@ -34,6 +34,7 @@ public partial class MainWindow
         {
             if (localOnly) return "Error: this chat stays on this PC, so speech uses the Windows voice. Leave out the OpenRouter model, or turn off local only.";
             if (Vault.Key(OpenRouter.KeyName) is not { } hosted) return "Error: connect OpenRouter in Settings to use its speech models.";
+            if (!OpenRouter.MaySpend(Effective().AllowPaidApiAuto, model, session.Goal)) return "Error: " + OpenRouter.Unasked;
             var chosen = OpenRouter.FindSpeech(model) ?? throw new InvalidOperationException("No OpenRouter speech model is available. Refresh models after connecting OpenRouter.");
             var hostedPath = await OpenRouter.SpeakAsync(hosted, chosen.Server!.Model, text, Path.Combine(data, "media"), ct, voice: args["voice"]?.GetValue<string>());
             return AddGenerated(hostedPath, "Spoken audio · OpenRouter · " + chosen.Server.Model);

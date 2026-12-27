@@ -98,7 +98,9 @@ public partial class MainWindow
         if (activeRun is not null || preparing || routineRunning || busyQuick) return "AgentDeck is busy with another task. Try again when it finishes.";
         var before = PhoneEntries(chat.Id).Count;
         bool Taken() => PhoneEntries(chat.Id).Count > before;
+        FromPhone.Value = true;
         var run = AnswerQuestionAsync(question.Text, said, false);
+        FromPhone.Value = false;
         while (!run.IsCompleted && !Taken()) await Task.Delay(100);
         if (Taken()) return "";
         return run.IsFaulted ? "Could not send: " + ShortError(run.Exception!.GetBaseException()) : ComposerStatus.Text is { Length: > 0 } status ? status : "The answer was not sent.";
@@ -155,6 +157,7 @@ public partial class MainWindow
         if (!string.IsNullOrEmpty(chat.Team)) return "Change the model of a shared chat on your PC.";
         if (choice is null || choice != SmartRouting && !(chat.Agents is [var only] && agentProfiles.Any(a => a.Id == only && a.Name == choice)) && !PhoneModels().Any(p => p.Options.Any(o => o.Choice == choice)))
             return "That model is not available on your PC right now.";
+        if (Looser(choice, ProfileFor(PhoneChoice(chat)))) return OnlyStricter;
         if (project?.Id == chat.Id) SelectChoice(choice, open: false);
         else store.Save("chat-choice:" + chat.Id, choice);
         return "";

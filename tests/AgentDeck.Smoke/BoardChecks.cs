@@ -88,9 +88,9 @@ internal static class BoardChecks
             // Ended runs: unopened, opened, hidden.
             var now = DateTimeOffset.Now;
             w.Invoke("UpdateRun", new RunRecord("r2", "two", "private words", "Failed", now, "Team", now));
-            w.Invoke("MarkUnread", "two", null);
+            w.Invoke("MarkUnread", "two", null, true);
             w.Invoke("UpdateRun", new RunRecord("r3", "three", "more", "Completed", now));
-            w.Invoke("MarkUnread", "three", null);
+            w.Invoke("MarkUnread", "three", null, false);
             w.ShowTool("Mission", animate: false);
             await Settle();
             var view = w.Field<StackPanel>("boardView");
@@ -116,7 +116,7 @@ internal static class BoardChecks
             Check(!w.BoardItems().Any(i => i.ChatId == "three") && !store.Load<List<BoardItem>>("board-items", []).Any(i => i.ChatId == "three")
                 && !store.Load<string[]>("unread-chats", []).Contains("three"), "A hidden chat is off the board and off the board's saved files");
             w.Invoke("HideProject", "three", false);
-            w.Invoke("MarkUnread", "three", null);
+            w.Invoke("MarkUnread", "three", null, false);
             w.board.Set("routine:3", new(BoardColumn.Done, "Kept", "Finished"));
             store.Save("projects", w.Field<System.Collections.IList>("projects").Cast<Project>().ToList());
             store.Save("selected-project", "one");

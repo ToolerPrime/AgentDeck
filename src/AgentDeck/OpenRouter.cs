@@ -111,6 +111,11 @@ internal static class OpenRouter
     internal static bool NamesOpenRouter(string? text) =>
         text is { Length: > 0 } && text.Contains("openrouter", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Whether a picture or speech may be charged to OpenRouter: the person asked for it or its model, or allowed paid APIs. An agent's own pick is not enough.</summary>
+    internal static bool MaySpend(bool allowPaid, string? model, string asked) =>
+        allowPaid || NamesOpenRouter(asked) || CatalogId(model) && asked.Contains(model!.Split('/')[^1].Split(':')[0], StringComparison.OrdinalIgnoreCase);
+    internal const string Unasked = "OpenRouter charges for this and the person did not ask for it. Ask them first, or they can allow paid APIs in Settings.";
+
     internal static bool CatalogId(string? model) => model is { Length: > 0 } && model.Contains('/') && !model.Contains('\\');
 
     internal static bool WantsImage(string? model, string goal) =>

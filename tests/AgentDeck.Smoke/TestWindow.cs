@@ -65,7 +65,7 @@ internal static class TestWindow
                 window.Dispatcher.BeginInvoke(new Action(async () =>
                 {
                     try { await body(window, store).WaitAsync(limit ?? TimeSpan.FromMinutes(5)); }
-                    catch (Exception ex) { failed = ex; }
+                    catch (Exception ex) { failed = ex; Console.WriteLine("FAILED: " + ex); } // said now: closing the window can end the process first
                     finally { frame.Continue = false; }
                 }));
                 Dispatcher.PushFrame(frame);

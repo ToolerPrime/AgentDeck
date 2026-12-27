@@ -164,8 +164,7 @@ public partial class MainWindow
                     if (status is not ("Stopped" or "Timed out")) RecordOutcome(RouteStats.Key(provider.Agent, provider.Model), needs.Primary, status == "Completed", proven, failure, clock.Elapsed.TotalSeconds, null, needs.Work);
                     UpdateRun(run with { Status = status, Updated = DateTimeOffset.Now, Did = BoardRules.Did(live.GetValueOrDefault(chatId)?.Used ?? []), Proof = proof });
                     WattsEvent(EndOf(status, proven), run.Id);
-                    if (status is "Failed" or "Timed out" && project?.Id != chatId) SidebarState.Failed.Add(chatId);
-                    MarkUnread(chatId, null); // only the chat: a click on the agent opens another one
+                    MarkUnread(chatId, null, status is "Failed" or "Timed out" && project?.Id != chatId); // only the chat: a click on the agent opens another one
                     Notify(status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification, $"{owner.Name}: {status}");
                     Log($"{run.Id[..8]} · {status}");
                 }

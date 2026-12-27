@@ -127,14 +127,33 @@ public partial class MainWindow
 
     private const string OnlyStricter = "From the phone, agents can only be held back more, not less. Change this one on the PC.";
     /// <summary>Whether a pick asks less before it acts than the agent on now, or may take work off this PC that stays on it now.</summary>
-    private bool Looser(string pick)
+    private bool Looser(string pick) => Looser(pick, ActiveAgent ?? SoloAssigned(project!));
+    private bool Looser(string pick, AgentProfile? now)
     {
         static int Freedom(AgentProfile? agent) => Array.IndexOf([Approvals.ReadOnly, Approvals.Ask, Approvals.AutoReview, Approvals.JevReview, Approvals.RunEverything], Approvals.Of(agent));
-        var (now, next) = (ActiveAgent ?? SoloAssigned(project!), ProfileFor(pick));
+        var next = ProfileFor(pick);
         // Sure to stay: not one that picks its model itself, an engine pointed at another address, or a model on another computer ("model @ device") or in Ollama's cloud.
         var stays = Thinker.Parse(next.Thinker) is { Auto: false } && ThinkerBlocker(next.Thinker, true, next) is null && !next.Thinker.Contains(" @ ") && !RuntimeAttestation.RemoteModelName(next.Thinker);
         // An added agent may act without asking first, so only this PC picks one.
         return AcpClient.IsPick(next.Thinker) && next.Thinker != now?.Thinker || Freedom(next) > Freedom(now) || Thinker.Parse(now?.Thinker) is { Cloud: false, Auto: false } && !stays;
+    }
+
+    /// <summary>The same for a setting: one that asks less, lets more in, may cost money or sends more off this PC.</summary>
+    private static bool Looser(string name, Settings now, Settings next)
+    {
+        static bool Added(string[]? before, string[]? after) => (after ?? []).Except(before ?? [], StringComparer.OrdinalIgnoreCase).Any();
+        static int Freedom(Settings s) => Array.IndexOf(["never", "ask", "risky", "always"], s.ComputerUse);
+        return name switch
+        {
+            nameof(Settings.ComputerUse) => Freedom(next) > Freedom(now),
+            nameof(Settings.PermissionMode) => Array.IndexOf(RunModes, next.PermissionMode) > Array.IndexOf(RunModes, now.PermissionMode),
+            nameof(Settings.TrustedDownloadSites) => Added(now.TrustedDownloadSites, next.TrustedDownloadSites),
+            nameof(Settings.SearxngUrl) => next.SearxngUrl is { Length: > 0 },
+            nameof(Settings.JevRouting) => next.JevRouting,
+            nameof(Settings.JevPrivacy) => !next.JevPrivacy,
+            nameof(Settings.PreferSubscriptions) => !next.PreferSubscriptions,
+            _ => SettingWarning(name, Shown(typeof(Settings).GetProperty(name)!.GetValue(next))) is not null,
+        };
     }
 
     /// <summary>The same for a routing instruction: "local only" lifted, a saved preference or the learned policy changed, or a looser pick. "Local only" itself

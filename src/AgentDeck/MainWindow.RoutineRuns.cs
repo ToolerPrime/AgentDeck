@@ -78,7 +78,7 @@ public partial class MainWindow
                 if ((due || promptOverride is not null) && result.RunId is null && !stop.IsCancellationRequested
                     && projects.Any(p => p.Id == saved.ProjectId && !p.Archived && GoingDark.Shows(p, settings)))
                 {
-                    if (projects.Any(p => p.Id == saved.ChatId && !p.Archived && GoingDark.Shows(p, settings))) { SidebarState.Failed.Add(saved.ChatId!); MarkUnread(saved.ChatId!, null); }
+                    if (projects.Any(p => p.Id == saved.ChatId && !p.Archived && GoingDark.Shows(p, settings))) MarkUnread(saved.ChatId!, null, failed: true);
                     Notify(NotifyEvent.Notification, $"{saved.Title}: {result.Status}");
                 }
             }

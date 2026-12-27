@@ -246,8 +246,10 @@ public partial class MainWindow
         async Task<bool> Started(TimeSpan limit, bool leaves)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            // A new tab that is still blank has not gone anywhere yet.
+            bool Left() => core.Source != before || watch.Popups.Any(p => !browserTabs.Contains(p) || p.Web.CoreWebView2?.Source is not (null or "about:blank"));
             while (!watch.Seen.Task.IsCompleted && !watch.Result.Task.IsCompleted && clock.Elapsed < limit && !ct.IsCancellationRequested &&
-                !(leaves && (watch.Popups.Count > 0 || core.Source != before) && clock.Elapsed > limit / 3))
+                !(leaves && clock.Elapsed > limit / 3 && Left()))
                 await Task.WhenAny(watch.Seen.Task, watch.Result.Task, Task.Delay(250, ct));
             return watch.Seen.Task.IsCompleted || watch.Result.Task.IsCompleted;
         }

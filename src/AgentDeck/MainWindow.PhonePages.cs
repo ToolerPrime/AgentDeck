@@ -45,8 +45,9 @@ public partial class MainWindow
         ("Second brain and updates", [new("BrainSearch", "Second brain search"), new("CaptureChats", "Save chats to the second brain"), new("TestLessons", "Test lessons before agents share them"), new("UpdateNotify", "Tell me about new builds")]),
     ];
 
-    /// <summary>Settings an agent may change with an approval card but the phone leaves to the PC: folders, voice files, and proxies that can hold a password.</summary>
-    internal static readonly string[] PhonePcOnly = ["LibraryPath", "OffModels", "JarvisEngine", "JarvisServer", "JarvisClip", "JarvisClipText", "SeoProxies"];
+    /// <summary>Settings an agent may change with an approval card but the phone leaves to the PC: folders, voice files, proxies that can hold a password, and how the PC's own window, desktop control and Watts behave.</summary>
+    internal static readonly string[] PhonePcOnly = ["LibraryPath", "OffModels", "JarvisEngine", "JarvisServer", "JarvisClip", "JarvisClipText", "SeoProxies",
+        "DesktopEngine", "WattsCompact", "WattsBareWake", "WattsStay", "WattsSize", "WattsTop", "WattsBubbles", "VoicePackDir"];
     internal static string[] PhoneSettingNames => [.. PhoneSettings.SelectMany(g => g.Items).Select(i => i.Name)];
 
     private static readonly Dictionary<string, string> PhoneOptionNames = new()
@@ -89,18 +90,18 @@ public partial class MainWindow
         });
     }
 
-    /// <summary>One change from the phone, by the rules of settings_update. A change with a warning comes back with it and is made only once confirmed.</summary>
-    internal (string Status, string? Warning) PhoneChangeSetting(string? name, string? value, bool confirmed)
+    /// <summary>One change from the phone, by the rules of settings_update. Returns why it was not made, or "". One that holds agents back less is made on the PC.</summary>
+    internal string PhoneChangeSetting(string? name, string? value)
     {
-        if (PhoneSettings.SelectMany(g => g.Items).FirstOrDefault(i => i.Name == name) is not { } item) return ("Change that one on your PC.", null);
-        if (item.Options is { } steps && !steps.Contains(value)) return ("Pick one of the choices.", null);
-        var (next, change, warning, error) = ChangeSetting(settings, name, value, "set");
-        if (error is not null) return (char.ToUpperInvariant(error[0]) + error[1..].Replace(item.Name, item.Label), null);
-        if (change.Length == 0) return ("", null);
-        if (warning is not null && !confirmed) return ("", warning);
+        if (PhoneSettings.SelectMany(g => g.Items).FirstOrDefault(i => i.Name == name) is not { } item) return "Change that one on your PC.";
+        if (item.Options is { } steps && !steps.Contains(value)) return "Pick one of the choices.";
+        var (next, change, _, error) = ChangeSetting(settings, name, value, "set");
+        if (error is not null) return char.ToUpperInvariant(error[0]) + error[1..].Replace(item.Name, item.Label);
+        if (change.Length == 0) return "";
+        if (Looser(item.Name, settings, next!)) return OnlyStricter;
         ApplySettings(next!, change);
         Log("A setting was changed from the phone");
-        return ("", null);
+        return "";
     }
 
     internal string PhoneAgentsPage() => PhoneData(agentProfiles.Where(a => !a.Archived).Select(a => new { id = a.Id, name = a.Name, role = Cap(a.Role, 200), model = Stack(a), chat = AgentConversation(a)?.Id }));
@@ -131,6 +132,9 @@ public partial class MainWindow
 
     internal string PhoneRoutineAction(string? id, string? action, JsonObject args)
     {
+        if (args["prompt"]?.GetValue<string>() is { } words && TaskNeeds.Analyze(TextSafety.Clean(words), null, false).SkipDownloadReview)
+            return "A routine from the phone cannot save files without review. Leave that out, or change it on the PC.";
+        args.Remove("agent"); // who runs it is picked on the PC
         try
         {
             if (action == "create")

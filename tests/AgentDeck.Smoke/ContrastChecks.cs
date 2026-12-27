@@ -44,7 +44,7 @@ internal static class ContrastChecks
             window.Invoke("EditSettings", [null]);
             var body = window.Field<StackPanel>("SettingsBody");
             var list = (StackPanel)body.Children[0];
-            foreach (var page in new[] { "Look and sound", "Keys and logins", "Providers", "Local models", "Routing", "Computer and browser", "Going Dark", "Ultron", "Hermes" })
+            foreach (var page in new[] { "Look and sound", "Keys and logins", "Providers", "Local models", "Routing", "Computer and browser", "Going Dark", "Watts", "Hermes" })
             {
                 RenderAudit.Press(list, page);
                 root.Measure(new Size(1320, 820)); root.Arrange(new Rect(0, 0, 1320, 820)); root.UpdateLayout();

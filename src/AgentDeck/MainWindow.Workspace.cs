@@ -470,13 +470,16 @@ public partial class MainWindow
                 {
                     Log("Agent opened " + url.GetLeftPart(UriPartial.Path));
                     core.Navigate(url.AbsoluteUri);
-                    ok = await Task.WhenAny(done.Task, Task.Delay(30_000, ct)) == done.Task && done.Task.Result;
+                    for (var clock = System.Diagnostics.Stopwatch.StartNew(); clock.ElapsedMilliseconds < 30_000 && browserTabs.Contains(tab) && !ct.IsCancellationRequested;)
+                        if (await Task.WhenAny(done.Task, Task.Delay(250, ct)) == done.Task) break;
+                    if (!browserTabs.Contains(tab)) return "Error: that tab closed itself before the page opened, so nothing was loaded. Call browser_open again.";
+                    ok = done.Task.IsCompleted && done.Task.Result;
                     if (!ok && guard is { Seen.Task.IsCompleted: false }) await Task.WhenAny(guard.Seen.Task, Task.Delay(500, ct));
                 }
                 finally
                 {
                     if (guard is not null) Unwatch(guard);
-                    if (web.CoreWebView2 is { } still) { still.NavigationStarting -= Starting; still.NavigationCompleted -= Loaded; }
+                    if (browserTabs.Contains(tab) && web.CoreWebView2 is { } still) { still.NavigationStarting -= Starting; still.NavigationCompleted -= Loaded; }
                 }
                 if (guard?.Stopped is { Count: > 0 } files) return $"Error: that address is a file ({string.Join(", ", files)}), not a page, so nothing was opened or saved. Call browser_download with this url to save and verify it.";
                 return $"{(ok ? "Loaded" : "Still loading or failed")}: {web.CoreWebView2.DocumentTitle}\n{web.Source}" + await SignInHint(web);

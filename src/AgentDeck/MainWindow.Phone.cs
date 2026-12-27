@@ -12,7 +12,7 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     internal const int PhoneDetail = 20000; // an action longer than this cannot be allowed from the phone, which would not show all of it
-    private readonly Dictionary<string, (string Preview, DateTimeOffset? At)> phoneTimes = [];
+    private readonly Dictionary<string, (string Preview, string Words, DateTimeOffset? At)> phoneTimes = [];
     private static readonly Lazy<string> PhoneTemplate = new(() =>
     {
         using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("AgentDeck.Phone.html")!;
@@ -79,13 +79,12 @@ public partial class MainWindow
             if (run is not null || project?.Id == p.Id || !phoneTimes.TryGetValue(p.Id, out var seen) || seen.Preview != preview)
             {
                 var last = PhoneEntries(p.Id).LastOrDefault(e => e.Text.Trim().Length > 0);
-                seen = phoneTimes[p.Id] = (preview, last?.At);
+                seen = phoneTimes[p.Id] = (preview, last is null ? "" : PreviewOf(last), last?.At);
             }
-            var words = PhoneEntries(p.Id).LastOrDefault(e => e.Text.Trim().Length > 0);
             return new
             {
                 id = p.Id, name = PhoneName(p), group = projects.FirstOrDefault(x => x.Id == p.Parent && !x.Hidden)?.SidebarTitle ?? "",
-                last = words is null ? "" : PreviewOf(words), at = seen.At,
+                last = seen.Words, at = seen.At,
                 busy = run is not null, step = PhoneStep(run), asking = run is { Held: > 0 }, unread = SidebarState.Unread.Contains(p.Id), failed = SidebarState.Failed.Contains(p.Id),
             };
         }).OrderByDescending(c => c.asking).ThenByDescending(c => c.busy).ThenByDescending(c => c.at ?? DateTimeOffset.MinValue).ToArray(),
@@ -130,6 +129,7 @@ public partial class MainWindow
         if (text.Trim().Length == 0) return (null, "Type a message first.");
         if (WorkspaceSession.SafetyTrigger(TextSafety.Clean(text)) || TaskNeeds.Analyze(TextSafety.Clean(text), null, false).SkipDownloadReview)
             return (chat, "Words that turn approvals off only work on the PC. Take them out and send the rest.");
+        if (chat is not ['+', ..] && PhoneChat(chat) is null) return (null, "That chat is no longer on your PC.");
         if (chat is ['+', .. var agent])
         {
             (chat, var status) = agent.Length > 0 ? PhoneAgentChat(agent) : PhoneNewChat();
@@ -148,18 +148,6 @@ public partial class MainWindow
         var before = project?.Id;
         NewChat();
         return project?.Id is { } id && id != before ? (id, "") : (null, busy);
-    }
-
-    /// <summary>An answer from the phone. Exact-word cards use seen/allow; older choice/text answers are mapped onto the same gate.</summary>
-    internal (int Status, string Why) PhoneAnswer(string id, string? seen, bool? allow, string? choice, string? text)
-    {
-        if (openCards.Find(c => c.Ask.Id == id) is not { } card) return (410, "This was already answered, or it ended.");
-        var yes = allow ?? choice is "allow" or "option" or "text";
-        if (choice == "always") return (422, "Always allow is not offered to the phone.");
-        if (choice is "deny" or "skip") yes = false;
-        var mark = seen ?? card.Seen;
-        if (choice == "option" || choice == "text") text ??= "";
-        return AnswerAsk(id, mark, yes, text);
     }
 
     private async Task<(byte[] Body, string Type)> AnswerPhoneAsync(HttpListenerRequest request, HttpListenerResponse response)
@@ -193,32 +181,28 @@ public partial class MainWindow
                 List<Attachment> files;
                 try { files = PhoneUploads(body.RootElement); }
                 catch (InvalidOperationException ex) { return new { id = (string?)null, started = false, status = ex.Message }; }
-                if (Text("chat") is null) { response.StatusCode = 400; return new { id = (string?)null, started = false, status = "Name a chat." }; }
+                if (Text("chat") is null) throw new InvalidOperationException("Name a chat.");
                 var (id, status) = await PhoneSendAsync(Text("chat"), Text("prompt") ?? "", files, Text("choice"));
                 return new { id, started = status.Length == 0, status };
             }),
-            "/new" => await Dispatcher.InvokeAsync(() =>
-            {
-                if (preparing || ChatListLocked || routineRunning || busyQuick) return new { id = (string?)null, status = PcBusy };
-                return new { id = (string?)AddChat().Id, status = "" };
-            }),
+            "/new" => new { id = await Dispatcher.InvokeAsync(() => AddChat().Id), status = "" },
             "/reply" => new { status = await await Dispatcher.InvokeAsync(() => PhoneReplyToQuestionAsync(Text("chat"), Text("text") ?? "")) },
             "/mark" => new { status = await Dispatcher.InvokeAsync(() => PhoneMark(Text("chat"), Text("entry"), Text("action"), Text("why"))) },
             "/choice" => new { status = await Dispatcher.InvokeAsync(() => PhoneChoose(Text("chat"), Text("choice"))) },
             "/stop" => await Dispatcher.InvokeAsync(() =>
             {
-                if (Text("chat") is null) { response.StatusCode = 400; return new { status = "Name a chat." }; }
+                if (Text("chat") is null) throw new InvalidOperationException("Name a chat.");
                 return new { status = PhoneChat(Text("chat")) is { } chat && StopRun(chat.Id) ? "" : "Nothing is running in this chat." };
             }),
             "/answer" => await Dispatcher.InvokeAsync(() =>
             {
-                var (code, why) = PhoneAnswer(Text("id") ?? "", Text("seen"), Flag("allow"), Text("choice"), Text("text"));
+                var (code, why) = AnswerAsk(Text("id") ?? "", Text("seen") ?? "", Flag("allow") == true, Text("text"));
                 response.StatusCode = code;
                 return new { status = why };
             }),
             "/alerts" => await Dispatcher.InvokeAsync(() => { var refused = SetAlerts(Text("address")); response.StatusCode = refused.Length == 0 ? 200 : 422; return new { status = refused }; }),
             "/routine" => new { status = await Dispatcher.InvokeAsync(() => PhoneRoutineAction(Text("id"), Text("action"), JsonNode.Parse(body.RootElement.GetRawText())!.AsObject())) },
-            "/setting" => await Dispatcher.InvokeAsync(() => { var (status, warning) = PhoneChangeSetting(Text("name"), Text("value"), body.RootElement.TryGetProperty("confirmed", out var yes) && yes.ValueKind == JsonValueKind.True); return new { status, warning }; }),
+            "/setting" => new { status = await Dispatcher.InvokeAsync(() => PhoneChangeSetting(Text("name"), Text("value"))) },
             _ => throw new InvalidOperationException("Unknown action."),
         };
         return (JsonSerializer.SerializeToUtf8Bytes(result), json);

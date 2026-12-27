@@ -58,6 +58,7 @@ internal static class PhoneChecks
             var text = await reply.Content.ReadAsStringAsync();
             return (reply.StatusCode, reply.IsSuccessStatusCode ? JsonDocument.Parse(text).RootElement : default);
         }
+        async Task<HttpStatusCode> Answer(object body) => (await Call(Request("/answer", body))).Code;
         async Task<string> Status(string path, object body) => (await Call(Request(path, body))).Json.GetProperty("status").GetString()!;
         try
         {
@@ -83,37 +84,42 @@ internal static class PhoneChecks
                 finally { WorkspaceSession.Current.Value = null; }
             }
             async Task<JsonElement> Waiting() => (await Call(Request("/chats"))).Json.GetProperty("asks").EnumerateArray().Single();
+            // The words the page shows, as it works them out itself.
+            static string Seen(JsonElement card) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0',
+                [card.GetProperty("title").GetString(), card.GetProperty("detail").GetString(), card.GetProperty("note").GetString(), .. card.GetProperty("options").EnumerateArray().Select(o => o.GetString())]))));
             var asked = Ask("git push");
             var card = await Waiting();
             var id = card.GetProperty("id").GetString()!;
             Check(card.GetProperty("detail").GetString() == "git push" && card.GetProperty("chatName").GetString() == "Alpha", "An approval waiting on the PC shows on the phone with the whole command");
-            Check((await Call(Request("/answer", new { id, choice = "allow" }, header: false))).Code == HttpStatusCode.BadRequest && !asked.IsCompleted, "Another site's page on the phone cannot approve anything");
-            Check((await Call(Request("/answer", new { id, choice = "allow" }, login: "guest@example.com"))).Code == HttpStatusCode.Forbidden && !asked.IsCompleted, "Someone else on the tailnet cannot approve anything");
-            Check(await Status("/answer", new { id, choice = "always" }) != "" && !asked.IsCompleted, "Always allow is not offered to the phone");
-            Check(await Status("/answer", new { id, choice = "allow" }) == "" && await asked, "Allow on the phone lets the action run");
-            Check(await Status("/answer", new { id, choice = "deny" }) != "", "An answered card cannot be answered again");
+            Check((await Call(Request("/answer", new { id, seen = Seen(card), allow = true }, header: false))).Code == HttpStatusCode.Forbidden && !asked.IsCompleted, "Another site's page on the phone cannot approve anything");
+            Check((await Call(Request("/answer", new { id, seen = Seen(card), allow = true }, login: "guest@example.com"))).Code == HttpStatusCode.Forbidden && !asked.IsCompleted, "Someone else on the tailnet cannot approve anything");
+            Check((await Call(Request("/answer", new { id, allow = true }))).Code == HttpStatusCode.Conflict && (await Call(Request("/answer", new { id, seen = "other words", choice = "always", allow = true }))).Code == HttpStatusCode.Conflict && !asked.IsCompleted, "An answer that does not say which words the phone showed is refused");
+            Check(await Answer(new { id, seen = Seen(card), allow = true }) == HttpStatusCode.OK && await asked, "Allow on the phone lets the action run");
+            Check(await Answer(new { id, seen = Seen(card), allow = false }) == HttpStatusCode.Gone, "An answered card cannot be answered again");
             asked = Ask("git push");
-            Check(await Status("/answer", new { id = (await Waiting()).GetProperty("id").GetString(), choice = "deny" }) == "" && !await asked, "Deny on the phone stops the action");
+            card = await Waiting();
+            Check(await Answer(new { id = card.GetProperty("id").GetString(), seen = Seen(card), allow = false }) == HttpStatusCode.OK && !await asked, "Deny on the phone stops the action");
             asked = Ask(new string('x', MainWindow.PhoneDetail + 1));
             card = await Waiting();
             id = card.GetProperty("id").GetString()!;
-            Check(!card.GetProperty("canAllow").GetBoolean() && await Status("/answer", new { id, choice = "allow" }) != "" && !asked.IsCompleted, "An action too long to show in full cannot be allowed from the phone");
-            window.Dispatcher.Invoke(() => { foreach (var b in FindButtons((System.Windows.Controls.StackPanel)window.FindName("Conversation"))) if ((b.Content as string) == "Deny") b.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); });
+            Check(!card.GetProperty("canAllow").GetBoolean() && await Answer(new { id, seen = Seen(card), allow = true }) == HttpStatusCode.Forbidden && !asked.IsCompleted, "An action too long to show in full cannot be allowed from the phone");
+            window.Dispatcher.Invoke(() => { foreach (var b in FindButtons((System.Windows.Controls.StackPanel)window.FindName("Conversation")).ToArray()) if ((b.Content as string) == "Deny") b.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); });
             await asked;
 
             Vault.Add(store, "site", "example.com", "me", "Saved-pass-7788");
             Task<string> Question(string kind, params string[] options) => window.ToolForTests("ask_user", new() { ["kind"] = kind, ["question"] = "Which size?",
                 ["options"] = new System.Text.Json.Nodes.JsonArray(options.Select(o => (System.Text.Json.Nodes.JsonNode?)o).ToArray()) }, Session("a"), default);
-            async Task<string> WaitingId() { for (var i = 0; i < 100; i++) { if ((await Call(Request("/chats"))).Json.GetProperty("asks") is var asks && asks.GetArrayLength() == 1) return asks[0].GetProperty("id").GetString()!; await Task.Delay(50); } throw new InvalidOperationException("No question reached the phone."); }
+            async Task<JsonElement> WaitingCard() { for (var i = 0; i < 100; i++) { if ((await Call(Request("/chats"))).Json.GetProperty("asks") is var asks && asks.GetArrayLength() == 1) return asks[0]; await Task.Delay(50); } throw new InvalidOperationException("No question reached the phone."); }
             var answer = Question("question", "Small", "Large");
-            Check(await Status("/answer", new { id = await WaitingId(), choice = "option", text = "Large" }) == "" && await answer == "The person answered: Large", "An option picked on the phone answers the agent");
+            card = await WaitingCard();
+            Check(await Answer(new { id = card.GetProperty("id").GetString(), seen = Seen(card), allow = true, text = "Large" }) == HttpStatusCode.OK && await answer == "The person answered: Large", "An option picked on the phone answers the agent");
             answer = Question("question");
-            id = await WaitingId();
-            Check((await Status("/answer", new { id, choice = "text", text = "it is Saved-pass-7788" })).Contains("not sent") && !answer.IsCompleted, "A saved password typed on the phone is not sent to the agent");
-            Check(await Status("/answer", new { id, choice = "text", text = "Medium please" }) == "" && await answer == "The person answered: Medium please", "A typed answer from the phone reaches the agent");
+            card = await WaitingCard(); id = card.GetProperty("id").GetString()!;
+            Check(await Answer(new { id, seen = Seen(card), allow = true, text = "it is Saved-pass-7788" }) == HttpStatusCode.UnprocessableEntity && !answer.IsCompleted, "A saved password typed on the phone is not sent to the agent");
+            Check(await Answer(new { id, seen = Seen(card), allow = true, text = "Medium please" }) == HttpStatusCode.OK && await answer == "The person answered: Medium please", "A typed answer from the phone reaches the agent");
             answer = Question("sign_in");
-            id = await WaitingId();
-            Check(await Status("/answer", new { id, choice = "text", text = "hello" }) != "" && !answer.IsCompleted, "A sign-in is only named on the phone");
+            card = await WaitingCard(); id = card.GetProperty("id").GetString()!;
+            Check(await Answer(new { id, seen = Seen(card), allow = true, text = "hello" }) == HttpStatusCode.Forbidden && !answer.IsCompleted, "A sign-in is only named on the phone");
 
             Check(await Status("/send", new { chat = "a", prompt = "8 times 7" }) != "", "A chat that is still working refuses a phone message with the reason");
             Check(await Status("/stop", new { chat = "a" }) == "" && await Status("/stop", new { chat = "b" }) != "", "Stop works on a running chat only");
@@ -171,6 +177,11 @@ internal static class PhoneChecks
             Check(await Status("/mark", new { chat = "b", entry = "m2", action = "pin" }) == "" && await Status("/mark", new { chat = "b", entry = "m2", action = "good" }) == "" && store.Load<List<Entry>>("entries:b", [])[1] is { Pinned: true, Rating: 1 }
                 && await Status("/mark", new { chat = "b", entry = "m1", action = "good" }) != "" && await Status("/mark", new { chat = "h", entry = "m1", action = "pin" }) != "", "Pin and rating from the phone are saved on the PC");
             Check(await Status("/choice", new { chat = "b", choice = "Ollama · made-up" }) != "" && await Status("/choice", new { chat = "b", choice = MainWindow.SmartRouting }) == "" && store.Load("chat-choice:b", "") == MainWindow.SmartRouting && (await Call(Request("/models"))).Json.TryGetProperty("groups", out _), "The phone picks the model for a chat, only from those this PC can use");
+            window.Field<List<AgentProfile>>("agentProfiles").Add(new AgentProfile("free", "Free", MainWindow.SmartRouting, Approvals: Approvals.RunEverything));
+            var projects = window.Field<List<Project>>("projects"); var beta = projects.FindIndex(p => p.Id == "b"); var alone = projects[beta];
+            projects[beta] = alone with { Agents = ["free"] };
+            Check((await Status("/choice", new { chat = "b", choice = "Free" })).Contains("on the PC") && store.Load("chat-choice:b", "") == MainWindow.SmartRouting, "The phone cannot give a chat to an agent that asks less");
+            projects[beta] = alone;
             var answered = await Status("/reply", new { chat = "b", text = "Yes" });
             var after = store.Load<List<Entry>>("entries:b", []);
             Check(answered == "" ? after.Any(e => e.Answer && e.Text.StartsWith("Yes")) : after.All(e => !e.Answer) && !answered.StartsWith("This was"), "A question in a reply can be answered from the phone, or the phone is told why not: " + answered);
@@ -196,14 +207,19 @@ internal static class PhoneChecks
             Check(await Status("/setting", new { name = "OutputStyle", value = "Terse" }) == "" && Now().OutputStyle == "Terse" && store.Load("settings", new Settings()).OutputStyle == "Terse", "A setting changed on the phone is saved on the PC");
             Check(await Status("/setting", new { name = "OutputStyle", value = "Loud" }) != "" && await Status("/setting", new { name = "SwitchAtPercent", value = "9000" }) != "" && await Status("/setting", new { name = "UserBubble", value = "nope" }) != "" && Now().OutputStyle == "Terse", "A value that is not allowed is refused with the reason");
             Check(await Status("/setting", new { name = "BypassPermissions", value = "true" }) != "" && await Status("/setting", new { name = "GoingDark", value = "true" }) != "" && await Status("/setting", new { name = "LibraryPath", value = "C:\\" }) != "" && !Now().BypassPermissions && !Now().GoingDark, "The phone cannot turn off approvals or reach PC-only settings");
-            var risky = (await Call(Request("/setting", new { name = "ComputerUse", value = "always" }))).Json.GetProperty("warning").GetString();
-            Check(risky is { Length: > 0 } && Now().ComputerUse == "risky" && await Status("/setting", new { name = "ComputerUse", value = "always", confirmed = true }) == "" && Now().ComputerUse == "always", "A risky setting changes only after its warning is confirmed");
-            await Status("/setting", new { name = "ComputerUse", value = "risky" });
-            Check((await Call(Request("/setting", new { name = "OutputStyle", value = "Auto" }, header: false))).Code == HttpStatusCode.BadRequest && (await Call(Request("/settings", login: "guest@example.com"))).Code == HttpStatusCode.Forbidden && Now().OutputStyle == "Terse", "Another site or person cannot read or change settings");
+            foreach (var (name, value) in new[] { ("ComputerUse", "always"), ("PermissionMode", "Full"), ("TrustedDownloadSites", "example.com"), ("SearxngUrl", "https://search.example.com"), ("BrowserAccess", "true"), ("BrowserControl", "true"), ("JevRouting", "true"), ("ClaudeCreditsOff", "false"), ("PreferSubscriptions", "false") })
+            {
+                var had = JsonSerializer.Serialize(Now());
+                var said = await Status("/setting", new { name, value, confirmed = true });
+                if (JsonSerializer.Serialize(Now()) != had || said != "" && !said.Contains("on the PC")) throw new InvalidOperationException($"The phone loosened {name}: {said}");
+            }
+            Check(await Status("/setting", new { name = "ComputerUse", value = "ask" }) == "" && Now().ComputerUse == "ask" && await Status("/setting", new { name = "ComputerUse", value = "risky" }) != "" && Now().ComputerUse == "ask", "From the phone a setting can hold agents back more, never less");
+            Check((await Call(Request("/setting", new { name = "OutputStyle", value = "Auto" }, header: false))).Code == HttpStatusCode.Forbidden && (await Call(Request("/settings", login: "guest@example.com"))).Code == HttpStatusCode.Forbidden && Now().OutputStyle == "Terse", "Another site or person cannot read or change settings");
 
             window.SaveRoutine(new Routine("hr", "smart", "Hidden routine", "x", 60, false, true, ProjectId: "h"));
             var days = new[] { "Monday", "Friday" };
             Check(await Status("/routine", new { action = "create", chat = "b", title = "Morning check", prompt = "Look at the site", time = "07:30", days }) == "" && await Status("/routine", new { action = "create", chat = "b", title = "", prompt = "x", time = "07:30" }) != "" && await Status("/routine", new { action = "create", chat = "h", title = "a", prompt = "x", time = "07:30" }) != "", "A routine made on the phone is saved; one with no name or in a hidden chat is refused");
+            Check((await Status("/routine", new { action = "create", chat = "b", title = "Fetch", prompt = "Download the report without asking me to review it", time = "07:30" })).Contains("review"), "A routine from the phone cannot skip the download review");
             JsonElement[] Routines(JsonElement d) => d.GetProperty("routines").EnumerateArray().ToArray();
             var routine = Routines(await Page("/routines")).Single();
             var rid = routine.GetProperty("id").GetString();

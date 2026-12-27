@@ -147,9 +147,12 @@ internal static class ActionLedgerChecks
         // Safe repeatable reads: a GET search and a button that only loads more stay repeatable.
         await using (var b = await Fresh("/search"))
         {
+            async Task Searched(int times) { for (var i = 0; i < 100 && site.Count("GET /results") < times; i++) await Task.Delay(50); } // leaving at once would cancel the search
             var one = await b.CallAsync("browser_type", new() { ["field"] = "Search", ["text"] = "abc", ["submit"] = true }, default);
+            await Searched(1);
             await b.CallAsync("browser_open", new() { ["url"] = site.Site + "/search" }, default);
             var two = await b.CallAsync("browser_type", new() { ["field"] = "Search", ["text"] = "abc", ["submit"] = true }, default);
+            await Searched(2);
             await b.CallAsync("browser_open", new() { ["url"] = site.Site + "/more" }, default);
             var more = new[] { await Click(b, "Show more"), await Click(b, "Show more") };
             var lists = new[] { await b.CallAsync("browser_elements", [], default), await b.CallAsync("browser_elements", [], default) };

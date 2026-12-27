@@ -241,8 +241,17 @@ public partial class MainWindow
         return (target.Label, null);
     }
 
+    /// <summary>Waits until the page has been drawn. The browser drops keys and clicks sent to a new page before its first picture, and says nothing.</summary>
+    private static async Task DrawnAsync(CoreWebView2 core)
+    {
+        // A page that is not being shown draws nothing, so the wait ends by itself.
+        await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new { awaitPromise = true,
+            expression = "new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(() => done())); setTimeout(done, 1000); })" }));
+    }
+
     private static async Task MouseClickAsync(CoreWebView2 core, double x, double y)
     {
+        await DrawnAsync(core);
         async Task Mouse(string type, string button) => await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
             JsonSerializer.Serialize(new { type, x, y, button, buttons = type == "mousePressed" ? 1 : 0, clickCount = type == "mouseMoved" ? 0 : 1 }));
         await Mouse("mouseMoved", "none");
@@ -553,6 +562,7 @@ public partial class MainWindow
             """);
             await core.CallDevToolsProtocolMethodAsync("Input.insertText", JsonSerializer.Serialize(new { text }));
         }
+        if (submit) await DrawnAsync(core);
         if (submit)
             foreach (var type in new[] { "keyDown", "keyUp" })
                 await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", JsonSerializer.Serialize(new { type, key = "Enter", code = "Enter", windowsVirtualKeyCode = 13, nativeVirtualKeyCode = 13, text = type == "keyDown" ? "\r" : "" }));

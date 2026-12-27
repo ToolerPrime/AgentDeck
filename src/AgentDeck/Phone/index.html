@@ -394,11 +394,9 @@ function drawUsage(d) {
 
 function settingRow(s) {
   const problem = trouble(), box = el('div');
-  const save = async (value, confirmed) => {
-    const r = await change('/setting', { name: s.name, value, confirmed }, problem);
-    if (r?.warning) {
-      problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, redraw), pillButton('Change it', true, () => save(value, true)))); problem.hidden = false;
-    } else if (r) s.name === 'Theme' ? location.reload() : redraw();
+  const save = async value => {
+    const r = await change('/setting', { name: s.name, value }, problem);
+    if (r) s.name === 'Theme' ? location.reload() : redraw();
   };
   const help = s.help ? el('div', 'sub', s.help) : null;
   if (s.kind === 'switch') {

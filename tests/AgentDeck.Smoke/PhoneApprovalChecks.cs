@@ -198,7 +198,7 @@ internal static partial class PhoneApprovalChecks
         Check((await Asks()).Length == 0 && w.OpenAsks.Count == 0, "Nothing waits on the phone while no agent asks");
         var asked = Run();
         var ask = await Newest();
-        Check(ask.Str("title") == "Run in the Terminal?" && ask.Str("detail") == words && ask.Str("chat") == "Scratch pad" && ask.Str("chatId") == "one" && ask.True("phone") && w.OpenAsks.Single() is { ChatId: "one", Title: "Run in the Terminal?", OnPhone: true },
+        Check(ask.Str("title") == "Run in the Terminal?" && ask.Str("detail") == words && ask.Str("chatName") == "Scratch pad" && ask.Str("chatId") == "one" && ask.True("phone") && w.OpenAsks.Single() is { ChatId: "one", Title: "Run in the Terminal?", OnPhone: true },
             "The phone shows an agent's command word for word, with the folder it runs in and the chat it came from");
 
         foreach (var (change, status, who) in new (Action<HttpRequestMessage>, int, string)[]
@@ -739,6 +739,7 @@ internal static partial class PhoneApprovalChecks
         await Ready(w);
         async Task<string> Seen(string id) => (await Phone("/thread?chat=" + id)).Text + (await Phone("/send", new { chat = id, prompt = "8 times 7" })).Text + (await Phone("/stop", new { chat = id })).Text;
         string Open() => w.Field<Project>("project").Id;
+        w.Field("settings", w.Field<Settings>("settings") with { GoingDark = true }); // only then can a hidden chat be the open one; otherwise the window leaves it
         w.SetProjectsForTests(new Project("secret", "Surprise party", null, "General", Hidden: true), new Project("one", "Scratch pad", null, "General"), new Project("old", "Old plans", null, "General", Archived: true),
             new Project("inside", "Balloons", null, "General", Parent: "secret"));
         var chat = w.Field<List<Entry>>("entries");

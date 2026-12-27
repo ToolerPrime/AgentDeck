@@ -157,6 +157,9 @@ internal static class OpenRouterChecks
             "Naming OpenRouter selects its image route and does not send the job to ComfyUI");
         Require(OpenRouter.WantsSpeech("qwen/qwen-audio-3.1-tts-plus", "say hello") && OpenRouter.FindSpeech("missing/tts-model") is null,
             "An explicit OpenRouter speech model is required to resolve; a missing id is not treated as the Windows voice");
+        Require(!OpenRouter.MaySpend(false, "black-forest-labs/flux-3-1-image", "draw a fox") && !OpenRouter.MaySpend(false, null, "say hello") && !OpenRouter.MaySpend(false, "openrouter", "draw a fox")
+            && OpenRouter.MaySpend(false, null, "draw it with OpenRouter") && OpenRouter.MaySpend(false, "black-forest-labs/flux-3-1-image", "draw a fox with flux-3-1-image") && OpenRouter.MaySpend(true, null, "draw a fox"),
+            "An agent's own pick never spends OpenRouter credit: the person names it or allows paid APIs");
         var history = LocalServers.OpenAiHistory([new { role = "user", content = "hear this", audio = new[] { new { data = "AAAA", format = "wav" } } }]);
         Require(history[0]!["content"] is System.Text.Json.Nodes.JsonArray audioParts && audioParts[1]!["type"]!.GetValue<string>() == "input_audio",
             "Tool-chat history forwards OpenRouter audio attachments as input_audio parts");

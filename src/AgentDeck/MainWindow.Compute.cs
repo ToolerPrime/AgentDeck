@@ -232,7 +232,8 @@ public partial class MainWindow
         if (!localOnly && OpenRouter.WantsImage(model, session.Goal + " " + prompt) && Vault.Key(OpenRouter.KeyName) is null)
             throw new InvalidOperationException("Connect OpenRouter in Settings to use its image models.");
         var openRouter = !localOnly && Vault.Key(OpenRouter.KeyName) is { } && (OpenRouter.WantsImage(model, session.Goal + " " + prompt)
-            || model is null or "auto" && !CodexImages && !provider.On && OpenRouter.DefaultImage() is not null);
+            || model is null or "auto" && Effective().AllowPaidApiAuto && !CodexImages && !provider.On && OpenRouter.DefaultImage() is not null);
+        if (openRouter && !OpenRouter.MaySpend(Effective().AllowPaidApiAuto, model, session.Goal)) throw new InvalidOperationException(OpenRouter.Unasked);
         var codex = !openRouter && ImageGeneration.UsesCodex(provider, session.Goal, model);
         if (localOnly && (codex || ComputeDevices.Endpoint(provider.Url) is not { IsLoopback: true }))
             throw new InvalidOperationException("This image requires a local renderer. The selected provider runs off this PC.");
