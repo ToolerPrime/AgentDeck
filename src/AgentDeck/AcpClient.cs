@@ -378,7 +378,9 @@ internal sealed partial class AcpClient : IDisposable
         public string Kind = "other", Title = "", Input = "", Extra = "", Status = "pending";
         public bool Unknown, Output; // Unknown: its arguments hold something AgentDeck cannot read. Output: it showed something for what it did
         public string? Command;
-        public bool Changes, Asked, Allowed, Denied, Judged; // Asked: it wanted permission to act. Allowed or Denied: the answer.
+        public bool Changes, Asked, Allowed, Denied; // Asked: it wanted permission to act and has no yes to that. Allowed or Denied: an answer it got.
+        public (bool Runs, string? Command, int Paths)? Judged; // what it had done when it was judged
+        public readonly List<string> Agreed = []; // the commands that got a yes, as the card showed them
         public readonly HashSet<string> Paths = new(StringComparer.OrdinalIgnoreCase), Granted = new(StringComparer.OrdinalIgnoreCase), Terminals = [];
         public bool Runs => Kind == "execute" || Command is not null || Terminals.Count > 0;
         public bool Acts => Changes || Runs;
@@ -508,15 +510,18 @@ internal sealed partial class AcpClient : IDisposable
         lock (steps)
         {
             runs = step.Runs;
-            if (step.Judged || !step.Acts || !(over || step.Status is "completed" or "failed")) return;
-            step.Judged = true;
+            var did = (runs, step.Command, step.Paths.Count); // a step that turns out to have done more is judged again
+            if (step.Judged == did || !step.Acts || !(over || step.Status is "completed" or "failed")) return;
+            step.Judged = did;
             outside = step.Paths.Any(p => !step.Granted.Contains(p) && !Mine(p));
             // Allowed, or done through AgentDeck, which checked it there. A command the person allowed may reach anywhere, a change only where they said yes to.
-            if (runs ? step.Allowed || copy?.Ran(step.Command, step.Terminals) == true : !outside && (step.Allowed || copy?.Wrote(step.Paths) == true)) return;
+            // A yes to a change, to something unknown or to another command is no yes to this command.
+            var agreed = step.Agreed.Count > 0 && (step.Command is not { } ran || step.Agreed.Any(line => AcpCopy.Same(line, ran)));
+            if (runs ? agreed || copy?.Ran(step.Command, step.Terminals) == true : !outside && (step.Allowed || copy?.Wrote(step.Paths) == true)) return;
             // Not done: a change that failed, or something it was told no about.
-            if (step.Status != "completed" && (step.Asked && !step.Allowed || !runs && step.Status == "failed" || runs && turnedDown.Any(line => step.Command is null || AcpCopy.Same(line, step.Command)))) return;
+            if (step.Status != "completed" && (step.Asked || !runs && step.Status == "failed" || runs && turnedDown.Any(line => step.Command is null || AcpCopy.Same(line, step.Command)))) return;
             // Some agents call a refused step done. With nothing to show for it, nobody can tell, so the person decides.
-            saysDone = step.Status == "completed" && !step.Output && (step.Denied && !step.Allowed || runs && step.Command is { } command && turnedDown.Any(line => AcpCopy.Same(line, command)));
+            saysDone = step.Status == "completed" && !step.Output && (step.Asked && step.Denied || runs && step.Command is { } command && turnedDown.Any(line => AcpCopy.Same(line, command)));
         }
         if (saysDone)
         {
@@ -528,7 +533,7 @@ internal sealed partial class AcpClient : IDisposable
         var what = runs ? "ran a command" : "changed a file";
         if (outside || copy is null || step.Asked)
         {
-            Refuse(new UnauthorizedAccessException($"{agent.Name} {what} {(step.Asked && !step.Allowed ? step.Denied ? "after it was told no" : "before you answered" : outside && !reading ? "outside its copy of the project without asking" : "without asking")}, so AgentDeck stopped it. " +
+            Refuse(new UnauthorizedAccessException($"{agent.Name} {what} {(step.Asked ? step.Denied ? "after it was told no" : "before you answered" : outside && !reading ? "outside its copy of the project without asking" : "without asking")}, so AgentDeck stopped it. " +
                 "AgentDeck only sees this after it happened, so check what it did."));
             return;
         }
@@ -537,7 +542,7 @@ internal sealed partial class AcpClient : IDisposable
             "It has done it once already. AgentDeck only sees this after it happened.\n" + Waiting + "\n" + Honest),
             $"{agent.Name} worked without asking and you said no, so AgentDeck stopped it. What it did before that is done.");
         if (runs) GoOn("run", "runs commands");
-        if (step.Changes) GoOn("change", "changes files");
+        if (step.Changes && !step.Allowed) GoOn("change", "changes files"); // a change that got its yes and then turned into a command is only asked about the command
     }
 
     private const string Waiting = "It keeps working while this card waits. Stop ends it.";
@@ -647,8 +652,19 @@ internal sealed partial class AcpClient : IDisposable
         }
         try
         {
-            string[] shown; // the paths the card lists: a yes covers these and none that show up later
-            lock (steps) shown = [.. step.Paths];
+            string[] shown; string? command; // the paths and the command on the card: a yes covers these and none that show up later
+            lock (steps) (shown, command) = ([.. step.Paths], step.Runs ? step.Command ?? step.Title : null);
+            void Answered(bool allowed)
+            {
+                if (!acts) return;
+                lock (steps)
+                {
+                    if (!allowed) { step.Denied = true; return; }
+                    (step.Allowed, step.Asked) = (true, false);
+                    step.Granted.UnionWith(shown);
+                    if (command is not null) step.Agreed.Add(command);
+                }
+            }
             var (yes, ask) = Rule(step);
             var options = asked.Get("options");
             string? option;
@@ -657,20 +673,14 @@ internal sealed partial class AcpClient : IDisposable
             {
                 (option, yes) = await ChooseAsync(step, several);
                 stop.ThrowIfCancellationRequested();
-                if (acts)
-                    lock (steps)
-                        if (yes) { step.Allowed = true; step.Granted.UnionWith(shown); }
-                        else step.Denied = true;
+                Answered(yes);
             }
             else
             {
                 if (ask is not null) yes = await PersonAsync(() => run!.Approve(ask, ended.Token));
                 stop.ThrowIfCancellationRequested();
                 option = Once(options, yes ? "allow_once" : "reject_once");
-                if (acts)
-                    lock (steps)
-                        if (yes && option is not null) { step.Allowed = true; step.Granted.UnionWith(shown); }
-                        else step.Denied = true;
+                Answered(yes && option is not null);
                 if (yes && option is null) option = Once(options, "reject_once"); // it only offered a yes that stays
             }
             return option is null ? Cancelled : new { outcome = new { outcome = "selected", optionId = option } };

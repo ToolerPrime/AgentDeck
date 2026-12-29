@@ -599,6 +599,29 @@ internal static class AcpChecks
         var grown = await RunAsync(folder, copy, Do(["ask", Call("m", "edit", "edit", path: outside), "", more, Report("m")], ["say", "ok"]), think: TimeSpan.FromSeconds(1));
         var same = await RunAsync(folder, copy, Do(["ask", Call("m", "edit", "edit", path: outside), "", "", Report("m")], ["say", "ok"]));
         Check(grown.Cards.Count == 1 && !grown.Cards[0].Detail.Contains(".more") && grown.Ended?.Message.Contains("outside its copy") == true && same.Ended is null, "a yes covers the paths the card showed and none that turn up later");
+
+        // a yes to one thing is no yes to a command that the same step runs later
+        static string Ran(string command, string? path = null) => JsonSerializer.Serialize(new { sessionUpdate = "tool_call_update", toolCallId = "c", kind = "execute", status = "completed", locations = path is null ? [] : new[] { new { path } }, rawInput = new { command }, rawOutput = "it ran" });
+        const string Unasked = "Fake Agent runs commands without asking. Go on?";
+        var change = Call("c", "edit", "edit", path: calc);
+        var dir = Call("c", "execute", "dir", new { command = "dir" });
+        foreach (var (first, count, what) in new[] { (change, 1, "a change in the copy"), (Call("c", "edit", "edit", path: outside), 2, "a change outside it"), (Call("c", "other", "Deploy it"), 2, "something unknown"), (dir, 2, "another command") })
+        {
+            var script = Do(["ask", first, "", "", Ran("npm publish")], ["say", "ok"]);
+            var became = await RunAsync(folder, copy, script);
+            var covered = await RunAsync(folder, copy, script, permission: "Full");
+            Check(became.Ended is null && became.Cards.Count == count && became.Cards[^1].Title == Unasked && covered.Ended is null && !covered.Cards.Any(c => c.Title == Unasked), $"a yes to {what} is no yes to a command the same step runs later, and Full mode still covers commands");
+        }
+        var stopped = await RunAsync(folder, copy, Do(["ask", change, "", "", Ran("npm publish")], ["wait"]), yes: false);
+        Check(stopped.Ended is UnauthorizedAccessException && stopped.Cards.Single().Title == Unasked && stopped.Ended.Message.Contains("you said no"), "a no to that command ends the run");
+        var again = await RunAsync(folder, copy, Do(["ask", change], ["ask", Call("c", "execute", "npm publish", new { command = "npm publish" }), "", "", Ran("npm publish")], ["wait"]), yes: false);
+        Check(again.Cards.Count == 1 && again.Ended?.Message.Contains("after it was told no") == true, "a step whose change was fine and whose command was refused ends the run when it runs the command anyway");
+        var afterwards = await RunAsync(folder, copy, Do(["ask", change, "", "", Report("c")], ["ask", dir, "", "", Ran("dir")], ["ask", Call("r", "read", "look", path: calc), "", "", Ran("npm publish")], ["say", "ok"]));
+        Check(afterwards.Ended is null && afterwards.Cards.Count == 2 && afterwards.Cards[0].Detail.StartsWith("dir") && afterwards.Cards[1].Title == Unasked, "a step that was fine is looked at again when it reports another command");
+        var wrapped = await RunAsync(folder, copy, Do(["ask", dir, "", "", Ran("cmd.exe /c \"dir\"")], ["ask", Call("t", "execute", "npm test"), "", "", Ran("npm test").Replace("\"c\"", "\"t\"")], ["say", "ok"]));
+        Check(wrapped.Ended is null && wrapped.Cards.Count == 2 && wrapped.Cards.All(c => c.Title.EndsWith("wants to run a command")), "the command that got the yes needs no second one, also with a shell around it or first named in the title only");
+        var chosenOne = await RunAsync(folder, "", Do(["ask", Call("c", "think", "Postgres or SQLite?"), choices, "", Ran("npm publish")], ["wait"]), signIn: "SQLite");
+        Check(chosenOne.Did("answer lite") && chosenOne.Ended?.Message.Contains("ran a command without asking") == true, "in Ask mode a picked answer is no yes to a command either");
     }
 
     // ---- in the app ----
