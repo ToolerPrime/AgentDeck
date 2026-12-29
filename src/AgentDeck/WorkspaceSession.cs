@@ -53,8 +53,8 @@ internal sealed class WorkspaceSession : IDisposable
     public bool SafetyOff { get; init; } = SafetyOffCommand.Value;
     /// <summary>Set by the person's message for the one command it starts; an async local, so it ends with that command.</summary>
     public static readonly AsyncLocal<bool> SafetyOffCommand = new();
-    /// <summary>Whether the person's own words turn safety off: never a routine's stored prompt or a question card's answer, which a model may have written, never in a shared chat, where a teammate's request reaches the composer, and never from the phone, only at this PC.</summary>
-    public static bool SafetyTrigger(string text, bool routine = false, bool cardAnswer = false, bool shared = false, bool phone = false) => !routine && !cardAnswer && !shared && !phone && System.Text.RegularExpressions.Regex.IsMatch(text, @"\bdisengage\s+(?:the\s+|all\s+)?safety\s+protocols?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    /// <summary>Whether the person's own words turn safety off: never a routine's stored prompt or a question card's answer, which a model may have written, never in a shared chat, where a teammate's request reaches the composer, never text the message only quotes, and never from the phone, only at this PC.</summary>
+    public static bool SafetyTrigger(string text, bool routine = false, bool cardAnswer = false, bool shared = false, bool phone = false) => !routine && !cardAnswer && !shared && !phone && System.Text.RegularExpressions.Regex.IsMatch(TaskNeeds.OwnWords(text), @"\bdisengage\s+(?:the\s+|all\s+)?safety\s+protocols?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     /// <summary>Whether an approval passes because safety is off for this command. A change that would outlast the command still asks.</summary>
     public static bool SafetyDisengaged(WorkspaceSession? session, bool persistent) => !persistent && session?.SafetyOff == true;
     public Attachment[] Attachments { get; init; } = [];

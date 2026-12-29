@@ -91,6 +91,13 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             : Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|resume it|change that|update it)\b", RegexOptions.IgnoreCase) ? text + "\n" + goal : text;
     }
 
+    // Pasted output, quoted lines, image prompts, a picked part of a page, a link's label, and any word that holds a link, an address or a file name.
+    private static readonly Regex NotTheirs = new(@"```(?:.*```|.*)|^[ \t]*>[^\n]*|^(?:positive|negative):[^\n]*|\[Element on [^\n]*|\[[^\]\n]{0,500}\]\(\S*|(?<!\S)[^\s`]*(?:://|@|\w\.[a-z]{2})[^\s`]*",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Multiline);
+
+    /// <summary>The part of a message its sender wrote, for words that turn a check off. The rest may come from an agent, a page, a program or a teammate, and so may every word of a question card's answer.</summary>
+    internal static string OwnWords(string text) => text.Contains(MainWindow.AnswerMark, StringComparison.Ordinal) ? "" : NotTheirs.Replace(text, " ");
+
     /// <summary>The person asking for a browser of their own.</summary>
     internal static readonly Regex OwnBrowserWords = new(@"\bmy+ (?:own |real |regular )?(?:browser|chrome|brave|edge(?! (?:functions?|cases?|workers?|runtime|devices?|nodes?|config)))\b|\b(?:open|play|use|using|go|pull|put|watch)\b.{0,60}\b(?:brave|chrome|edge) browser\b|\b(?:open|play|put|pull|watch|go)\b.{0,60}\b(?:in|on|with|using) brave\b|\b(?:existing|personal) browser\b", RegexOptions.IgnoreCase | RegexOptions.Singleline);
 
@@ -248,6 +255,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var inspectPhotos = connector && !generate && !routines &&
             Has(@"\b(open|inspect|view|verify|confirm|look at|review|check)\b.{0,65}\b(photos?|images?|pictures?)\b") &&
             !Has(@"\b(metadata only|filenames? only|count only|do not open|don't open)\b");
+        var own = OwnWords(text);
+        bool Own(string pattern) => Regex.IsMatch(own, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline);
         return new(browser || target != ToolTarget.Embedded, images || desktop || inspectPhotos, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !explains, desktop,
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
@@ -261,10 +270,10 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
                   || Has(@"\b(un)?trust\b.{0,40}\b(sites?|domains?|downloads?|[\w-]+\.(com|org|net|io|dev|gg))\b")
                   || Has(@"\b(turn|switch) (on|off)\b.{0,40}\b(jarvis|voice|browser control|computer use|jev|auto ?skills|code mode|brain search|update notifications|chat capture)\b"),
               // "approve their downloads without my review": the person's own words switch off download cards for this one task.
-              SkipDownloadReview = !Has(@"\b(don'?t|do not|never)\s+(auto\w*\s+)?(approve|accept|allow)\w*\b.{0,20}\bdownloads?\b|\b(don'?t|do not|never)\s+download\w*\b.{0,60}\bwithout\b")
-                  && (Has(@"\bauto(matically|-)?\s*(approve|accept|allow)\w*\b.{0,40}\b(downloads?|files?|them|everything)\b")
-                      || Has(@"\b(approve|accept|allow)\s+(all|every|any|each)\s+(of\s+)?(the\s+|their\s+|these\s+|those\s+)?downloads?\b")
-                      || Has(@"\bdownload\w*\b.{0,200}\bwithout (asking|(my )?review(ing)?|(my )?approval|confirm\w*|prompting|checking with me)\b")),
+              SkipDownloadReview = !Own(@"\b(don'?t|do not|never)\s+(auto\w*\s+)?(approve|accept|allow)\w*\b.{0,20}\bdownloads?\b|\b(don'?t|do not|never)\s+download\w*\b.{0,60}\bwithout\b")
+                  && (Own(@"\bauto(matically|-)?\s*(approve|accept|allow)\w*\b.{0,40}\b(downloads?|files?|them|everything)\b")
+                      || Own(@"\b(approve|accept|allow)\s+(all|every|any|each)\s+(of\s+)?(the\s+|their\s+|these\s+|those\s+)?downloads?\b")
+                      || Own(@"\bdownload\w*\b.{0,200}\bwithout (asking|(my )?review(ing)?|(my )?approval|confirm\w*|prompting|checking with me)\b")),
               Globe = Has(@"\bgod'?s?.?eye\b|\bon the globe\b|\b(aircraft|flights?|planes?|ships?|vessels?|satellites?|wildfires?|earthquakes?|live traffic)\b.{0,80}\b(near|over|overhead|around|above|my area|right now|passing|flying)\b") };
     }
     public string Describe() => string.Join(", ", new[] { Brain ? "Second Brain search" : null, Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, VideoGeneration ? "video generation" : null, Seo ? "SEO harvest" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null, Globe ? "Gods Eye" : null,

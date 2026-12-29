@@ -611,7 +611,8 @@ public partial class MainWindow
                 && System.Text.RegularExpressions.Regex.IsMatch(prompt, $@"\b{System.Text.RegularExpressions.Regex.Escape(d.Name)}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
                 Conversation.Children.Add(ConnectCard(def));
         // What the user wants, in their own words. A question card's text is the model's: "create ... a file?" must not turn an image request into file work.
-        var ask = answerPrompt is null ? prompt : AnswerAsk(entries.Where(OwnEntry).LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text, prompt);
+        var lastRequest = answerPrompt is null ? null : entries.Where(OwnEntry).LastOrDefault(e => e.Author == "You" && !e.Answer)?.Text;
+        var ask = answerPrompt is null ? prompt : AnswerAsk(lastRequest, prompt);
         var rentalLog = TaskNeeds.RentalLog(ask);
         if (!screen && !rentalLog && !AskForFolder(ask)) return;
         entries = this.entries; // linking a repository reloads the list; the reply must land in the one that is shown and saved
@@ -631,8 +632,12 @@ public partial class MainWindow
         var images = sent.Where(x => x.IsImage).ToArray();
         var priorGoal = routineRunning || freshContext ? null : Goal?.EndGoal ?? TaskNeeds.PreviousTask(entries.Where(OwnEntry));
         var needs = TaskNeeds.Analyze(ask, priorGoal, images.Length > 0);
-        // Where the phone has written, only the words typed here now turn the download cards off, not what they are joined to.
-        if (needs.SkipDownloadReview && (FromPhone.Value || (Goal?.Phone == true || entries.Any(e => e.Phone)) && (answerPrompt is not null || !TaskNeeds.Analyze(typed, null, false).SkipDownloadReview))) needs = needs with { SkipDownloadReview = false };
+        // Only the person's own words at this PC turn the download cards off: never a question card's answer, a reply sent to a reviewer, an agent's role kept as the goal, or a shared chat.
+        // Where the phone has written, only the words typed here now count, not what they are joined to.
+        var phoneWrote = Goal?.Phone == true || entries.Any(e => e.Phone);
+        var ownText = answerPrompt is null ? phoneWrote ? typed : prompt : phoneWrote ? null : lastRequest;
+        var unreviewed = ownText is not null && !FromPhone.Value && !routed.ReadOnly && string.IsNullOrEmpty(project.Team)
+            && TaskNeeds.Analyze(ownText, phoneWrote || Goal is { Kind: "recurring", EndGoal: not null } ? null : priorGoal, false).SkipDownloadReview;
         if (!screen && Surfaces.Depends(needs, ask)) needs = Surfaces.Refine(needs, ask, OpenSurfaces()); // "click the gear", "on this page": what is open decides
         if (needs.BlockedShell is { } shellReason)
         {
@@ -1335,7 +1340,7 @@ public partial class MainWindow
         WorkspaceSession? session = null;
         session = new WorkspaceSession { RunId = run.Id, Trace = e => Record(run.Id, e), ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(ScopedAgentId(agent?.Id == "model" ? null : agent?.Id, project.Id), project.Id), Ultron = ultronOptions, UltronHome = UltronHome, UltronPicks = UltronClient.Picks(ultronOptions, Effective(), needs.Tier),
             InferenceDevice = PrivateRouting.PairedDevice(route.Model),
-            ScreenControl = screen, ToolNeeds = screen ? null : route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, agent, settings.ComputerUse, route.Agent, offered) ?? (offered != needs ? offered : null), DownloadsUnreviewed = needs.SkipDownloadReview,
+            ScreenControl = screen, ToolNeeds = screen ? null : route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, agent, settings.ComputerUse, route.Agent, offered) ?? (offered != needs ? offered : null), DownloadsUnreviewed = unreviewed,
             RestrictTools = rentalLog ? [] : needs.NativeMail ? ["gmail_lookup"] : screen ? ["computer_windows", "computer_screenshot", "computer_elements", "computer_action", "computer_wait", "computer_workflow"] : null,
             Approve = (title, detail, ask, phone) => Dispatcher.InvokeAsync(() => ApproveForAsync(session!, title, detail, ask, phone)).Task.Unwrap(), Delegate = screen || gpuSelected || LocalOnly || OwnUltronModel(agent) is not null || StrongerAgent() is null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(session!, task, ct)).Task.Unwrap(),
             CloudApproved = GoingDark.Turn.Cloud(project.Id), CompactMail = UseCompactMail(needs, ask, agent?.Connections), Communications = CommunicationSnapshot(agent), Attachments = sent, ReferenceVideo = referenceClip == null ? null : new ReaVideo(referenceClip, data), Goal = ask, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(session),
@@ -1368,7 +1373,7 @@ public partial class MainWindow
             mine = new WorkspaceSession { RunId = run.Id, Trace = e => Record(run.Id, e), ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = member.Id, ConnectionIds = needs.NativeMail ? ["composio"] : LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : member.Connections, Repository = ChatRepository,
                 Hermes = HermesFor(Thinker.Parse(member.Thinker) is { XaiApi: true } grok ? grok.Model : null), HermesHome = HermesProfile(ScopedAgentId(member.Id, project.Id), project.Id), Ultron = UltronFor(member), UltronHome = UltronHome, UltronPicks = UltronClient.Picks(UltronFor(member), Effective(), needs.Tier),
                 InferenceDevice = PrivateRouting.PairedDevice(route.Model),
-                ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, member, settings.ComputerUse, route.Agent, kit) ?? (kit != needs ? kit : null), DownloadsUnreviewed = needs.SkipDownloadReview, RestrictTools = session!.RestrictTools,
+                ToolNeeds = route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : WithComputer(false, member, settings.ComputerUse, route.Agent, kit) ?? (kit != needs ? kit : null), DownloadsUnreviewed = unreviewed, RestrictTools = session!.RestrictTools,
                 Approve = (title, detail, wouldAsk, phone) => Dispatcher.InvokeAsync(() => ApproveForAsync(mine!, title, detail, wouldAsk, phone)).Task.Unwrap(), Delegate = session!.Delegate is null || OwnUltronModel(member) is not null ? null : (task, ct) => Dispatcher.InvokeAsync(() => AskStrongerAgentAsync(mine!, task, ct)).Task.Unwrap(),
                 CloudApproved = session!.CloudApproved, CompactMail = UseCompactMail(needs, ask, member.Connections), Communications = CommunicationSnapshot(member), Attachments = sent, ReferenceVideo = session!.ReferenceVideo, Goal = ask, Needs = needs, Permission = mode, Stop = stop, CodeMode = settings.CodeMode, IsReadOnly = () => AgentReadOnly(mine),
                 Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, mine!, ct)).Task.Unwrap(), ManagedBrowser = BrowserChoice.Managed(route.Agent) };
@@ -2302,7 +2307,7 @@ public partial class MainWindow
     }
 
     // Answer first, then an explicit "reply briefly" ("carry on" sent an 8B model into an endless monologue): "Answer to your question X: Red" read to a small model as a cue to ask X again.
-    private const string AnswerMark = " (my answer to your question \"";
+    internal const string AnswerMark = " (my answer to your question \"";
     internal static string AnswerText(string question, string answer) => $"{answer}{AnswerMark}{question}\"). {AnswerBrief}";
     internal const string AnswerBrief = "Reply to my answer briefly, then stop; do not ask that question again.", AnswerFinish = "Now finish my request with that answer; do not ask that question again.";
     internal static string AnswerAsk(string? request, string answered) => $"{request}\n{AnswerOf(answered)}".Trim();

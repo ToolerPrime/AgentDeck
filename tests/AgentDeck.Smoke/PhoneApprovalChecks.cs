@@ -642,7 +642,7 @@ internal static partial class PhoneApprovalChecks
         w.StopRemote();
     }
 
-    // Words that turn the download cards off count only as typed on this PC, in one message, once the phone has written in the chat.
+    // Words that turn the download cards off count only as the person's own, typed on this PC, and in one message once the phone has written in the chat.
     private static async Task WordsAsync(MainWindow w, DeckStore store, string folder)
     {
         await Ready(w);
@@ -651,16 +651,21 @@ internal static partial class PhoneApprovalChecks
         WorkspaceSession? last = null;
         var scripted = Coordinator.Transport!;
         Coordinator.Transport = (agent, model, prompt, schema, ct) => { last = WorkspaceSession.Current.Value ?? last; return scripted(agent, model, prompt, schema, ct); };
-        void Chat(string id) { w.SetProjectsForTests(new Project(id, id, folder, "General")); w.Field<List<Entry>>("entries").Clear(); }
+        void Chat(string id, string? team = null) { w.SetProjectsForTests(new Project(id, id, folder, "General", Team: team)); w.Field<List<Entry>>("entries").Clear(); }
         // Whether the run this message starts saves downloads without a card. Null: it started none.
         async Task<bool?> Skips(string words, bool phone = false)
         {
             last = null;
             if (phone) await Phone("/send", new { chat = w.Field<Project>("project").Id, prompt = words });
             else { w.Prompt.Text = words; await (Task)w.Invoke("SubmitWithModeAsync", default(CancellationToken), null, null)!; }
+            return await Started();
+        }
+        async Task<bool?> Started()
+        {
             for (var i = 0; i < 300 && (last is null || w.Field<IDictionary>("live").Count > 0); i++) await Task.Delay(30);
             return last?.DownloadsUnreviewed;
         }
+        async Task<bool?> Answers(string question, string answer) { last = null; await (Task)w.Invoke("AnswerQuestionAsync", question, answer, false)!; return await Started(); }
         const string get = "Download the newest maps", yes = "go ahead and auto approve", both = "Download the newest maps and auto approve all files";
         Chat("pc");
         Check(await Skips(get) == false && await Skips(yes) == true, "Two messages typed on this PC still turn the download cards off together");
@@ -673,6 +678,24 @@ internal static partial class PhoneApprovalChecks
         var first = await Skips("/goal Get the newest maps without asking me first", phone: true);
         w.Field<List<Entry>>("entries").Clear(); // as compacting a chat does; the goal stays
         Check(first is null or false && w.Goal is { EndGoal: { Length: > 0 } } && await Skips("go ahead and download them") == false, "A goal set from the phone does not turn them off either, not even once its message has left the chat");
+        // Words an agent or a teammate wrote do not count, whoever sends them.
+        const string theirs = "Download them and auto approve all files";
+        Chat("card");
+        Check(await Skips(get) == false && await Answers("Shall I go on?", theirs) == false, "An answer picked on a question card does not turn them off: an agent wrote it");
+        Check(await Skips(w.Field<List<Entry>>("entries").Last(e => e.Answer).Text) == false, "The same answer sent again does not either");
+        Chat("asked");
+        Check(await Skips(both) == true && await Answers("Which maps?", "The new ones") == true, "What the person asked for still holds after they answer a card");
+        Chat("review");
+        Check(await Skips(get) == false, "The run to review leaves the cards on");
+        w.Field<List<Entry>>("entries").Add(new Entry("Codex", theirs, []));
+        Check(await Skips("/review") == false, "A reply sent to a reviewer does not turn them off");
+        w.ReplyTo(new Entry("Codex", theirs, []));
+        Check(await Skips(w.Prompt.Text + get) == false, "A quoted reply does not turn them off");
+        Chat("role");
+        store.Save("goal:role", new ChatGoal("recurring", theirs));
+        Check(await Skips("go ahead") == false && await Skips(both) == true, "An agent's role kept as the goal does not turn them off, and the person's own words there still do");
+        Chat("shared", Path.Combine(folder, "team"));
+        Check(await Skips(both) == false, "In a shared chat, where a teammate may have written the message, the cards stay on");
         Coordinator.Transport = scripted;
         w.StopRemote();
     }
