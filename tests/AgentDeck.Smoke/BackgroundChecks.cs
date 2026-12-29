@@ -55,7 +55,8 @@ internal static class BackgroundChecks
             Window("old", OldAsync);
             Window("native", NativeAsync, Plain with { ClaudePaused = false, ClaudeCreditsOff = true });
             Window("watts", (window, store) => WattsAsync(window, store, folder));
-            Window("hidden", HiddenAsync);
+            Window("hidden", (window, store) => HiddenAsync(window, store, Path.Combine(folder, "hidden")));
+            Upgrade(folder, Window);
             Window("turns", TurnsAsync);
             Window("changed", ChangedAsync);
             Window("proof", ProofAsync);
@@ -559,7 +560,7 @@ internal static class BackgroundChecks
         }
     }
 
-    private static async Task HiddenAsync(MainWindow window, DeckStore store)
+    private static async Task HiddenAsync(MainWindow window, DeckStore store, string folder)
     {
         Setup(window);
         window.SaveRoutine(Every("diary", "Write one line"));
@@ -573,6 +574,102 @@ internal static class BackgroundChecks
         window.RunDueRoutine();
         await Idle(window);
         Check(!Current(window, chat).Hidden && Sends.Count == 2 && Saved(window, "diary").LastStatus == "Completed", "Showing it again brings them back, and the routine keeps running");
+
+        answer = (_, _) => Task.FromResult($"The {Word} is fine.");
+        window.SaveRoutine(Every("pet", $"Write one line about the {Word}"));
+        window.SaveRoutine(Every("rain", "Write one line about the rain", due: false) with { ProjectId = "open" });
+        window.RunDueRoutine();
+        await Idle(window);
+        KeepAll(store);
+        window.Invoke("SavePlan", Plan);
+        var overview = (DependencyObject)window.FindName("OverviewBody");
+        bool Listed(string title) => Under<TextBlock>(overview).Any(t => t.Text == title);
+        window.RefreshOverview();
+        Check(OnDisk(folder, Word) && Listed("Pet") && Listed("Rain"), "Before the chat is hidden, its words are in the database and its routine is on the side panel");
+        window.HideProject("home", true);
+        Check(!OnDisk(folder, Word), "Hiding a chat leaves none of its words readable in the database: messages, routines and their results, team runs, plans and what its project learned");
+        Check(OnDisk(folder, "about the rain") && !Listed("Pet") && Listed("Rain"), "The routines of other chats stay as they are, and a hidden chat's routine leaves the side panel");
+        Check(window.PhoneRoutinesPage() is var phone && phone.Contains("Rain") && !phone.Contains("Pet"), "It is not on the phone either");
+        window.SaveRoutine(Saved(window, "pet") with { LastResult = Word + " again" });
+        window.Invoke("SavePlan", Plan);
+        store.Settle();
+        Check(!OnDisk(folder, Word) && Saved(window, "pet").Prompt.EndsWith(Word) && store.Load<List<string>>("routine-history:pet", []).Single().Contains(Word)
+            && store.Load<ObjectiveRun?>("objective:home", null)?.Context == Word && ProjectMemory.All(store, "home").Any(i => i.Text.Contains(Word)), "What is saved while it is hidden is encrypted too, and AgentDeck still reads all of it");
+        window.HideProject("home", false);
+        Check(OnDisk(folder, Word) && Listed("Pet") && store.Load<ObjectiveRun?>("objective:home", null)?.Context == Word, "Showing the chat again opens its records");
+
+        // A session of a visible project shares that project's memory.
+        window.Field<List<Project>>("projects").Add(new Project("side", "Side", null, "General", Parent: "open"));
+        ProjectMemory.Add(store, "open", "finding", "The axolotl sleeps", "agent");
+        var before = OnDisk(folder, "axolotl");
+        window.HideProject("side", true);
+        Check(before && !OnDisk(folder, "axolotl"), "Hiding a session also encrypts the memory it shares with its project");
+
+        window.HideProject("home", true);
+        foreach (var id in new[] { "home", Saved(window, "pet").ChatId! }) // both deleted while they were hidden, as DeleteProject does it once the person has said yes
+        {
+            window.Field<List<Project>>("projects").RemoveAll(p => p.Id == id);
+            store.DeleteFor(id);
+            window.Invoke("ForgetRunText", id);
+        }
+        window.SaveRoutine(Saved(window, "pet") with { On = false });
+        store.Settle();
+        Check(!OnDisk(folder, Word), "After a hidden chat is deleted, its routine and plans do not come back in readable text");
+    }
+
+    private const string Word = "zebrafish";
+    private static readonly WorkPlan Plan = new("plan", "home", "", null, [new WorkTask("t", Word, Word, Word, [])], DateTimeOffset.Now);
+
+    // Each record that names the chat "home" or belongs to one of its team runs, with the word in it.
+    private static void KeepAll(DeckStore store)
+    {
+        store.Save("summary:home", Word);
+        store.Save("goal:home", new ChatGoal("recurring", Word));
+        store.Save("change-comments:home", new List<ChangeComment> { new("c", "a.cs", [], [], [], Word, false) });
+        store.Save("objective:home", new ObjectiveRun("now", Word, [], [], "Completed"));
+        store.Save("objective-run:earlier", new ObjectiveRun("earlier", Word, [], [], "Completed"));
+        store.Save("objective-code:earlier", new Dictionary<string, MainWindow.CodeStep> { ["a"] = new("", null, [Word + ".cs"]) });
+        store.Save("objective-learned:earlier", new[] { Word });
+        ProjectMemory.Record(store, "home", Word + " needs salt", "You");
+        store.Save("project-checkpoint:home", new ProjectCheckpoint(Word, null, null, [], [], [], [], [], [], null, "Codex", DateTimeOffset.Now));
+        store.Save("desktop-workflows:home", new List<DesktopWorkflow> { new(Word, []) });
+    }
+
+    private static bool OnDisk(string folder, string word) => new[] { "window.db", "window.db-wal" }.Select(f => Path.Combine(folder, f)).Where(File.Exists).Any(f =>
+    {
+        using var text = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), System.Text.Encoding.Latin1);
+        return text.ReadToEnd().Contains(word, StringComparison.Ordinal);
+    });
+
+    // An earlier version saved a hidden chat's routines, team runs and memory in plain text. The first start of this one encrypts them.
+    private static void Upgrade(string folder, Action<string, Func<MainWindow, DeckStore, Task>, Settings?> open)
+    {
+        var old = Path.Combine(folder, "upgrade");
+        Directory.CreateDirectory(old);
+        using (var store = new DeckStore(Path.Combine(old, "window.db"))) // no rule for what to seal, so all of this is plain
+        {
+            store.Save("projects", new List<Project> { new("open", "Open", null, "General"), new("home", "Home", null, "General", Hidden: true) });
+            store.Save("entries:home", new List<Entry> { new("You", Word, []) });
+            store.Save("routines", new List<Routine> { Every("pet", Word, due: false) with { LastResult = Word }, Every("rain", "about the rain", due: false) with { ProjectId = "open" } });
+            store.Save("routine-history:pet", new List<string> { Word });
+            store.Save("plans", new List<WorkPlan> { Plan });
+            KeepAll(store);
+        }
+        var plain = OnDisk(old, Word);
+        open("upgrade", (window, store) =>
+        {
+            Check(plain && !OnDisk(old, Word), "The first start of this version encrypts what an earlier one left readable for a hidden chat");
+            Check(Saved(window, "pet") is { Prompt: Word, LastResult: Word, On: true, ProjectId: "home" } && Saved(window, "rain") is { Prompt: "about the rain", On: true }
+                && store.Load<List<string>>("routine-history:pet", []).Single() == Word && store.Load<ObjectiveRun?>("objective-run:earlier", null)?.Context == Word, "Its routines, their history and its team runs open as they were");
+
+            // One that this Windows account cannot open: kept as it is, and the others still work.
+            var broken = store.Load<List<Routine>>("routines", []).Select(r => r.Id == "pet" ? r with { Prompt = "dpapi:AAAA" } : r).ToList();
+            store.Save("routines", broken);
+            window.Invoke("InitOverview");
+            Check(window.routines.Count == 2 && Saved(window, "rain") is { On: true } && !Saved(window, "pet").On && store.Load<List<Routine>>("routines", []).Single(r => r.Id == "pet").Prompt == "dpapi:AAAA",
+                "A hidden routine that cannot be opened stays paused and unchanged, and takes no other routine with it");
+            return Task.CompletedTask;
+        }, null);
     }
 
     private static async Task TurnsAsync(MainWindow window, DeckStore store)

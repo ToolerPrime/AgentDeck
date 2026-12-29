@@ -53,9 +53,16 @@ internal static class GoingDarkChecks
             {
                 Require(store.Load<List<string>>("entries:other", []).Count == 0 && store.Unreadable("entries:other") && !store.Unreadable("entries:h"), "A sealed chat this Windows account cannot open reads as empty instead of stopping AgentDeck");
                 store.Save("entries:other", new List<string> { "replacement" });
+                store.SealAgain("%:other");
+                store.Save("routine-history:r", new List<string> { "old result" }); // plain, as an earlier version left it
+                store.Settle();
+                store.Sealed = key => key == "routine-history:r";
+                store.SealAgain("%:r");
+                Require(store.Load<List<string>>("routine-history:r", []).Single() == "old result", "A value that is sealed later still loads");
             }
             var raw = File.ReadAllText(file + (File.Exists(file + "-wal") ? "-wal" : ""), System.Text.Encoding.Latin1) + File.ReadAllText(file, System.Text.Encoding.Latin1);
             Require(!raw.Contains("secret plan") && raw.Contains("open plan"), "A hidden chat's messages are DPAPI-sealed on disk, not plain text");
+            Require(!raw.Contains("old result"), "A value that is sealed later leaves no readable copy in the file");
             Require(raw.Contains("dpapi:AAAA") && !raw.Contains("replacement"), "A sealed chat that cannot be opened is never overwritten");
         }
         finally { foreach (var f in new[] { file, file + "-wal", file + "-shm" }) try { File.Delete(f); } catch (IOException) { } }

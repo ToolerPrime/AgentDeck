@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -23,6 +25,7 @@ public partial class MainWindow
     {
         routines = store.Load<List<Routine>>("routines", []).Select(r =>
         {
+            r = OpenRoutine(r);
             if (r.LastStatus == "Running") r = r with { LastStatus = "Stopped part way when AgentDeck closed. It was not run again." };
             try
             {
@@ -32,7 +35,7 @@ public partial class MainWindow
             }
             catch (Exception ex) when (ex is InvalidOperationException or TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException) { return r with { On = false, RunOnce = false, LastStatus = "Schedule needs repair" }; }
         }).ToList();
-        store.Save("routines", routines);
+        SaveRoutines();
         routineClock.Tick += (_, _) => RunDueRoutine();
         routineClock.Start();
         Closed += (_, _) => routineClock.Stop();
@@ -62,7 +65,21 @@ public partial class MainWindow
     internal void SaveRoutine(Routine routine)
     {
         routines = routines.Where(r => r.Id != routine.Id).Append(routine).ToList();
-        store.Save("routines", routines);
+        SaveRoutines();
+    }
+
+    private bool HiddenRoutine(Routine r) => projects.Any(p => p.Hidden && (p.Id == r.ProjectId || p.Id == r.ChatId));
+
+    // A hidden chat's routine is saved sealed inside a nameless one that never runs, and so is one whose chat was deleted: that chat may have been hidden.
+    // One by one, so a routine Windows cannot open takes no other with it.
+    private void SaveRoutines() => store.Save("routines", routines.Select(r => HiddenRoutine(r) || r.ProjectId is { } id && !projects.Any(p => p.Id == id)
+        ? new Routine(r.Id, "smart", "Hidden routine", DeckStore.SealLine(JsonSerializer.Serialize(r)), 60, false, false) : r).ToList());
+
+    private static Routine OpenRoutine(Routine r)
+    {
+        if (!DeckStore.IsSealed(r.Prompt)) return r;
+        try { return JsonSerializer.Deserialize<Routine>(DeckStore.OpenLine(r.Prompt)) ?? r; }
+        catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException) { return r; } // stays sealed, and is saved again as it is
     }
 
     private TextBlock Head(string text) => new() { Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 18, 0, 8) };
@@ -126,7 +143,8 @@ public partial class MainWindow
         AddCheckRows(body);
         body.Children.Add(Head("Routines"));
         var routineList = new StackPanel();
-        foreach (var routine in routines.OrderByDescending(r => r.On).ThenBy(r => r.Title).Take(routinesExpanded ? int.MaxValue : RoutineCap))
+        var shown = routines.Where(r => settings.GoingDark || !HiddenRoutine(r)).ToArray();
+        foreach (var routine in shown.OrderByDescending(r => r.On).ThenBy(r => r.Title).Take(routinesExpanded ? int.MaxValue : RoutineCap))
         {
             var toggle = new CheckBox { Style = (Style)FindResource("Toggle"), IsChecked = routine.On, VerticalAlignment = VerticalAlignment.Center, ToolTip = routine.On ? "Pause routine" : "Resume routine" };
             System.Windows.Automation.AutomationProperties.SetName(toggle, routine.Title);
@@ -135,8 +153,8 @@ public partial class MainWindow
             var detail = (projects.FirstOrDefault(p => p.Id == routine.ProjectId)?.Name ?? "Missing project") + " · " + runner + " · " + (routine.On ? "Next " + routine.NextRun?.ToLocalTime().ToString("g") : "Paused") + "\n" + RoutineState(routine);
             routineList.Children.Add(Line("", routine.Title, detail, () => ShowRoutine(routines.First(r => r.Id == routine.Id)), toggle));
         }
-        if (routines.Count > RoutineCap)
-            routineList.Children.Add(Line(routinesExpanded ? "\uE70E" : "\uE70D", routinesExpanded ? "Show less" : $"Show more ({routines.Count - RoutineCap})", null, () => { routinesExpanded = !routinesExpanded; RefreshOverview(); }));
+        if (shown.Length > RoutineCap)
+            routineList.Children.Add(Line(routinesExpanded ? "\uE70E" : "\uE70D", routinesExpanded ? "Show less" : $"Show more ({shown.Length - RoutineCap})", null, () => { routinesExpanded = !routinesExpanded; RefreshOverview(); }));
         routineList.Children.Add(Line("", "Add a routine", "Smart routing or a saved agent", () => AddRoutine(agent)));
         routineList.Children.Add(new TextBlock { Text = "Each routine runs in its own chat while AgentDeck is open. Missed runs happen once when it reopens.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8) });
         body.Children.Add(Card(routineList));
@@ -269,7 +287,7 @@ public partial class MainWindow
         var prompt = Input(existing?.Prompt ?? "", "What the agent should do");
         prompt.MinHeight = 110; prompt.MaxHeight = 240; prompt.AcceptsReturn = true; prompt.TextWrapping = TextWrapping.Wrap; prompt.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         var runner = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = agentProfiles.Select(a => a.Name).Prepend(SmartRouting).ToArray(), SelectedItem = agent?.Name ?? SmartRouting };
-        var owner = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = projects, DisplayMemberPath = "Name", SelectedItem = projects.FirstOrDefault(p => p.Id == existing?.ProjectId) ?? project };
+        var owner = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = projects.Where(p => GoingDark.Shows(p, settings)).ToArray(), DisplayMemberPath = "Name", SelectedItem = projects.FirstOrDefault(p => p.Id == existing?.ProjectId) ?? project };
         var daily = new CheckBox { Content = new TextBlock { Text = "Run at a local time instead of an interval", TextWrapping = TextWrapping.Wrap }, IsChecked = existing?.Time is not null, Margin = new Thickness(0, 10, 0, 0) };
         var minutes = Input((existing?.EveryMinutes > 0 ? existing.EveryMinutes : 60).ToString(), "Interval in minutes");
         var time = Input(existing?.Time ?? "09:00", "Local time HH:mm");

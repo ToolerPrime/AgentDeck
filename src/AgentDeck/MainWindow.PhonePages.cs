@@ -117,7 +117,7 @@ public partial class MainWindow
     private string PhoneName(Project chat) => chat.SidebarTitle is "New chat" && chat.Agents is [var only] && agentProfiles.FirstOrDefault(a => a.Id == only) is { } agent ? agent.Name : chat.SidebarTitle;
 
     // A routine in a hidden or archived chat stays on the PC, like the chat.
-    private Routine? PhoneRoutine(string? id) => routines.FirstOrDefault(r => r.Id == id && PhoneChat(r.ProjectId) is not null);
+    private Routine? PhoneRoutine(string? id) => routines.FirstOrDefault(r => r.Id == id && !HiddenRoutine(r) && PhoneChat(r.ProjectId) is not null);
 
     internal string PhoneRoutinesPage() => PhoneData(new
     {

@@ -173,6 +173,8 @@ public partial class MainWindow
         for (var i = 0; i < runs.Count; i++)
             if (runs[i].Project == chatId) runs[i] = runs[i] with { Objective = "", Proof = null }; // proof can name files
         SaveRuns();
+        plans.RemoveAll(p => p.Project == chatId);
+        SavePlans();
     }
 
     // Opens the place where the full text is. It never answers anything.

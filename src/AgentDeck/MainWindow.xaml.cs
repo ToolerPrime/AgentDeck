@@ -38,8 +38,7 @@ public partial class MainWindow : Window
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
         CliAgent.GrokTools = settings.GrokTools;
         Dispatcher.BeginInvoke(ApplyGoingDark, System.Windows.Threading.DispatcherPriority.Loaded);
-        // Plan cards are sealed for every chat, so hiding one has nothing left to re-seal.
-        store.Sealed = key => key.StartsWith(PlanCardKey, StringComparison.Ordinal) || key.Split(':', 2) is ["entries" or "summary" or "goal" or "change-comments", var id] && projects?.Any(p => p.Hidden && p.Id == id) == true;
+        store.Sealed = Seals;
         // A copy of the saved folder, not a read of this window's store: routing runs on any thread and may outlive the window.
         var comfySetting = store.Load("comfyui-folder", "");
         VideoGeneration.LocalReady = () => ComfyUi.Folder(comfySetting) is not null;
@@ -67,11 +66,14 @@ public partial class MainWindow : Window
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
         LoadAgents();
         ProjectsList.ItemsSource = projects;
-        foreach (var hidden in projects.Where(p => p.Hidden)) SealChat(hidden.Id, true); // chats hidden by a version that left these in plain text
+        // Saved by a version that left these in plain text.
+        foreach (var kind in new[] { "routine-history", "objective-run", "objective-code", "objective-learned" }) store.SealAgain(kind + ":%");
+        foreach (var hidden in projects.Where(p => p.Hidden)) SealChat(hidden.Id, true);
         ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general") && GoingDark.Shows(p, settings))
             ?? projects.FirstOrDefault(p => !p.Archived && GoingDark.Shows(p, settings)) ?? projects[0];
         ProjectsList.IsEnabledChanged += (_, _) => Dispatcher.BeginInvoke(LeaveHiddenChat);
         InitOverview();
+        if (projects.Any(p => p.Hidden)) store.Settle();
         LoadNotify();
         RefreshSidebar();
     }

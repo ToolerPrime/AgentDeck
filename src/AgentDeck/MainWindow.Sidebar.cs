@@ -360,18 +360,31 @@ public partial class MainWindow
         store.Save($"entries:{id}", id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{id}", [])); // re-seal (or unseal) now, not at the next turn
         SealChat(id, hidden);
         SaveRuns();
+        SavePlans();
+        SaveRoutines();
         SaveUnread();
+        store.Settle();
         BoardChanged();
         if (hidden && !settings.GoingDark && project?.Id == id) LeaveProject(id);
         RefreshSidebar();
+        RefreshOverview();
     }
 
-    // The rest of a chat's text on disk: its summary, goal and compacted messages. The store seals by key, so saving again is enough there.
+    // What the store encrypts. Plan cards, earlier team runs and what routines answered do not name their chat, so they are sealed for every chat:
+    // hiding one has nothing left to re-seal. Settings are never sealed: one that Windows cannot open reads as its default, which could undo "Local only".
+    private bool Seals(string key) => key.StartsWith(PlanCardKey, StringComparison.Ordinal) || key.Split(':', 2) is [var kind, var id] && kind switch
+    {
+        "routine-history" or "objective-run" or "objective-code" or "objective-learned" => true,
+        "entries" or "summary" or "goal" or "change-comments" or "objective" or "desktop-workflows" => projects?.Any(p => p.Hidden && p.Id == id) == true,
+        "project-memory" or "project-memory-undo" or "project-checkpoint" => projects?.Any(p => p.Hidden && (p.Id == id || p.Parent == id)) == true, // shared by a project's chats
+        _ => false,
+    };
+
+    // The rest of a chat's text on disk: what the store keeps for it and its project, and its compacted messages.
     private void SealChat(string id, bool hidden)
     {
-        if (store.Load($"summary:{id}", "") is { Length: > 0 } summary) store.Save($"summary:{id}", summary);
-        if (store.Load<ChatGoal?>($"goal:{id}", null) is { } goal) store.Save($"goal:{id}", goal);
-        if (store.Load<List<ChangeComment>?>(CommentsKey(id), null) is { } comments) store.Save(CommentsKey(id), comments);
+        store.SealAgain("%:" + id);
+        if (Current(id).Parent is { } main) store.SealAgain("project-%:" + main);
         try { DeckStore.SealLines(ArchiveFile(id), hidden); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or FormatException)
         { Log($"A chat's archived messages could not be {(hidden ? "encrypted" : "decrypted")}: " + ex.Message); }

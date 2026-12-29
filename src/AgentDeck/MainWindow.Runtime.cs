@@ -145,7 +145,7 @@ public partial class MainWindow
         SaveRuns();
         SaveUnread();
         plans = store.Load<List<WorkPlan>>("plans", []).Select(TaskGraph.Recover).ToList();
-        store.Save("plans", plans);
+        SavePlans();
         Closing += OnClosing;
         // A hidden helper window (the dictation pill) kept the process alive after the main window closed: no window, but the
         // single-instance lock stayed held, so AgentDeck would not reopen and late callbacks failed on the closed window.
@@ -2157,8 +2157,11 @@ public partial class MainWindow
         plans.RemoveAll(x => x.RunId == plan.RunId);
         plans.Add(plan);
         if (plans.Count > 50) plans.RemoveRange(0, plans.Count - 50);
-        store.Save("plans", plans);
+        SavePlans();
     }
+
+    // Like runs, a hidden chat's plans stay in memory only.
+    private void SavePlans() => store.Save("plans", plans.Where(x => !projects.Any(p => p.Hidden && p.Id == x.Project)).ToList());
 
     private void AddReview(Entry entry, string worktree, string objective, IReadOnlyList<string> changed,
         (string Root, string BaseCommit, string? KeptCommit, string StoreKey)? mesh = null)

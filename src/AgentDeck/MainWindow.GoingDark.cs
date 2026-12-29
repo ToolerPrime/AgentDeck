@@ -116,6 +116,7 @@ public partial class MainWindow
         if (was.On != now.On)
         {
             RefreshSidebar(); // hidden chats come and go
+            RefreshOverview(); // and their routines
             ApplyAppearance();
             if (was.On || now.On) Log(now.On ? GoingDark.Summary : "Going Dark is off.");
         }
