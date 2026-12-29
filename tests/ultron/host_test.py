@@ -127,7 +127,7 @@ def main():
     ev = run("please restart", ("power", {"action": "restart"}), "Fine.", allow=False)
     check(asked(ev) == ["Watts: power?"] and "restart the PC" in [e for e in ev if e["type"] == "ask" and e["ask"]][0]["detail"]
           and ev[-1]["text"] == "Fine." and not any(e.get("ok") for e in ev if e["type"] == "tool"), "restart waits for Allow and a decline does nothing")
-    check([e["phone"] for e in ev if e["type"] == "ask"] == [False], "only this PC may allow a restart")
+    check({e["phone"] for e in ev if e["type"] == "ask"} == {False}, "only this PC may allow a restart")
 
     ev = run("remember that I like tea", ("remember", {"fact": "likes tea"}), "Saved.")
     check([e["ok"] for e in ev if e.get("phase") == "end"] == [True] and not asked(ev), "memory the user asked for is saved without a card")

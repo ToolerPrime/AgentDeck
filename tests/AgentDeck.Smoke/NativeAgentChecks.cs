@@ -190,6 +190,7 @@ internal static class NativeAgentChecks
         public async Task Send(string words, string mode, string answer = "Allow", string dialog = "OK")
         {
             Cards.Clear(); Dialogs.Clear(); File.Delete(log);
+            window.Field("healthGeneration", window.Field<int>("healthGeneration") + 1000); // a check of the real programs still running must not replace this roster
             window.Field("roster", Roster);
             ((ComboBox)window.FindName("RunMode")).SelectedItem = mode;
             ((TextBox)window.FindName("Prompt")).Text = words;
