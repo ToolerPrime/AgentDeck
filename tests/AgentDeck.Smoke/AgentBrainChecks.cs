@@ -61,6 +61,8 @@ internal static class AgentBrainChecks
         string[] Kit(Agent agent, LocalModel? model) => WorkspaceSession.Names(MainWindow.OpenKit(plain, (agent, model), access, false, false), null);
         Check(Kit(Agent.Claude, null).Contains("recall") && Kit(Agent.Claude, null).Contains("routine_create") && !Kit(Agent.Ollama, Small).Contains("recall"),
             "The full kit can look things up and schedule, a small local model keeps its short list");
+        var guide = DeckTools.CodexGuide(["recall", "routine_create"]);
+        Check(guide.Contains("recall, routine_create") && guide.Contains("tools.mcp__agentdeck__NAME({...})") && guide.EndsWith("\n\n") && DeckTools.CodexGuide([]) == "" && DeckTools.CodexGuide(null) == "", "Codex is told by name which tools it has, as it hides them from its small models");
         Check(DeckTools.IsReadOnly("recall") && !DeckTools.CountsAsWork("recall") && DeckTools.AllowedWhenReadOnly("recall") && !DeckTools.AllowedWhenReadOnly("routine_create"), "Looking things up is a read, and never counts as the work");
         Check(!TaskNeeds.Analyze("Remind me what we decided about the logo", null, false).Routines && !TaskNeeds.Analyze("remind me again who Ann is", null, false).Routines
             && TaskNeeds.Analyze("Remind me in 2 hours to check the oven", null, false).Routines && TaskNeeds.Analyze("remind me when it is 5 to call Ann", null, false).Routines, "A question about the past is not a reminder to schedule");

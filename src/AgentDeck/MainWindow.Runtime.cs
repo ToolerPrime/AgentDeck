@@ -1334,7 +1334,8 @@ public partial class MainWindow
         var kitAccess = WorkspaceAccessFor(project.Root); var kitVideo = VideoGeneration.LocalReady() || Higgsfield.Ready; var kitNarrow = screen || rentalLog || needs.NativeMail || LocalOnly || planOnly || delegated && !worktreeRun && !swarm;
         var teamAsk = AsksForAgents(ask) && !(screen || rentalLog || needs.NativeMail || planOnly || delegated && !worktreeRun && !swarm);
         var offered = OpenKit(needs, route, kitAccess, kitVideo, kitNarrow, teamAsk);
-        const string kitHint = "\nEvery workspace tool is attached for this turn. Use one only when the request calls for it, and answer plain questions directly.";
+        const string kitHint = "\nEvery workspace tool is attached for this turn. Use one only when the request calls for it, and answer plain questions directly. " +
+            "Something said before or in another chat that you cannot see here: recall. Something to do or say later, such as a check in an hour: routine_create with in_minutes or once_at, never by waiting in this turn.";
         if ((offered with { Team = needs.Team }) != needs && !swarm && route.Agent != Agent.Acp) context += kitHint; // a swarm member gets this line with its own kit
         var limit = nativeRun ? TimeSpan.FromHours(2) : RunLimit(worktreeRun, route.Agent == Agent.Ultron ? UltronClient.Kit(needs) : offered); // one limit for the whole run (in a swarm, for each member): resets and "time left" read the same number
         cancellation.CancelAfter(limit);

@@ -15,14 +15,18 @@ internal sealed class CodexClient : IDisposable
 
     private static readonly string[] Isolation = ["--disable", "shell_tool", "--disable", "hooks",
         "--disable", "apps", "--disable", "plugins", "--disable", "multi_agent",
-        "--disable", "multi_agent_v2", "--disable", "skill_mcp_dependency_install", "-c", "mcp_servers={}"];
+        "--disable", "multi_agent_v2", "--disable", "skill_mcp_dependency_install", "-c", "mcp_servers={}",
+        "-c", "features.sleep_tool=false"]; // asked for a check in an hour, Codex slept through its turn instead of scheduling it. As a setting, because an older Codex refuses a --disable it does not know
 
     // ponytail: "-c mcp_servers={}" merges instead of clearing ~/.codex/config.toml servers, so each one is switched off by name.
     // Listed once per app session (about a second); a failed listing retries next time and Codex does not start.
     private static readonly Lazy<string[]> UserServers = new(ListUserServers, LazyThreadSafetyMode.PublicationOnly);
 
+    private readonly bool tools = true;
+
     public CodexClient(string workspace, (string Id, string Url)? connector = null, bool useTools = true)
     {
+        tools = useTools;
         Directory.CreateDirectory(workspace);
         process = new ProviderProcess("codex", workspace,
             ["app-server", "--listen", "stdio://", .. Isolation, "-c", McpConfig(UserServers.Value, connector, useTools),
@@ -164,7 +168,7 @@ internal sealed class CodexClient : IDisposable
             : (object)new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only" }, ct);
         var id = started.Get("thread").Str("id") ?? throw new InvalidOperationException("Codex did not return a thread ID.");
         native?.Started(id);
-        var input = new List<object> { new { type = "text", text = prompt } };
+        var input = new List<object> { new { type = "text", text = (tools ? DeckTools.CodexGuide(WorkspaceSession.Current.Value?.Allowed) : "") + prompt } };
         input.AddRange(images.Select(image => new { type = "localImage", path = image.Path }));
         var output = new StringBuilder();
         var finalMessages = new List<string>();
@@ -241,7 +245,7 @@ internal sealed class CodexClient : IDisposable
                     var turn = p.Get("turn");
                     if (turn.Str("status") != "completed")
                         throw new InvalidOperationException(TextSafety.Clean(turn.Get("error").Str("message") ?? failure ?? "Codex turn did not complete."));
-                    var text = finalMessages.LastOrDefault() ?? output.ToString();
+                    var text = finalMessages.LastOrDefault(m => !string.IsNullOrWhiteSpace(m)) ?? output.ToString(); // it may end on an empty message, as when told to speak up only if something is wrong
                     if (string.IsNullOrWhiteSpace(text))
                         throw new InvalidOperationException("Codex returned an empty response.");
                     return new AgentResult(TextSafety.Clean(text), inputTokens, outputTokens);

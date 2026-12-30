@@ -138,6 +138,7 @@ internal static class NativeAgentChecks
                         if (step == "connector") Ask("mcpServer/elicitation/request", new { threadId = "thread-1", serverName = "mail", mode = "form", _meta = new { codex_approval_kind = "mcp_tool_call", tool_name = "send_message", tool_params = new { to = "a@example.invalid" } } });
                     }
                     Item("item/completed", new { type = "agentMessage", id = "m1", text = takesOver ? "Fixed it.\n```model-lesson\nAdd the numbers up yourself before you write the sum.\n```" : "All set." });
+                    Item("item/completed", new { type = "agentMessage", id = "m2", text = "" }); // the real one sometimes ends on an empty message
                     say(new { method = "turn/completed", @params = new { threadId = "thread-1", turn = new { id = "turn-1", status = "completed" } } });
                     break;
                 default: Reply(new { }); break;
@@ -358,6 +359,7 @@ internal static class NativeAgentChecks
         await chat.Send("Fix it DO:edit,command", "Build");
         var opened = chat.Log.First(l => l.StartsWith("thread/start"));
         Check(opened.Contains("\"sandbox\":\"workspace-write\"") && opened.Contains("\"approvalPolicy\":\"on-request\"") && !opened.Contains("ephemeral") && chat.Log[0].Contains("cwd=" + Copy("four")), "Codex works in its own copy, in its sandbox, in a conversation it keeps");
+        Check(chat.Log.First(l => l.StartsWith("turn ")).Contains("tools for this turn: ") && chat.Log.First(l => l.StartsWith("turn ")).Contains("ask_user"), "Codex is told by name which of AgentDeck's tools it has, and an empty last message does not hide its answer");
         var untrusted = JsonSerializer.Serialize(root) + " = { trust_level = \"untrusted\" }";
         Check(chat.Log[0].Contains(untrusted) && chat.Log[0].Contains(JsonSerializer.Serialize(Copy("four")) + " = { trust_level = \"untrusted\" }"), "neither the copy nor the project becomes a trusted Codex folder, so the project's own Codex settings do not run");
         Check(chat.Cards is [var wider] && wider.Contains("Codex wants to run a command outside its sandbox") && wider.Contains("needs the network") && chat.Log.Contains("answer item/commandExecution/requestApproval accept") && chat.Said.Last().Text.Contains("calc.txt"), "a command that needs more than the sandbox is a card with the reason");
