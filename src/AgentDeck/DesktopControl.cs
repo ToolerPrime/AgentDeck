@@ -292,6 +292,19 @@ internal static class DesktopControl
         return Risky.IsMatch(field) ? $"Press {(enter ? "Enter" : "Space")} on \"{field}\"" : null; // Enter and Space press a focused button
     }
 
+    /// <summary>
+    /// A second look, by the judge, at a click the rules let through. It can only add a card: a risk already found comes back unchanged and the
+    /// judge is not asked, and only its sure "safe" leaves no card. No answer is not safe. A password box is left to the refusal that follows.
+    /// </summary>
+    internal static async Task<string?> JudgedRisk(string? risk, string action, string app, string? name, string? type, bool password,
+        Func<string, string, Task<(bool Allow, string Note)>>? judge)
+    {
+        if (risk is not null || judge is null || password || action is not ("click" or "double_click")) return risk;
+        var clean = DesktopNames.Clean(name);
+        var (allow, _) = await judge(app, $"action: {action}\ncontrol type: {type ?? "unknown"}\ncontrol name: {(clean.Length > 0 ? clean : "(none)")}");
+        return allow ? null : $"Use {action} on {(clean.Length > 0 ? $"\"{clean}\"" : "an unnamed control")} in {app}, which Jev did not clear as safe.";
+    }
+
     // The finder names something even when the thing is not there (a trash can for "printer icon"), so a press it led to is the person's call unless the
     // control Windows reports there is clearly the thing that was looked for. A drag is judged at both ends.
     private static GuessedPress? GuessOf(WorkspaceSession scope, Target target, string action, ElementRef? element, Frame? frame, (int X, int Y) point, (int X, int Y) end)
@@ -464,7 +477,7 @@ internal static class DesktopControl
 
     // approveGuess: only the person can answer it, once; no saved rule and no reviewer model. Returns null to go ahead or the refusal to report.
     internal static async Task<string> ActAsync(WorkspaceSession scope, JsonObject args, Func<string, Task<string?>> approveApp, Func<string, string, Task<string?>>? approveRisk = null, bool askRisky = true,
-        Func<string, GuessedPress, Task<string?>>? approveGuess = null)
+        Func<string, GuessedPress, Task<string?>>? approveGuess = null, Func<string, string, Task<(bool Allow, string Note)>>? judgePress = null)
     {
         if (args["action"]?.ToString() == "key")
         {
@@ -476,11 +489,11 @@ internal static class DesktopControl
             args.Remove("text");
         }
         using var here = new Presence(scope);
-        return await RunAsync(scope, args, approveApp, approveRisk, askRisky, approveGuess);
+        return await RunAsync(scope, args, approveApp, approveRisk, askRisky, approveGuess, judgePress);
     }
 
     private static async Task<string> RunAsync(WorkspaceSession scope, JsonObject args, Func<string, Task<string?>> approveApp, Func<string, string, Task<string?>>? approveRisk, bool askRisky,
-        Func<string, GuessedPress, Task<string?>>? approveGuess)
+        Func<string, GuessedPress, Task<string?>>? approveGuess, Func<string, string, Task<(bool Allow, string Note)>>? judgePress)
     {
         var action = args["action"]?.GetValue<string>() ?? "";
         double Num(string key) => Number(args, key) ?? throw new ArgumentException($"{key} is required for this action.");
@@ -573,6 +586,12 @@ internal static class DesktopControl
             risk = $"Use {action} in {app} at a point, in a window whose text was read from its picture.";
         if (risk is null && (engine || state.Ultron) && action is not ("focus" or "move" or "scroll") && DesktopRisk.MustAsk(exe!))
             risk = $"Use {action} in {app}, an app that can run or change things.";
+        if (judgePress is not null && askRisky && approveRisk is not null && guess is null && risk is null && action is "click" or "double_click")
+        {
+            var named = element?.Name ?? await Task.Run(() => NameAt(point));
+            risk = await JudgedRisk(risk, action, app, named, element?.Type, element?.Password ?? false, judgePress);
+            if (Stopped(scope)) return StoppedText; // the stop key may have been pressed while the judge was thinking
+        }
         if (guess is not null)
         {
             if (approveGuess is null) return "Error: this place is a guess from the picture and only the person can approve it, and this task cannot ask them. Say what you wanted to press instead.";

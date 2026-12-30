@@ -73,9 +73,12 @@ public partial class MainWindow
                 // Identity, frame, foreground and occlusion checks, the one-task desktop lease and UI Automation patterns live in DesktopControl.ActAsync.
                 var action = args["action"]?.GetValue<string>() ?? "";
                 DesktopControl.Pointer ??= (x, y, dpi) => Dispatcher.BeginInvoke(() => ShowPointer(x, y, dpi));
+                // The person's own "click 3" needs no second opinion, and voice control's goal names no task to judge it against.
+                var judge = scope != voiceScope && Jev.ChecksPresses(settings.JevPressCheck, Jev.Ready, scope.LocalOnly || DelegationChain.LocalOnlyRun.Value || IsLocalOnly(scope.ProjectId))
+                    ? PressJudge(scope) : null;
                 var result = await DesktopControl.ActAsync(scope, args, app => { if (settings.DesktopEngine) ShowDesktopActive(app); return ApproveApp(scope, app); },
                     (app, what) => ApproveRisk(scope, app, what), askRisky: settings.ComputerUse != "always",
-                    approveGuess: async (app, guess) => await ApproveAsync(guess.Title(app), guess.Detail(app), true, personOnly: true, picture: guess.Preview) is { Ok: false } no ? no.Why : null);
+                    approveGuess: async (app, guess) => await ApproveAsync(guess.Title(app), guess.Detail(app), true, personOnly: true, picture: guess.Preview) is { Ok: false } no ? no.Why : null, judgePress: judge);
                 if (!result.StartsWith("Done", StringComparison.Ordinal)) return result;
                 var lines = result.Split('\n', 2); // the second line is the change receipt, which already waited for the app
                 AgentActivity.Report(ActivityKind.Browser, lines[0].TrimEnd('.'));
@@ -85,6 +88,15 @@ public partial class MainWindow
             default: return $"Error: unknown tool {name}.";
         }
     }
+
+    /// <summary>Jev's approval question about one click. Secrets are scrubbed first; a slow or silent answer counts as not safe.</summary>
+    private Func<string, string, Task<(bool Allow, string Note)>> PressJudge(WorkspaceSession scope) => async (app, control) =>
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(scope.Over);
+        limit.CancelAfter(TimeSpan.FromSeconds(8));
+        string[] secrets = [.. Vault.Secrets(store), .. scope.Codes];
+        return await Jev.ReviewActionAsync(Vault.Scrub(scope.Goal, secrets), "Click a control in " + app, Vault.Scrub(control, secrets), limit.Token);
+    };
 
     private Surfaces.Scene OpenSurfaces()
     {
