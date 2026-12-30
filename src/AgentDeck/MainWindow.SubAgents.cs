@@ -108,7 +108,9 @@ public partial class MainWindow
         if (name.Equals("hermes", StringComparison.OrdinalIgnoreCase))
         {
             var options = HermesSettings;
-            var blocked = !options.On ? "Hermes is not turned on (Settings, Hermes)." : LeadershipFor(chatId).Stops("hermes") ? "The user stopped hermes for this project."
+            // Hermes is not resolved through McpAgents, so the depth limit is checked here; Refusal("local") keeps a local-only chain's local Hermes allowed.
+            var blocked = chain.Depth >= DelegationChain.MaxDepth ? chain.Refusal("local")
+                : !options.On ? "Hermes is not turned on (Settings, Hermes)." : LeadershipFor(chatId).Stops("hermes") ? "The user stopped hermes for this project."
                 : HermesClient.Blocker(options, Effective(), localOnly);
             if (blocked is not null) return (null, "Error: " + blocked);
             return (new McpPick("hermes", "Hermes", Agent.Hermes, null, null), "");

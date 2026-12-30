@@ -390,7 +390,7 @@ public partial class MainWindow
             state.Last = tools;
             if (tools.Allowed.Contains("read_messages"))
                 ask += $"\n\nTeam inbox: you are {provider.Name}. read_messages shows notes other members of this run left you" +
-                    (tools.IsReadOnly?.Invoke() == true ? "." : $", and post_message leaves one for \"all\" or one of: {string.Join(", ", liveProviderNames.GetValueOrDefault(owner.Id) ?? [])}.");
+                    (tools.IsReadOnly?.Invoke() == true ? "." : $", and post_message leaves one for \"all\" or one of: {string.Join(", ", (liveProviderNames.GetValueOrDefault(owner.Id) ?? []).Where(n => n != provider.Name))}.");
             WorkspaceSession.Current.Value = tools; // AsyncLocal: flows only to this call
             stepSessions[tools.Id] = tools;
             if (provider.Agent == Agent.Codex && tools.Offers) // a text call has nothing to approve or ask, and keeps the approval policy it had without a session
@@ -485,7 +485,8 @@ public partial class MainWindow
         var ultron = provider.Agent == Agent.Ultron ? UltronFor(agent) : null;
         var kit = WithComputer(code, agent, settings.ComputerUse, provider.Agent, needs);
         // The inbox goes to a task of a team of two or more whose model calls tools here. A code task works in its own copy, without them.
-        if (runId is not null && schema is null && step is not null && !(code && step.Role == ObjectiveRole.Implementation && StepNeeds(code, step) is null)
+        // An independent reviewer does not get the inbox, so implementers' notes cannot steer its review.
+        if (runId is not null && schema is null && step is not null && step.Role != ObjectiveRole.Review && !(code && step.Role == ObjectiveRole.Implementation && StepNeeds(code, step) is null)
             && (needs is not null || provider.Agent is Agent.Codex or Agent.Claude) && liveProviderNames.GetValueOrDefault(owner.Id) is { Length: > 1 })
             kit = (kit ?? needs ?? TextOnly) with { Inbox = true };
         WorkspaceSession session = null!;

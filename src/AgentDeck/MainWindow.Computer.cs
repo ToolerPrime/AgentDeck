@@ -117,7 +117,9 @@ public partial class MainWindow
     /// <summary>Asks before each action that sends, buys, deletes, moves or records, like Opensky; never remembered for the task.</summary>
     private async Task<string?> ApproveRisk(WorkspaceSession scope, string app, string what) =>
         // The stricter engine writes whole sentences; the older short forms get the app added.
-        await ApproveAsync(what.EndsWith('.') ? what : $"{what} in {app}?", scope.Goal, true, once: settings.DesktopEngine) is { Ok: false } no ? no.Why : null;
+        // A card Jev added because it was unsure goes to the person, not back to a reviewer or a saved rule.
+        await ApproveAsync(what.EndsWith('.') ? what : $"{what} in {app}?", scope.Goal, true, once: settings.DesktopEngine,
+            personOnly: what.EndsWith("which Jev did not clear as safe.", StringComparison.Ordinal)) is { Ok: false } no ? no.Why : null;
 
     private const string StopKeyName = "Ctrl+Alt+Backspace";
     private bool stopKeyWanted, stopKeyHooked;
