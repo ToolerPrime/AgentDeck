@@ -48,6 +48,21 @@ internal static class DesktopExecutorChecks
         Check(new[] { "explorer", "code.exe", "cursor", "devenv", "python", "pythonw", "node", "warp" }.All(DesktopRisk.MustAsk) && !DesktopRisk.MustAsk("notepad") && !DesktopRisk.MustAsk("chrome"),
             "explorer, editors, interpreters and other terminals are always-ask apps");
 
+        var asked = 0;
+        Func<string, string, Task<(bool Allow, string Note)>> Judge(double? safe) => (_, _) => { asked++; return Task.FromResult(Jev.ApprovalVerdict(safe)); };
+        string? Judged(string? risk, double? safe, string action = "click", bool password = false) =>
+            DesktopControl.JudgedRisk(risk, action, "notepad", "Proceed", "Button", password, Judge(safe)).GetAwaiter().GetResult();
+        Check(Judged("Click \"Delete\"", 1) == "Click \"Delete\"" && Judged("Click \"Delete\"", null) == "Click \"Delete\"" && asked == 0,
+            "the judge is not asked about a click the rules already flag, so it cannot remove that card");
+        Check(Judged(null, 0.99) is null && Judged(null, 0.5)?.Contains("\"Proceed\"") == true && Judged(null, null) is not null && asked == 3,
+            "the judge adds a card when it is unsure or silent, and none when it is sure the click is safe");
+        Check(Judged(null, 0, action: "scroll") is null && Judged(null, 0, password: true) is null && asked == 3
+            && DesktopControl.JudgedRisk(null, "click", "notepad", "Proceed", "Button", false, null).GetAwaiter().GetResult() is null,
+            "no judge, no change; only clicks are judged, never a password box");
+        Check(Jev.ChecksPresses(true, ready: true, localOnly: false) && !Jev.ChecksPresses(false, true, false) && !Jev.ChecksPresses(true, ready: false, localOnly: false)
+            && !Jev.ChecksPresses(true, true, localOnly: true) && !new Settings().JevPressCheck,
+            "the click check is off by default, and skipped without its switch, without a Jev key and in local-only chats");
+
         string? Enter(string? type, string? name = "Search") => DesktopRisk.Assess(new("key", "enter", Name: name, Type: type, App: "chrome")).Kind;
         Check(Enter("Edit") is null && Enter("List", null) is null && Enter("TabItem") is null && Enter("Document", "") is null && Enter("Button", "OK") is null,
             "deviation from Opensky: Enter in a known edit field, list, tab or harmless button does not ask");
