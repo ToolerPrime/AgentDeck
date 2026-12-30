@@ -20,6 +20,7 @@ internal static class SubAgentChecks
             TestWindow.Run(folder + "-limits", LimitsAsync);
             TestWindow.Run(folder + "-stop", StopAsync);
             TestWindow.Run(folder + "-local", LocalAsync);
+            TestWindow.Run(folder + "-consult", ConsultAsync);
         }
         finally { Coordinator.Transport = null; MainWindow.ChildTime = time; }
         return Task.CompletedTask;
@@ -174,6 +175,42 @@ internal static class SubAgentChecks
         Check(!(await Ask(a, "x")).StartsWith("Error:") && local, "It starts a model on this PC, and that child stays local-only");
         window.Field("roster", new Roster(true, true, [new LocalModel("nas-model", ["completion", "tools"], Device: "NAS") { Source = "nas" }]));
         Check((await Ask(a, "x")).StartsWith("Error:") && (await Ask(a, "x", "nas-model")).StartsWith("Error:") && ran == 1, "A model on another device does not count as local");
+        EndAll(window);
+    }
+
+    private static async Task ConsultAsync(MainWindow window, DeckStore store)
+    {
+        Chats(window);
+        var (a, _) = Start(window, "a");
+        WorkspaceSession? asked = null;
+        var sent = "";
+        var ran = 0;
+        Coordinator.Transport = (_, _, prompt, _, _) =>
+        {
+            ran++;
+            asked = WorkspaceSession.Current.Value;
+            sent = prompt;
+            return Task.FromResult(new AgentResult(new string('y', 20000), 5, 5));
+        };
+        Task<string> Consulted(string agent, string question, string? caller = null)
+        {
+            var args = new JsonObject { ["agent"] = agent, ["question"] = question };
+            if (caller is not null) args["caller"] = caller;
+            return a.CallAsync("ask_agent", args, default);
+        }
+        var answer = await Consulted("local", "Which is larger?");
+        Check(answer.Contains("not an approval") && answer.Contains("> yyy") && answer.Contains("[answer cut at 4,000 characters]") && answer.Length < Consult.AnswerText + 300,
+            "ask_agent returns the answer marked as data and capped");
+        Check(sent.StartsWith("This is a consult from ") && sent.Contains("Which is larger?") && asked is { Allowed.Length: 0 } && asked.IsReadOnly?.Invoke() == true,
+            "The asked agent is told it is a consult and has no tools");
+        Check((await Consulted("local", new string('x', Consult.QuestionText + 1))).StartsWith("Error: question is required") && ran == 1, "A too long question is refused");
+        Check((await Consulted("claude", "x", caller: "claude")).Contains("loop") && ran == 1, "An agent cannot ask itself");
+        using (new DelegationChain(1, ["codex"], false).Apply())
+            Check((await Consulted("codex", "x")).Contains("loop") && ran == 1, "An agent already on the job cannot be asked");
+        using (new DelegationChain(DelegationChain.MaxDepth, [], false).Apply())
+            Check((await Consulted("local", "x")).Contains("depth limit") && ran == 1, "Asking stops at the delegation depth limit");
+        using (new DelegationChain(1, [], true).Apply())
+            Check((await Consulted("codex", "x")).Contains("local models") && ran == 1, "A local-only chain cannot ask a cloud agent");
         EndAll(window);
     }
 
