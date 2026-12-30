@@ -2473,7 +2473,7 @@ public partial class MainWindow
             context.Append(GoalContext());
             context.Append(summary = CompactedSummary());
             history = History(12000);
-            found = OlderMessages(prompt, NotWhole(history, chatSoFar, prompt));
+            found = OlderMessages(prompt, NotWhole(history, chatSoFar, prompt), sessions);
             context.Append(older = Older(found, prompt, OlderPart)).Append(history);
         }
         contextParts.Add(("Messages", context.Length - mark));

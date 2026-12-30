@@ -309,9 +309,9 @@ internal static partial class ProjectMemory
     /// (a native take on Ruflo's recency-weighted retrieval). close leaves out what shares only a word or two with it by chance.</summary>
     public static MemoryItem[] Recall(IReadOnlyList<MemoryItem> items, string query, int max, DateTimeOffset now, bool close = false)
     {
-        var terms = Terms(query);
+        var terms = Stems(query);
         if (terms.Count == 0 || items.Count == 0) return [];
-        var docs = items.Select(i => (Item: i, Words: Terms(i.Text))).ToArray();
+        var docs = items.Select(i => (Item: i, Words: Stems(i.Text))).ToArray();
         var weight = terms.ToDictionary(t => t, t => Math.Log(1 + docs.Length / (1.0 + docs.Count(d => d.Words.Contains(t)))));
         var least = close ? Math.Max(2, terms.Count / 8) : 1;
         return docs.Where(d => terms.Count(d.Words.Contains) >= least).Select(d =>
@@ -389,7 +389,7 @@ internal static partial class ProjectMemory
     {
         text = Spaces().Replace(text, " ").Trim();
         if (text.Length <= max) return text;
-        var spots = Terms(query).SelectMany(w => Regex.Matches(text, Regex.Escape(w), RegexOptions.IgnoreCase).Take(20).Select(m => (m.Index, Word: w))).OrderBy(s => s.Index).ToArray();
+        var spots = Stems(query).SelectMany(w => Regex.Matches(text, @"\b" + Regex.Escape(w), RegexOptions.IgnoreCase).Take(20).Select(m => (m.Index, Word: w))).OrderBy(s => s.Index).ToArray();
         var at = spots.Select(s => s.Index).DefaultIfEmpty(0).MaxBy(i => spots.Where(s => s.Index >= i && s.Index < i + max * 3 / 4).Select(s => s.Word).Distinct().Count());
         var start = Math.Clamp(at - max / 4, 0, text.Length - max);
         return (start > 0 ? "…" : "") + text.Substring(start, max) + (start + max < text.Length ? "…" : "");
@@ -407,6 +407,24 @@ internal static partial class ProjectMemory
 
     private static HashSet<string> Terms(string text) =>
         Words().Matches(text.ToLowerInvariant()).Select(m => m.Value).Where(w => w.Length >= 3 && !Stop.Contains(w)).ToHashSet();
+
+    private static readonly HashSet<string> Small = ["which", "who", "why", "where", "did", "does", "she", "her", "him", "his", "they", "them", "their", "there", "then", "than", "were", "been",
+        "would", "could", "should", "about", "again", "also", "just", "some", "one", "please"];
+
+    // The words of a text for finding it again: moved and move, ideas and idea, cities and city count as the same.
+    private static HashSet<string> Stems(string text) => Terms(text).Where(w => !Small.Contains(w)).Select(Stem).ToHashSet();
+
+    // Rough, and that is enough: both sides go through it, and what comes out is only compared.
+    internal static string Stem(string word)
+    {
+        bool Ends(string end, int keep) => word.Length >= end.Length + keep && word.EndsWith(end, StringComparison.Ordinal);
+        if (Ends("ies", 2)) word = word[..^2];
+        else if (Ends("s", 3) && !Ends("ss", 0) && !Ends("us", 0) && !Ends("is", 0)) word = word[..^1];
+        foreach (var (end, keep) in new[] { ("ing", 3), ("ed", 2), ("e", 3) })
+            if (Ends(end, keep) && !Ends("eed", 0) && word.AsSpan(0, word.Length - end.Length).IndexOfAny("aeiouy") >= 0) { word = word[..^end.Length]; break; }
+        if (word.Length > 3 && word[^1] == word[^2]) word = word[..^1];
+        return word[^1] == 'y' ? word[..^1] + "i" : word;
+    }
 
     [GeneratedRegex(@"\bbecause\s+(.+)$", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex Because();

@@ -70,6 +70,8 @@ internal static class AgentBrainChecks
     {
         var text = "Ann called. " + string.Concat(Enumerable.Repeat("Nothing much happened that day. ", 60)) + "The balcony gets purple zinnia seeds from Ann. " + string.Concat(Enumerable.Repeat("Then it rained. ", 60));
         Check(ProjectMemory.Around(text, "Ann zinnia balcony", 300) is { Length: <= 302 } part && part.Contains("purple zinnia seeds from Ann"), "Of a long message the part that fits the question best is shown");
+        Check(new[] { ("moved", "move"), ("loves", "loving"), ("ideas", "idea"), ("cities", "city"), ("meetings", "meeting"), ("planned", "plan"), ("movies", "movie"), ("studies", "studying"), ("glasses", "glass") }.All(w => ProjectMemory.Stem(w.Item1) == ProjectMemory.Stem(w.Item2))
+            && new[] { "string", "need", "bus", "thing", "red" }.All(w => ProjectMemory.Stem(w) == w) && ProjectMemory.Stem("planet") != ProjectMemory.Stem("plan"), "Other forms of a word count as that word, and other words do not");
         MemoryItem[] old = [new("", "message", text, "You", DateTimeOffset.Now)];
         var paste = string.Join(' ', Enumerable.Range(0, 60).Select(i => "word" + i));
         Check(ProjectMemory.Recall(old, "zinnia balcony", 3, DateTimeOffset.Now, close: true).Length == 1 && ProjectMemory.Recall(old, "zinnia balcony " + paste, 3, DateTimeOffset.Now, close: true).Length == 0, "Two shared words are enough for a short question, not for a long text");
@@ -172,14 +174,14 @@ internal static class AgentBrainChecks
             window.Field("entries", new List<Entry> { new("You", filler + "MARK77 " + filler + "We picked the purple zinnia seeds for the balcony, order 4417.", [], DateTimeOffset.Now.AddDays(-9)) }.Concat(Talk(4)).ToList());
             window.Compact(4);
             var found = await Ask("Which zinnia seeds did we pick for the balcony?");
-            Check(found.Contains("Older messages of this chat that may matter now") && found.Contains("purple zinnia seeds for the balcony, order 4417") && found.Contains("MARK77") == (name == "Ada"),
+            Check(found.Contains("Older messages that may matter now") && found.Contains("purple zinnia seeds for the balcony, order 4417") && found.Contains("MARK77") == (name == "Ada"),
                 name == "Ada" ? "Claude gets such a message whole" : "A message that left the chat comes back when the question is about it, the part that matters for a small model");
             window.Field("entries", boats.ToList());
             var seen = await Ask(otter);
-            Check(seen.Split("Sea Otter").Length == 2 && seen.Contains("Older messages of this chat that may matter now") == (name == "Quill"),
+            Check(seen.Split("Sea Otter").Length == 2 && seen.Contains("Older messages that may matter now") == (name == "Quill"),
                 name == "Ada" ? "Nothing comes along twice where the whole chat fits" : "So does the part of a message that is still in the chat but does not fit for a small model");
         }
-        Check(!(await Ask("Tell me a story about a zinnia")).Contains("Older messages of this chat that may matter now"), "One shared word is not enough to bring old messages along");
+        Check(!(await Ask("Tell me a story about a zinnia")).Contains("Older messages that may matter now"), "One shared word is not enough to bring old messages along");
 
         // Smart routing: a small local model takes small talk, not a question about something it would only see part of.
         var shown = "";
@@ -276,7 +278,23 @@ internal static class AgentBrainChecks
         Check(inside.Contains("word-priv") && inside.Contains("word-b") && inside.Contains("Finch") && !inside.Contains("word-hid"), "A chat kept on this PC also finds private facts, never a hidden chat");
         var hidden = await Find("hid");
         Check(hidden.Contains("old-hid") && hidden.Contains("word-hid") && !hidden.Contains("word-b"), "A hidden chat finds its own sealed messages and no others");
+        var shared = await Find("team");
+        Check(shared.Contains("eats hay") && !shared.Contains("word-b") && !shared.Contains("word-a"), "A chat shared with a team does not bring up the other chats of this PC");
         Check((await Find("a", "giraffe")).StartsWith("Nothing saved matches") && (await Find("a", " ")).StartsWith("Error: give the words"), "Without a match it says so, and asks for other words");
+
+        // The same without a tool or a saved fact: what the project's chats said about the request comes along by itself.
+        foreach (var id in new[] { "b", "priv", "hid", "arc", "x", "team" })
+            store.Save("entries:" + id, new[] { $"The zebras were moved to the red barn, far-{id}", "Fine", "Good", "Thanks" }.Select(t => new Entry("You", t, [], DateTimeOffset.Now.AddDays(-3), Origin: id == "team" ? "another-pc" : null)).ToList());
+        string Sent(string chat)
+        {
+            window.Invoke("OpenListedChat", chat);
+            if (window.Field<Project>("project").Id != chat) throw new InvalidOperationException("The chat did not open: " + chat);
+            return (string)window.Invoke("BuildContext", "Which barn did the zebra move to?", new List<Attachment>(), 26000)!;
+        }
+        var sent = Sent("a");
+        Check(sent.Contains("chat Beta, ") && sent.Contains("far-b") && !new[] { "far-priv", "far-hid", "far-arc", "far-x", "far-team" }.Any(sent.Contains), "What another chat of the project said comes along by itself, but not from one that is private, hidden, archived, a teammate's or of another project");
+        var stays = Sent("priv");
+        Check(stays.Contains("far-priv") && stays.Contains("far-b") && !stays.Contains("far-hid"), "A chat kept on this PC gets it too, never from a hidden chat");
     }
 
     private static WorkspaceSession Asked(MainWindow window, string chat, string goal)
