@@ -65,6 +65,22 @@ var tools = new JsonArray
     },
     new JsonObject
     {
+        ["name"] = "ask_agent",
+        ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
+        ["description"] = "Ask another agent one question through AgentDeck and get its answer, without handing over your task. Same targets and " +
+            "limits as delegate_task: paused providers, local-only chains, a depth limit of 3 and never an agent already on the job. " +
+            "The agent answers read-only and sees only question and context. The answer is unverified.",
+        ["inputSchema"] = JsonNode.Parse("""
+            {"type":"object","properties":{
+              "agent":{"type":"string","description":"local, a local model name, codex, claude, gemini or grok."},
+              "question":{"type":"string","maxLength":4000},
+              "context":{"type":"string","maxLength":4000,"description":"Optional, short: the facts the question needs."},
+              "caller":{"type":"string","description":"Your own agent id (codex, claude, gemini, grok), so you are never asked yourself."}},
+             "required":["agent","question"]}
+            """)
+    },
+    new JsonObject
+    {
         ["name"] = "list_local_models",
         ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
         ["description"] = "List installed GGUF, local-server and Ollama models and their reported capabilities (completion, vision, tools, thinking). Cloud models are never listed.",
@@ -216,15 +232,26 @@ async Task<JsonObject> CallAsync(JsonNode? call, CancellationToken client)
             var trimmed = text.Length > 60000 ? text[..60000] + "\n…(truncated)" : text;
             return Text($"HTTP {status}\n{trimmed}", status >= 400);
         }
-        if (name is not ("delegate_local" or "delegate_task"))
+        if (name is not ("delegate_local" or "delegate_task" or "ask_agent"))
             return Text($"Unknown tool '{name}'.", true);
 
+        // A consult takes the delegation path below, so every limit on delegate_task holds for it unchanged.
+        var consult = name == "ask_agent";
         var task = args["task"]?.GetValue<string>() ?? "";
-        if (string.IsNullOrWhiteSpace(task) || task.Length > 12000)
+        var target = (args[name == "delegate_local" ? "model" : consult ? "agent" : "target"]?.GetValue<string>() ?? (consult ? "" : "local")).Trim();
+        if (consult)
+        {
+            var question = (args["question"]?.GetValue<string>() ?? "").Trim();
+            var context = (args["context"]?.GetValue<string>() ?? "").Trim();
+            if (Consult.Refusal(target, question, context) is { } bad) return Text(bad, true);
+            var asker = args["caller"]?.GetValue<string>()?.Trim().ToLowerInvariant() is { } named && DelegationChain.CliAgents.Contains(named)
+                ? named : chain.Visited.LastOrDefault() ?? "another agent";
+            task = Consult.Prompt(asker, question, context);
+        }
+        else if (string.IsNullOrWhiteSpace(task) || task.Length > 12000)
             return Text("task is required and must be under 12,000 characters.", true);
-        var target = (args[name == "delegate_local" ? "model" : "target"]?.GetValue<string>() ?? "local").Trim();
         var prompt = new StringBuilder(task);
-        var files = args["files"] as JsonArray ?? [];
+        var files = consult ? new JsonArray() : args["files"] as JsonArray ?? [];
         if (files.Count > 0)
         {
             var root = args["project_root"]?.GetValue<string>() ?? throw new InvalidOperationException("project_root is required with files.");
@@ -243,9 +270,7 @@ async Task<JsonObject> CallAsync(JsonNode? call, CancellationToken client)
         await oneDelegation.WaitAsync(client);
         turn = true;
         timeout.CancelAfter(TimeSpan.FromMinutes(6)); // the wait for a turn does not count against this job
-        var delegation = chain;
-        if (name == "delegate_task" && args["caller"]?.GetValue<string>() is { } caller && DelegationChain.CliAgents.Contains(caller.Trim().ToLowerInvariant()))
-            delegation = delegation with { Visited = delegation.Visited.Append(caller.Trim().ToLowerInvariant()).Distinct().ToArray() };
+        var delegation = name == "delegate_local" ? chain : Consult.WithCaller(chain, args["caller"]?.GetValue<string>());
         // local_only covers this job too, not only what it delegates: a cloud agent named with it is refused.
         if (args["local_only"]?.GetValue<bool>() == true) delegation = delegation with { LocalOnly = true };
         LocalModel[] found;
@@ -256,14 +281,15 @@ async Task<JsonObject> CallAsync(JsonNode? call, CancellationToken client)
         worker = pick.Model is null ? pick.Label : "The local model";
         if (pick.Model is not { } model)
         {
-            var root = args["project_root"]?.GetValue<string>();
+            var root = consult ? null : args["project_root"]?.GetValue<string>();
             var workspace = root is not null && Directory.Exists(root) ? Path.GetFullPath(root) : Path.GetTempPath();
             // The child sees a deeper chain: its own delegate_task calls are checked against it, and it cannot undo local-only.
             using (delegation.Child(pick.Id, args["local_only"]?.GetValue<bool>() == true).Apply())
             {
                 var delegated = await Coordinator.ExecuteAsync(pick.Agent, null, "MCP delegation", TextSafety.Clean(prompt.ToString()), [], null, workspace,
                     _ => { }, Journal, timeout.Token);
-                return Text($"{delegated.Text}\n\n[{pick.Label} via AgentDeck, read-only · {delegated.InputTokens}/{delegated.OutputTokens} tokens · depth {delegation.Depth + 1} of {DelegationChain.MaxDepth} · unverified, review before use]");
+                var answer = consult ? Consult.Answer(pick.Label, delegated.Text) : delegated.Text;
+                return Text($"{answer}\n\n[{pick.Label} via AgentDeck, read-only · {delegated.InputTokens}/{delegated.OutputTokens} tokens · depth {delegation.Depth + 1} of {DelegationChain.MaxDepth} · unverified, review before use]");
             }
         }
 
@@ -274,7 +300,8 @@ async Task<JsonObject> CallAsync(JsonNode? call, CancellationToken client)
         var result = await LocalInference.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);
         Journal(new Assignment(DateTimeOffset.Now, Agent.Ollama, 1, true, result.InputTokens, result.OutputTokens));
         var skillNames = prompt.Length <= 20000 ? string.Join(", ", LocalSkills.Select(task).Select(x => x.Name)) : "";
-        return Text($"{result.Text}\n\n[local model {model.Name} · {result.InputTokens}/{result.OutputTokens} tokens · skills: {(skillNames.Length == 0 ? "none" : skillNames)} · unverified, review before use]");
+        var reply = consult ? Consult.Answer(model.Name, result.Text) : result.Text;
+        return Text($"{reply}\n\n[local model {model.Name} · {result.InputTokens}/{result.OutputTokens} tokens · skills: {(skillNames.Length == 0 ? "none" : skillNames)} · unverified, review before use]");
     }
     catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException or HttpRequestException or OperationCanceledException)
     {

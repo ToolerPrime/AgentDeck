@@ -309,7 +309,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Desktop) names.AddRange(["computer_windows", "computer_screenshot", "computer_elements", "computer_action"]);
         if (needs.Desktop && DesktopControl.Engine) names.AddRange(["computer_wait", "computer_workflow"]);
         if (needs.Settings) names.AddRange(["settings_list", "settings_update"]);
-        if (needs.Team) names.AddRange(["agent_list", "agent_read", "agent_send", "agent_start"]);
+        if (needs.Team) names.AddRange(["agent_list", "agent_read", "agent_send", "agent_start", "ask_agent"]);
         return names.ToArray();
     }
     /// <summary>True while a run_code script runs: messages from other agents wait, so they do not end up in what the script parses.</summary>
@@ -333,7 +333,8 @@ internal sealed class WorkspaceSession : IDisposable
             // Each tool the script calls comes back through this method, so it is counted, scoped and approved like a direct call.
             // Screenshots stay direct calls: their image rides on the call that took it, which a script's text result cannot carry.
             var inner = Allowed.Where(n => n is not CodeRunner.Tool and not "browser_screenshot" and not "computer_screenshot" and not "web_image"
-                and not "ask_user" and not "agent_send" and not "agent_start").ToArray(); // a script never questions the person or drives other agents
+                and not "ask_user" and not "agent_send" and not "agent_start"
+                and not "ask_agent").ToArray(); // a script never questions the person or drives other agents
             var code = arguments["code"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : "";
             if (code.Trim().Length == 0) return "Error: run_code needs a code string.";
             InScript = true;

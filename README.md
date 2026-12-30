@@ -85,7 +85,7 @@ Local runs automatically retrieve up to three relevant compact skills from `%USE
 
 The local Qwen 9B model remains the everyday default. Additional installed quantizations are available as `qwen36-coding-q3`, `qwen38-reasoning-iq3`, and `gemma4-creative-q6`. Their 4K default contexts are conservative; AgentDeck uses its own bounded context settings for worker calls. Model weights, runtime overhead and context cache all consume memory. The isolated Local AI Agents launcher uses the tested `qwen9b-agent` 64K profile.
 
-`src/AgentDeck.Mcp` is a stdio MCP server that lets either CLI hand a bounded job to a local Ollama model from any project. It exposes `delegate_local` (task text plus up to six screened text files under a project root) and `list_local_models`. One local job runs at a time, and results are marked unverified.
+`src/AgentDeck.Mcp` is a stdio MCP server that lets either CLI hand a bounded job to a local Ollama model from any project. It exposes `delegate_local` (task text plus up to six screened text files under a project root) and `list_local_models`, plus `list_agents`, `delegate_task` (hand a job to another agent) and `ask_agent` (ask another agent one question and keep the task). One job runs at a time, and results are marked unverified.
 
 ```powershell
 ./scripts/Publish-Mcp.ps1

@@ -22,7 +22,7 @@ public partial class MainWindow
     private readonly Dictionary<string, List<PeerMail>> agentMail = [];
     private readonly Dictionary<string, HashSet<string>> agentWatchers = []; // running chat -> chats to tell when it finishes
 
-    [GeneratedRegex(@"\b(?:(?:other|another|running|parallel)\s+(?:\w+\s+)?(?:agents?|chats?|sessions?)|sub-?\s?agents?|agents? in (?:this|the|my) project|agent_(?:list|read|send|start))\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:(?:other|another|running|parallel)\s+(?:\w+\s+)?(?:agents?|chats?|sessions?)|sub-?\s?agents?|agents? in (?:this|the|my) project|agent_(?:list|read|send|start)|ask_agent)\b", RegexOptions.IgnoreCase)]
     private static partial Regex AgentWords();
     /// <summary>The request is about other agents or chats, so a run with a narrow tool kit still gets the agent tools.</summary>
     internal static bool AsksForAgents(string ask) => AgentWords().IsMatch(ask);
@@ -62,6 +62,7 @@ public partial class MainWindow
                     + (peers.Length > 20 ? $"\n{peers.Length - 20} older chats are not shown." : "");
         }
         if (name == "agent_start") return await StartAgentToolAsync(args, session, ct);
+        if (name == "ask_agent") return await AskAgentToolAsync(args, session, ct);
         var id = Arg("id");
         var wait = args["wait_seconds"] is JsonValue w && w.TryGetValue<int>(out var seconds) ? Math.Clamp(seconds, 0, 60) : 0;
         if (name == "agent_read" && live.GetValueOrDefault(me)?.Children.FirstOrDefault(c => c.Id == id && c.Parent == session) is { } child) return await ReadChildAsync(child, wait, ct);

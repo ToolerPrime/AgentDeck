@@ -134,7 +134,8 @@ internal static class UltronClient
     /// <summary>AgentDeck tools Ultron gets for this task. Websites open in AgentDeck's own Browser tab; desktop work goes through AgentDeck's computer use like every agent's,
     /// unless the person has not let Ultron use the mouse and keyboard (desktop).
     /// No browser_screenshot: host.py passes only text back, so the picture would never reach the model.</summary>
-    internal static string[] DeckNames(WorkspaceSession session, bool desktop = true) => session.Allowed.Where(n => n != "browser_screenshot" && (desktop || session.ScreenControl || !n.StartsWith("computer_", StringComparison.Ordinal))).ToArray();
+    // Ultron has its own ask_agent, added in its tool list, so AgentDeck's is left out here.
+    internal static string[] DeckNames(WorkspaceSession session, bool desktop = true) => session.Allowed.Where(n => n != "browser_screenshot" && n != AskAgent && (desktop || session.ScreenControl || !n.StartsWith("computer_", StringComparison.Ordinal))).ToArray();
     /// <summary>Ultron's own tools that would open a separate Edge window or the default browser instead of AgentDeck's Browser tab.</summary>
     internal static readonly string[] OwnBrowser = ["browser_open", "browser_read", "browser_click", "browser_type", "browser_key", "browser_devtools", "open_website"];
 
