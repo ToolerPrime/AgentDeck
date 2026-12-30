@@ -224,6 +224,8 @@ internal static class AgentBrainChecks
         window.Invoke("KeepLocal", "side", true);
         window.Invoke("KeepFacts", null, Block("The user's code name is Finch"), "side");
         Check(!Context("talk", true).Contains("Finch") && Context("side", false).Contains("Finch"), "What was said in a chat kept on this PC is not sent to a cloud model from another chat");
+        window.Invoke("KeepFacts", new AgentProfile("model", "Claude", "Claude"), Block("The user's boat is called Otter"), "talk");
+        Check(Context("side", true).Contains("called Otter") && !Context("far", true).Contains("Otter") && !File.Exists(Path.Combine((string)window.Invoke("AgentFolder", new AgentProfile("model", "Claude", "Claude"))!, "MEMORY.md")), "What a model picked by name saves stays in the project it was said in");
         window.Invoke("KeepFacts", null, Block("forget: The user's sister Ann lives in Lisbon"), "talk");
         Check(!Context("talk", true).Contains("Lisbon"), "A fact that no longer holds can be taken back");
 

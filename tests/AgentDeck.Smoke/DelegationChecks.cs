@@ -42,8 +42,8 @@ internal static class DelegationChecks
             "A swarm member is sent only its own profile and memory, never the picked agent's as well");
         Check(runtime.Contains("!routineRunning && !jarvisWorking && !silentPrompt && answerPrompt is null && HandleAgentSetup(prompt)"),
             "Only a message the user typed answers a new agent's setup question; a routine, a spoken command or a card answer runs as a task");
-        Check(runtime.Contains("everywhere.Count == 0 && !delegated && agent is null or { Id: \"model\" };") && runtime.Contains("if (!translation && !standalone && agent is { Id: not \"model\" })"),
-            "A saved agent answers a short question as itself, and a model picked by name saves no memory");
+        Check(runtime.Contains("everywhere.Count == 0 && !delegated && agent is null or { Id: \"model\" };") && runtime.Contains("if (!translation && !standalone) KeepFacts(agent, item.Output, run.Project);") && Source("MainWindow.Agents.cs").Contains("if (agent is not null and not { Id: \"model\" })"),
+            "A saved agent answers a short question as itself, and a model picked by name has no memory of its own");
         Check(runtime.Contains("delegated && agent is not null ? AgentPrelude(agent, project.Id, identityOnly: true) : null") &&
             Source("Coordinator.cs").Contains("(handoff.ExactResponse is null ? workerPersona : null) + $\"Objective:"),
             "An agent's local worker gets the agent's soul, memory and how to save a fact, except for a literal answer that is checked character for character");

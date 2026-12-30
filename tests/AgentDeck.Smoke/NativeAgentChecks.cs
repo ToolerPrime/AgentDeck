@@ -296,7 +296,7 @@ internal static class NativeAgentChecks
         Check(chat.Log[0].Contains("cwd=" + copy) && chat.Log[0].Contains("secret=none") && !chat.Log[0].Contains("--resume"), "Claude Code starts in its own copy, and AgentDeck's connector keys are not in its environment");
         Check(chat.Cards is [var ran] && ran.Contains("Claude Code wants to run a command") && ran.Contains("echo native") && File.Exists(Path.Combine(copy, "ran.txt")), "a command waits for Allow in the chat, then runs");
         var prompt = chat.Log.First(l => l.StartsWith("prompt"));
-        Check(prompt.Contains("Do this work yourself") && prompt.Contains("Keep sums right") && !prompt.Contains("return the proposed content"), "it is told to do the work itself, with the project's CLAUDE.md, and not to only propose it");
+        Check(prompt.Contains("Do this work yourself") && prompt.Contains("Keep sums right") && !prompt.Contains("give the finished content ready to use"), "it is told to do the work itself, with the project's CLAUDE.md, and not to only propose it");
         var review = chat.Said.Last();
         Check(review.Author.Contains("Review") && review.Text.Contains("calc.txt") && review.Text.Contains("new file.txt") && review.Text.Contains("+new") && review.Text.Contains("old.txt") && !review.Text.Split('\n')[0].Contains("bin") && chat.Said.Any(e => e.Text == "All set."),
             "its answer is in the chat, and every change, new and deleted files too, is up for review without build output");
