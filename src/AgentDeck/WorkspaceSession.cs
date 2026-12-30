@@ -663,10 +663,12 @@ internal static class LocalWorkspace
             var photos = new List<string>(); // web_image results: the model needs the picture, not its base64 as text
             // Every call id needs an answer, or OpenAI-style histories match later results to the wrong calls.
             void Skip(JsonElement call, string why) => messages.Add(new JsonObject { ["role"] = "tool", ["tool_name"] = call.Get("function").Str("name") ?? "", ["content"] = why });
+            var stepDeclined = false; // after a decline or refusal the rest of this step was planned without it, so none of it runs
             for (var index = 0; index < calls.Length; index++)
             {
                 var call = calls[index];
                 if (index >= 4) { Skip(call, "Error: only 4 tool calls run per step. Ask for this one again in the next step."); continue; }
+                if (stepDeclined) { Skip(call, "Error: not run, because an earlier call in this step was declined or refused. Decide again in the next step."); continue; }
                 var name = call.Get("function").Str("name") ?? "";
                 string result;
                 try
@@ -690,7 +692,9 @@ internal static class LocalWorkspace
                     if (result.StartsWith("Error:", StringComparison.Ordinal)) failures++; else { failures = 0; refused = false; }
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException or UnauthorizedAccessException or ArgumentException) { result = "Error: " + TextSafety.Clean(ex.Message); failures++; refused |= ex is UnauthorizedAccessException; }
-                refused |= result.StartsWith("Error:", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.IsMatch(result, @"\b(declined|read only|the person closed|no saved login|signed in|sign-in|CAPTCHA)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var declinedNow = result.StartsWith("Error:", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.IsMatch(result, @"\b(declined|read only|the person closed|no saved login|signed in|sign-in|CAPTCHA)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                refused |= declinedNow;
+                stepDeclined |= declinedNow;
                 if (name.EndsWith("_screenshot", StringComparison.Ordinal) && !model.Vision && !result.StartsWith("Error:", StringComparison.Ordinal)) result += "\nThis model cannot see pictures. Use browser_elements with a query, or browser_read.";
                 if (name == "web_image" && (result.StartsWith("image/jpeg:", StringComparison.Ordinal) || result.StartsWith("image/png:", StringComparison.Ordinal)))
                 {

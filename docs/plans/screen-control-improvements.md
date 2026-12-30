@@ -34,6 +34,11 @@ Scope: AgentDeck's own computer use (`DesktopControl.cs`, `MainWindow.Computer.c
 13. **A global stop key.** I found no hotkey that stops agent input. There is the Stop screen control button for Ultron's screen mode. Add a hotkey that cancels every task holding `DesktopLease`, like OpenSky's Esc twice or slamming the mouse into a corner. This matters more once safety can be switched off by voice. **Done 2026-12-22 (setting on): Ctrl+Alt+Backspace.**
 14. **Evidence for screen work.** Record each screen action with a small before and after thumbnail in Activity. Count a screen task as verified only when its after-state shows the goal (a control appeared, a file exists). This gives an audit trail for runs done with safety off.
 
+## Ideas from Freefall (ideas only, no code)
+
+- **A separate judge for yes/no.** Done (setting `JevPressCheck`, off): a click the built-in rules do not flag asks you unless Jev is at least 0.9 sure it is safe. It only adds cards, never removes one, and is skipped without a Jev key, in local-only chats, for voice control and when computer use never asks. Checked by the `--desktopexecutor` rule checks, not yet run live.
+- **Act as the plan streams.** Not done. AgentDeck's local tool loop (`LocalWorkspace.RunAsync`) takes native tool calls, and all three tool-step clients (Ollama, llama.cpp, local servers) send `stream = false`; the streaming readers pass on text only. It needs a streaming tool-step client that assembles `tool_calls` per backend and hands each finished call to the existing loop.
+
 ## The "disengage safety protocols" trigger
 
 - **What it does now:** your own typed or spoken message containing the phrase passes that one command's approvals, as Bypass permissions does. That includes its research session and every team task it starts. The next command starts with safety on again.

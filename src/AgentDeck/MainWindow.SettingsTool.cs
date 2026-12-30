@@ -35,6 +35,7 @@ public partial class MainWindow
         ("BrowserAccess", "true") => "Agents can connect to your own browser.",
         ("PermissionMode", "full") => "Agents will make changes without asking first.",
         ("JevScreen", "false") => "Web pages and files will no longer be screened for hidden instructions.",
+        ("JevPressCheck", "false") => "Jev will no longer add approval cards for risky-looking clicks.",
         _ => null,
     };
 

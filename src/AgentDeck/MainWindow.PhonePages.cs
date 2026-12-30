@@ -47,7 +47,7 @@ public partial class MainWindow
 
     /// <summary>Settings an agent may change with an approval card but the phone leaves to the PC: folders, voice files, proxies that can hold a password, and how the PC's own window, desktop control and Watts behave.</summary>
     internal static readonly string[] PhonePcOnly = ["LibraryPath", "OffModels", "JarvisEngine", "JarvisServer", "JarvisClip", "JarvisClipText", "SeoProxies",
-        "DesktopEngine", "WattsCompact", "WattsBareWake", "WattsStay", "WattsSize", "WattsTop", "WattsBubbles", "VoicePackDir"];
+        "DesktopEngine", "JevPressCheck", "WattsCompact", "WattsBareWake", "WattsStay", "WattsSize", "WattsTop", "WattsBubbles", "VoicePackDir"];
     internal static string[] PhoneSettingNames => [.. PhoneSettings.SelectMany(g => g.Items).Select(i => i.Name)];
 
     private static readonly Dictionary<string, string> PhoneOptionNames = new()

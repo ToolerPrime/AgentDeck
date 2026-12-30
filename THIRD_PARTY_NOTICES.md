@@ -80,7 +80,7 @@ License files read through the GitHub API on 2026-12-18 at the default-branch co
 | ServiceNow/BrowserGym | `2706238abbbb` | Apache-2.0 (GitHub reports NOASSERTION; file text is Apache-2.0) | Not vendored; Python, test-only adapter design |
 | ServiceNow/AgentLab | `8488c564eea0` | Apache-2.0 (same note) | Not used |
 | microsoft/OmniParser | `a25511420c07` | Root `LICENSE` is CC-BY-4.0; README says v2 detector and caption weights are MIT and older Ultralytics detectors AGPL | Not used; no code or weights until the owner resolves per-file and per-weight rights |
-| walidboulanouar/freefall | `67d375713405` | MIT | Not bundled; optional local trial only |
+| walidboulanouar/freefall | `67d375713405` | MIT | Not bundled; optional local trial. Idea only, no code copied: a separate judge for bounded yes/no questions (`DesktopControl.JudgedRisk`, through Jev) |
 | bytedance/UI-TARS-desktop | `3ac2cb8d946d` | Apache-2.0 | Not used; benchmark candidate |
 | saadkamal/opensky | `5002669de200` (v0.9.9) | MIT | Decision logic ported to C#; full notice under "Opensky" below |
 | ggml-org/llama.cpp | `b8cf501a3b19` (runtime pinned at `b13097`) | MIT | Already used; official `b13097` release builds have `LLAMA_LLGUIDANCE` OFF |

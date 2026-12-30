@@ -86,7 +86,9 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // and a folder of recorded voice lines (VoicePack).
     bool WattsCompact = false, bool WattsBareWake = false, bool WattsStay = false, string? VoicePackDir = null,
     // His floating window: height in screen units, above other windows, and speech bubbles.
-    double WattsSize = 180, bool WattsTop = true, bool WattsBubbles = true);
+    double WattsSize = 180, bool WattsTop = true, bool WattsBubbles = true,
+    // Jev's second look at a click the built-in rules let through: it can only add an approval card. Off by default.
+    bool JevPressCheck = false);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

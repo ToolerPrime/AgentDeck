@@ -100,6 +100,9 @@ internal static class Jev
         _ => (false, $"Jev wasn't sure this is safe ({safe:0.00}), so it needs you."),
     };
 
+    /// <summary>Whether a chat's clicks get the second look (DesktopControl.JudgedRisk): its own switch, a key, and never for a local-only chat.</summary>
+    public static bool ChecksPresses(bool on, bool ready, bool localOnly) => on && ready && !localOnly;
+
     /// <summary>Prompt-injection screen for content a tool brought back (pages, files, messages). Warns, never blocks: a false alarm costs a
     /// sentence, a missed one is the attack. Flags at 0.7.</summary>
     public const double InjectionAt = 0.7;
