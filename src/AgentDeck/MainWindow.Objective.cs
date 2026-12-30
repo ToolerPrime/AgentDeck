@@ -388,6 +388,9 @@ public partial class MainWindow
             if (state.Last is { } last)
                 foreach (var tab in browserTabs.Where(t => ReferenceEquals(t.Owner, last)).OrderBy(t => t.Claimed).ToArray()) Claim(tab, tools);
             state.Last = tools;
+            if (tools.Allowed.Contains("read_messages"))
+                ask += $"\n\nTeam inbox: you are {provider.Name}. read_messages shows notes other members of this run left you" +
+                    (tools.IsReadOnly?.Invoke() == true ? "." : $", and post_message leaves one for \"all\" or one of: {string.Join(", ", liveProviderNames.GetValueOrDefault(owner.Id) ?? [])}.");
             WorkspaceSession.Current.Value = tools; // AsyncLocal: flows only to this call
             stepSessions[tools.Id] = tools;
             if (provider.Agent == Agent.Codex && tools.Offers) // a text call has nothing to approve or ask, and keeps the approval policy it had without a session
@@ -480,12 +483,17 @@ public partial class MainWindow
         var agent = agentProfiles.FirstOrDefault(a => a.Id == provider.AgentId);
         var settings = Effective();
         var ultron = provider.Agent == Agent.Ultron ? UltronFor(agent) : null;
+        var kit = WithComputer(code, agent, settings.ComputerUse, provider.Agent, needs);
+        // The inbox goes to a task of a team of two or more whose model calls tools here. A code task works in its own copy, without them.
+        if (runId is not null && schema is null && step is not null && !(code && step.Role == ObjectiveRole.Implementation && StepNeeds(code, step) is null)
+            && (needs is not null || provider.Agent is Agent.Codex or Agent.Claude) && liveProviderNames.GetValueOrDefault(owner.Id) is { Length: > 1 })
+            kit = (kit ?? needs ?? TextOnly) with { Inbox = true };
         WorkspaceSession session = null!;
         session = new WorkspaceSession
         {
-            RunId = runId ?? "", Trace = runId is null ? null : e => Record(runId, step is null ? e : e with { TaskIds = [step.Task.Id], Who = provider.Name }),
+            RunId = runId ?? "", Member = provider.Name, Trace = runId is null ? null : e => Record(runId, step is null ? e : e with { TaskIds = [step.Task.Id], Who = provider.Name }),
             LocalOnly = localOnly, ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id, ConnectionIds = IsLocalOnly(owner.Id) && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Goal = goal,
-            Needs = needs ?? TextOnly, ToolNeeds = WithComputer(code, agent, settings.ComputerUse, provider.Agent, needs), Permission = TeamMode(runMode, settings.PermissionMode, owner.Root), CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
+            Needs = needs ?? TextOnly, ToolNeeds = kit, Permission = TeamMode(runMode, settings.PermissionMode, owner.Root), CodeMode = settings.CodeMode && !text, Stop = ct, IsReadOnly = () => AgentReadOnly(session),
             Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(ScopedAgentId(agent?.Id, owner.Id), owner.Id + (step is null ? "" : ":" + step.Task.Id)) : null,
             Ultron = ultron, UltronHome = ultron is null ? null : UltronHome, UltronPicks = ultron is null ? null : UltronClient.Picks(ultron, settings, (needs ?? TextOnly).Tier),
             Approve = text ? (_, _, _, _) => Task.FromResult((false, "Error: this step only writes text, so it may not act.")) : (title, detail, ask, phone) => Dispatcher.InvokeAsync(() => ApproveForAsync(session, title, detail, ask, phone)).Task.Unwrap(),

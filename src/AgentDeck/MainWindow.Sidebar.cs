@@ -374,7 +374,7 @@ public partial class MainWindow
     // hiding one has nothing left to re-seal. Settings are never sealed: one that Windows cannot open reads as its default, which could undo "Local only".
     private bool Seals(string key) => key.StartsWith(PlanCardKey, StringComparison.Ordinal) || key.Split(':', 2) is [var kind, var id] && kind switch
     {
-        "routine-history" or "objective-run" or "objective-code" or "objective-learned" => true,
+        "routine-history" or "objective-run" or "objective-code" or "objective-learned" or "objective-mail" => true,
         "entries" or "summary" or "goal" or "change-comments" or "objective" or "desktop-workflows" => projects?.Any(p => p.Hidden && p.Id == id) == true,
         "project-memory" or "project-memory-undo" or "project-checkpoint" => projects?.Any(p => p.Hidden && (p.Id == id || p.Parent == id)) == true, // shared by a project's chats
         _ => false,

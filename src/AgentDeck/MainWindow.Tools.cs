@@ -175,7 +175,7 @@ public partial class MainWindow
         catch { Mark(false); throw; }
         // Local browser_read screens its page text before AgentDeck's own sign-in hint; a remote PC's page is screened here.
         // What another chat said is labelled as data already, and an ask_user answer is the person's own: neither goes to Jev.
-        var reply = name is "agent_list" or "agent_read" or "agent_send" or "agent_start" or "ask_agent" or "ask_user" || name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
+        var reply = name is "agent_list" or "agent_read" or "agent_send" or "agent_start" or "ask_agent" or "post_message" or "read_messages" or "ask_user" || name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
         return !ct.IsCancellationRequested && CarriesMail(name, reply, session) ? reply + TakeMail(session.ProjectId, 12500) : reply;
     }
 
@@ -236,6 +236,8 @@ public partial class MainWindow
             "agent_send" => "Messaging another agent",
             "agent_start" => "Working with another agent",
             "ask_agent" => "Asking another agent",
+            "post_message" => "Messaging the team",
+            "read_messages" => "Reading team messages",
             "browser_hand_off" => "Waiting for you in the browser",
             "settings_list" or "settings_update" => "Changing settings",
             "connector_install" => "Adding a connector",
@@ -301,6 +303,7 @@ public partial class MainWindow
                 }
                 case "agent_update" or "agent_add_skill" or "agent_connect": return AgentManagementTool(name, args);
                 case "agent_list" or "agent_read" or "agent_send" or "agent_start" or "ask_agent": return await AgentTeamToolAsync(name, args, session, ct);
+                case "post_message" or "read_messages": return RunMailTool(name, args, session);
                 case "skill_find":
                 {
                     var query = args["query"]?.GetValue<string>()?.Trim() ?? "";

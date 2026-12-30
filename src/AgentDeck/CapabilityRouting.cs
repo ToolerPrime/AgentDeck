@@ -13,10 +13,12 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     public bool Document { get; init; }
     /// <summary>Offers the tools for seeing, messaging and starting other agents.</summary>
     public bool Team { get; init; }
+    /// <summary>Offers a team run's members their shared inbox.</summary>
+    public bool Inbox { get; init; }
     public string Subject { get; init; } = "general";
     public string Work => VideoGeneration || NoExecutor == "video generation" ? "video" : ImageGeneration ? "image" : Speech ? "speech" : Research ? "research"
         : Terminal || Edits || CodeRun ? "coding" : Connector || Communications ? "apps" : Browser ? "browser" : Vision ? "vision" : Subject;
-    public bool Tools => Document || Team || Brain || Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    public bool Tools => Document || Team || Inbox || Brain || Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public string[] RequiredApps { get; private init; } = App is null ? [] : [App];

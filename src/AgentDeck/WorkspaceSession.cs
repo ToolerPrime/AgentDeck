@@ -215,6 +215,9 @@ internal sealed class WorkspaceSession : IDisposable
     public bool LastInputUnchanged { get; private set; }
     /// <summary>The run this session belongs to, for Watts and the run recorder.</summary>
     internal string RunId { get; init; } = "";
+    /// <summary>The team member this session works as, for the run's inbox, and how many messages it posted there.</summary>
+    internal string Member { get; init; } = "";
+    internal int Posted { get; set; }
     /// <summary>Hears of every tool call as it starts. Names only.</summary>
     internal static Action<WorkspaceSession, string>? Calling { get; set; }
     /// <summary>Takes each finished call for the run's timeline. Names, outcome and time only.</summary>
@@ -273,9 +276,11 @@ internal sealed class WorkspaceSession : IDisposable
                 && (ConnectionIds is null || ConnectionIds.Contains("composio")) && (RestrictTools is null || RestrictTools.Contains("gmail_lookup")))
                 names = [.. names, "gmail_lookup"];
             if (ReadOnlyRun) names = names.Where(DeckTools.AllowedWhenReadOnly).ToArray();
-            if (CodeMode && !ReadOnlyRun && names.Length >= 2) names = [.. names, CodeRunner.Tool];
+            // The inbox alone is nothing to chain or to ask the person about.
+            var work = names.Count(n => n is not ("post_message" or "read_messages"));
+            if (CodeMode && !ReadOnlyRun && work >= 2) names = [.. names, CodeRunner.Tool];
             // Asking the person goes with any other tool. Added last, so it is not one of the two tools worth chaining.
-            return names.Length > 0 && (RestrictTools is null || RestrictTools.Contains("ask_user")) ? [.. names, "ask_user"] : names;
+            return work > 0 && (RestrictTools is null || RestrictTools.Contains("ask_user")) ? [.. names, "ask_user"] : names;
         }
     }
     public static string[] Names(TaskNeeds needs, string? root)
@@ -310,6 +315,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Desktop && DesktopControl.Engine) names.AddRange(["computer_wait", "computer_workflow"]);
         if (needs.Settings) names.AddRange(["settings_list", "settings_update"]);
         if (needs.Team) names.AddRange(["agent_list", "agent_read", "agent_send", "agent_start", "ask_agent"]);
+        if (needs.Inbox) names.AddRange(["post_message", "read_messages"]);
         return names.ToArray();
     }
     /// <summary>True while a run_code script runs: messages from other agents wait, so they do not end up in what the script parses.</summary>
@@ -334,7 +340,7 @@ internal sealed class WorkspaceSession : IDisposable
             // Screenshots stay direct calls: their image rides on the call that took it, which a script's text result cannot carry.
             var inner = Allowed.Where(n => n is not CodeRunner.Tool and not "browser_screenshot" and not "computer_screenshot" and not "web_image"
                 and not "ask_user" and not "agent_send" and not "agent_start"
-                and not "ask_agent").ToArray(); // a script never questions the person or drives other agents
+                and not "ask_agent" and not "post_message" and not "read_messages").ToArray(); // a script never questions the person or drives other agents
             var code = arguments["code"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : "";
             if (code.Trim().Length == 0) return "Error: run_code needs a code string.";
             InScript = true;

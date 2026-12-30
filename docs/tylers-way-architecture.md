@@ -178,3 +178,11 @@ Typed while a project runs, these apply at the run's next step (they no longer w
 3. **Task state machine and verifier in live runs.** Library and checks only.
 4. **Live checks**: Opus-led project, two real workers, Ultron GGUF tool task with Ollama stopped, AMD backend metrics, installer scenarios. Need the Windows PC.
 5. **P2** (shared memory and skills recovery, provider SDK, background service): not started.
+
+## 11. Agents talking to each other
+
+`ask_agent` (MCP server and AgentDeck's own tools) is a consult: one question, one answer, and the task stays with the caller. It takes the same checks as `delegate_task` (depth, loop, local-only, paused providers, Claude credits gate) and, inside AgentDeck, the same runner and per-run limits as `agent_start`. The asked agent is read only; inside AgentDeck it also has no tools. Question and context are capped at 4,000 characters each, the answer at 4,000, and the answer is marked as data.
+
+`post_message` and `read_messages` are the inbox of one team run, kept in the store under `objective-mail:<run id>` and sealed like the run's other state. Text is capped at 1,000 characters, 5 posts a task, 100 messages a run, 10 returned per read. Members get the tools on tasks where their model can call them (Codex and Claude, or any tool task), in teams of two or more. Code tasks, planning, review and synthesis calls do not. Read-only agents can read and cannot post.
+
+Not done: an AgentDeck chat does not know which CLI is answering it, so there the self check for `ask_agent` relies on the optional `caller` argument.

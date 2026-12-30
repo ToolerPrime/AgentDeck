@@ -67,7 +67,7 @@ public partial class MainWindow : Window
         LoadAgents();
         ProjectsList.ItemsSource = projects;
         // Saved by a version that left these in plain text.
-        foreach (var kind in new[] { "routine-history", "objective-run", "objective-code", "objective-learned" }) store.SealAgain(kind + ":%");
+        foreach (var kind in new[] { "routine-history", "objective-run", "objective-code", "objective-learned", "objective-mail" }) store.SealAgain(kind + ":%");
         foreach (var hidden in projects.Where(p => p.Hidden)) SealChat(hidden.Id, true);
         ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general") && GoingDark.Shows(p, settings))
             ?? projects.FirstOrDefault(p => !p.Archived && GoingDark.Shows(p, settings)) ?? projects[0];
