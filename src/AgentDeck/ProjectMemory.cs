@@ -306,7 +306,7 @@ internal static partial class ProjectMemory
     ];
 
     /// <summary>Items that share words with the query, rarer words counting more, with a small boost for recent items
-    /// (a native take on Ruflo's recency-weighted retrieval). close leaves out what shares only a word or two with it by chance.</summary>
+    /// (a native take on Ruflo's recency-weighted retrieval). close leaves out what shares only a word or two with it by chance, and what adds nothing to it, such as the same question asked before.</summary>
     public static MemoryItem[] Recall(IReadOnlyList<MemoryItem> items, string query, int max, DateTimeOffset now, bool close = false)
     {
         var terms = Stems(query);
@@ -314,7 +314,7 @@ internal static partial class ProjectMemory
         var docs = items.Select(i => (Item: i, Words: Stems(i.Text))).ToArray();
         var weight = terms.ToDictionary(t => t, t => Math.Log(1 + docs.Length / (1.0 + docs.Count(d => d.Words.Contains(t)))));
         var least = close ? Math.Max(2, terms.Count / 8) : 1;
-        return docs.Where(d => terms.Count(d.Words.Contains) >= least).Select(d =>
+        return docs.Where(d => terms.Count(d.Words.Contains) >= least && !(close && d.Words.IsSubsetOf(terms))).Select(d =>
             {
                 var score = terms.Where(d.Words.Contains).Sum(t => weight[t]);
                 if (score > 0 && d.Item.Kind == "issue") score += 0.5; // open problems are worth surfacing

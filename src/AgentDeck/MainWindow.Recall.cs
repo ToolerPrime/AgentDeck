@@ -35,7 +35,7 @@ public partial class MainWindow
             .Select(e => new MemoryItem(e.Id ?? "", "message", WorkspaceSession.DisplayReply(e.Text), e.Author, e.At ?? DateTimeOffset.MinValue, chat.Id));
 
     private static string Found(MemoryItem message, string words, int max, string? chat = null) =>
-        $"- {(chat is null ? "" : chat + ", ")}{(message.At == DateTimeOffset.MinValue ? "" : $"{message.At.ToLocalTime():yyyy-MM-dd HH:mm}, ")}{message.Source}: {TextSafety.Clean(ProjectMemory.Around(message.Text, words, max))}";
+        $"- {(chat is null ? "" : chat + ", ")}{(message.At == DateTimeOffset.MinValue ? "" : $"{message.At.ToLocalTime():yyyy-MM-dd HH:mm}, ")}{message.Source}: {TextSafety.Clean(ProjectMemory.Around(Questions().Replace(message.Text, ""), words, max))}"; // a small model repeats an old question card as its answer
 
     /// <summary>The messages about this request that are no longer shown in the chat, that its short history does not hold whole (cut), or that were said in another chat of the project.
     /// They come along by themselves, so nothing depends on a model that saves or searches. shown is what goes along anyway.</summary>
@@ -44,7 +44,7 @@ public partial class MainWindow
         if (project is not { } here) return [];
         var room = 1_000_000; // characters looked through for each message, newest first; recall goes further back
         var messages = projects.Where(p => MayTell(p.Id, here.Id)).Prepend(here).SelectMany(p => Said(p, Archived(p.Id).Concat(p.Id == here.Id ? cut : AgentEntries(p.Id)).Reverse()))
-            .TakeWhile(m => (room -= m.Text.Length) > 0).Where(m => !shown.Contains(m.Text, StringComparison.Ordinal)).ToArray();
+            .TakeWhile(m => (room -= m.Text.Length) > 0).Where(m => !shown.Contains(m.Text, StringComparison.Ordinal)).DistinctBy(m => m.Text).ToArray();
         return ProjectMemory.Recall(messages, prompt.Length > 1200 ? prompt[..600] + " " + prompt[^600..] : prompt, 3, DateTimeOffset.Now, close: true); // a long paste says at its start or end what it is about
     }
 

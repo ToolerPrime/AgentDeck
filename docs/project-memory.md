@@ -29,9 +29,19 @@ These whole, one-line messages are answered from the record, with a button to th
 
 ## What a prompt gets
 
-Standing instructions, then pinned items and active decisions, then items that match the request, up to 3,500 characters. A resume checkpoint adds up to about 2,400, so a turn stays within 6,000. Superseded, proposed, expired and revoked items are not sent. Items from local-only chats never go to a cloud model. Mission Control lists the memory used in the last answer, with Why, Source, Pin, Forget and Undo.
+Standing instructions, then pinned items, active decisions and the newest facts, then items that match the request, up to 3,500 characters. A resume checkpoint adds up to about 2,400, so a turn stays within 6,000. Superseded, proposed, expired and revoked items are not sent. Items from local-only chats never go to a cloud model. Mission Control lists the memory used in the last answer, with Why, Source, Pin, Forget and Undo.
 
 When the record has nothing on a "why" question and Second Brain search is on, AgentDeck looks in the wiki notes that belong to the project: the file name starts with the project's or its folder's name, or the front matter says `project: name`. It reads lines under a Decisions heading and lines that start with "Decision". The answer names the note and has a button that opens it. Nothing is copied into the project's memory, and notes of other projects are not read for this.
+
+## Facts and earlier messages
+
+- An agent saves facts by ending a reply with a `memory` block, one line each. A saved agent keeps them in its own MEMORY.md, a saved team in its team notes, and any other chat in the project's memory as kind `fact`.
+- `until 2027-01-05: ...` is no longer sent after that day. `forget: ...` takes a saved fact back, but never one the user typed, recorded or pinned.
+- A fact from a chat kept on this PC is marked and never goes to a cloud model.
+- Codex, Claude, Gemini, Grok, Droid, hosted models and large models on another computer get the recent chat whole. A model on this PC gets 12,000 characters: the newest messages whole and the ones before them in short.
+- Up to three older messages that share words with the request come along by themselves, from this chat (also after Compact) and from the other chats of the project. The `recall` tool searches the same places further back, and the saved facts.
+- Neither ever looks in a hidden or archived chat or in another project. A chat kept on this PC is found only from one that stays here too, and a chat shared with a team finds only that team's chats.
+- When Codex or Claude is on and the mode is not a local one, a message about more of the chat than a local model gets goes to them.
 
 ## Checkpoint and handoff
 

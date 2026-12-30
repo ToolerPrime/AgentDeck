@@ -284,7 +284,7 @@ internal static class AgentBrainChecks
 
         // The same without a tool or a saved fact: what the project's chats said about the request comes along by itself.
         foreach (var id in new[] { "b", "priv", "hid", "arc", "x", "team" })
-            store.Save("entries:" + id, new[] { $"The zebras were moved to the red barn, far-{id}", "Fine", "Good", "Thanks" }.Select(t => new Entry("You", t, [], DateTimeOffset.Now.AddDays(-3), Origin: id == "team" ? "another-pc" : null)).ToList());
+            store.Save("entries:" + id, new[] { $"The zebras were moved to the red barn, far-{id}", "Which barn did the zebra move to?", "Which barn did the zebra move to then?", "The zebra barn is where Ann moved it.\n```question\n{\"question\": \"Paint it?\", \"options\": [\"Yes\", \"No\"]}\n```", "Fine", "Good", "Thanks" }.Select(t => new Entry("You", t, [], DateTimeOffset.Now.AddDays(-3), Origin: id == "team" ? "another-pc" : null)).ToList());
         string Sent(string chat)
         {
             window.Invoke("OpenListedChat", chat);
@@ -293,6 +293,7 @@ internal static class AgentBrainChecks
         }
         var sent = Sent("a");
         Check(sent.Contains("chat Beta, ") && sent.Contains("far-b") && !new[] { "far-priv", "far-hid", "far-arc", "far-x", "far-team" }.Any(sent.Contains), "What another chat of the project said comes along by itself, but not from one that is private, hidden, archived, a teammate's or of another project");
+        Check(sent.Contains("The zebra barn is where Ann moved it.") && !sent.Contains("Paint it?") && sent.Split("Which barn did the zebra move to").Length == 2, "The same question asked before and an old question card do not come along");
         var stays = Sent("priv");
         Check(stays.Contains("far-priv") && stays.Contains("far-b") && !stays.Contains("far-hid"), "A chat kept on this PC gets it too, never from a hidden chat");
     }
