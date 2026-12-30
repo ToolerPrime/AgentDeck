@@ -192,6 +192,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--lifecycle")) { LifecycleChecks.Run(); return 0; }
         if (args.Contains("--proof")) { await ProofChecks.RunAsync(); return 0; }
         if (args.Contains("--background")) { BackgroundChecks.Run(); return 0; }
+        if (args.Contains("--agent-brain")) { AgentBrainChecks.Run(); return 0; }
         if (args.Contains("--swarm-live"))
         {
             var liveFolder = Path.Combine(Path.GetTempPath(), "AgentDeck-swarm-live", Guid.NewGuid().ToString("N"));

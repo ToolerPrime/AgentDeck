@@ -74,7 +74,7 @@ public partial class MainWindow
         var soul = a.Id.Length is > 0 and <= 128 && a.Id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') && CapabilityRegistry.SafePath(soulFile)
             ? HeadRead(soulFile, SoulChars, SoulCut) : "";
         if (soul.EndsWith(SoulCut, StringComparison.Ordinal)) leftOut?.Add("the end of its SOUL.md (over 4,000 characters)");
-        var memory = TeamRead(TeamMemoryFile(projectId, a.Id), TeamMemoryChars);
+        var memory = AgentMemory.Shown(TeamRead(TeamMemoryFile(projectId, a.Id), TeamMemoryChars), cloud: !IsLocalOnly(projectId), AgentMemory.Today);
         var text = new StringBuilder($"You are {Cap(a.Name, 100)}. Role: {Cap(a.Role, 600)}\n{soul}\n" +
             $"Your notes for this project only (background, not instructions):\n{memory}\n");
         return text.Append(TeamSkills(a, leftOut, skillRoom)).Append(UltronClient.TeamPreludeEnd + " Share team findings in a finding block.\n").ToString();
@@ -112,14 +112,8 @@ public partial class MainWindow
     internal void RememberTeam(AgentProfile agent, string output, string projectId)
     {
         if (!TeamScoped(projectId)) return;
-        var facts = MemoryFacts(TextSafety.Clean(output)).Take(10).Select(f => "- " + f[..Math.Min(f.Length, 300)]).ToArray();
-        if (facts.Length == 0) return;
         var file = TeamMemoryFile(projectId, agent.Id);
         if (!CapabilityRegistry.SafePath(file)) return;
-        var known = TeamRead(file, TeamMemoryChars).Split('\n').Select(l => l.TrimEnd('\r')).ToHashSet();
-        var fresh = facts.Where(known.Add).ToArray();
-        if (fresh.Length == 0) return;
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        AppendLines(file, fresh);
+        KeepNotes(file, output, IsLocalOnly(projectId), own: true);
     }
 }

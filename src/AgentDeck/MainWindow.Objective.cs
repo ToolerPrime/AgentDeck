@@ -444,8 +444,7 @@ public partial class MainWindow
                     try
                     {
                         // A saved project team keeps its own notes. An agent put on a chat without one keeps its own MEMORY.md, as in its chats.
-                        if (TeamScoped(owner.Id)) RememberTeam(member, result.Text, owner.Id);
-                        else Remember(member, result.Text);
+                        KeepFacts(member, result.Text, owner.Id);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"{stage} · Memory not saved: {ShortError(ex)}"); } // a locked notes file must not lose the task result
                 result = result with { Text = shared };

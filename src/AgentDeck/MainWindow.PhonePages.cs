@@ -125,7 +125,7 @@ public partial class MainWindow
         routines = routines.Where(r => PhoneRoutine(r.Id) is not null).OrderByDescending(r => r.On).ThenBy(r => r.NextRun ?? DateTimeOffset.MaxValue).Select(r => new
         {
             id = r.Id, title = r.Title, prompt = r.Prompt, on = r.On, schedule = r.Schedule, next = r.On || r.RunOnce ? r.NextRun : null, status = r.LastStatus, result = r.LastResult, last = r.LastRun,
-            time = r.Time, every = r.EveryMinutes, days = r.Days is { Length: > 0 } days ? days.Select(d => d.ToString()) : r.WeekdaysOnly ? ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"] : [],
+            once = r.Once is not null, time = r.Time, every = r.EveryMinutes, days = r.Days is { Length: > 0 } days ? days.Select(d => d.ToString()) : r.WeekdaysOnly ? ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"] : [],
             chatName = PhoneName(PhoneChat(r.ProjectId)!), agent = agentProfiles.FirstOrDefault(a => a.Id == r.AgentId)?.Name ?? SmartRouting,
         }),
     });

@@ -95,6 +95,22 @@ License files read through the GitHub API on 2026-12-18 at the default-branch co
 | xlang-ai/OSWorld | `824274da8935` | Apache-2.0 | Not used (needs VMs) |
 | Skyvern-AI/skyvern | `ad97a63219c2` | AGPL-3.0 | Not used |
 
+## Rakazo
+
+AgentDeck contains instructions and rules adapted from [elie222/rakazo](https://github.com/elie222/rakazo),
+commit `f994ed6933224263ce37e72d7bb33f14b64596c8`, Apache-2.0. Copyright 2026 Rakazo contributors.
+License: [src/AgentDeck/Rakazo-LICENSE.txt](src/AgentDeck/Rakazo-LICENSE.txt).
+
+Changed: the wording was shortened and rewritten for AgentDeck, and the logic was written anew in C# on AgentDeck's own storage, tools and approvals.
+No Rakazo source file, model or dependency is included. Its NOTICE file covers only its Grok Bot import, which AgentDeck does not use.
+
+| Taken | Rakazo location | AgentDeck location |
+|---|---|---|
+| Do the work now, try before asking, check before saying it is done | `packages/adapters/src/runs/assembly/run-instructions.prompt.ts` | `ContextLead`, `QuestionFormat` in `src/AgentDeck/MainWindow.Runtime.cs` |
+| What is worth remembering, end dates, taking a fact back | `packages/adapters/src/memory/` | `src/AgentDeck/AgentMemory.cs` |
+| Long recent history with times, and older messages searched when needed | `packages/adapters/src/runs/assembly/run-assembly-history.ts`, `packages/adapters/src/memory/recall-query.ts` | `src/AgentDeck/LongHistory.cs`, `src/AgentDeck/MainWindow.Recall.cs` |
+| One-time follow-ups for what is left open, and a check that stays quiet when there is nothing to tell | `packages/adapters/src/routines/`, `packages/adapters/src/runs/assembly/silent-reply.ts` | `src/AgentDeck/DeckTools.cs`, `src/AgentDeck/MainWindow.BackgroundRuns.cs` |
+
 ## Opensky
 
 AgentDeck contains decision logic ported to C# from [saadkamal/opensky](https://github.com/saadkamal/opensky)

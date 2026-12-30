@@ -373,7 +373,7 @@ function drawRoutines(d) {
     const problem = trouble(), act = action => async e => { e.target.disabled = true; await change('/routine', { id: r.id, action }, problem); e.target.disabled = false; if (problem.hidden) redraw(); };
     return [list(el('div', 'under', el('div', '', r.schedule), el('div', 'sub', (r.on ? r.next ? 'Next run ' + when(r.next, true) : 'On' : 'Paused') + '. Runs in ' + r.chatName + ' with ' + r.agent + '.'),
         el('div', 'acts', pillButton(r.on ? 'Pause' : 'Resume', false, act(r.on ? 'pause' : 'resume')), pillButton('Run now', true, act('run_now')))), problem),
-      el('h2', '', 'What it does'), list(el('div', 'under', r.prompt)), list(link('Edit task and schedule', '', '/routines/' + r.id + '/edit')),
+      el('h2', '', 'What it does'), list(el('div', 'under', r.prompt)), r.once ? null : list(link('Edit task and schedule', '', '/routines/' + r.id + '/edit')),
       el('h2', '', 'Last run'), r.result ? markdown(r.result) : null, el('div', 'sub', r.last ? when(r.last, true) + '. ' + (r.status || '') : r.status || 'It has not run yet.')].filter(Boolean);
   }
   return [list(link('New routine', '', '/routines/new')), d.routines.length ? list(...d.routines.map(x => link(x.title, x.schedule + (x.status ? '. ' + x.status : ''), '/routines/' + x.id, x.on ? '' : 'Paused'))) : el('div', 'none', 'Routines run a task on a schedule while AgentDeck is open on your PC.')];

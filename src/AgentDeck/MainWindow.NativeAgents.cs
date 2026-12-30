@@ -150,9 +150,10 @@ public partial class MainWindow
                     store.Save(key, new NativeSession(SessionOwner(doing), id, worktree));
                 });
                 AgentResult result;
+                var background = native.Resume is null ? LongHistory.Fit(context, doing, null) : context; // one that goes on has the conversation itself
                 try
                 {
-                    result = await RunNativeProgramAsync(doing, native, ModelLessons.For(ModelLessons.Key(doing, null)) + NativePrompt(context, worktree, root, owner.Validation, approved) + takeover, images, chunk =>
+                    result = await RunNativeProgramAsync(doing, native, ModelLessons.For(ModelLessons.Key(doing, null)) + NativePrompt(background, worktree, root, owner.Validation, approved) + takeover, images, chunk =>
                     {
                         said.Append(chunk);
                         show(new RunEvent(doing, "Response", TextSafety.Clean(said.ToString())));

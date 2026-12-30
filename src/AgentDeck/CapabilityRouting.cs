@@ -13,6 +13,10 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     public bool Document { get; init; }
     /// <summary>Offers the tools for seeing, messaging and starting other agents.</summary>
     public bool Team { get; init; }
+    /// <summary>Offers the search in saved memory and older messages. Part of the full kit only, so a plain chat is not routed as tool work.</summary>
+    public bool Recall { get; init; }
+    /// <summary>The answer may depend on parts of the chat that do not fit in the short history a small local model gets.</summary>
+    public bool LongChat { get; init; }
     /// <summary>Offers a team run's members their shared inbox.</summary>
     public bool Inbox { get; init; }
     public string Subject { get; init; } = "general";
@@ -179,9 +183,11 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (intents.Any(i => i.Browser)) browser = true;
         if (intents.Any(i => i.Download) && !edit && !explains) download = true;
         if (intents.Any(i => i.Terminal) && !edit && !explains) terminal = true;
-        var scheduledRequest = Has(@"^\s*(schedule|remind me|(?:create|make|set up) (?:a |an |the )?routine(?: to | for | that |$))");
+        // "Remind me what we decided" asks about the past.
+        const string remind = @"remind me(?! (?:again )?(?:what|how|why|who|where|which)\b)";
+        var scheduledRequest = Has(@"^\s*(schedule|" + remind + @"|(?:create|make|set up) (?:a |an |the )?routine(?: to | for | that |$))");
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
-        var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
+        var routines = scheduledRequest || !edit && Has(@"\b(schedule|" + remind + @"|routines?|every (day|week|weekday|morning|monday|hour))\b");
         var brain = Has(@"\bbrain_search\b|\b(search|look up|find|check|query|do you have|in your|in my)\b.{0,70}\b(second brain|my wiki|my vault)\b");
         // "my drive" alone could mean a local disk. Require a cloud action or an explicit service.
         var drive = !explains && (Has(@"\b(?:sign|log)\s*in(?:to| to)?\s+(?:(?:my|our|the)\s+)?(?:google\s+)?drive\b")
@@ -512,7 +518,9 @@ internal static class CapabilityRouter
         // Allowing paid APIs makes them available, not preferred over a free local model or a signed-in plan.
         if (settings.Mode != "Quality-first" && capable.Any(m => !UsagePreference.PaidApi(m)))
             capable = capable.Where(m => !UsagePreference.PaidApi(m)).ToArray();
-        var candidate = Best(capable, m => TaskFit.Score(m, needs, stats, now, settings.Mode == "Quality-first"));
+        // A local model gets only part of a long chat and makes up the rest, so with Codex or Claude on, such a message goes to them.
+        var unseen = needs.LongChat && cloud;
+        var candidate = unseen ? null : Best(capable, m => TaskFit.Score(m, needs, stats, now, settings.Mode == "Quality-first"));
         var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
         if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)
         {
@@ -541,7 +549,7 @@ internal static class CapabilityRouter
         try
         {
             var chosen = Coordinator.Route(settings, roster with { Models = [] }, history, needs.Vision, false, false, now);
-            return new(chosen.Agent, null, $"{needs.Describe()}; {needs.Tier.ToString().ToLowerInvariant()} task or required tool capability");
+            return new(chosen.Agent, null, needs.Describe() + (unseen ? "; it is about more of this chat than a local model gets" : $"; {needs.Tier.ToString().ToLowerInvariant()} task or required tool capability"));
         }
         catch (InvalidOperationException) when (!strict && local.Length > 0)
         {

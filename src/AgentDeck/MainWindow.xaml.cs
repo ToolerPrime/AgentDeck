@@ -566,7 +566,7 @@ public partial class MainWindow : Window
         answer = CardBlocks().Replace(answer, match => { var found = ReadCards(match.Groups[1].Value); if (found.Length == 0) return match.Value; cards.AddRange(found); return ""; });
         var visuals = new List<Visual>();
         answer = ReadVisuals(answer, visuals);
-        var learned = reveal is null ? MemoryFacts(TextSafety.Answer(raw)) : [];
+        var learned = reveal is null ? AgentMemory.Parse(TextSafety.Answer(raw)).Select(l => l.ToString()).ToArray() : [];
         answer = AdminBlocks().Replace(answer, match =>
         {
             admin.Add(match.Groups[1].Value.Trim());

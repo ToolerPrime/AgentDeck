@@ -7,9 +7,10 @@ namespace AgentDeck;
 // The fields after it are the decision record; all are optional, so memory saved before them loads unchanged.
 // Status: null or "active", "proposed", "superseded", "expired", "revoked", "forgotten" (a tombstone: no text, only Hash).
 // Authority: "user", "agent" or "import". Reason: only what was stated, never guessed. Link: "chat:{chat}/{entry}" or "file:{path}".
+// Until: the last day a fact holds; after it the fact is no longer sent.
 internal sealed record MemoryItem(string Id, string Kind, string Text, string Source, DateTimeOffset At, string? TaskId = null, bool Local = false,
     string? Topic = null, string? Status = null, string? Authority = null, string? Reason = null, string? Link = null,
-    DateTimeOffset? ReviewAfter = null, string? Supersedes = null, bool Pinned = false, string? Hash = null)
+    DateTimeOffset? ReviewAfter = null, string? Supersedes = null, bool Pinned = false, string? Hash = null, DateOnly? Until = null)
 {
     [System.Text.Json.Serialization.JsonIgnore] public bool Active => Status is null or "active";
     [System.Text.Json.Serialization.JsonIgnore] public bool ByUser => Authority == "user" || Authority is null && Source == "You";
@@ -23,7 +24,7 @@ internal sealed record RecallIntent(string Verb, string? Subject = null, string?
 /// and deleting the project deletes it.</summary>
 internal static partial class ProjectMemory
 {
-    internal static readonly string[] Kinds = ["instruction", "decision", "finding", "issue", "artifact", "note"];
+    internal static readonly string[] Kinds = ["instruction", "decision", "fact", "finding", "issue", "artifact", "note"];
     internal static readonly string[] Statuses = ["active", "proposed", "superseded", "expired", "revoked"];
     private const int MaxItems = 400;
     private static readonly object Gate = new();
@@ -44,7 +45,7 @@ internal static partial class ProjectMemory
     /// <summary>Records one item. The same text is stored once. A new active decision on a topic supersedes the old one, which stays as history;
     /// an agent's or import's decision never overrides the user's, it is kept as proposed. Text the user forgot is not learned again.</summary>
     public static MemoryItem? Record(DeckStore store, string projectId, string text, string source, string kind = "decision", string? authority = null,
-        string? topic = null, string? reason = null, string? link = null, bool local = false, string? taskId = null, string? replaces = null)
+        string? topic = null, string? reason = null, string? link = null, bool local = false, string? taskId = null, string? replaces = null, DateOnly? until = null)
     {
         text = Cut(TextSafety.Clean(text).Trim(), 1500);
         if (text.Length == 0) return null;
@@ -100,18 +101,40 @@ internal static partial class ProjectMemory
                     }
             }
             var item = new MemoryItem(Guid.NewGuid().ToString("N")[..12], kind, text, source, DateTimeOffset.Now, taskId, local,
-                topic, status, authority, reason, link, Supersedes: supersedes);
+                topic, status, authority, reason, link, Supersedes: supersedes, Until: until);
             items.Add(item);
-            // Instructions and decisions stay; the oldest findings, notes and artifacts fall off first. Tombstones stay with them.
+            // Instructions, decisions and facts stay; the oldest findings, notes and artifacts fall off first. Tombstones stay with them.
             while (items.Count > MaxItems)
             {
-                var drop = items.FindIndex(i => i.Status != "forgotten" && i.Kind is not ("instruction" or "decision"));
+                var drop = items.FindIndex(i => i.Status != "forgotten" && i.Kind is not ("instruction" or "decision" or "fact"));
                 items.RemoveAt(drop < 0 ? 0 : drop);
             }
             store.Save(Key(projectId), items);
             if (user) store.Save(UndoKey(projectId), new Change([.. before], [item.Id]));
             return item;
         }
+    }
+
+    /// <summary>Saves and takes back the facts of a chat without a saved agent. A fact the user recorded or pinned is never taken back here.</summary>
+    public static void Remember(DeckStore store, string projectId, AgentMemory.Line[] lines, bool local)
+    {
+        foreach (var line in lines.Where(l => !(l.Until < AgentMemory.Today)))
+            lock (Gate)
+            {
+                var items = Raw(store, projectId);
+                var facts = items.Where(i => i.Kind == "fact" && i.Active).ToArray();
+                var gone = AgentMemory.Meant(facts.Select(i => i.ByUser || i.Pinned ? "" : i.Text).ToArray(), line.Text).Select(i => facts[i]).ToArray();
+                var here = local;
+                if (!line.Forget)
+                {
+                    // Known already. It is written again only with another end, or when a chat that may use a cloud model said it too.
+                    gone = facts.Where(i => Normalize(i.Text) == Normalize(line.Text)).ToArray();
+                    here &= gone.Length == 0 || gone.All(i => i.Local);
+                    if (gone.Any(i => i.ByUser || i.Pinned || i.Until == line.Until && i.Local == here)) continue;
+                }
+                if (gone.Length > 0) store.Save(Key(projectId), items.Except(gone).ToList());
+                if (!line.Forget) Record(store, projectId, line.Text, "agent", "fact", local: here, until: line.Until);
+            }
     }
 
     private static bool Edit(DeckStore store, string projectId, string id, Func<MemoryItem, MemoryItem> edit)
@@ -283,16 +306,17 @@ internal static partial class ProjectMemory
     ];
 
     /// <summary>Items that share words with the query, rarer words counting more, with a small boost for recent items
-    /// (a native take on Ruflo's recency-weighted retrieval).</summary>
-    public static MemoryItem[] Recall(IReadOnlyList<MemoryItem> items, string query, int max, DateTimeOffset now)
+    /// (a native take on Ruflo's recency-weighted retrieval). close leaves out what shares only a word or two with it by chance.</summary>
+    public static MemoryItem[] Recall(IReadOnlyList<MemoryItem> items, string query, int max, DateTimeOffset now, bool close = false)
     {
         var terms = Terms(query);
         if (terms.Count == 0 || items.Count == 0) return [];
         var docs = items.Select(i => (Item: i, Words: Terms(i.Text))).ToArray();
-        double Idf(string term) => Math.Log(1 + docs.Length / (1.0 + docs.Count(d => d.Words.Contains(term))));
-        return docs.Select(d =>
+        var weight = terms.ToDictionary(t => t, t => Math.Log(1 + docs.Length / (1.0 + docs.Count(d => d.Words.Contains(t)))));
+        var least = close ? Math.Max(2, terms.Count / 8) : 1;
+        return docs.Where(d => terms.Count(d.Words.Contains) >= least).Select(d =>
             {
-                var score = terms.Where(d.Words.Contains).Sum(Idf);
+                var score = terms.Where(d.Words.Contains).Sum(t => weight[t]);
                 if (score > 0 && d.Item.Kind == "issue") score += 0.5; // open problems are worth surfacing
                 return (d.Item, Score: score * (1 + 0.2 * Math.Pow(0.5, (now - d.Item.At).TotalDays / 14)));
             })
@@ -309,11 +333,12 @@ internal static partial class ProjectMemory
         if (cloud) items.RemoveAll(i => i.Local);
         var overrides = OverridesFor(projectId, runId).Where(o => items.Any(i => i.Id == o.Decision)).ToArray();
         var replaced = items.Where(i => overrides.Any(o => o.Decision == i.Id)).ToArray();
-        items.RemoveAll(i => !i.Active || replaced.Contains(i));
+        items.RemoveAll(i => !i.Active || replaced.Contains(i) || i.Until < AgentMemory.Today);
         if (items.Count == 0 && overrides.Length == 0) return "";
         var pinned = items.Where(i => i.Kind == "instruction").TakeLast(10)
             .Concat(items.Where(i => i.Pinned && i.Kind != "instruction").TakeLast(10))
-            .Concat(items.Where(i => i.Kind == "decision" && !i.Pinned).TakeLast(10)).ToList();
+            .Concat(items.Where(i => i.Kind == "decision" && !i.Pinned).TakeLast(10))
+            .Concat(items.Where(i => i.Kind == "fact" && !i.Pinned).TakeLast(20)).ToList();
         var relevant = Recall(items.Except(pinned).ToArray(), query, 8, DateTimeOffset.Now);
         // Each group gets a share of the room, newest or most relevant first, and only whole items are sent.
         var room = maxChars - 200; // the headings
@@ -340,9 +365,9 @@ internal static partial class ProjectMemory
         return text.ToString();
     }
 
-    private static string Line(MemoryItem i) =>
+    internal static string Line(MemoryItem i) =>
         $"- [{i.Kind}{(i.TaskId is null ? "" : " · " + i.TaskId)}, {i.At:yyyy-MM-dd}{(i.Kind == "decision" ? ", id " + i.Id : "")}" +
-        $"{(i.ReviewAfter < DateTimeOffset.Now ? ", due for review" : "")}] {i.Text}" +
+        $"{(i.Until is { } end ? $", until {end:yyyy-MM-dd}" : "")}{(i.ReviewAfter < DateTimeOffset.Now ? ", due for review" : "")}] {i.Text}" +
         (i.Reason is { } why && !i.Text.Contains(why) ? " Reason: " + why : "");
 
     /// <summary>What one agent hands the next in a team run: the decisions in force here, with their ids.</summary>
@@ -358,6 +383,17 @@ internal static partial class ProjectMemory
     /// <summary>The items whose text is really in a finished prompt: what "memory used in the last answer" lists.</summary>
     public static MemoryItem[] UsedIn(IReadOnlyList<MemoryItem> items, string prompt) =>
         items.Where(i => i.Status != "forgotten" && i.Text.Length > 0 && prompt.Contains(i.Text, StringComparison.Ordinal)).ToArray();
+
+    /// <summary>One line of at most max characters of a text: the part that shares most words with the query.</summary>
+    internal static string Around(string text, string query, int max)
+    {
+        text = Spaces().Replace(text, " ").Trim();
+        if (text.Length <= max) return text;
+        var spots = Terms(query).SelectMany(w => Regex.Matches(text, Regex.Escape(w), RegexOptions.IgnoreCase).Take(20).Select(m => (m.Index, Word: w))).OrderBy(s => s.Index).ToArray();
+        var at = spots.Select(s => s.Index).DefaultIfEmpty(0).MaxBy(i => spots.Where(s => s.Index >= i && s.Index < i + max * 3 / 4).Select(s => s.Word).Distinct().Count());
+        var start = Math.Clamp(at - max / 4, 0, text.Length - max);
+        return (start > 0 ? "…" : "") + text.Substring(start, max) + (start + max < text.Length ? "…" : "");
+    }
 
     private static string Cut(string text, int max) => text.Length > max ? text[..max] : text;
 

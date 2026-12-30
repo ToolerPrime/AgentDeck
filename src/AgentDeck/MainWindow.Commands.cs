@@ -36,7 +36,7 @@ public partial class MainWindow
     ];
 
     private Popup? suggest;
-    private const int AutoCompactAt = 40, KeepRecent = 8;
+    private const int AutoCompactAt = 40, AutoKeep = 20, KeepRecent = 8;
 
     // ---------- "/" and "@" suggestions ----------
 
@@ -253,7 +253,7 @@ public partial class MainWindow
 
     private void AutoCompact()
     {
-        if (entries.Count > AutoCompactAt) Compact();
+        if (entries.Count > AutoCompactAt) Compact(AutoKeep);
     }
 
     // ---------- goal at the start of a chat ----------
@@ -275,7 +275,7 @@ public partial class MainWindow
         }
     }
 
-    internal string GoalContext() => Goal is { Kind: "one-off", EndGoal: { Length: > 0 } end } ? $"The user's end goal for this chat: {end}. Work toward it and say plainly when it is done. On your first reply, say in a line how you will approach it, then ask the few questions you need answered before doing long work.\n" : "";
+    internal string GoalContext() => Goal is { Kind: "one-off", EndGoal: { Length: > 0 } end } ? $"The user's end goal for this chat: {end}. Work toward it and say plainly when it is done. On your first reply, say in a line how you will approach it and start on it. Ask only what would change the result.\n" : "";
 
     // Asked once per new chat: one-off task (with an end goal) or a recurring agent.
     internal void AskGoal()

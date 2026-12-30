@@ -549,11 +549,11 @@ public partial class MainWindow
             var text = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
             return text.Length > max ? text[^max..] : text;
         }
-        var memory = Read("MEMORY.md", int.MaxValue);
+        var memory = AgentMemory.Shown(Read("MEMORY.md", int.MaxValue), cloud: !(owner is null ? LocalOnly : IsLocalOnly(owner)), AgentMemory.Today);
         if (memory.Length > 4000) // newest whole lines only, and say so
         {
             var cut = memory.IndexOf('\n', memory.Length - 4001);
-            memory = "(Older facts are in your MEMORY.md file but not shown here.)\n" + (cut < 0 ? memory[^4000..] : memory[(cut + 1)..]);
+            memory = "(Older facts are not shown here; recall finds them when you have it.)\n" + (cut < 0 ? memory[^4000..] : memory[(cut + 1)..]);
         }
         return $"You are {agent.Name}, an AgentDeck agent.{(agent.Role.Length > 0 ? " Role: " + agent.Role : "")}\n\nYour soul:\n{HeadRead(System.IO.Path.Combine(AgentFolder(agent), "SOUL.md"), SoulChars, SoulCut)}\n\n" +
             $"Your memory (facts saved in earlier chats):\n{memory}\n\n" +
@@ -561,17 +561,29 @@ public partial class MainWindow
             "To remember something for future chats, add one ```memory block with one short line per fact. Save only durable facts the user would want kept.\n\n";
     }
 
-    internal void Remember(AgentProfile agent, string output)
+    /// <summary>Saves what a reply asks to keep: with the saved agent that wrote it, else with this project only. A model picked by name has no memory of its own,
+    /// so one chat's facts cannot follow it into other projects.</summary>
+    internal void KeepFacts(AgentProfile? agent, string output, string chatId)
     {
-        var facts = MemoryBlocks().Matches(output).SelectMany(m => m.Groups[1].Value.Split('\n')).Select(x => x.Trim().TrimStart('-', ' ')).Where(x => x.Length > 0).ToArray();
-        if (facts.Length == 0) return;
-        Directory.CreateDirectory(AgentFolder(agent));
-        var file = System.IO.Path.Combine(AgentFolder(agent), "MEMORY.md");
-        static string Fact(string line) => System.Text.RegularExpressions.Regex.Replace(line.Trim().TrimStart('-', ' '), @"\s*\(\d{4}-\d{2}-\d{2}\)$", "");
-        var known = (File.Exists(file) ? File.ReadAllLines(file) : []).Select(Fact).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        facts = facts.Where(f => known.Add(Fact(f))).ToArray();
-        if (facts.Length == 0) return;
-        AppendLines(file, facts.Select(f => $"- {f} ({DateTime.Now:yyyy-MM-dd})"));
-        Log($"{agent.Name} saved {facts.Length} memory {(facts.Length == 1 ? "fact" : "facts")}");
+        if (agent is not null and not { Id: "model" }) { if (TeamScoped(chatId)) RememberTeam(agent, output, chatId); else Remember(agent, output, chatId); }
+        else if (FamilyOf(chatId) is { } family) ProjectMemory.Remember(store, family, AgentMemory.Parse(output), local: IsLocalOnly(chatId));
+    }
+
+    internal void Remember(AgentProfile agent, string output, string? chatId = null)
+    {
+        if (KeepNotes(System.IO.Path.Combine(AgentFolder(agent), "MEMORY.md"), output, chatId is null ? LocalOnly : IsLocalOnly(chatId)) is > 0 and var changed)
+            Log($"{agent.Name} updated {changed} memory {(changed == 1 ? "fact" : "facts")}");
+    }
+
+    private static int KeepNotes(string file, string output, bool local, bool own = false)
+    {
+        if (AgentMemory.Parse(output) is not { Length: > 0 } lines) return 0;
+        var old = File.Exists(file) ? File.ReadAllLines(file) : [];
+        var (notes, changed) = AgentMemory.Update(old, lines, AgentMemory.Today, local, own);
+        if (changed == 0) return 0;
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
+        if (notes.Take(old.Length).SequenceEqual(old)) AppendLines(file, notes[old.Length..]);
+        else { File.WriteAllLines(file + ".new", notes); File.Move(file + ".new", file, true); } // never half a file
+        return changed;
     }
 }

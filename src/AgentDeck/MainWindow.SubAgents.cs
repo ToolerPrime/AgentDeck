@@ -172,7 +172,7 @@ public partial class MainWindow
             Communications = parent.Communications, CloudApproved = parent.CloudApproved, CompactMail = parent.CompactMail, CodeMode = parent.CodeMode, Permission = parent.Permission,
             LocalOnly = local, Unattended = parent.Unattended, NotAllowed = parent.NotAllowed, HoldsOnlyModel = parent.HoldsOnlyModel, HermesHoldsInference = parent.HermesHoldsInference,
             Goal = parent.Goal, // what an approval card or reviewer shows as the user's request: never text an agent wrote
-            RestrictTools = parent.Allowed.Where(n => n is not ("agent_start" or "agent_send" or "ask_agent")).ToArray(), IsReadOnly = parent.IsReadOnly, Stop = stop,
+            RestrictTools = parent.Allowed.Where(n => n is not ("agent_start" or "agent_send" or "ask_agent" or "recall" or "routine_create" or "routine_update")).ToArray(), IsReadOnly = parent.IsReadOnly, Stop = stop,
             Needs = !tools ? TextOnly : Own(parent.Needs) with { ExecutionRequired = false, ImageGeneration = false }, ToolNeeds = kit is null ? null : Own(kit),
             Hermes = pick.Agent == Agent.Hermes ? HermesSettings : null,
             // Its own profile: the parent may hold the chat's. What a local-only child remembers stays apart too.

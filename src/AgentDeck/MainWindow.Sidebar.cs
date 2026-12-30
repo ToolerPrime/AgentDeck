@@ -414,6 +414,7 @@ public partial class MainWindow
         var swarmThread = OwnSwarmFile(id); // read before the record goes: the path depends on the chat's project and team
         projects.Remove(doomed);
         KeepLocal(id, false);
+        foreach (var waiting in routines.Where(r => r.Once is not null && r.ProjectId == id).ToArray()) DeleteRoutine(waiting.Id); // a follow-up has nowhere to answer now
         foreach (var q in queuedMessages.Where(q => q.Chat == id)) q.Button?.Ended?.Invoke();
         queuedMessages.RemoveAll(q => q.Chat == id);
         spokenQueue.RemoveAll(q => q.Chat == id);

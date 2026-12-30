@@ -27,6 +27,7 @@ internal static class SuiteRunner
         new("--tray", "windows", ["TrayChecks"]),
         new("--agent-chats", "windows", ["AgentChatChecks"]),
         new("--background", "windows", ["BackgroundChecks"]),
+        new("--agent-brain", "windows", ["AgentBrainChecks"]),
         new("--browser-live", "windows", ["ReleaseBrowserChecks"]),
         new("--browser-find", "windows", ["BrowserFindChecks"]),
         new("--assets", "windows", ["AssetChecks"]),

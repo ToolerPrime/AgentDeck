@@ -175,7 +175,7 @@ public partial class MainWindow
         catch { Mark(false); throw; }
         // Local browser_read screens its page text before AgentDeck's own sign-in hint; a remote PC's page is screened here.
         // What another chat said is labelled as data already, and an ask_user answer is the person's own: neither goes to Jev.
-        var reply = name is "agent_list" or "agent_read" or "agent_send" or "agent_start" or "ask_agent" or "post_message" or "read_messages" or "ask_user" || name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
+        var reply = name is "agent_list" or "agent_read" or "agent_send" or "agent_start" or "ask_agent" or "post_message" or "read_messages" or "ask_user" or "recall" || name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
         return !ct.IsCancellationRequested && CarriesMail(name, reply, session) ? reply + TakeMail(session.ProjectId, 12500) : reply;
     }
 
@@ -232,6 +232,7 @@ public partial class MainWindow
             "app_connect" => "Connecting an app",
             "key_request" => "Asking for a key",
             "ask_user" => "Waiting for your answer",
+            "recall" => "Looking through earlier messages",
             "agent_list" or "agent_read" => "Checking on other agents",
             "agent_send" => "Messaging another agent",
             "agent_start" => "Working with another agent",
@@ -257,9 +258,11 @@ public partial class MainWindow
             if (GoingDark.NetworkRefusal(settings, name, GoingDark.VpnUp) is { } refused) return "Error: " + refused;
             if (GoingDark.TorBypass(settings, name) is { } bypass) return "Error: " + bypass;
             if (session.DrivesOwnBrowser && name.StartsWith("browser_", StringComparison.Ordinal) && name != "browser_ask_login") return await OwnBrowserToolAsync(name, args, session, ct);
-            // Changes to routines and agents outlive the run, so they ask too when nobody watches it.
-            if (session.Unattended && name is "routine_create" or "routine_update" or "agent_update" or "agent_add_skill" or "agent_connect" &&
-                !await ReviewToolAction("Change your routines or agents?", "A background run wants to make this change, and it stays after the run. Allow it?", args, ct)) return "Error: the person declined this change, so nothing was changed.";
+            // Changes to routines and agents outlive the run, so they ask too when nobody watches it, and so does a routine nobody asked for.
+            // One follow-up in this chat does not: it runs once and asks for its own changes. Read first, so a call with a mistake in it is not shown to the person.
+            var unasked = !session.Needs.Routines && (name == "routine_update" || name == "routine_create" && ParseRoutine(args, session.ProjectId).Once is null);
+            if ((session.Unattended ? name is "routine_create" or "routine_update" or "agent_update" or "agent_add_skill" or "agent_connect" : unasked) &&
+                !await ReviewToolAction("Change your routines or agents?", session.Unattended ? "A background run wants to make this change, and it stays after the run. Allow it?" : "The agent wants to set up or change a routine you did not ask for, and it stays after this answer. Allow it?", args, ct)) return "Error: the person declined this change, so nothing was changed.";
             switch (name)
             {
                 case "communications": return await CommunicationTool(args, session, ct);
@@ -272,6 +275,7 @@ public partial class MainWindow
                         || session.ConnectionIds is { } ids && !ids.Contains("brain"))
                         return "Error: enable Second Brain search and allow its connector for this agent.";
                     return await BrainConnector.SearchAsync(args["query"]?.ToString(), ct);
+                case "recall": return await RecallToolAsync(args, session);
                 case "app_connect": return await AppConnectToolAsync(args, ct);
                 case "key_request": return await KeyRequestToolAsync(args, session, ct);
                 case "files_list":

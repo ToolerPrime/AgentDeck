@@ -68,6 +68,12 @@ public partial class MainWindow
         SaveRoutines();
     }
 
+    private void DeleteRoutine(string id)
+    {
+        routines = routines.Where(r => r.Id != id).ToList();
+        SaveRoutines(); store.DeleteFor(id);
+    }
+
     private bool HiddenRoutine(Routine r) => projects.Any(p => p.Hidden && (p.Id == r.ProjectId || p.Id == r.ChatId));
 
     // A hidden chat's routine is saved sealed inside a nameless one that never runs, and so is one whose chat was deleted: that chat may have been hidden.
@@ -156,7 +162,7 @@ public partial class MainWindow
         if (shown.Length > RoutineCap)
             routineList.Children.Add(Line(routinesExpanded ? "\uE70E" : "\uE70D", routinesExpanded ? "Show less" : $"Show more ({shown.Length - RoutineCap})", null, () => { routinesExpanded = !routinesExpanded; RefreshOverview(); }));
         routineList.Children.Add(Line("", "Add a routine", "Smart routing or a saved agent", () => AddRoutine(agent)));
-        routineList.Children.Add(new TextBlock { Text = "Each routine runs in its own chat while AgentDeck is open. Missed runs happen once when it reopens.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8) });
+        routineList.Children.Add(new TextBlock { Text = "Each routine runs in its own chat while AgentDeck is open, and a follow-up in the chat it was asked in. Missed runs happen once when it reopens.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8) });
         body.Children.Add(Card(routineList));
 
         // Environment: where the agent works.
@@ -293,6 +299,7 @@ public partial class MainWindow
         var time = Input(existing?.Time ?? "09:00", "Local time HH:mm");
         var zone = Input(existing?.TimeZone ?? TimeZoneInfo.Local.Id, "Time zone");
         var days = Input(existing?.Days is { Length: > 0 } selected ? string.Join(", ", selected) : "", "Weekdays, comma-separated");
+        var only = Input(existing?.Once is { } at ? $"{at.ToLocalTime():yyyy-MM-dd HH:mm}" : "", "Date and time for one time only");
         var weekdays = new CheckBox { Content = "Weekdays only", IsChecked = existing?.WeekdaysOnly ?? false, Margin = new Thickness(0, 10, 0, 0) };
         var error = Label(""); error.Foreground = (Brush)FindResource("Bad");
         var save = new Button { Content = "Save routine", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 0) };
@@ -301,11 +308,13 @@ public partial class MainWindow
             try
             {
                 if (title.Text.Trim().Length is < 1 or > 180 || prompt.Text.Trim().Length is < 1 or > 12000) throw new InvalidOperationException("Provide a name (up to 180 characters) and task (up to 12,000 characters).");
-                var interval = daily.IsChecked == true ? 0 : int.TryParse(minutes.Text, out var parsed) ? parsed : throw new InvalidOperationException("Enter an interval in minutes.");
+                var once = only.Text.Trim().Length > 0 ? Routine.OnceAt(only.Text, null) : (DateTimeOffset?)null;
+                var interval = daily.IsChecked == true || once is not null ? 0 : int.TryParse(minutes.Text, out var parsed) ? parsed : throw new InvalidOperationException("Enter an interval in minutes.");
                 var selectedDays = days.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(d => Enum.TryParse<DayOfWeek>(d, true, out var day) && Enum.IsDefined(day) ? day : throw new InvalidOperationException("Use full weekday names, separated by commas.")).Distinct().ToArray();
-                var routine = new Routine(existing?.Id ?? Guid.NewGuid().ToString("N"), agentProfiles.FirstOrDefault(a => a.Name == runner.SelectedItem as string)?.Id ?? "smart", title.Text.Trim(), prompt.Text.Trim(), interval, weekdays.IsChecked == true, existing?.On ?? true,
-                    existing?.LastRun, (owner.SelectedItem as Project)?.Id ?? throw new InvalidOperationException("Choose a project for this routine."), zone.Text.Trim(), daily.IsChecked == true ? time.Text.Trim() : null, selectedDays, LastStatus: existing?.LastStatus, LastResult: existing?.LastResult, HookKey: existing?.HookKey,
-                    ChatId: routines.FirstOrDefault(r => r.Id == existing?.Id) is { } saved && saved.ProjectId == (owner.SelectedItem as Project)?.Id ? saved.ChatId : null); // moved to another project: a new chat there
+                var routine = new Routine(existing?.Id ?? Guid.NewGuid().ToString("N"), agentProfiles.FirstOrDefault(a => a.Name == runner.SelectedItem as string)?.Id ?? "smart", title.Text.Trim(), prompt.Text.Trim(), interval, once is null && weekdays.IsChecked == true, once is not null || (existing?.On ?? true),
+                    existing?.LastRun, (owner.SelectedItem as Project)?.Id ?? throw new InvalidOperationException("Choose a project for this routine."), zone.Text.Trim(), daily.IsChecked == true && once is null ? time.Text.Trim() : null, once is null ? selectedDays : null, LastStatus: existing?.LastStatus, LastResult: existing?.LastResult, HookKey: existing?.HookKey,
+                    ChatId: once is not null ? (owner.SelectedItem as Project)?.Id
+                        : routines.FirstOrDefault(r => r.Id == existing?.Id) is { Once: null } saved && saved.ProjectId == (owner.SelectedItem as Project)?.Id ? saved.ChatId : null, Once: once); // moved to another project: a new chat there
                 routine = routine with { NextRun = routine.Next(DateTimeOffset.Now) };
                 SaveRoutine(routine); CloseSettings(this, new RoutedEventArgs()); RefreshOverview();
             }
@@ -313,6 +322,7 @@ public partial class MainWindow
         };
         Section(body, "Task", Label("Name"), title, Label("What to do each time"), prompt, Label("Project"), owner, Label("Agent"), runner);
         Section(body, "Schedule", daily, Label("Interval in minutes"), minutes, Label("Local time (HH:mm)"), time, Label("Time zone"), zone, Label("Days (blank means every day)"), days, weekdays,
+            Label("One time only (yyyy-MM-dd HH:mm, this PC's time; blank means it repeats). It answers in the chat picked above."), only,
             Label("Runs in its own chat in this project while AgentDeck is open. What you are typing is not touched. Commands, downloads and messages ask you first, and no answer within 30 minutes (2 for Watts or a local Hermes model) means No."));
         body.Children.Add(save); body.Children.Add(error);
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);

@@ -19,9 +19,12 @@ public partial class MainWindow
 
     internal static TimeSpan TurnWait { get; set; } = TimeSpan.FromMinutes(10); // how long a run waits for a place before it gives up for now; shorter in tests
 
-    private const string UnattendedHint = "\nNobody is watching this run. It works in its own chat in the background, so it cannot use the Browser tab, the mouse, the keyboard or the person's terminal window. " +
+    private const string UnattendedHint = "\nNobody is watching this run. It works in the background, so it cannot use the Browser tab, the mouse, the keyboard or the person's terminal window. " +
         "Read web pages with web_search or web_read when you have them. Commands, downloads, messages and other changes are shown to the person first, and no answer means No. " +
-        "Never repeat an action that was refused or that may already have happened. If something is left for the person, say exactly what.\n";
+        "Never repeat an action that was refused or that may already have happened. If something is left for the person, say exactly what. " +
+        "What earlier runs found is in the older messages: look there with recall, when you have it, before you call something new. " +
+        "When the task is to watch for something, or to remind only if it is still needed, and there is nothing to tell the person, answer with only " + Silent + " and they are not disturbed. Never do that when something failed or was left undone.\n";
+    private const string Silent = "NO_RESPONSE";
 
     internal static TimeSpan HeldModelWait { get; set; } = TimeSpan.FromMinutes(2); // the same for a run that holds the only model
     private static TimeSpan CardWait(WorkspaceSession? session) => session?.HoldsOnlyModel == true && HeldModelWait < UnattendedWait ? HeldModelWait : UnattendedWait;
@@ -47,17 +50,20 @@ public partial class MainWindow
         : needs.Desktop ? "this task needs the mouse and keyboard, which a background run never uses. Ask for it in a chat."
         : needs.Target != ToolTarget.Embedded ? "this task needs your own browser or another computer, which a background run never uses. Ask for it in a chat." : null);
 
+    // The line such a run starts with in its chat. It only repeats the task, so a search in old messages leaves it out.
+    private static bool Opens(Entry e) => e.Author == "AgentDeck" && (e.Text.StartsWith("Background run\n\n", StringComparison.Ordinal) || e.Text.StartsWith("Follow-up\n\n", StringComparison.Ordinal));
+
     // The routine's own words. What a webhook sent comes after HookMark, and it never decides the tools, the goal, the title or what is remembered.
     private static string OwnWords(string prompt) => prompt.IndexOf("\n\n" + HookMark, StringComparison.Ordinal) is var at and >= 0 ? prompt[..at] : prompt;
 
     /// <summary>Runs one prompt in a chat without opening it. Call it on the UI thread; it never throws. started is told once, before anything is
-    /// sent: save there what must not happen twice. StopRun(chatId) stops it. Text from outside goes after HookMark (see HookPrompt), or it would decide the tools.</summary>
-    internal async Task<BackgroundResult> RunInBackgroundAsync(string chatId, string prompt, string agentId = "smart", Action<RunRecord>? started = null, CancellationToken stop = default)
+    /// sent: save there what must not happen twice. StopRun(chatId) stops it. Text from outside goes after HookMark (see HookPrompt), or it would decide the tools. asked is what the person said, when an agent wrote the prompt.</summary>
+    internal async Task<BackgroundResult> RunInBackgroundAsync(string chatId, string prompt, string agentId = "smart", Action<RunRecord>? started = null, CancellationToken stop = default, bool followUp = false, string? asked = null)
     {
         // Async locals set here end with this call: nothing of the caller's run, command or picks reaches this one.
         unattended.Value = true; RunChat.Value = chatId;
         WorkspaceSession.Current.Value = null; WorkspaceSession.SafetyOffCommand.Value = false;
-        ClaudeClient.Model.Value = ClaudeClient.Effort.Value = CodexClient.Model.Value = CodexClient.Effort.Value = null; AcpClient.Picked.Value = null;
+        ClaudeClient.Model.Value = ClaudeClient.Effort.Value = CodexClient.Model.Value = CodexClient.Effort.Value = null; AcpClient.Picked.Value = null; LongHistory.Current.Value = null;
         using var turn = new GoingDark.Turn(chatId, settings.GoingDark); // LocalOnly, Effective and the rosters now follow this chat
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stop);
         IDisposable? lease = null; WorkspaceSession? session = null;
@@ -72,8 +78,10 @@ public partial class MainWindow
             needs = TaskNeeds.Analyze(ask, null, false);
             Refuse(UnattendedBlocker(needs, ask));
             owner = projects.First(p => p.Id == chatId);
-            context = await BackgroundContextAsync(owner, agent, prompt, ask, needs);
-            needs = needs with { ContextTokens = (context.Length + 3) / 4 };
+            if (followUp && AgentEntries(chatId).Where(e => !IsCloud(owner.Team) || e.Origin == machine).ToArray() is var said && RecentConversation(said, prompt, 6000) is { Length: > 0 } history)
+                LongHistory.Current.Value = new(history, room => RecentConversation(said, prompt, room, full: true), NotWhole(history, said.TakeLast(6), prompt).Length > 0);
+            context = await BackgroundContextAsync(owner, agent, prompt, ask, needs, followUp);
+            needs = needs with { ContextTokens = (context.Length + 3) / 4, LongChat = LongHistory.Current.Value?.Cut == true };
             hardware ??= await Task.Run(DetectHardware, cancellation.Token);
             var access = WorkspaceAccessFor(owner.Root);
             provider = BackgroundProvider(agent, needs, access);
@@ -96,7 +104,7 @@ public partial class MainWindow
             // With text from outside in the prompt, the run gets only the tools its own words call for: that text must not reach the rest.
             var kit = prompt != ask ? needs : provider.Agent == Agent.Ultron ? UltronClient.Kit(needs) : OpenKit(needs, (provider.Agent, provider.Model), access, VideoGeneration.LocalReady(), LocalOnly);
             if (kit != needs) context += "\nEvery workspace tool is attached for this run. Use one only when the request calls for it, and answer plain questions directly.";
-            session = BackgroundSession(run, owner, agent, provider, needs, kit, ask, cancellation.Token);
+            session = BackgroundSession(run, owner, agent, provider, needs, kit, ask, asked ?? ask, cancellation.Token);
             started?.Invoke(run); // saved as running, with its next time, before anything is sent: a crash from here on never repeats it
         }
         catch (Exception ex) // nothing was sent
@@ -105,7 +113,7 @@ public partial class MainWindow
             var why = stop.IsCancellationRequested ? "you stopped it before it began" : ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex);
             return new("Not started: " + why, why, null);
         }
-        var status = "Failed"; var text = ""; var proven = false; Proof? proof = null; var failure = FailureKind.None; var clock = Stopwatch.StartNew();
+        var status = "Failed"; var text = ""; var proven = false; var quiet = false; Proof? proof = null; var failure = FailureKind.None; var clock = Stopwatch.StartNew();
         // Once the window has closed nothing more is saved: the next start finds the run still marked as running and says that it stopped part way.
         void Tell(string words)
         {
@@ -130,10 +138,13 @@ public partial class MainWindow
             ToolProgress.Current.Value = step => Dispatcher.InvokeAsync(() => { if (session.Active) Track(chatId, step); });
             ActivityFeed.Current.Value = item => Dispatcher.InvokeAsync(() => { if (!item.Done && session.Active) Track(chatId, ToolProgress.Command(item.Command)); });
             WattsEvent("thinking", run.Id); RefreshOverview();
-            AddEntry(new Entry("AgentDeck", "Background run\n\n" + ask + (prompt == ask ? "" : "\n\nA webhook started it and sent text along. The agent gets that text as data, not as instructions."), []));
+            AddEntry(new Entry("AgentDeck", (followUp ? "Follow-up" : "Background run") + "\n\n" + ask + (prompt == ask ? "" : "\n\nA webhook started it and sent text along. The agent gets that text as data, not as instructions."), []));
             var reply = await Coordinator.ExecuteAsync(provider.Agent, provider.Model, "Response", ChatContext(context, provider.Agent, ask, provider.Model), [], null, Workspace, _ => { }, RecordAssignment, cancellation.Token);
             text = WorkspaceSession.DisplayReply(reply.Text).Trim();
             var judged = await JudgeBackgroundAsync(session, needs, provider.Agent, ask, text);
+            var whole = text;
+            // Quiet only without text from outside: that must not decide whether the person is told.
+            if (MemoryBlocks().Replace(LessonBlocks().Replace(text, ""), "").Trim().Trim('`', '*', '"', '.') == Silent) (text, quiet) = ("Nothing to report.", judged.Status == "Completed" && prompt == ask);
             if (text.Length > 0)
             {
                 var used = ModelLabel(provider.Agent, provider.Model, agent, Smart.Current.Value, provider.Agent == Agent.Hermes ? session.Hermes?.Model : session.Ultron?.Model);
@@ -141,7 +152,7 @@ public partial class MainWindow
                     Route: RouteStats.Key(provider.Agent, provider.Model) + "|" + needs.Primary, Steps: chat.Steps.Count == 0 ? null : chat.Steps.ToArray(), Checklist: chat.Checklist.Snapshot(), Proof: judged.Proof));
             }
             if (prompt == ask && text.Length > 0) // an answer to text from outside must not decide what later chats are told
-                try { if (agent is not null) { if (TeamScoped(chatId)) RememberTeam(agent, text, chatId); else Remember(agent, text); } Learn(text, chatId); }
+                try { KeepFacts(agent, whole, chatId); Learn(whole, chatId); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Tell("The answer is saved, but a memory or notes file could not be written: " + ShortError(ex)); }
             (status, var note, proven, proof) = judged;
             if (note is not null) Tell(note);
@@ -164,8 +175,11 @@ public partial class MainWindow
                     if (status is not ("Stopped" or "Timed out")) RecordOutcome(RouteStats.Key(provider.Agent, provider.Model), needs.Primary, status == "Completed", proven, failure, clock.Elapsed.TotalSeconds, null, needs.Work);
                     UpdateRun(run with { Status = status, Updated = DateTimeOffset.Now, Did = BoardRules.Did(live.GetValueOrDefault(chatId)?.Used ?? []), Proof = proof });
                     WattsEvent(EndOf(status, proven), run.Id);
-                    MarkUnread(chatId, null, status is "Failed" or "Timed out" && project?.Id != chatId); // only the chat: a click on the agent opens another one
-                    Notify(status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification, $"{owner.Name}: {status}");
+                    if (!quiet)
+                    {
+                        MarkUnread(chatId, null, status is "Failed" or "Timed out" && project?.Id != chatId); // only the chat: a click on the agent opens another one
+                        Notify(status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification, $"{owner.Name}: {status}");
+                    }
                     Log($"{run.Id[..8]} · {status}");
                 }
                 catch (Exception ex) { Log($"{run.Id[..8]} · The end of this run was not saved: {ShortError(ex)}"); }
@@ -176,13 +190,14 @@ public partial class MainWindow
         return new(status, text, run.Id);
     }
 
-    /// <summary>What a background run is told: the same fixed rules, notes and memory as a message in its chat, without the earlier messages.</summary>
-    private async Task<string> BackgroundContextAsync(Project chat, AgentProfile? agent, string prompt, string ask, TaskNeeds needs)
+    /// <summary>What a background run is told: the same fixed rules, notes and memory as a message in its chat. Only a follow-up gets the earlier messages: it goes on with them.</summary>
+    private async Task<string> BackgroundContextAsync(Project chat, AgentProfile? agent, string prompt, string ask, TaskNeeds needs, bool followUp)
     {
         var context = new StringBuilder(FixedHints()).Append(MainContext(chat.Id)).Append(TeamRules(chat.Id)).Append(ConnectorHint(agent));
         if (GitLinks.FirstOrDefault(r => r.Id == chat.Repository) is { } repository) context.Append(RepositoryHint(repository));
         if (FamilyOf(chat.Id) is { } family) context.Append(ProjectMemory.Context(store, family, ask, cloud: !LocalOnly));
-        context.AppendLine(CopyFormat).AppendLine($"Current user request:\n{prompt}");
+        if (followUp) context.Append(LongHistory.Current.Value?.Short).AppendLine("The request below was scheduled in this chat for now. Your answer appears in it.");
+        context.AppendLine(CopyFormat).AppendLine(Now()).AppendLine($"Current user request:\n{prompt}");
         var prelude = agent is null ? "" : AgentPrelude(agent, chat.Id);
         // shortcut: when an agent's own skills do not fit, all of them are left out; pick the ones that fit, as FitAgentSkills does, once that works without the chat on screen
         if (agent is not null && context.Length + prelude.Length > CapabilityRegistry.ChatChars) prelude = AgentPrelude(agent with { Skills = null }, chat.Id);
@@ -247,7 +262,7 @@ public partial class MainWindow
     }
 
     // No Delegate and no DownloadsUnreviewed: a stored prompt cannot hand out work past the cards or skip the look at a download.
-    private WorkspaceSession BackgroundSession(RunRecord run, Project owner, AgentProfile? agent, ObjectiveProvider provider, TaskNeeds needs, TaskNeeds kit, string ask, CancellationToken stop)
+    private WorkspaceSession BackgroundSession(RunRecord run, Project owner, AgentProfile? agent, ObjectiveProvider provider, TaskNeeds needs, TaskNeeds kit, string ask, string goal, CancellationToken stop)
     {
         var rules = Effective();
         var ultron = provider.Agent == Agent.Ultron ? UltronFor(agent) : null;
@@ -255,7 +270,7 @@ public partial class MainWindow
         return session = new WorkspaceSession
         {
             Unattended = true, HoldsOnlyModel = ultron is not null || provider.Agent == Agent.Hermes && HermesClient.OnThisPc(HermesFor(provider.CloudModel)), Permission = "Ask", RunId = run.Id, Trace = e => Record(run.Id, e), LocalOnly = LocalOnly, ToolPipe = taskToolPipe, Root = owner.Root, ProjectId = owner.Id, AgentId = agent?.Id,
-            ConnectionIds = LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = GitLinks.FirstOrDefault(r => r.Id == owner.Repository), Goal = ask, Needs = needs, ToolNeeds = kit != needs ? kit : null,
+            ConnectionIds = LocalOnly && GoingDark.Turn.Dark(settings.GoingDark) ? [] : agent?.Connections, Repository = GitLinks.FirstOrDefault(r => r.Id == owner.Repository), Goal = goal, Needs = needs, ToolNeeds = kit != needs ? kit : null,
             Hermes = provider.Agent == Agent.Hermes ? HermesFor(provider.CloudModel) : null, HermesHome = provider.Agent == Agent.Hermes ? HermesProfile(ScopedAgentId(agent?.Id, owner.Id), owner.Id) : null,
             Ultron = ultron, UltronHome = ultron is null ? null : UltronHome, UltronPicks = ultron is null ? null : UltronClient.Picks(ultron, rules, needs.Tier), InferenceDevice = PrivateRouting.PairedDevice(provider.Model),
             CompactMail = UseCompactMail(needs, ask, agent?.Connections), Communications = CommunicationSnapshot(agent), CodeMode = settings.CodeMode, Stop = stop, IsReadOnly = () => AgentReadOnly(session),

@@ -11,8 +11,11 @@ public partial class MainWindow
     internal void RunDueRoutine()
     {
         var now = DateTimeOffset.Now;
-        foreach (var routine in routines.Where(r => CanStart(r) && r.Due(now)).ToArray()) _ = RunRoutineAsync(routine);
+        foreach (var routine in routines.Where(r => CanStart(r) && r.Due(now) && !Waits(r)).ToArray()) _ = RunRoutineAsync(routine);
     }
+
+    // A follow-up speaks in the chat it was asked in, so it stays due until that chat is free and shown.
+    private bool Waits(Routine routine) => routine.Once is not null && projects.Any(p => p.Id == routine.ChatId) && BackgroundBlocker(routine.ChatId!) is not null;
 
     /// <summary>AgentDeck is about to quit: every routine stops, and those that waited for their turn stay due for the next start instead of taking the places that come free.</summary>
     private void HoldRoutines()
@@ -46,12 +49,13 @@ public partial class MainWindow
             if (routine.On && !current.On && !current.RunOnce) throw new InvalidOperationException("this routine was paused");
             if ((current.Prompt, current.AgentId, current.ProjectId) != (routine.Prompt, routine.AgentId, routine.ProjectId)) throw new InvalidOperationException("this routine was changed while it waited");
             // A webhook run is extra: the scheduled run keeps its time.
-            SaveRoutine(current with { LastRun = run.Updated, NextRun = promptOverride is null ? current.Next(run.Updated) : current.NextRun, LastStatus = "Running", RunOnce = promptOverride is not null && current.RunOnce });
+            SaveRoutine(current with { LastRun = run.Updated, NextRun = promptOverride is null ? current.Next(run.Updated) : current.NextRun, LastStatus = "Running", RunOnce = promptOverride is not null && current.RunOnce,
+                On = current.On && (current.Once is null || promptOverride is not null) });
         }
         BackgroundResult result;
         try
         {
-            result = RoutineChat(routine, owner) is { } chat ? await RunInBackgroundAsync(chat, promptOverride ?? routine.Prompt, routine.AgentId, Started, stop.Token)
+            result = RoutineChat(routine, owner) is { } chat ? await RunInBackgroundAsync(chat, promptOverride ?? routine.Prompt, routine.AgentId, Started, stop.Token, routine.Once is not null, routine.Asked)
                 : new("Not started: its chat is archived or hidden", "", null);
         }
         catch (Exception ex) { result = new("Not started: " + ShortError(ex), "", null); } // its chat could not be made
@@ -60,6 +64,8 @@ public partial class MainWindow
         if (closed || result.RunId is null && DateTimeOffset.Now < routinesHeld || routines.FirstOrDefault(r => r.Id == routine.Id) is not { } saved) return;
         try
         {
+            // A follow-up that answered is done: the chat has it. One that failed, or was given a new time meanwhile, stays in the list.
+            if (saved is { Once: not null, On: false } && result.RunId is not null && result.Status is not ("Failed" or "Timed out" or "Stopped")) { routineRetries.Remove(routine.Id); DeleteRoutine(saved.Id); RefreshOverview(); return; }
             var output = result.Text.Length > 0 ? result.Text : result.Status;
             saved = saved with { LastStatus = result.Status, LastResult = output[..Math.Min(2000, output.Length)] };
             // A due run that never started did not use up its slot: try again soon, three times at most.
@@ -68,12 +74,12 @@ public partial class MainWindow
             {
                 routineRetries[routine.Id] = tries + 1;
                 var next = saved.Next(asked); var soon = asked.AddMinutes(10);
-                saved = saved with { NextRun = next < soon ? next : soon };
+                saved = saved with { NextRun = next < soon && saved.Once is null ? next : soon };
             }
             else
             {
                 routineRetries.Remove(routine.Id);
-                if (due && result.RunId is null) saved = saved with { NextRun = saved.Next(DateTimeOffset.Now), RunOnce = false };
+                if (due && result.RunId is null) saved = saved with { NextRun = saved.Next(DateTimeOffset.Now), RunOnce = false, On = saved.On && !(saved.Once <= DateTimeOffset.Now) };
                 // Nothing will try it again, and no chat says so: mark it and tell the person. A hidden or archived project stays quiet.
                 if ((due || promptOverride is not null) && result.RunId is null && !stop.IsCancellationRequested
                     && projects.Any(p => p.Id == saved.ProjectId && !p.Archived && GoingDark.Shows(p, settings)))
