@@ -64,7 +64,7 @@ static async Task<int> RunAsync(string[] args)
             }
             finally { LocalInference.Shutdown(force: true); }
         }
-        if (args.Contains("--connections")) { await CommunicationChecks.RunAsync(); return 0; }
+        if (args.Contains("--connections")) { await CommunicationChecks.RunAsync(); await EmailCampaignChecks.RunAsync(); return 0; }
         if (args.Contains("--github-live"))
         {
             using var liveDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
@@ -234,6 +234,7 @@ static async Task<int> RunAsync(string[] args)
             VoicesChecks.Run();
             await GitHubChecks.RunAsync();
             await CommunicationChecks.RunAsync();
+            await EmailCampaignChecks.RunAsync();
             await ModelInstallChecks.RunAsync();
             await ComfyChecks.RunAsync();
             ConnectorChecks.Run();
