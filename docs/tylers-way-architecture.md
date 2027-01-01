@@ -186,3 +186,14 @@ Typed while a project runs, these apply at the run's next step (they no longer w
 `post_message` and `read_messages` are the inbox of one team run, kept in the store under `objective-mail:<run id>` and sealed like the run's other state. Text is capped at 1,000 characters, 5 posts a task, 100 messages a run, 10 returned per read. Members get the tools on tasks where their model can call them (Codex and Claude, or any tool task), in teams of two or more. Code tasks, planning, review and synthesis calls do not. Read-only agents can read and cannot post.
 
 Not done: an AgentDeck chat does not know which CLI is answering it, so there the self check for `ask_agent` relies on the optional `caller` argument.
+
+## 12. Email campaigns
+
+`email_campaign`, `email_campaign_status` and `email_suppress` (`EmailCampaign.cs`, `MainWindow.Campaigns.cs`) send one message per recipient of a CSV list from the person's Gmail (their own Composio key, `GMAIL_SEND_EMAIL`) or the AgentMail inbox. They are offered to email tasks in chats with a connected account, never to background runs or helper agents.
+
+- One approval card per campaign, answered only by the person at this PC. No saved rule, reviewer, bypass or phone can answer it. Subject and body can be edited on it.
+- The approved words and recipients are copied into DeckStore. A recipient is passed over before the send call is made, so a crash or stop never sends anyone twice; an email cut off that way is counted as unconfirmed.
+- 5 to 10 seconds between emails, 400 a day by default per account (Gmail at most 450), counted over a rolling 24 hours across campaigns. Single emails are not counted.
+- A sign-in or quota error, or three failures in a row, pauses the campaign. A paused one goes on only when asked. One waiting on the daily limit, or interrupted by closing AgentDeck, goes on by itself from the routine clock while the app is open.
+- Every email ends with an unsubscribe line. AgentMail also gets a `List-Unsubscribe` header; Composio's Gmail send has no custom headers. Replies are not read automatically: the agent reads them with the mail tools and adds senders with `email_suppress`, and the person can edit the list under Settings, Email and phone.
+- Not checked against live Gmail or AgentMail accounts.
