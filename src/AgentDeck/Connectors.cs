@@ -230,9 +230,10 @@ internal static class Connectors
     private static Task<JsonNode?> AppsCall(object body, CancellationToken ct) => Cloud.SendAsync(HttpMethod.Post, "functions/v1/composio", body, ct);
 
     // One Composio Connect meta-tool call; returns its "data". The server answers in SSE ("data: {...}") or plain JSON.
-    internal static async Task<JsonNode?> ConnectCallAsync(string key, string tool, object args, CancellationToken ct)
+    internal static async Task<JsonNode?> ConnectCallAsync(string key, string tool, object args, CancellationToken ct, HttpClient? client = null, bool whole = false)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
+        using var own = client is null ? new HttpClient { Timeout = TimeSpan.FromSeconds(90) } : null;
+        var http = client ?? own!;
         using var request = new HttpRequestMessage(HttpMethod.Post, ConnectUrl) { Content = new StringContent(JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = tool, arguments = args } }), Encoding.UTF8, "application/json") };
         request.Headers.Add("x-consumer-api-key", key);
         request.Headers.Accept.ParseAdd("application/json, text/event-stream");
@@ -245,6 +246,7 @@ internal static class Connectors
         var body = envelope?["result"]?["content"]?[0]?["text"]?.ToString() ?? "{}";
         if (!body.TrimStart().StartsWith('{')) throw new InvalidOperationException("Composio: " + body); // plain-text MCP errors, e.g. an unknown tool
         var inner = JsonNode.Parse(body);
+        if (whole) return inner; // the caller reads each result's own error
         if (inner?["successful"]?.GetValue<bool>() == false) throw new InvalidOperationException("Composio: " + inner["error"]);
         return inner?["data"];
     }

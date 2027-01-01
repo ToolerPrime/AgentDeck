@@ -94,7 +94,7 @@ internal static class Communications
         else if (!Regex.IsMatch(value, @"\A\+[1-9][0-9]{7,14}\z")) throw new InvalidOperationException("Provide a phone number in E.164 format, such as +12105550123.");
         return value;
     }
-    internal static async Task<JsonElement> Act(string service, CommunicationAccount account, string action, JsonObject args, CancellationToken ct, HttpClient? client = null)
+    internal static async Task<JsonElement> Act(string service, CommunicationAccount account, string action, JsonObject args, CancellationToken ct, HttpClient? client = null, JsonObject? headers = null)
     {
         if (!account.On || account.Secret is null) throw new InvalidOperationException("Connect " + service + " in AgentDeck's Email and phone settings first.");
         if (action == "status") return JsonSerializer.SerializeToElement(await Identities(service, account.Secret, ct, client));
@@ -110,7 +110,9 @@ internal static class Communications
         if (service == "email")
         {
             if (action != "send") throw new InvalidOperationException("Email does not support phone calls.");
-            return await Request(service, account.Secret, prefix + "/messages/send", new JsonObject { ["to"] = to, ["subject"] = args["subject"]?.GetValue<string>() ?? "AgentDeck message", ["text"] = text }, ct, client);
+            var mail = new JsonObject { ["to"] = to, ["subject"] = args["subject"]?.GetValue<string>() ?? "AgentDeck message", ["text"] = text };
+            if (headers is not null) mail["headers"] = headers; // set by AgentDeck only, never from a model's arguments
+            return await Request(service, account.Secret, prefix + "/messages/send", mail, ct, client);
         }
         var owned = (await Identities(service, account.Secret, ct, client)).FirstOrDefault(i => i.Id == identity) ?? throw new InvalidOperationException("The selected phone number no longer belongs to this account. Choose another number.");
         if (action == "call")
