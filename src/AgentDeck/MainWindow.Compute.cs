@@ -103,8 +103,9 @@ public partial class MainWindow
     {
         using var over = WorkspaceSession.UntilOver(ct); ct = over.Token;
         var draft = args["to"] is not null && args["text"] is not null;
+        var campaign = draft && args["campaign"] is not null; // one card for a whole list: no To box, and the numbers and samples above the words
         var body = new StackPanel();
-        body.Children.Add(new TextBlock { Text = draft ? (args["service"]?.ToString() == "phone" ? "Text message" : "Email") : title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+        body.Children.Add(new TextBlock { Text = campaign ? "Email campaign" : draft ? (args["service"]?.ToString() == "phone" ? "Text message" : "Email") : title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
         var fields = new Dictionary<string, TextBox>();
         TextBox Field(string label, string key, bool multi = false)
         {
@@ -118,7 +119,9 @@ public partial class MainWindow
         if (draft)
         {
             if (args["from_identity"] is { } from) body.Children.Add(new TextBlock { Text = "From  " + from, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 0, 0, 8) });
-            Field("To", "to");
+            if (campaign) body.Children.Add(new TextBox { Text = args["summary"]?.ToString() ?? "", IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 280,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 8) });
+            else Field("To", "to");
             if (args["service"]?.ToString() != "phone") Field("Subject", "subject");
             Field(args["service"]?.ToString() == "phone" ? "Message" : "Body", "text", true);
         }
@@ -135,7 +138,7 @@ public partial class MainWindow
         }
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Decide(bool yes) => done.TrySetResult(yes);
-        var yes = new Button { Content = draft ? (args["service"]?.ToString() == "phone" ? "Send text" : "Send") : "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(8, 0, 0, 0), IsDefault = false };
+        var yes = new Button { Content = campaign ? "Send campaign" : draft ? (args["service"]?.ToString() == "phone" ? "Send text" : "Send") : "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(8, 0, 0, 0), IsDefault = false };
         var no = new Button { Content = draft ? "Discard" : "Decline", Style = (Style)FindResource("QuietButton") };
         yes.Click += (_, _) => Decide(true); no.Click += (_, _) => Decide(false);
         var choices = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { no, yes } };

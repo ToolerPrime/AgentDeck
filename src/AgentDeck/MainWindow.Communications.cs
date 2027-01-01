@@ -145,6 +145,7 @@ public partial class MainWindow
                 status, key, new WrapPanel { Children = { connect, link, disconnect } }, choices, buyRow, testBox);
             _ = Dispatcher.InvokeAsync(async () => { try { using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20)); await Show(cts.Token); } catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException) { status.Text = ShortError(ex); } });
         }
+        AddCampaignSettings(body);
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
     }
 }

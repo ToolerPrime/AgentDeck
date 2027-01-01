@@ -37,6 +37,8 @@ public partial class MainWindow
         }).ToList();
         SaveRoutines();
         routineClock.Tick += (_, _) => RunDueRoutine();
+        routineClock.Tick += (_, _) => ResumeCampaigns();
+        Closed += (_, _) => StopCampaignLoops();
         routineClock.Start();
         Closed += (_, _) => routineClock.Stop();
         StartHooks();

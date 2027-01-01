@@ -226,6 +226,9 @@ public partial class MainWindow
             "speech_generate" => "Recording the voice",
             "routine_create" or "routine_update" or "routine_list" => "Setting up the routine",
             "communications" => "Checking messages",
+            "email_campaign" => "Preparing the email campaign",
+            "email_campaign_status" => "Checking the email campaign",
+            "email_suppress" => "Updating the do-not-email list",
             "github_status" or "github_sync" => "Syncing with GitHub",
             "skill_find" => "Searching for skills",
             "skill_install" => "Installing a skill",
@@ -266,6 +269,7 @@ public partial class MainWindow
             switch (name)
             {
                 case "communications": return await CommunicationTool(args, session, ct);
+                case "email_campaign" or "email_campaign_status" or "email_suppress": return await CampaignTool(name, args, session, ct);
                 case "browser_ask_login": return await AskLoginAsync(args, session, ct);
                 case "ask_user": return await AskUserToolAsync(args, session, ct);
                 case "browser_hand_off": return await HandOffBrowserAsync(args, ct);

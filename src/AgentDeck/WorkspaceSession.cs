@@ -43,6 +43,8 @@ internal sealed class WorkspaceSession : IDisposable
     /// <summary>Hands a text task to a stronger agent; null when none may be used for this task.</summary>
     public Func<string, CancellationToken, Task<string>>? Delegate { get; init; }
     public Dictionary<string, CommunicationAccount> Communications { get; init; } = [];
+    /// <summary>The connected accounts an email campaign may send from ("gmail", "agentmail"); empty means no campaign tools.</summary>
+    public string[] MailAccounts { get; init; } = [];
     public Dictionary<string, string> OutboundAttempts { get; } = [];
     public string[]? RestrictTools { get; init; }
     internal ReaVideo? ReferenceVideo { get; init; }
@@ -152,7 +154,8 @@ internal sealed class WorkspaceSession : IDisposable
     private static bool IsAction(string name, JsonObject arguments) => DeckTools.CountsAsWork(name) && !DeckTools.IsReadOnly(name)
         && name is not ("browser_open" or "browser_ask_login" or "browser_hand_off" or "browser_sign_in" or "key_request")
         && !(name == "communications" && arguments["action"]?.ToString() is not ("send" or "call"))
-        && !(name == "computer_workflow" && arguments["do"]?.ToString() == "list");
+        && !(name == "computer_workflow" && arguments["do"]?.ToString() == "list")
+        && !(name == "email_campaign_status" && arguments["action"]?.ToString() is null or "" or "status");
     private readonly List<string> steps = [];
     // What a step did, without addresses (a link can carry a sign-in token), arguments or page text.
     private static string Step(string name, string result) =>
@@ -275,6 +278,9 @@ internal sealed class WorkspaceSession : IDisposable
             if (CompactMail && Needs.Connector && Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
                 && (ConnectionIds is null || ConnectionIds.Contains("composio")) && (RestrictTools is null || RestrictTools.Contains("gmail_lookup")))
                 names = [.. names, "gmail_lookup"];
+            // Campaigns: a task about email, with an account that can send it.
+            if (MailAccounts.Length > 0 && (Needs.Communications || Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)))
+                names = [.. names, .. new[] { "email_campaign", "email_campaign_status", "email_suppress" }.Where(n => RestrictTools is null || RestrictTools.Contains(n))];
             if (ReadOnlyRun) names = names.Where(DeckTools.AllowedWhenReadOnly).ToArray();
             // The inbox alone is nothing to chain or to ask the person about.
             var work = names.Count(n => n is not ("post_message" or "read_messages"));
