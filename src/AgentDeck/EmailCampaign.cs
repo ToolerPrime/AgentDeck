@@ -205,7 +205,9 @@ internal static class EmailCampaigns
     }
 
     /// <summary>Whether a send failed because of the account (sign-in or quota), so every further one would fail too.</summary>
-    internal static bool AccountProblem(string error) => Regex.IsMatch(error,
+    // A recipient the provider refuses (blocked, bounced before, suppressed) is that recipient's failure, not the account's, so it does not pause the campaign.
+    internal static bool AccountProblem(string error) =>
+        !Regex.IsMatch(error, "MessageRejected|recipient.{0,40}(blocked|suppress|bounce)", RegexOptions.IgnoreCase) && Regex.IsMatch(error,
         @"\b(401|402|403|429)\b|unauthori[sz]|forbidden|authenticat|authori[sz]ation|invalid_grant|quota|rate.?limit|limit (was |has been )?(exceeded|reached)|did not accept that key|not connected|no active connect|token.{0,20}expired|insufficient|suspended",
         RegexOptions.IgnoreCase);
 

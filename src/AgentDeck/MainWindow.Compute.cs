@@ -55,7 +55,8 @@ public partial class MainWindow
     {
         var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         var alone = WorkspaceSession.Current.Value is { Unattended: true }; // a run nobody watches always asks, as a card in its own chat and never as a window over the person's work
-        if (detail.Length > 32000)
+        // A campaign card shows its own summary, subject and body, so its longer escaped copy of them is not a reason to refuse it.
+        if (detail.Length > 32000 && args["campaign"] is null)
         {
             // Never approve what cannot be shown, but say so: callers only hear "declined".
             var large = $"Not run: {title} is too large to review ({detail.Length:N0} characters).";
